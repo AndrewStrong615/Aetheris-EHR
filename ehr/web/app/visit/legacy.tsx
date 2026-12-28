@@ -5,6 +5,7 @@
 // While the physician talks, a provisional draft is built in the background (never stored, never signable);
 // "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
 // and sent with the signature; no PHI in it.
+import { UseWords } from "@/components/UseWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
@@ -244,7 +245,7 @@ export default function Visit() {
   openNow.current = !!open && !busy;
   // no assistant here, but what the doctor asked it to remember in the new screen is not forgotten, and signing ends it here too
   const kept = useKept(id, ASSISTANT_ENABLED && !!open && me === "provider" && enc.provider_id === claim("sub"));
-  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, setText: setTranscript });
+  const words = useSpokenWords({ id, on: shown && !!open && me === "provider" && enc.provider_id === claim("sub"), text: transcript, made, version: note?.draft_version ?? 0, barred: !!recordingOf(note), notes: enc?.notes, loaded: enc?.words_revision, setText: setTranscript });
 
   const onCommit = useCallback((t: string) => {
     const c = tm.current;
@@ -314,7 +315,7 @@ export default function Visit() {
       const s = note ? await syncNow() : "off", keep = s === "ok" ? rev.current : null, was = note?.draft_version;
       if (s === "conflict" || s === "failed") { setMsg({ text: `No new note was made: ${s === "conflict" ? "a newer version of this note exists, from another window or from your last press." : "your corrections could not be saved."}`, cls: "bad" }); setBusy(""); return; }
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
-      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, ...(keep && { working_revision: keep }) } });
+      const { kept: mine, ...n } = await api<Note & { kept?: dr.DraftBody }>(`/encounters/${id}/process`, { body: { transcript, known: words.known(), ...(keep && { working_revision: keep }) } });
       tm.current.structMs = Math.round(performance.now() - t0);
       const reads = (n as { transcript?: string }).transcript ?? transcript; delete (n as { transcript?: string }).transcript;      // instructions pressed at the visit assistant for the last note (backend/app/told.py)
       if (reads !== transcript) setTranscript((t) => (t.startsWith(transcript) ? reads + t.slice(transcript.length) : carry(t, transcript, reads)));
@@ -564,7 +565,7 @@ export default function Visit() {
           <h3>Problems</h3>
           {ctx.problems.length ? ctx.problems.map((p: any) => <div key={p.problem_id} className="item">{p.description} {EYE(p.eye)} <span className="src">{p.code} · {day(p.recorded_at)}</span></div>) : <p className="muted">None recorded.</p>}
           <h3 style={{ marginTop: 12 }}>Medications</h3>
-          {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} {m.sig} <span className="src">{m.source} · {day(m.recorded_at)}</span></div>) : <p className="muted">None recorded.</p>}
+          {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} {m.sig} <span className="src">{m.source} · {day(m.recorded_at)}</span><UseWords m={m} /></div>) : <p className="muted">None recorded.</p>}
           <h3 style={{ marginTop: 12 }}>Treatments</h3>
           <TreatmentHistory rows={ctx.treatments} visit={enc} />
           <h3 style={{ marginTop: 12 }}>Previous visits</h3>

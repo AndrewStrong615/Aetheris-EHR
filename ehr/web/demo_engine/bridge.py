@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, unchanged  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, spoken_words, told_meds, told_meds_routes, unchanged, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -114,6 +114,7 @@ class Signable(Exception):
 
 
 TASK = dict.fromkeys(("encounter_id", "eye", "due_on", "detail", "resolution", "done_at", "done_by", "call_id", "refill_of", "refill_off", "news")) | {"urgent": False, "cancel_at_pharmacy": False}
+USE = dict.fromkeys(("use_kind", "use_words", "use_on", "use_by", "use_encounter"))      # what the patient said about using a listed medicine
 COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time"))      # of clinical_findings: a box nobody has filled in is there, and empty
 
 
@@ -122,7 +123,7 @@ class Db:
         self.moment = dt.datetime.now(dt.timezone.utc)      # as in the server's database: everything of one request happens at one moment
         self.v, self.writes, self.unknown = visit, [], None
         if "medications" in visit:      # a line typed in on the chart belongs to no visit
-            visit["medications"] = [{"encounter_id": None, **m} for m in visit["medications"]]
+            visit["medications"] = [{"encounter_id": None, **USE, **m} for m in visit["medications"]]
         if "tasks" in visit:
             visit["tasks"] = [{**TASK, **t} for t in visit["tasks"]]
 
@@ -137,12 +138,19 @@ class Db:
             return _Rows()
         if " own_plans " in q:
             return _Rows(self._own_plans(q, args))
+        if q.startswith("INSERT INTO assistant_kept"):      # "wrong chart" is over at the visit the words went to
+            self.writes.append(["assistant_kept", {"encounter_id": str(args[0]), "item": args[1]}])
+            return _Rows()
+        if q.startswith("SELECT draft_moved("):
+            self.writes.append(["moved", {"encounter_id": str(args[0]), "versions": args[2]}])
+            return _Rows()
         if q.startswith("INSERT INTO "):
             return _Rows([self._insert(q, args)])
         if q.startswith("UPDATE "):
             return _Rows(self._update(q, args))
         for pattern, rows in (                     # rows as functions: a call without a visit (prices) asks only for what it has
-                (r"SELECT e\.\*, .* FROM encounters e JOIN patients p", lambda: [v["encounter"]]),
+                (r"SELECT e\.\*, .* FROM encounters e JOIN patients p", lambda: [v["other"]["encounter"] if self._other(args) else v["encounter"]]),
+                (r"SELECT 1 FROM encounters WHERE encounter_id = %s FOR UPDATE", lambda: [{}]),
                 (r"SELECT status FROM encounters", lambda: [v["encounter"]]),
                 (r"SELECT \* FROM clinical_findings ", lambda: [v["findings"]] if v.get("findings") else []),
                 (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", lambda: [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
@@ -151,18 +159,30 @@ class Db:
                 (r"SELECT status, due_on, detail FROM tasks ", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == args[1] and t["title"] in args[2]]),
                 (r"SELECT 1 FROM tasks .* strpos", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["title"] == args[1] and args[2] in (t["detail"] or "")
                                                              and t["created_at"] > dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)]),
-                (r"SELECT version, transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
+                (r"SELECT version, transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [x for x in [v["other"]["ai_draft"] if self._other(args) else ai] if x]),
+                (r"SELECT version, transcript FROM notes .* kind = 'ai_draft' ORDER BY version", lambda: v["drafts"]),
                 (r"SELECT transcript, content, created_at FROM notes .* kind = 'ai_draft'", lambda: [ai] if ai else []),
                 (r"SELECT coalesce\(max\(version\), 0\) \+ 1 AS v FROM notes", lambda: [{"v": v["last_version"] + 1}]),
                 (r"SELECT \* FROM physician_drafts .* request_id = ", lambda: [wd] if wd and str(wd["request_id"]) == str(args[-1]) else []),
                 (r"SELECT .* FROM physician_drafts .* ORDER BY revision DESC LIMIT 1", lambda: [wd] if wd else []),
+                (r"SELECT coalesce\(max\(revision\), 0\) \+ 1 AS r FROM physician_drafts", lambda: [{"r": max(v.get("last_revision", 0), wd["revision"] if wd else 0) + 1}]),
+                (r"SELECT coalesce\(max\(revision\), 0\) AS r FROM physician_drafts d", lambda: [{"r": args[1] - 1 if args[1] - 1 > v.get("moved_revision", 0) else 0}]),
+                (r"SELECT full_name FROM users", lambda: [{"full_name": "Dr. Demo Provider"}]),
+                (r"SELECT item FROM assistant_kept", lambda: [{"item": i} for i in v["seen"] if i in args[1]]),
+                (r"SELECT 1 FROM ambient_sessions ", list),                 # no recorded conversations
+                (r"SELECT e\.encounter_id, e\.patient_id, e\.status, e\.chief_complaint, e\.created_at", lambda: v["visits"]),      # wrong_chart.where_to: the physician's others of today
+                (r"SELECT table_name, record_id FROM audit_logs", lambda: v["mine"]),
+                (r"SELECT p.patient_id, p.first_name, p.last_name FROM encounters e", lambda: [{k: v["other"]["encounter"][k] for k in ("patient_id", "first_name", "last_name")}] if self._other(args) else []),
+                (r"SELECT (DISTINCT ON \(\w+\) )?(r\.)?\w+ AS id, ", lambda: [dict(x) for x in v["done_here"].get(re.search(r" FROM (\w+)", q)[1], ())]),      # wrong_chart._entered, by table; no scans and no target pressures in the demo
+                (r"SELECT pgp_sym_decrypt", lambda: [{"w": args[0]}]),
                 (r"SELECT .* FROM chart_joins ", list),                      # one patient, one chart
                 (r"SELECT first_name, last_name, dob, corrected_at FROM patient_corrections", lambda: v["corrections"]),
                 (r"SELECT first_name, last_name, dob FROM patients", lambda: [v["patient"]]),
+                (r"SELECT sex FROM patients", lambda: [v["patient"]]),
                 (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", lambda: [{}]),
                 (r"SELECT recall_id FROM recalls .* status = 'closed'", lambda: [r for r in v["recalls"] if r["status"] == "closed" and r["recall_id"] in args[-1]] if args else []),
                 (r"SELECT 1 FROM imaging_(instances|studies) ", list),       # no scans in the demo
-                (r"SELECT .* FROM spoken_words ", list),                     # words in no note yet: lib/demo.ts keeps them itself
+                (r"SELECT .* FROM spoken_words ", lambda: [w for w in [v.get("words", {}).get(str(args[0]))] if w]),      # words in no note yet: lib/demo.ts keeps them itself, and shows them only to a move
                 (r"SELECT .* FROM clinic_prices ", list)):                   # nor prices of its own
             if m := re.match(pattern, q):
                 return _Rows(rows())
@@ -170,6 +190,10 @@ class Db:
             return _Rows(rows)
         self.unknown = LookupError(f"the demo's database does not know: {q[:160]}")      # the assistant answers "nothing" to a fault of its own: call() still hears of this one
         raise self.unknown
+
+    def _other(self, args):
+        """A query about the visit the words are moved to."""
+        return "other" in self.v and str(args[0]) == self.v["other"]["encounter"]["encounter_id"]
 
     def transaction(self):
         return contextlib.nullcontext()
@@ -309,7 +333,7 @@ class Db:
         left = iter(args)
         fixed = {"current_clinic()": None, "gen_random_uuid()": uuid.uuid4(), "'ai_draft'": "ai_draft"}
         row = {c: next(left) if x == "%s" else fixed[x] for c, x in zip(cols.split(", "), values.split(", "), strict=True)}
-        row |= {"created_at": dt.datetime.now(dt.timezone.utc), ids[table]: uuid.uuid4()} | ({"status": "active"} if table == "medications" else {})
+        row |= {"created_at": dt.datetime.now(dt.timezone.utc), ids[table]: uuid.uuid4()} | ({"status": "active", **USE} if table == "medications" else {})
         self.writes.append([table, row])
         if table == "medications":
             self.v["medications"] = [*self.v["medications"], row]
@@ -364,10 +388,30 @@ unchanged.history = lambda conn, e, audit: (conn.v["exams"], conn.v["given"], {s
 same_again.last_visit = lambda conn, e, audit: next((same_again.visit(x["on"], x["provider"], True, x["note"] or {}, x["amended"]) for x in conn.v["exams"]), None)
 same_again.ordered = lambda conn, pid: same_again.by_line({**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in conn.v["tasks"] if t["status"] == "open" and t["kind"] == "rx" and not t["refill_off"] and (t["refill_of"] and t["title"].startswith("Refill") or t["title"].startswith("Prescription not sent")))
 # the notes for the next visit, kept by lib/demo.ts; here: said at this visit, counts: open, or ticked off while a visit was open that still is
+told_meds_routes.unchecked = lambda conn, pid: told_meds.unchecked(sorted((t for t in conn.v.get("tasks") or () if t["title"] in (told_meds.TASK, told_meds.NOT_DONE)), key=lambda t: t["created_at"]))
 next_time.spoken = lambda conn, pid, said_at=None: [_masked(conn, n["words"]) for n in conn.v.get("next_time") or () if n["here" if said_at else "counts"]]
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 join_charts.others = lambda *a: []
 db.today = lambda conn: conn.v["today"]
+
+
+def _put_words(conn, visit, words, version):
+    """spoken_words.put: lib/demo.ts stores them."""
+    row = conn.v["words"][str(visit)] = {"revision": conn.v["words"][str(visit)]["revision"] + 1, "draft_version": version if words else 0, "saved_at": conn.moment, "locked": words or None}
+    conn.writes.append(["spoken_words", {"encounter_id": str(visit), "words": words, "draft_version": row["draft_version"]}])
+
+
+spoken_words.put, spoken_words._key = _put_words, lambda: ""
+
+
+def _put_away(conn, visit, gone):
+    """What was moved to another patient's visit, remembered by lib/demo.ts like the words."""
+    conn.v.setdefault("away", {})[str(visit)] = gone
+    conn.writes.append(["away", {"encounter_id": str(visit), "away": gone}])
+
+
+spoken_words.away, spoken_words.put_away = lambda conn, visit: conn.v.get("away", {}).get(str(visit)) or [], _put_away
+assistant_kept.reminders = lambda conn, visit: conn.v.get("reminders") or []
 
 # ---------- what lib/demo.ts may ask ----------
 
@@ -402,9 +446,14 @@ def _sign(conn, visit, body, user):
             old = [p for p in old if p in x["lists"]["problems"]]
             problems.append({"code": d.code, "description": d.description, "eye": d.eye, "replaces": [p["problem_id"] for p in old], "ended_reason": f"signed as {d.code} on {dos}"})
             on_list = [p for p in on_list if p not in old] + [{**problems[-1], "status": "active", "problem_id": None}]
+    used = main.used_as_written(x["active"], body.medications, x["refills"])
+    for m in conn.v["medications"]:
+        m |= USE if m["med_id"] in used else {}
     changed = signing.list_diff([ai.visit_code, *ai.procedures, *ai.diagnostics], [b.visit_code, *b.procedures, *b.diagnostics], lambda c: c.code)
     return {"fulfilled": x["fulfilled"], "told": x["pressed"], "acknowledged": list(x["rv"]["accepted"]), "overridden": [why for item, why in x["stop_acked"].items() if ":given:" not in item], "corrections": x["r"]["corrections"], "unchanged": x["rv"]["unchanged"],
             "tasks": tasks, "problems": problems, "confirmed": confirmed, "met": _met(conn, {**x["lists"], "problems": on_list}),
+            "taken": _taken(told_meds_routes.open_lines(conn, x["e"], x["active"], main.told_mod.said(x["masked"], x["pressed"]), main._plan_words(f), [m.name for m in body.medications], main.gone_at_signing(x["stopped"], x["med_plan"]), main.asked_at_signing(x["asked_meds"])), body.meds_left),
+            "used": used,
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
             "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
             "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title)), "errand": main.plan_lines.errand(o.title)} for o in body.orders],
@@ -413,6 +462,10 @@ def _sign(conn, visit, body, user):
                               *([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed {', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
                                 if any(changed.values()) else [])],
             "total_charges": scribe.total_charges(b, charges.prices(conn, dos)), "billing": b, "coding_version": coding.label(coding.resource(dos))}
+
+
+def _taken(rows, left):
+    return told_meds_routes.what_was_said([r for r in rows if r["id"] not in left])
 
 
 def _stop(conn, visit, body, user):
@@ -439,7 +492,7 @@ def _masked(conn, words):
 
 def _met(conn, lists):
     """main._reminders_met: the open reminders to record something that is on the chart now."""
-    return [t["task_id"] for t in conn.v["tasks"] if t["status"] == "open" and t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)]
+    return [t["task_id"] for t in conn.v["tasks"] if t["status"] == "open" and t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)] + told_meds_routes.met([t for t in conn.v["tasks"] if t["kind"] == "clinical"], conn.v["medications"])
 
 
 def _codes(conn, visit, body, user):
@@ -491,6 +544,7 @@ CALLS = {
     "listen": (listen.Heard, lambda conn, e, b, u: listen.listen(e, b, u, conn)),      # the visit assistant: today's words against the chart, and what is new since the last visit
     "correct": (corrections.Look, lambda conn, e, b, u: corrections.correct_the_note(e, b, u, conn)),      # one correction of the finished note, before and after
     "fact": (main.told_facts.Said, lambda conn, e, b, u: main.told_a_fact(e, b, u, conn)),      # a fact about the patient told to the assistant
+    "said-meds": (told_meds_routes.SaidMeds, lambda conn, e, b, u: told_meds_routes.said_meds(e, b, u, conn)),      # what he really takes, against the list
     "told": (main.told_mod.Told, lambda conn, e, b, u: main.told_the_assistant(e, b, u, conn)),      # what a press on an instruction files
     "own-plans": (dict, lambda conn, e, b, u: own_plans.own_plans(u, conn)),
     "keep-plan": (own_plans.Note, lambda conn, e, b, u: own_plans.keep_plan(e, b, u, conn)),
@@ -502,6 +556,10 @@ CALLS = {
     "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
     "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
+    "whose": (wrong_chart.Said, lambda conn, e, b, u: wrong_chart.whose(e, b, u, conn)),      # dictated into the wrong chart
+    "move-words": (wrong_chart.Where, lambda conn, e, b, u: wrong_chart.where_to(e, b, u, conn)),
+    "move": (wrong_chart.Move, lambda conn, e, b, u: wrong_chart.move(uuid.UUID(e), b, u, conn)),
+    "moved-away": (wrong_chart.Said, lambda conn, e, b, u: bool(wrong_chart.moved_away(conn, e, b.text, b.known))),      # may these words be kept here again?
     "stop-med": (dict, _stop),
     "refill-closed": (dict, _refill_closed),
     "filled": (dict, _filled),

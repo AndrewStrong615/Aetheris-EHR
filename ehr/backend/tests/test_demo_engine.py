@@ -110,7 +110,7 @@ def sign(a, eid, body):
 def chart(a, pid):
     p, pick = ok(a("provider", "GET", f"/patients/{pid}")), lambda rows, *keys: sorted(json.dumps([r.get(k) for k in keys], sort_keys=True) for r in rows)
     asked = {k: [v[x] for x in ("none", "holds", "mentioned", "known_none")] for k, v in p["asked"].items()}
-    return {"asked": asked, "allergies": [x["substance"] for x in p["allergies"]], "treatments": pick(p["treatments"], "code", "name", "eye", "drug", "lot", "source", "done_on", "va", "iop"), "medications": pick(p["medications"], "name", "eye", "sig", "status", "erx_status", "stopped_reason"), "problems": pick(p["problems"], "code", "eye", "status", "ended_reason"),
+    return {"asked": asked, "allergies": [x["substance"] for x in p["allergies"]], "treatments": pick(p["treatments"], "code", "name", "eye", "drug", "lot", "source", "done_on", "va", "iop"), "medications": pick(p["medications"], "name", "eye", "sig", "status", "erx_status", "stopped_reason", "use_kind", "use_words"), "problems": pick(p["problems"], "code", "eye", "status", "ended_reason"),
             "tasks": pick([{**t, "urgent": bool(t.get("urgent")), "detail": t.get("detail") or None, "due_on": t["due_on"] and t["due_on"][:10]} for t in p["tasks"]], "kind", "title", "eye", "role", "status", "due_on", "urgent", "detail"),
             "recalls": pick([{**r, "due_on": r["due_on"][:10]} for r in p["recalls"]], "due_on", "reason", "status")}
 
@@ -185,6 +185,7 @@ STORIES = {   # dictation, chart before, are the questions about the medication 
     "an earlier stage does not replace": ("Plan: observe. Return in 3 months.", {"problems": [("H40.1133", "POAG severe", "OU")]}, True, MILD),
     "warnings overridden, orders": ("Plan: start dorzolamide 2% OU three times daily. Start timolol 0.5% OU twice daily. Refer to cornea right eye urgently. Return in 3 months.",
                                     {"allergies": ["sulfa"], "problems": [("J45.909", "Asthma", "NA")]}, True, MILD),
+    "what he takes, nobody pressed": ("He stopped latanoprost himself two months ago because it burned. He takes tamsulosin and metoprolol. Plan: continue latanoprost. Return in 3 months.", {"medications": [("latanoprost 0.005%", "OU", "qHS")]}, True, MILD),
     "an allergy said today": ("Allergic to penicillin. He has asthma. Plan: start artificial tears OU four times daily. Return in 3 months.", {}, True, MILD),
 }
 
@@ -205,6 +206,37 @@ def test_what_signing_leaves_behind(both, name):
         assert done[-1][0] == 200, done
         return {"note": note, "asked": [status, {k: v for k, v in asked.items() if k != "shown"}], "check": meds, "signed": done, "chart": chart(a, pid), "next": next_visit(a, pid)}
     same(both, name, story)
+
+
+def test_what_he_takes_pressed_line_by_line(both):
+    """Migration 062: the box beside the dictation, the words on the line, the task that ends by itself, and what the next visit says."""
+    say = "He stopped latanoprost himself two months ago because it burned. He takes tamsulosin. He uses timolol once a day. Assessment: primary open angle glaucoma both eyes. Plan: observe. Return in 3 months."
+
+    def story(a, press):
+        pid, eid = new_visit(a, {"medications": [("latanoprost 0.005%", "OU", "qHS"), ("timolol 0.5%", "OU", "bid")]})
+        _, body = draft(a, eid, say, [MILD])
+        body["billing"]["icd10_codes"] = [MILD]
+        ask = lambda: a("provider", "POST", f"/encounters/{eid}/said-meds", {"note": True, "plan_text": body["findings"].get("plan_text")})      # noqa: E731
+        out = [ask()]
+        med = {m["name"]: m["med_id"] for m in ok(a("provider", "GET", f"/patients/{pid}"))["medications"]}
+        burned, once = "He stopped latanoprost himself two months ago because it burned", "He uses timolol once a day"
+        said = lambda r: [r[0], r[1]["detail"] if r[0] >= 400 else {k: r[1].get(k) for k in ("name", "eye", "status", "use_kind", "use_words", "use_on")}]      # noqa: E731   # the demo's rows leave empty columns out
+        if press:
+            out += [said(x) for x in (a("provider", "POST", f"/medications/{med['latanoprost 0.005%']}/use", {"kind": "not using", "words": burned, "encounter_id": eid}),
+                    a("provider", "POST", f"/medications/{med['latanoprost 0.005%']}/use", {"kind": "differently", "words": "something else"}),
+                    a("provider", "POST", f"/medications/{med['timolol 0.5%']}/use", {"kind": "differently", "words": once, "encounter_id": eid}),
+                    *[a("provider", "POST", f"/patients/{pid}/medications", {"name": "Tamsulosin", "eye": "NA", "unless_listed": True}) for _ in range(2)])] + [ask()]
+        body["medication_list"] = {"shown": ok(listed(a, eid, body))["shown"], "answers": []}
+        done = sign(a, eid, body)
+        assert done[-1][0] == 200, done
+        out += [done, chart(a, pid), next_visit(a, pid)]
+        if not press:      # the technician does it afterwards: the task ends by itself
+            ok(a("technician", "POST", f"/medications/{med['latanoprost 0.005%']}/stop", {"reason": "burned"}))
+            ok(a("technician", "POST", f"/patients/{pid}/medications", {"name": "Tamsulosin 0.4 mg", "eye": "NA", "sig": "daily"}))
+            out += [chart(a, pid), said(a("technician", "POST", f"/medications/{med['timolol 0.5%']}/use", {"kind": "differently", "words": once})), chart(a, pid)]
+        return out
+    for press in (True, False):
+        same(both, f"pressed: {press}", lambda a: story(a, press))      # noqa: B023
 
 
 def test_a_prescription_changed_again_and_stopped_on_the_chart(both):
@@ -761,3 +793,47 @@ def test_dictated_words_that_are_in_no_note_yet(both):
         assert [x[0] for x in out[:8] + out[9:]] == [200, 200, 200, 409, 200, 200, 409, 200, 409, 200, 200, 200, 409, 409], out[9:]
         return out
     same(both, "spoken words", story)
+
+
+def test_words_dictated_into_the_wrong_chart(both):
+    """The question, the list and the move (app/wrong_chart.py): the words are in one chart only, a note made of them is not shown any more, and what is saved afterwards goes on counting."""
+    def story(a):
+        said, own = "This is Mrs. Quimberly, a 45 year old woman. Cornea OD inferior thinning. Assessment: keratoconus right eye.", "Lens clear both eyes. Assessment: dry eye both eyes. Plan: warm compresses."
+        pid, eid = new_visit(a)
+        _, other = new_visit(a, pid=ok(a("frontdesk", "POST", "/patients?confirm_new=true", {"first_name": "Lucia", "last_name": "Quimberly", "dob": "1981-05-05"}))["patient_id"])
+        post = lambda what, body, at=eid: a("provider", "POST", f"/encounters/{at}/{what}", body)  # noqa: E731
+        kept = lambda at: a("provider", "GET", f"/encounters/{at}/spoken-words")[1]  # noqa: E731
+        put = lambda words, at=eid, version=0: a("provider", "PUT", f"/encounters/{at}/spoken-words", {"words": words, "expected_revision": kept(at)["revision"], "draft_version": version})  # noqa: E731
+        lists = lambda named="": [x[1] | {"visits": [v for v in x[1]["visits"] if v["encounter_id"] == other]} for x in [post("move-words", {"text": said, "named": named})]]  # noqa: E731
+        out = [post("whose", {"text": own}), post("whose", {"text": said}), post("process", {"transcript": said, "chart_ok": []}), lists(), lists("Zebulon Xanthopoulos")]
+        ids = [m["id"] for m in out[1][1]["marks"]]
+        assert len(ids) == 2 and out[2][0] == 409 and out[3][0]["visits"][0]["named"], out[:4]
+        _, body = draft(a, eid, own + "\n" + said, [])
+        out += [a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, "source_draft_version": 1, "review_decisions": [], "request_id": str(uuid.uuid4()), "content": {k: body[k] for k in NOTE[1:]}})[0]]
+        a("provider", "POST", f"/patients/{pid}/allergies", {"substance": "Sulfa"})
+        out += [lists(), put(own + "\n" + said, version=0), put("Vision good.", other)]
+        out += [post("move", {"text": own + "\n" + said, "start": 0, "to": eid, "expected_revision": 0}), post("move", {"text": "Something else.", "start": 0, "to": other, "expected_revision": 99})]
+        out += [post("move", {"text": own + "\n" + said, "start": len(own) + 1, "to": other, "expected_revision": kept(eid)["revision"]}), kept(eid), kept(other)]
+        out += [a("provider", "GET", f"/encounters/{eid}/physician-draft"), a("provider", "GET", f"/encounters/{eid}")[1]["notes"]]
+        assert out[-4]["words"] == own and out[-3]["words"].endswith(said) and out[-1] == [], out[-5:]
+        out += [post("whose", {"text": out[-3]["words"]}, other), put("Wrong patient. Lens clear.")]
+        out += [post("move", {"text": "Wrong patient. Lens clear.", "start": 0, "to": other, "expected_revision": kept(eid)["revision"]}), kept(eid), kept(other), post("whose", {"text": "Wrong patient. Lens clear."}, other), post("whose", {"text": "Wrong patient. Lens clear."})]
+        # another window still shows what was moved away: not kept here again, no note of it, until the physician says that it belongs here
+        out += [put(said), put(own + " " + said), post("whose", {"text": said}), post("process", {"transcript": said, "chart_ok": None}), put("Vision good both eyes.")]
+        assert [x[0] for x in out[-5:]] == [409, 409, 200, 409, 200] and out[-3][1]["marks"][0]["kind"] == "moved", out[-5:]
+        out += [post("move", {"text": "Vision good both eyes. " + said, "start": 0, "to": other, "expected_revision": kept(eid)["revision"], "draft_version": 1}), post("move", {"text": "Vision good both eyes.\n" + said, "start": 23, "to": other, "expected_revision": kept(eid)["revision"], "draft_version": 0}), kept(eid), kept(other)]
+        # what was done on this chart meanwhile is named
+        reminder = {"kind": "reminder", "item": uuid.uuid4().hex[:16], "text": "check the angle"}
+        out += [a("provider", "PUT", f"/encounters/{eid}/assistant-kept", reminder)[0], a("provider", "POST", f"/patients/{pid}/asked", {"list": "medications", "shown": []})[0]]
+        entered = post("move-words", {"text": said})[1]
+        out += [sorted((x["kind"], x["text"]) for x in entered["entered"]), entered["pressed"]]
+        assert ("reminder", "check the angle") in out[-2] and ("asked", "medications gone through with the patient") in out[-2], out[-2]
+        a("provider", "PUT", f"/encounters/{eid}/assistant-kept", {"kind": "reminder", "item": reminder["item"], "done": True})
+        put("")
+        _, body = draft(a, eid, own, [MILD])      # numbers go on: nothing that went means anything again
+        save = {"source_draft_version": 2, "review_decisions": [], "request_id": str(uuid.uuid4()), "content": {k: body[k] for k in NOTE[1:]}}
+        out += [a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, **save}), a("provider", "PUT", f"/encounters/{eid}/physician-draft", {"expected_revision": 0, **save}), sign(a, eid, body | {"working_revision": 2})[-1]]
+        assert [x[0] for x in out[-3:]] == [200, 200, 200], out[-3:]
+        out += [post("move", {"text": said, "start": 0, "to": eid, "expected_revision": 0}, other)]
+        return out
+    same(both, "the wrong chart", story)
