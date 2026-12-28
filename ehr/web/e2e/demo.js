@@ -3,7 +3,7 @@
 // reload, claims are labelled TEST). Run: node e2e/demo.js (needs the built site served at E2E_BASE).
 const { chromium } = require('playwright');
 const fs = require('fs');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 const SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
 (async () => {
@@ -21,7 +21,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.fill('input[autocomplete=username]', r + '@demo.example');
     await page.fill('input[type=password]', 'x'); await page.click('text=Continue');
     await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")');
-    await page.waitForURL((u) => !/\/Retna\.Ai\/?$/.test(u.pathname));   // the network can be idle before the page has moved on
+    await page.waitForURL((u) => !/\/Aetheris-EHR\/?$/.test(u.pathname));   // the network can be idle before the page has moved on
     await page.waitForLoadState('networkidle');
   }
   // front desk: register + book + check in

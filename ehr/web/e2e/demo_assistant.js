@@ -3,11 +3,11 @@
 //  3. the ready dictation: every difference from the chart is one line, and a line goes away once the text says what the chart says; 4. the same question spoken; 5. the note is made and
 //  what is still open stands in the signing window; 6. Omar's injection check; scans that the demo does not have are said to be missing; 7. "Off" keeps it silent, also after a reload;
 //  8. a browser that opened the demo today before Nora existed gets her, and keeps what it made. What the lines must say is held against the server in backend/tests/test_demo_assistant.py.
-// Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Retna.Ai)
+// Run: node e2e/demo_assistant.js (site served at E2E_BASE, default :8765/Aetheris-EHR)
 const { chromium } = require('playwright');
 const { assistant, assistantOpen, micOff, menuItems, inMenu, unfold } = require('./visit');
 const fs = require('fs');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
 const ok = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log('ok  ' + m); };
 const ROOM = (clip) => {      // a microphone that hears a recording when `__say()` is called, and a note of everything the page plays

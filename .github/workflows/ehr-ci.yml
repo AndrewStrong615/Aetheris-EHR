@@ -18,7 +18,7 @@ name: EHR checks
 on:
   pull_request:
   push:
-    branches: [claude/new-session-y2tfsa]
+    branches: [main]
 permissions:
   contents: read
 # a newer push to the same pull request stops the checks of the older one; runs on the default branch always finish
@@ -90,7 +90,7 @@ jobs:
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: ehr/web } }
-    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai, NEXT_PUBLIC_ASSISTANT: '1' }   # as pages.yml: the assistant is on in the demo
+    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Aetheris-EHR, NEXT_PUBLIC_ASSISTANT: '1' }   # as pages.yml: the assistant is on in the demo
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -136,14 +136,14 @@ jobs:
       - name: Browser end-to-end (the demo build from the web job)
         run: |
           bash e2e/install_browser.sh     # only Playwright: the site is already built
-          mkdir -p /tmp/site && ln -s /tmp/sites/demo /tmp/site/Retna.Ai
+          mkdir -p /tmp/site && ln -s /tmp/sites/demo /tmp/site/Aetheris-EHR
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
           bash e2e/one_day.sh
           E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo.js
           NODE_PATH=/tmp/pw/node_modules node e2e/demo_update.js     # an old page right after a new version
       - name: The physician workspace of the demo
         run: |
-          ln -sfn /tmp/sites/demo-workspace /tmp/site/Retna.Ai
+          ln -sfn /tmp/sites/demo-workspace /tmp/site/Aetheris-EHR
           for s in demo_workspace.js demo_nextcard.js demo_rollover.js demo_shortcuts.js demo_sign_keys.js; do
             bash e2e/one_day.sh; E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node "e2e/$s"; done
       - name: Speaking into the demo on a slow line (the real speech model)
@@ -170,7 +170,7 @@ jobs:
         with: { name: demo-site, path: /tmp/sites }
       - run: bash e2e/install_browser.sh
       - run: |
-          mkdir -p /tmp/site && ln -s /tmp/sites/demo-workspace /tmp/site/Retna.Ai
+          mkdir -p /tmp/site && ln -s /tmp/sites/demo-workspace /tmp/site/Aetheris-EHR
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
           bash e2e/one_day.sh
           E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo_visits.js

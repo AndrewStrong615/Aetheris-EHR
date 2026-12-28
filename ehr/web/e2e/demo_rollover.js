@@ -4,7 +4,7 @@
 // Uses Playwright's clock to move the browser's date. Run: node e2e/demo_rollover.js
 const { chromium } = require('playwright');
 const { noteSaved, pressSign } = require('./visit');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
 const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:00'), DAY9 = new Date('2026-12-22T14:00:00');

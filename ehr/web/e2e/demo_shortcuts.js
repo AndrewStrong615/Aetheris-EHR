@@ -5,7 +5,7 @@
 // Run: node e2e/demo_shortcuts.js
 const { chromium } = require('playwright');
 const { noteSaved } = require('./visit');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
 (async () => {

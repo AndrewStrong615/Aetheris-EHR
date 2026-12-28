@@ -1,9 +1,9 @@
 // Check of the public demo build WITH the physician workspace on (NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1,
-// served under /Retna.Ai/). Provider opens the made-up patient, dictates, reviews, hits the signing rules, signs; the
-// other roles still open their pages. Run: node e2e/demo_workspace.js (site served at E2E_BASE, default :8765/Retna.Ai).
+// served under /Aetheris-EHR/). Provider opens the made-up patient, dictates, reviews, hits the signing rules, signs; the
+// other roles still open their pages. Run: node e2e/demo_workspace.js (site served at E2E_BASE, default :8765/Aetheris-EHR).
 const { chromium } = require('playwright');
 const fs = require('fs');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 const SHOTS = process.env.E2E_SHOTS || '/tmp/shots_ws';
 fs.mkdirSync(SHOTS, { recursive: true });
 const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', m); };
@@ -33,7 +33,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   await login(page, 'provider');
   await page.locator('button:has-text("Synthetic")').first().click();
   await page.waitForSelector('[data-testid=dictation]');
-  ok(page.url().includes('/Retna.Ai/visit/?id='), 'visit opens under /Retna.Ai/');
+  ok(page.url().includes('/Aetheris-EHR/visit/?id='), 'visit opens under /Aetheris-EHR/');
   ok(await page.locator('[data-testid=workspace] .paper [data-testid=context]').count() === 1, 'workspace (not classic) rendered, what came before stands in the middle');
   await page.screenshot({ path: `${SHOTS}/desktop_1_empty.png` });
   ok(await page.locator('button:has-text("Review & sign")').isDisabled(), 'sign disabled before any note');

@@ -8,7 +8,7 @@
 //     still missing after 22.5 s). Now it must appear within one refresh (10 s), or at once when the tab regains focus.
 // Run: node e2e/demo_nextcard.js
 const { chromium } = require('playwright');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

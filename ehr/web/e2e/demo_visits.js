@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { spawnSync } = require('child_process');
 const fs = require('fs'), path = require('path');
 const { noteSaved } = require('./visit');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai', SHOTS = process.env.E2E_SHOTS || '/tmp/shots', BACKEND = path.join(__dirname, '../../backend');
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR', SHOTS = process.env.E2E_SHOTS || '/tmp/shots', BACKEND = path.join(__dirname, '../../backend');
 fs.mkdirSync(SHOTS, { recursive: true });
 const V = JSON.parse(fs.readFileSync(path.join(BACKEND, 'tests/whole_visits.json'), 'utf8'));
 let fails = 0;

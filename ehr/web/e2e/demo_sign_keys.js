@@ -6,7 +6,7 @@
 // Run: node e2e/demo_sign_keys.js   (E2E_SIZES="1536x864,834x1194" by default)
 const { chromium } = require('playwright');
 const { noteSaved } = require('./visit');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai';
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 const SIZES = (process.env.E2E_SIZES || '1536x864,834x1194').split(',').map((s) => s.split('x').map(Number));
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };

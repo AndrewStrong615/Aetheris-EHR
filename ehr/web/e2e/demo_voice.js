@@ -4,7 +4,7 @@
 // fetched once, and never again on the next page; 4. a microphone that gives no sound is said too; 5. an update of the demo keeps them. Run: E2E_BASE=<the demo's address> node e2e/demo_voice.js
 const { chromium } = require('playwright');
 const fs = require('fs'), http = require('http');
-const SITE = new URL(process.env.E2E_BASE || 'http://localhost:8765/Retna.Ai'), RATE = 3e6;   // bytes a second for the speech files: about 30 seconds in all
+const SITE = new URL(process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR'), RATE = 3e6;   // bytes a second for the speech files: about 30 seconds in all
 const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
 const MIC = (b64) => { navigator.mediaDevices.getUserMedia = async () => {
   const ctx = new AudioContext(), out = ctx.createMediaStreamDestination(), src = ctx.createBufferSource(); if (sessionStorage.muted) return out.stream;

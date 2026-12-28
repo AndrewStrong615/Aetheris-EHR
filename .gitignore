@@ -1,0 +1,15 @@
+# Pictures and screenshots (commit one on purpose with: git add -f path/to/figure.png)
+*.jpeg
+*.jpg
+*.png
+*.tif
+*.tiff
+*.zip
+
+# Python clutter
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Each folder of ehr/ has its own .gitignore for what it builds.

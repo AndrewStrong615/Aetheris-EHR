@@ -1,6 +1,6 @@
 # Aetheris EHR (dev scaffold)
 
-Ophthalmology EHR + practice management, replacing `dashboard/`. **Synthetic patients only.**
+Ophthalmology EHR + practice management. **Synthetic patients only.**
 Built in three phases, all in.
 
 | Phase | What | State |
@@ -15,7 +15,7 @@ Roles: `frontdesk`, `technician`, `provider`, `biller`, `admin`; each sees only 
 
 ## Run on Windows (PowerShell or Command Prompt)
 
-Needs Docker Desktop (running), Python 3.11+ and Node.js 20+. Three terminals, all from `C:\Users\a1str\Retna.Ai`:
+Needs Docker Desktop (running), Python 3.11+ and Node.js 20+. Three terminals, all from `C:\Users\a1str\Aetheris-EHR`:
 
     # terminal 1: database + queue, then the API
     git pull
@@ -123,8 +123,8 @@ Locks, lock exclusivity under load, closed / crashed / suspended holder, replaye
 newer rotation (Web Locks and IndexedDB), network failure before the server got the request, old tokens outside the protocol, expired recovery window, disabled / revoked sessions) in a real
 browser against `next start` + FastAPI + Postgres. `test_refresh_recovery.py` covers the same protocol over HTTP and
 straight at PostgreSQL. `E2E_SCRIPTS="refresh_recovery_real.js" bash e2e/real_stack.sh` runs one script.
-Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
-as `/Retna.Ai`, then `node e2e/demo_workspace.js` (needs `playwright`; `e2e/demo.js` drives the old visit screen, so it
+Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Aetheris-EHR npm run build`, serve `out/`
+as `/Aetheris-EHR`, then `node e2e/demo_workspace.js` (needs `playwright`; `e2e/demo.js` drives the old visit screen, so it
 needs a build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
 untouched); to block merging on a failure they are required status checks of the default branch (branch protection).
@@ -132,7 +132,7 @@ Speed: `python bench.py` (5,000 synthetic patients, 20 visits; medians per step)
 
 ## Public demo (GitHub Pages)
 
-https://andrewstrong615.github.io/Retna.Ai/ is a browser-only demo: `NEXT_PUBLIC_DEMO=1` builds ehr/web as a static
+https://andrewstrong615.github.io/Aetheris-EHR/ is a browser-only demo: `NEXT_PUBLIC_DEMO=1` builds ehr/web as a static
 site whose API calls go to `lib/demo.ts` (made-up patients in localStorage, the mock scribe, a pretend clearinghouse
 that accepts each claim after ~4 s). No server, no database, no real MFA: any password and any 6 digits work.
 Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the default branch. To try it locally:

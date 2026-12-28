@@ -10,7 +10,7 @@ import { exclusive, type Holder } from "./tablock";
 
 // Public demo build (NEXT_PUBLIC_DEMO=1): no server, a fake backend in the browser (lib/demo.ts).
 export const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
-// Set when the site lives under a sub-path (GitHub Pages: /Retna.Ai).
+// Set when the site lives under a sub-path (GitHub Pages: /Aetheris-EHR).
 export const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 // The static demo is built with trailing slashes (visit/index.html), so /visit?id=1 becomes /visit/?id=1.
 export const link = (path: string) => BASE + (DEMO ? path.replace(/^([^?]*[^/?])(\?|$)/, "$1/$2") : path);
