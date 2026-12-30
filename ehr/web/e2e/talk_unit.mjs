@@ -1,7 +1,7 @@
 // The conversation with the assistant, its rules without a browser: lib/assistant/talk.ts (answers, small words, places) and live.ts (what the demo's Claude may ask for).
 // Run: node --experimental-transform-types e2e/talk_unit.mjs
 import { HOWS, narrow, nearly, PARTS, reword, talk, VISIT_PARTS } from "../lib/assistant/talk.ts";
-import { check, compact, costOf, isKey, LIVE, MODELS, toCmd, TOOLS, whyNot } from "../lib/assistant/live.ts";
+process.env.NEXT_PUBLIC_DEMO = "1"; const { check, compact, costOf, isKey, LIVE, MODELS, toCmd, TOOLS, whyNot } = await import("../lib/assistant/live.ts");      // the form of a key is known to the demo only
 let n = 0; const bad = [], eq = (got, want, what) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) bad.push(`${what}: ${a}, not ${b}`); };
 const today = "2026-12-30", say = (w, visit = false) => talk(w, { today, visit });
 

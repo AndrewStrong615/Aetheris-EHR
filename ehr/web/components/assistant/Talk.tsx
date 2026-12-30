@@ -43,8 +43,9 @@ export const TalkItems = ({ live, settings }: { live: Live; settings: () => void
   <MenuItem onClick={() => dispatchEvent(new Event("aetheris:earlier"))} data-testid="talk-show">Show the conversation</MenuItem>
   {LIVE && <MenuItem onClick={settings} hint={live.on ? `On, ${dollars(live.cost)} so far` : "With your own API key"} data-testid="live-open">Talk freely with Claude</MenuItem>}</>;
 
-/** The visitor's own key, in the public demo only. */
-export function LiveBox({ live, close }: { live: Live; close: () => void }) {
+/** The visitor's own key, in the public demo only: the build of the real EHR leaves the whole box out (e2e/talk_real.js looks for it). */
+export const LiveBox = process.env.NEXT_PUBLIC_DEMO === "1" ? KeyBox : () => null;
+function KeyBox({ live, close }: { live: Live; close: () => void }) {
   const [key, setK] = useState(""), [model, setModel] = useState(live.model), [bad, setBad] = useState(""), field = useRef<HTMLInputElement>(null);
   useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
   if (!LIVE) return null;

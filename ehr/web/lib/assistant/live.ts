@@ -22,8 +22,9 @@ export function costOf(model: string, u: Usage): number {
   return (u.input_tokens * i + u.output_tokens * o + (u.cache_read_input_tokens ?? 0) * r + (u.cache_creation_input_tokens ?? 0) * w) / 1e6;
 }
 export const dollars = (x: number) => (x === 0 ? "$0" : x < 0.01 ? "under 1 cent" : `about $${x.toFixed(2)}`);
+const FORM = process.env.NEXT_PUBLIC_DEMO === "1" ? /^sk-ant-[\w-]{20,200}$/ : /(?!)/;      // not even the form of a key is in the real build
 /** A key of the Claude Console. Anything else is not sent anywhere. */
-export const isKey = (s: string) => /^sk-ant-[\w-]{20,200}$/.test(s.trim());
+export const isKey = (s: string) => FORM.test(s.trim());
 
 const parts = (all: typeof PARTS, at?: (x: string) => boolean) => all.filter((p) => !at || at(p.at)).map((p) => p.key).join(", ");
 export const SYSTEM = `You are Claude, the assistant inside Aetheris EHR, an electronic health record for eye clinics. This is its public demo: every patient is made up. You talk with the person who works at the screen (a doctor, technician, front desk, biller or administrator) in a bar at the top of every page. You can read the demo's records and lists with your tools, open pages, and prepare entries.

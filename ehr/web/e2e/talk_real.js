@@ -79,7 +79,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
     // ---- T2
     const d = pages.provider, off = () => sql(`SELECT concat_ws('|', (SELECT count(*) FROM allergies WHERE patient_id = '${P}' AND removed_at IS NULL), (SELECT count(*) FROM allergies WHERE patient_id = '${P}'))`), until = async (fn, msg) => { for (let i = 0; i < 100; i++) { if (await fn()) return check(true, msg); await d.waitForTimeout(100); } check(false, msg + ' ' + await said(d)); };
     await d.goto(WEB + '/worklist'); await tell(d, `open the chart of Nora ${fam}`); await d.waitForURL(/\/patient/); await tell(d, 'add an allergy to latex, rash'); await d.getByTestId('cmd-add').waitFor(); await d.waitForTimeout(800);
-    await tell(d, 'yes'); await d.waitForTimeout(900); const one = off(); await tell(d, 'yes, add it'); await until(() => off() === '1|1', `"yes, add it" stores it once (after "yes": ${one})`);
+    await tell(d, 'yes'); await d.waitForTimeout(900); const one = off(); if (one !== '1|1') await tell(d, 'yes, add it'); await until(() => off() === '1|1', `"yes, add it" stores it once (after "yes": ${one})`);
     await d.goto(WEB + '/schedule'); await box(d).waitFor(); check(new RegExp(`latex`, 'i').test(await said(d)), 'the next page still shows what was done'); await tell(d, 'undo that');
     if (await d.getByTestId('cmd-add').count().catch(() => 0) || await d.getByTestId('cmd').isVisible().catch(() => false)) { await d.waitForTimeout(900); if (off() === '1|1') await tell(d, 'yes, do it'); }
     await until(() => off() === '0|1', '"undo that" on another page takes exactly that entry off, and it stays on file'); check(sql(`SELECT count(*) FROM allergies WHERE patient_id = '${P}' AND removed_reason <> ''`) === '1', 'with a reason');

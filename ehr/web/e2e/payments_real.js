@@ -92,7 +92,8 @@ async function apiLogin(email) {
       lost++;
       if (!cut) return route.continue();
       // it reaches the server, the answer does not come back
-      await route.fetch(); await route.abort();
+      // (an idle connection that the server has just closed is the tool's own trouble: once more, with the same number)
+      await route.fetch().catch(() => route.fetch()); await route.abort();
     });
     await page.route('**/api/patients/*/account', (route) => (offline && lost ? route.abort() : route.continue()));
     await box.locator('button:has-text("Record payment")').click();
