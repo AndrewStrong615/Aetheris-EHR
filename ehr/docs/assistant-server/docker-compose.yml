@@ -1,4 +1,4 @@
-# The assistant's language model on a server of your own: ../ASSISTANT_SERVER.md. MODEL_HOST and MODEL_KEY stand in a file .env beside this one, which stays out of git.
+# The assistant's language model on a server of your own: ../ASSISTANT_SERVER.md. Before real use write the exact versions you tested behind the two images (image@sha256:...), so that an update never comes by itself. MODEL_HOST and MODEL_KEY stand in a file .env beside this one, which stays out of git.
 services:
   model:
     image: ghcr.io/ggml-org/llama.cpp:server-cuda      # no graphics card: ghcr.io/ggml-org/llama.cpp:server, and leave out "deploy" (slower)
