@@ -1,7 +1,9 @@
 """Free wording read by a model on the clinic's own server (app/reader.py): off by default, only the words go out, nothing of them into a log."""
 import json
 import logging
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -108,3 +110,70 @@ def test_the_time_limit_is_a_number(monkeypatch):
     for bad in ("soon", "0", "61"):
         monkeypatch.setenv("ASSISTANT_MODEL_SECONDS", bad)
         assert reader.problems()
+
+
+@pytest.fixture
+def raw(monkeypatch):
+    """A server that sends whatever bytes it likes: raw(b"...") at once, raw(b"...", drip=True) one byte now and then for ever."""
+    stop, socks = threading.Event(), []
+
+    def start(data: bytes, drip: bool = False):
+        s = socket.create_server(("127.0.0.1", 0)); socks.append(s)
+
+        def one(c):
+            try:
+                c.recv(65536); c.sendall(data)
+                while drip and not stop.wait(0.2):
+                    c.sendall(b" ")
+            except OSError:
+                pass
+            finally:
+                c.close()
+
+        def serve():
+            while True:
+                try:
+                    threading.Thread(target=one, args=(s.accept()[0],), daemon=True).start()
+                except OSError:
+                    return
+        threading.Thread(target=serve, daemon=True).start()
+        monkeypatch.setenv("ASSISTANT_MODEL_URL", f"http://127.0.0.1:{s.getsockname()[1]}")
+    yield start
+    stop.set()
+    for s in socks:
+        s.close()
+
+
+@pytest.mark.parametrize("data", [b"bad request: " + SECRET.encode() + b"\r\n\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{", b"HTTP/1.1 200 OK\r\n" + b"X: 1\r\n" * 200 + b"\r\n", b"HTTP/1.1 200 OK\r\nX: " + b"x" * 70000 + b"\r\n\r\n",
+                                  b"HTTP/1.1 200 OK\r\n\r\n" + b"[" * 16000, b""])
+def test_bytes_that_are_no_answer_at_all(env, raw, caplog, data):  # noqa: F811
+    raw(data)      # a proxy that repeats the question in a broken first line: an error of ours would have written it into the log
+    with caplog.at_level(logging.DEBUG):
+        r = env["client"].post("/assistant/read", headers=heads(env, "provider")[0], json={"words": SECRET})
+    assert r.status_code == 503 and "Zebediah" not in r.text and "Zebediah" not in caplog.text
+
+
+@pytest.mark.parametrize("data", [b"", b"HTTP/1.1 200 OK\r\n", b"HTTP/1.1 200 OK\r\n\r\n"])
+def test_a_server_that_goes_on_sending_is_cut_off(env, raw, monkeypatch, data):  # noqa: F811
+    raw(data, drip=True); monkeypatch.setenv("ASSISTANT_MODEL_SECONDS", "1")
+    t = time.monotonic()
+    assert env["client"].post("/assistant/read", headers=heads(env, "provider")[0], json={"words": SECRET}).status_code == 503
+    assert time.monotonic() - t < 4 and reader.AT_ONCE._value == 4
+
+
+@pytest.mark.parametrize("url", ["https://a b/", "http://localhost:abc", "http://localhost:8080 # the clinic's", "https://[bad", "https://model.clinic.lan/#x", "https://mod\u00e9l.clinic.lan"])
+def test_a_mistyped_address_is_said_at_the_start(monkeypatch, url):
+    monkeypatch.setenv("ASSISTANT_MODEL_URL", url)
+    assert reader.problems()
+
+
+def test_production_wants_to_know_whose_server_it_is(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_MODE", "production"); monkeypatch.delenv("ASSISTANT_MODEL_OURS", raising=False)
+    monkeypatch.setenv("ASSISTANT_MODEL_URL", "http://localhost:8080")
+    assert reader.problems() == []
+    monkeypatch.setenv("ASSISTANT_MODEL_URL", "https://api.some-ai-company.example")
+    assert any("BAA" in p for p in reader.problems())
+    monkeypatch.setenv("ASSISTANT_MODEL_OURS", "1")
+    assert reader.problems() == []
+    monkeypatch.setenv("ASSISTANT_MODEL_CA", str(tmp_path / "missing.crt"))
+    assert reader.problems()

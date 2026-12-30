@@ -86,8 +86,9 @@ function Inner({ id }: { id: string }) {
   // The conversation of every page goes on here (thread.ts)
   const [first] = useState(() => thread.all().at(-1)?.id ?? 0), [isRead, setReads] = useState(false);
   // What the visit's own assistant does not know goes to the reading model first (reader.ts), which may know it in other words: a command, or a question for the record. Whatever it says, the record is asked with the words as they were said
-  const read = (words: string, mine: number, else_: (say?: string) => void) => { setReads(true); void reading(words, { today: new Date().toLocaleDateString("en-CA"), visit: true }).then((r) => { if (mine !== asks.current) return; setReads(false);
-    if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, "typed")) helper.close(); else helper.type(r.say); } else else_(r?.ask ? r.say : undefined); }); };
+  // how: a chart opens by itself only for a name that was typed; words that came by voice (or from who knows where) end at a press
+  const read = (words: string, mine: number, else_: (say?: string) => void, how: "typed" | "said" = "said") => { setReads(true); void reading(words, { today: new Date().toLocaleDateString("en-CA"), visit: true }).then((r) => { if (mine !== asks.current) return; setReads(false);
+    if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, how)) helper.close(); else helper.type(r.say); } else else_(r?.ask ? r.say : undefined); }); };
   other.current = (words, known) => {
     if (known) return false; if (!reads()) { missed(words); return false; }
     thread.turnOf(words); read(words, ++asks.current, (say) => helper.asRead(words, say)); return true; };
@@ -100,7 +101,7 @@ function Inner({ id }: { id: string }) {
     if (cmd.tell(words, "typed")) return helper.close(); cmd.drop();
     if (!mayName(words)) return own();
     const whose = () => void named(words, here).then((x) => { if (mine === asks.current) { if (x) { helper.close(); cmd.elsewhere(words, x.who, x.sure, own); } else own(); } }, () => mine === asks.current && own());      // nobody could look the name up: this patient's record, whose name stands over the answer
-    if (!reads() || instructions(bare(words)).does.length) whose(); else read(words, mine, whose);
+    if (!reads() || instructions(bare(words)).does.length) whose(); else read(words, mine, whose, "typed");
   };
   // "Open Nora and show me her last pressure", said on another page: the question came along (handover.ts)
   useEffect(() => { const e = w.enc; if (!e || !helper.can) return; const x = handed("ask", (y) => y.patient_id === e.patient_id); if (x) ask(x.words); }, [w.enc?.encounter_id, helper.can]);   // eslint-disable-line react-hooks/exhaustive-deps

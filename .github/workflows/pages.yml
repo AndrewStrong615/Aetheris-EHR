@@ -2,6 +2,7 @@
 # the browser, no server) to GitHub Pages: https://andrewstrong615.github.io/Aetheris-EHR/
 # Its note maker and checks are ehr/backend/app itself (ehr/web/demo_files.mjs), so a change there publishes it again.
 # The speech model comes along (public/speech, 94 MB): dictation in the demo needs no other website.
+# So does our own small model that reads free wording for the assistant (public/reader, loaded after a press).
 # The visit assistant is switched on HERE only (invented patients); in the real EHR it stays off (NEXT_PUBLIC_ASSISTANT).
 # The physician encounter workspace is the visit screen here, as in every normal build (NEXT_PUBLIC_ENCOUNTER_WORKSPACE).
 # One-time setup (once, by the repo's owner): repo Settings -> Pages -> Source: "GitHub Actions".
@@ -31,6 +32,8 @@ jobs:
       - run: npx tsc --noEmit
       - uses: actions/cache@v4      # the speech model; the build checks every file's fingerprint
         with: { path: ehr/web/public/speech, key: "speech-${{ hashFiles('ehr/web/speech_files.mjs') }}" }
+      - uses: actions/cache@v4      # our own small reading model, checked the same way
+        with: { path: ehr/web/public/reader, key: "reader-${{ hashFiles('ehr/web/reader_files.mjs') }}" }
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with: { path: ehr/web/out }

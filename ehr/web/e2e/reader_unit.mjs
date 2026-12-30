@@ -1,5 +1,6 @@
 // Free wording read by the small model (lib/assistant/reader.ts): what it wrote counts only if it says what was said. No browser, no model.
 //   node --experimental-transform-types e2e/reader_unit.mjs
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const { checked, readable } = await import("../lib/assistant/reader.ts");
 const o = { today: "2026-12-30", role: "provider" }, read = (said, wrote) => { const r = checked(said, wrote, o); return r && (r.ask ? "ask: " : "") + r.say; };
@@ -15,7 +16,7 @@ for (const [said, wrote, want = wrote] of [
   ["Ada won't be able to make Monday, do Thursday instead at 10", "move Ada to Thursday at 10", null],      // two days were said: which one is a question for a person
   ["Lena is sitting out front in the waiting room", "check in Lena"],
   ["penicillin gives him hives, write that down", "add an allergy to penicillin (hives) for her", "add an allergy to penicillin (hives) for him"],
-  ["he can't have sulfa", "add an allergy to sulfa for her", "add an allergy to sulfa for him"],
+  ["he can't have sulfa, it gives him hives", "add an allergy to sulfa (hives) for her", "add an allergy to sulfa (hives) for him"],
   ["Nora started using timolol twice a day in both eyes", "Nora takes timolol twice a day both eyes"],
   ["have the people at the desk call Ben about his glasses", "tell the front desk to call Ben about his glasses"],
   ["what made her stop brimonidine", "ask: why was brimonidine stopped?"],
@@ -35,6 +36,7 @@ for (const [said, wrote] of [
   ["he has a problem with latanoprost", "she takes latanoprost"], ["she uses timolol in the right eye", "she takes timolol left eye"], ["she uses timolol in the right eye", "she takes timolol"], ["she uses timolol", "she takes timolol right eye"], ["she uses timolol", "she takes brimonidine"], ["she uses timolol twice a day", "she takes timolol three times a day"],
   ["Nora and Otto are here", "check in Nora"], ["open Ben, sorry, Ada", "open Ben"],
   // refused, doubted, asked, somebody else's
+  ["he can't have sulfa", "add an allergy to sulfa for him"],      // the reason may be another one: "she can't have eliquis before the surgery"
   ["don't open Nora's chart", "open Nora's chart"], ["please never book Nora on Friday", "book Nora on Friday"], ["Nora is not here yet", "check in Nora"], ["don't cancel Otto", "cancel Otto's appointment"], ["is Nora coming on Friday", "book Nora on Friday"], ["did Nora cancel", "cancel Nora's appointment"], ["did you book Nora on Friday?", "book Nora on Friday"],
   ["maybe we should book Nora on Friday", "book Nora on Friday"], ["cancel the OCT", "cancel her appointment"], ["Nora wants to cancel the surgery", "cancel Nora's appointment"], ["is Nora here?", "check in Nora"],
   ["he is not allergic to sulfa", "add an allergy to sulfa for her"], ["she tolerates penicillin", "add an allergy to penicillin for her"], ["her mother is allergic to sulfa", "add an allergy to sulfa for her"], ["is she allergic to sulfa?", "add an allergy to sulfa for her"], ["is she allergic to sulfa", "add an allergy to sulfa for her"], ["I think she is allergic to sulfa", "add an allergy to sulfa for her"],
@@ -51,5 +53,10 @@ for (const [said, wrote] of [
 assert.equal(checked("get me out of here and back to the list of folks", "open patients", { ...o, visit: true })?.say, "open patients"); assert.equal(checked("have her come back in 7 weeks", "book her in 7 weeks", { ...o, visit: true }), null);      // in a visit: other pages yes, a booking belongs into the note
 // whose record it is comes from the words themselves outside a visit; in a visit the name must not vanish
 assert.equal(read("how come Nora is not taking timolol any more", "ask: why was timolol stopped?"), "ask: why was timolol stopped?"); assert.equal(checked("has Nora had surgery", "ask: has she had surgery?", { ...o, visit: true }), null);
+// ---- 726 sentences with what a small model might make of them, written by a reviewer to get past the check (460 did at first). wrong: refused for good. harmless: these get through and mislead nobody much
+// (a page, a form); the list may only shrink. right: ordinary ways to say it that must go on working
+const all = JSON.parse(readFileSync(new URL("./reader_sentences.json", import.meta.url), "utf8")), any = (said, wrote) => checked(said, wrote, { today: "2026-12-30", role: "frontdesk" }) ?? checked(said, wrote, { today: "2026-12-30", role: "provider", visit: true });
+const through = all.wrong.filter(([a, b]) => any(a, b)), lost = all.right.filter(([a, b]) => !checked(a, b, { today: "2026-12-30", role: "provider" }));
+assert.deepEqual(through, [], "said something else"); assert.deepEqual(lost, [], "not understood any more"); assert.ok(all.harmless.length <= 29 && all.wrong.length >= 697);
 assert.ok(readable("squeeze Nora in on Friday") && !readable("ok") && !readable("1234") && !readable("word ".repeat(60)));
 console.log("reader: ok");
