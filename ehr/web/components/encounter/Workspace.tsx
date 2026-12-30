@@ -26,7 +26,7 @@ import { showPart } from "@/lib/assistant/onPage";
 import { Cards } from "../assistant/Cards";
 import { Talk, TalkItems } from "../assistant/Talk";
 import { ReaderItem, ReaderLine } from "../assistant/Reader";
-import { missed, readAs, reading, reads } from "@/lib/assistant/useReader";
+import { missed, offer, readAs, reading, reads, replied } from "@/lib/assistant/useReader";
 import { Assistant, Reminders } from "./Assistant";
 import { MyPlans } from "./MyPlans";
 import { Ready } from "./Ready";
@@ -88,7 +88,8 @@ function Inner({ id }: { id: string }) {
   // What the visit's own assistant does not know goes to the reading model first (reader.ts), which may know it in other words: a command, or a question for the record. Whatever it says, the record is asked with the words as they were said
   // how: a chart opens by itself only for a name that was typed; words that came by voice (or from who knows where) end at a press
   const read = (words: string, mine: number, else_: (say?: string) => void, how: "typed" | "said" = "said") => { setReads(true); void reading(words, { today: new Date().toLocaleDateString("en-CA"), visit: true }).then((r) => { if (mine !== asks.current) return; setReads(false);
-    if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, how)) helper.close(); else helper.type(r.say); } else else_(r?.ask ? r.say : undefined); }); };
+    if (r && !r.ask && !r.sure) offer(words, r.say, () => { if (cmd.tell(r.say, "typed")) helper.close(); else helper.type(r.say); });      // it was read on the screen, so it counts as typed
+    else if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, how)) helper.close(); else helper.type(r.say); } else else_(r?.ask ? r.say : undefined); }); };
   other.current = (words, known) => {
     if (known) return false; if (!reads()) { missed(words); return false; }
     thread.turnOf(words); read(words, ++asks.current, (say) => helper.asRead(words, say)); return true; };
@@ -96,7 +97,7 @@ function Inner({ id }: { id: string }) {
   useEffect(() => { if (!row) return; if (rowed.current.row !== row.id) rowed.current = { row: row.id, turn: thread.turnOf(row.words) }; thread.came([...(row.today ?? []), ...row.lines].join(" "), [here], { turn: rowed.current.turn }); }, [row?.id, row?.lines.join()]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!w.enc) return; thread.step(); const x = handed("part"), p = x && PARTS.find((y) => y.key === x.part); if (p) void showPart(p); }, [!!w.enc]);
   const ask = (words: string) => {
-    thread.said(words); readAs(null); setReads(false);
+    thread.said(words); if (replied(words)) return; readAs(null); setReads(false);
     const mine = ++asks.current, own = () => helper.type(words); if (wrongChart(bare(words)) !== null) { cmd.drop(); return own(); }      // "Move this note to Maria Garcia" is about these words, not about that chart
     if (cmd.tell(words, "typed")) return helper.close(); cmd.drop();
     if (!mayName(words)) return own();
@@ -106,7 +107,7 @@ function Inner({ id }: { id: string }) {
   // "Open Nora and show me her last pressure", said on another page: the question came along (handover.ts)
   useEffect(() => { const e = w.enc; if (!e || !helper.can) return; const x = handed("ask", (y) => y.patient_id === e.patient_id); if (x) ask(x.words); }, [w.enc?.encounter_id, helper.can]);   // eslint-disable-line react-hooks/exhaustive-deps
   // the words first, then what comes of them; dictated words that are no command are no part of the conversation
-  const tells = (text: string) => { thread.said(text); const yes = told.current.cmd.tell(text, "said"); if (!yes) thread.unsay(); return yes; };
+  const tells = (text: string) => { thread.said(text); const yes = replied(text) || told.current.cmd.tell(text, "said"); if (!yes) thread.unsay(); return yes; };
   const told = useRef({ helper, cmd, here, w }); told.current = { helper, cmd, here, w };
   const spoken = useRef({ ...helper.assist,
     // asked with the assistant's own button: never a part of the note

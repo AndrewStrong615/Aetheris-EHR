@@ -4,21 +4,23 @@
 // A model can write down things nobody said. So this file, which is pure (e2e/reader_unit.mjs), compares its sentence with the words word by word, and when in doubt there is no sentence:
 //  - every name, number, day, time, eye, medicine and complaint in it was said; a name, a day, an eye or a number that WAS said is in it;
 //  - "not", "if", "maybe", somebody's mother: no command. An allergy needs a word that means one;
-//  - the sentence is one our rules understand. The page shows it ("Understood as: ...") beside what came of it.
+//  - the sentence is one our rules understand. The page shows it: "Understood as: ..." beside a page, chart or answer; "Did you mean: ...?" before anything else, and only the yes to that goes on to the usual card.
 import { clinicAsk } from "./clinic.ts";
 import { DRUGS, edits } from "../speech/names.ts";
 import { command, eyeIn, namesIn, plainWords, when, type Cmd } from "./commands.ts";
 import { talk, type Talk } from "./talk.ts";
 
 /** say: our own sentence. ask: it is a question for the record or the clinic's lists, else something to do. */
-export type Reading = { say: string; ask: boolean };
+export type Reading = { say: string; ask: boolean; /** it only shows something. Everything else is offered first ("Did you mean ...?"): whatever a model wrote is read by a person before anything comes of it */ sure: boolean };
+const SURE = new Set(["open", "page", "help", "phone", "part", "back", "scroll", "how", "say", "earlier", "refresh"]);
 type On = { today: string; visit?: boolean; role?: Parameters<typeof talk>[1]["role"] };
 
 const NUM: Record<string, string> = { two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12", couple: "2", noon: "12", tmrw: "tomorrow", tmr: "tomorrow", wed: "wednesday", tues: "tuesday", thurs: "thursday", fri: "friday", cuz: "because", cause: "because", u: "you", appt: "appointment", pt: "patient", meds: "medicines" };
 const toks = (s: string) => (s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/(\d)(?:st|nd|rd|th)\b/g, "$1").replace(/(\d)\s*([ap])\.?m\.?(?![a-z])/g, "$1 $2m").replace(/:00\b/g, "").match(/[\p{L}\d]+(?:['-][\p{L}\d]+)*/gu) ?? []).map((w) => NUM[w] ?? w);
 const bare = (w: string) => w.replace(/'s?$/, "").replace(/[-']/g, "");
-/** The word was said: as it stands, or in another form ("headaches", "itching" / "itchy"). A number, a name or a short word only as it stands. */
-const same = (a: string, b: string) => { const x = bare(a), y = bare(b); if (x === y || x + "s" === y || y + "s" === x) return true; if (/\d/.test(x + y) || x.length < 5 || y.length < 5) return false; let n = 0; while (n < x.length && x[n] === y[n]) n++; return n >= 4 && n >= Math.min(x.length, y.length) - 2 && Math.max(x.length, y.length) - n <= 4; };
+/** The word was said: as it stands, or with another ending ("headaches", "itching" / "itchy"). A number, a name or a short word only as it stands; "lately" is no form of "latex". */
+const END = /^(?:s|es|d|ed|ing|ings|y|ies|e|er|ers|ion|ions|n|ly|al|ic|ation|en|ful|ness)?$/;
+const same = (a: string, b: string) => { const x = bare(a), y = bare(b); if (x === y || x + "s" === y || y + "s" === x) return true; if (/\d/.test(x + y) || x.length < 5 || y.length < 5) return false; let n = 0; while (n < x.length && x[n] === y[n]) n++; return n >= 4 && END.test(x.slice(n)) && END.test(y.slice(n)); };
 const strict = (a: string, b: string) => { const x = bare(a), y = bare(b); return x === y || x + "s" === y; };      // "noras chart"
 const SMALL = new Set("a an the and or of at on in to for with from by about is are was be has have her his she he him they them their it its this that patient patient's patients please".split(" "));
 /** Said to the assistant, or only a way to begin: such a word at the front is nobody's name. */
@@ -51,23 +53,23 @@ const FRAME = /^(?:(?:hey|hi|hello|ok|okay|alright|well|so|now|um+|uh+|please|pl
 const TAIL = /(?:[\s,.!?]*\b(?:please|pls|plz|thanks|thank you|for me|for us|real quick|quickly|would you|will you|could you|can you|now|right now|right away|ok|okay|then|if (?:you|u) (?:can|could|would|don't mind)|when you (?:can|get a (?:chance|minute|second)))\b)+[\s,.!?]*$/i;
 const PHRASES: [RegExp, string][] = [[/\bafter all\b|\bfrom (?:another|a different|an outside) doctor\b|\b(?:we|i) need to (?:put|add|enter)(?: in)?\b|\bin front of me\b|\bout front\b/gi, " "], [/\bwhen you give (?=her|him|them|\p{L}+)/giu, "when "], [/\b(?:please|pls|plz|thanks|thank you|kindly|fyi|heads up|if you (?:don't|dont|do not) mind|do me a favor|go ahead and|real quick|quickly|just|um+|uh+)\b/gi, " "], [/(?<=\b(?:list|chart|record|allergies|problems|medications|meds) )should (?:have|include|say|show|list)\b/gi, " "], [/\b(?:should|ought to) (?:be|say)(?: so)?(?= (?:on|in|to) (?:her|his|the|\p{L}+'s) (?:[\p{L}']+ ){0,2}(?:list|problems?|chart|allerg\p{L}+|med\p{L}*)\b)/giu, " "], [/\bmake sure(?: that)?(?= (?:that's|it's|it is|that is|(?:her|his|the|\p{L}+'s) (?:chart|list|record|\p{L}+ list)))/giu, " "], [/\b(?:mark|put) (?:her|him|\p{L}+(?: \p{L}+)?) (?:as|down as|down for)\b/giu, " "], [/\b(?:last time|the last time)\b/gi, " "],
   [/\b(?:another|her|his|the|an outside|a different|\p{L}+'s) (?:doctor|cardiologist|physician|pcp) (?:has|keeps) (?=\S+ on\b)/giu, " "],[/\b(?:breaks?|broke|breaking|comes?|came|coming) out in\b|\b(?:breaks?|broke|breaking) out\b/gi, "gets"], [/\b(?:it )?turns out(?: that)?\b/gi, " "], [/\b(write|note|put|jot|take|mark) (?:that|this|it|down|that down|this down|it down)\b/gi, "$1 down"], [/\b(?:was|been|got|is|were) diagnosed\b/gi, "diagnosed"], [/\b(?:he|she) (?:just )?(?:said|says|told me|tells me|mentioned)(?: that)?\b/gi, " "],
-  [/\bif you give (?=her|him|them|\p{L}+)/giu, "when "], [/\bif (?=(?:she|he|they) (?:takes?|has|gets?|uses?|touch\w*)\b)/gi, "when "], [/\bo'?clock\b/gi, " "], [/\b(?:in|into|on|to) (?:the |our )?system\b/gi, " "], [/\b(?:let'?s see|you know|i think|i guess)\b/gi, " "]];
+  [/\bif you give (?=her|him|them|\p{L}+)/giu, "when "], [/\bif (?=(?:she|he|they) (?:takes?|has|gets?|uses?|touch\w*)\b)/gi, "when "], [/\bo'?clock\b/gi, " "], [/\b(?:in|into|on|to) (?:the |our )?system\b/gi, " "], [/\b(?:let'?s see|you know)\b/gi, " "], [/\bbrand[- ]new\b/gi, "new"], [/\b(?:just )?(?:called|rang|phoned) (?:to say|and said|saying)(?: that)?\b/gi, " "], [/^\W*(?:can|could) (?:somebody|someone)\b/i, " "], [/\bwork(?:ing)? up\b/gi, "visit"], [/^\W*can (?=.*\b(?:be seen|come)\b)/i, " "], [/'s got\b/gi, "'s"], [/\bfor (?:many )?years\b/gi, " "], [/\bcall(?:ed)? off\b/gi, "cancel"], [/\bback(ed|s)? out\b/gi, "out"]];
 const HARMLESS = {
-  allergy: set("had something should get badly because log ought as include keep away touches note allergy allergies allergic react reacts reacted reaction reactions gets got gives gave makes made causes caused bad when whenever takes taking took from add put enter down write note record document chart list file entry also new says said told me us mentioned"),
-  medicine: set("as include current get now log ought once takes taking started uses using puts been currently also still list add put enter medication medications medicine medicines meds med drop drops eye chart file says said told me us mentioned down write note record"),
-  problem: set("make can missing from as one log ought years get got diagnosed problem problems diagnosis list add put enter chart file also says said told me us mentioned down write note record"),
-  book: set("you if see id we i i'd i'm down again bring pencil supposed here getting checked due complaining keeps grab stick throw room one next morning afternoon gonna gotta them ought should could  book booked get fit squeeze put add schedule reserve slot spot opening time appointment appt visit come comes coming back see seen be need needs want wants would like likes find make set up give around about because cause having got having another us our doctor calendar hoping hopes there something"),
-  move: set("be postpone go going bring we i around about only until till let should asked conflict something someone else got day date he'd she'd gonna gotta same thing called phoned rang now over patient's different she'll he'll works that'd suits suit move push shift change reschedule switch swap bump instead rather can't cannot can make made come would better works work appointment appt visit booking slot back forward needs need wants want prefers prefer like likes other time put get day do be up us"),
-  cancel: set("down dropped say list we i away clear any more from cant wont isnt doesn't doesnt don't gonna him them coming she'll he'll cancel call called off appointment appt visit booking slot can't cannot can won't not isn't make come coming be able take remove drop delete scratch scrap schedule calendar book books wants want needs need anymore out up back backed backing today's isn't going no longer get rid"),
-  checkin: set("as get sitting down put door through go ahead counter window have check checked checking in here arrived arrive just showed shown showing up came come waiting wait lobby room front desk now made make sign signed appointment appt visit early late walked turned standing sitting reception got o'clock am pm mark there us our finally already without no walk-in walk today"),
-  walkin: set("start starting visit walk walk-in walked walkin without no appointment appt wants want be seen working work up in here came come we i just new them"),
+  allergy: set("had something should get badly ought as touches note allergy allergies allergic react reacts reacted reaction reactions gets got gives gave makes made causes caused bad when whenever add put enter down write record document chart list file entry also new says said told me us mentioned"),
+  medicine: set("as include current log takes taking started uses using puts been currently also list add put enter medication medications medicine medicines meds med drop drops eye chart file says said told me us mentioned down write note record"),
+  problem: set("make as log diagnosed problem problems diagnosis list add put enter chart file also says said told me us mentioned down write note record"),
+  book: set("you if see id we i i'd i'm down again bring pencil supposed here getting checked due complaining keeps grab stick throw room one next morning afternoon gonna gotta them ought should could book booked get fit squeeze put add schedule reserve slot spot opening time appointment appt visit come comes coming back seen be need needs want wants would like likes find make set up give around about because cause got us our calendar hoping hopes there something"),
+  move: set("be postpone go going bring we i around only until till let should asked conflict something someone else got day date he'd she'd gonna gotta same thing called phoned rang now over patient's different she'll he'll works that'd suits suit move push shift change reschedule switch swap bump instead rather can't cannot can make made come would better work appointment appt visit booking slot back forward needs need wants want prefers prefer like likes other time put get do up us"),
+  cancel: set("down dropped we i away more from cant wont isnt doesn't doesnt don't gonna him them coming she'll he'll cancel called off appointment appt visit booking slot can't cannot can won't not isn't make come be able take remove drop delete scratch scrap schedule calendar book books wants want needs need anymore out up backed backing today's going no longer get rid"),
+  checkin: set("as get sitting down put door through ahead counter window have check checked checking in here arrived arrive just showed shown showing up came come waiting wait lobby room front desk now made make sign signed appointment appt visit early late walked turned standing reception got o'clock am pm there us our finally already without no walk-in walk today"),
+  walkin: set("start starting visit walk walk-in walked walkin without no appointment appt wants want be seen work up in here came come we i just new them"),
   phone: set("date birthday birth old you we i i'd best where which by again phone number cell telephone mobile contact what's what how do i can reach call get find give look up need me us our"),
-  register: set("as theres i i've we've i'd born birthday birth date dob brand desk there's one lady man guy woman gentleman phone patient's first-timer timer gets new register registering sign up set add make create start chart file named called name name's never been here before first time first-time not we us our get got somebody someone person who needs need an want wants enter put start"),
-  task: set("people folks can id we i i'd ought sure knows give pass like could that's from up front ring who tell ask let know have get remind message notify say send note needs need want wants should someone somebody front desk office reception receptionist scheduler tech techs technician technicians nurse assistant biller billers billing doctor doctors physician provider task add make create leave put"),
+  register: set("as theres i i've we've i'd born birthday birth date dob desk there's one lady man woman patient's first-timer timer gets new register registering sign up set add make create start chart file named called name name's never been here before first time first-time not we us our get got somebody someone person who needs need an want wants enter put"),
+  task: set("people folks id we i i'd ought sure knows give that's from up front ring who tell ask let know have get remind message notify say send note needs need want wants should someone somebody desk office reception receptionist scheduler tech techs technician technicians nurse assistant biller billers billing doctor doctors physician provider task add make create leave put"),
 };
 /** The words that were said and are neither in the sentence nor known to be harmless. */
 function left(words: string, line: string, known: Set<string>): string[] {
-  let t = words.replace(FRAME, "").replace(TAIL, ""); for (const [x, y] of PHRASES) t = t.replace(x, y);
+  let t = (known === HARMLESS.allergy ? words.replace(/\bfrom (?!(?:her|his|the|their|\S+'s)\b)/gi, " ") : words).replace(FRAME, "").replace(TAIL, ""); for (const [x, y] of PHRASES) t = t.replace(x, y);
   const has = toks(line.replace(/\bo'?clock\b/gi, " ")); return toks(t.replace(FRAME, "")).filter((w) => !FILL.has(w) && !known.has(w) && !known.has(w.replace(/s$/, "")) && !has.some((x) => same(x, w)));
 }
 /** An allergy has to be told as one: "allergic to X", "X gives her hives", "gets hives from X". A rash beside a medicine is mostly its reason ("prednisone for her hives"). */
@@ -82,7 +84,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/^(?
 /** Words of a question that may go: they name no person, no thing of the record and no limit. */
 const ASKING = set("high low bad worst skipped diseases refraction days different visual here real chance thank know reason chart done most recent all again like didn't didnt safe use shot seeing anybody using according speak happened already measure through tolerate more general develop against ring brings say someone covers begin complaint translator translate birthday phoned otherwise good point looks bad short version pending forget name aiming treated speaker examined regular along speed decide loose ends putting mind ago supposed room conditions touch went expect space gp pcp sight gone we'd ahead looked can't hasn't haven't hasnt havent rundown fell forgot forgotten once finish cracks outstanding favor doing answer stood isn't aren't arent current moment among busy comes decided fill shows made overview plate reading new should shouldn't shouldnt emergency emergencies image images picture pictures number numbers");
 /** Opposites a small model mixes up: said and written, or neither. */
-const SIDES: RegExp[] = [/\b(?:first|initial|earliest)\b/i, /\bdr\b/i, /\b(?:above|over|higher|highest|high|max(?:imum)?|peak|greater|more than|worst)\b/i, /\b(?:below|under|lower|lowest|low|min(?:imum)?|less than|best)\b/i, /\b(?:before|prior)\b/i, /\b(?:after|since|following)\b/i, /\bblood\b/i, /\b(?:dose|dosage|how much|how many)\b/i];
+const SIDES: RegExp[] = [/\b(?:first|initial|earliest)\b/i, /\bdr\b/i, /\b(?:above|over|higher|highest|high|max(?:imum)?|peak|greater|more than|worst)\b/i, /\b(?:below|under|lower|lowest|low|min(?:imum)?|less than|best)\b/i, /\b(?:before|prior)\b/i, /\b(?:after|since|following)\b/i, /\bblood\b/i, /\bnext\b/i, /\blast\b(?! (?:year|month|week|spring|summer|fall|winter))/i, /\b(?:better|improv\w*)\b/i, /\bwors\w*\b/i, /\b(?:stop\w*|quit|discontinu\w*|any ?more|no longer|(?:take|took|taken|came|come|get|got|pulled?|go|went) (?:\S+ ){0,2}off|off)\b/i, /\b(?:start\w*|began|begin|(?:put|went|go|gone|been|got) (?:\S+ ){0,2}on|since when|how long)\b/i, /\b(?:dose|dosage|how much|how many)\b/i];
 
 /** Words of the questions the EHR knows (ask.ts, clinic.ts, app/kinds.py, who.py ...). Any other word in a question has to have been said. */
 const ASKED = new Set((`what what's which who who's whose when where why how many much long often old do does did is are was were has have had can could show me list find any anything there been be being
@@ -124,7 +126,7 @@ export function checked(said: string, wrote: string, o: On): Reading | null {
     if (SIDES.some((x) => x.test(bareOf(words)) !== x.test(bareOf(line)) && !(how && x.test(how === "low" ? "low" : "high")))) return null;
     const people = toks(names.join(" ")); if (had.some((w) => !SMALL.has(w) && !ordinaryWord(w) && !ASKING.has(w) && !has.some((x) => same(x, w)) && !people.includes(w) && !people.includes(bare(w)))) return null;
     if (command(line, o)) return null;      // a question that is a command was not a question
-    return { say: line.replace(/[?.!]*$/, "?"), ask: true };
+    return { say: line.replace(/[?.!]*$/, "?"), ask: true, sure: true };
   }
   let all = command(line, o); const t = talk(line, o), first = all?.[0];
   // "go to closed days" is no patient called Closed Days (as in useCommands.ts)
@@ -133,13 +135,13 @@ export function checked(said: string, wrote: string, o: On): Reading | null {
   if (!all && o.visit) { const page = command(line, { ...o, visit: false }); if (page?.length === 1 && page[0].do === "page" && clinicAsk(line)?.kind === "page") all = page; }
   if (!all) {
     if (NOT.test(words) && t?.do !== "undo" && t?.do !== "say" && t?.do !== "how") return null;
-    if (t?.do === "part") return KIN.test(words) || had.some((w) => !SMALL.has(w) && !ordinaryWord(w) && !LOOKING.has(w) && !has.some((x) => same(x, w))) || DOUBT.test(words) || (t.who && !toks(t.who).every((w) => had.some((x) => strict(x, w) || strict(w, x)))) ? null : { say: line, ask: false };
-    if (t?.do === "undo") return /\b(?:undo|revers\w*|revert|take (?:that|it|this) (?:back|off|out)|wrong|mistake|didn't mean|not what i)\b/i.test(words) && !left(words, line, UNDOING).length && !/^\W*(?:is|was|did|do|don't|dont|never)\b/i.test(words) ? { say: line, ask: false } : null;
+    if (t?.do === "part") return KIN.test(words) || had.some((w) => !SMALL.has(w) && !ordinaryWord(w) && !LOOKING.has(w) && !has.some((x) => same(x, w))) || DOUBT.test(words) || (t.who && !toks(t.who).every((w) => had.some((x) => strict(x, w) || strict(w, x)))) ? null : { say: line, ask: false, sure: SURE.has(t?.do ?? "") };
+    if (t?.do === "undo") return !/\b(?:not|n't) (?:\S+ ){0,3}(?:wrong|mistake)\b|^\W*(?:what|who|how|when|which)\b|\bwas (?:that|it|this) (?:wrong|a mistake)\b/i.test(words) && !/\bnot (?:a|my) mistake\b|n't (?:a )?(?:mistake|wrong)\b|\bwanted (?:that|this|it)\b/i.test(words) && /\b(?:undo|revers\w*|revert|take (?:that|it|this) (?:back|off|out)|wrong|mistake|didn't mean|not what i)\b/i.test(words) && !left(words, line, UNDOING).length && !/^\W*(?:is|was|did|do|don't|dont|never)\b/i.test(words) ? { say: line, ask: false, sure: SURE.has(t?.do ?? "") } : null;
     if ((t?.do === "back" || t?.do === "refresh" || t?.do === "scroll") && left(words, line, t.do === "scroll" ? SCROLLING : GOING).length) return null;
-    return t && ["how", "say", "back", "earlier", "refresh", "scroll"].includes(t.do) && !DOUBT.test(words) ? { say: line, ask: false } : null;      // never a "yes", and never an answer to an open card
+    return t && ["how", "say", "back", "earlier", "refresh", "scroll"].includes(t.do) && !DOUBT.test(words) ? { say: line, ask: false, sure: SURE.has(t?.do ?? "") } : null;      // never a "yes", and never an answer to an open card
   }
   if (all.length !== 1) return null;
-  return fits(all[0], line, words, had, o) ? { say: line, ask: false } : null;
+  return fits(all[0], line, words, had, o) ? { say: line, ask: false, sure: SURE.has(all[0].do) } : null;
 }
 const ordinaryWord = (w: string) => ASKED.has(w) || OPENERS.has(w) || SMALL.has(w) || DAYS.test(w) || /^(?:mrs?|ms|miss|dr|i|i'm|i'd|i'll|ok|okay|hey|hi|let|lets|let's|can|could|would|will|please|thanks|just|so|um|uh|no|yes|pull|bring|get|go|make|put|give|add|open|book|move|cancel|register|check|tell|english|spanish|oct|ct|mri|od|os|ou|iop)$/.test(w);
 
@@ -162,6 +164,7 @@ function fits(c: Cmd, line: string, words: string, had: string[], o: On): boolea
   if ((c.do === "open" || c.do === "page") && /\b(?:close|closed|hide|shut|lock|exit|leave|off|clear|delete|(?:before|after) (?!i\b|we\b|this\b|that\b)\p{L}+)\b/iu.test(words) && !/\b(?:left|sign\w*|money|time) off\b/i.test(words)) return false;
   if (c.do === "open") { if (KIN.test(words) || /\b(?:next|other|another|previous|else) (?:patient|one|chart|person|lady|guy|man|woman)/i.test(words) || (!c.who && had.some((w) => !SMALL.has(w) && !ordinaryWord(w) && !LOOKING.has(w) && !toks(line).some((x) => same(x, w))))) return false; }
   else if (c.do in HARMLESS) { if (left(c.do === "move" ? words.replace(CANT, " ") : c.do === "allergy" ? words.replace(MAY_NOT, " ") : words, line, HARMLESS[c.do as keyof typeof HARMLESS]).filter((w) => !((c.do === "checkin" || c.do === "walkin") && /^\d+$/.test(w))).length) return false; }
+  if (!straight(c, words, line)) return false;
   // "Ben, no, Ada": two people were named and one is left
   if (/\b(?:sorry|i mean|scratch that|wait|actually no|no wait|correction)\b/i.test(words)) return false;
   if (entry && (question || KIN.test(words) || OVER.test(words.replace(MAY_NOT, " ")) || DOUBT.test(sure))) return false;
@@ -184,6 +187,52 @@ function fits(c: Cmd, line: string, words: string, had: string[], o: On): boolea
     case "medicine": return !/\b(?:put|get|keep) (?:her|him|them|\p{L}+) on (?!her\b|his\b|the\b|their\b|\p{L}+'s )/iu.test(words) && !no && TAKES.test(words) && !/\b(?:problems?|trouble|side effects?|allerg\w*|react\w*|hates?|dislikes?|asked|asks|wants?|needs?|offer\w*|consider\w*|discuss\w*|out of)\b/i.test(words) && stands(c.name, strict) && inOrder(`${c.name} ${c.sig}`, had) && eyeIn(words).eye === c.eye;
     case "problem": return !no && /\b(?:has|have|(?:she|he)'s|diagnos\w+|problems?|add|put|enter|record|write|note|list|log|make)\b/i.test(words) && stands(c.description) && !/\b(?:screen\w*|risk|worried|afraid|asked about|concern\w*)\b/i.test(words);
   }
+}
+/** Harmless words that turn the sense around together ("no need to cancel", "nora's friday should be monday"), found by the second reviewer. One rule for each thing that is done; it only ever refuses. */
+function straight(c: Cmd, words: string, line: string): boolean {
+  const x = words.toLowerCase(), has = (r: RegExp) => r.test(x), no = NOT.test(x);
+  switch (c.do) {
+    case "cancel": {
+      if (has(/\b(?:we|you|i|already|was|were) (?:already |just )?cancell?ed\b|\bcancell?ed (?:appointment|visit|booking)\b|\bcancell?ed\b.*\b(?:back|again|wants?)\b|\b(?:want|get|come|coming|bring)s?\b.*\bback\b|\bwaiting list\b|\bcancel(?:lation)? list\b/)) return false;
+      // a "no" may only be that somebody does not come; beside a word for cancelling it means the opposite
+      return !no || (has(/\b(?:can't|cannot|cant|can not|won't|wont|not|isn't|isnt|ain't) (?:be able to )?(?:make|come|coming|be coming|be here|be in|gonna make|going to make)\b|\b(?:doesn't|doesnt|does not|no longer|don't|not) (?:want|wants|need|needs)\b/) && !has(/\b(?:cancel|drop|remove|delete|take|scrap|scratch|get rid|call(?:ed)? off)\w*\b/) || /\b(?:can't|cannot|cant|won't|wont|isn't|not) (?:gonna |going to )?(?:be )?(?:make|come|coming|able)\b[^,.;]*(?:[,.;]|\band\b|\bso\b|\bplease\b)(?:(?!\b(?:no|not|don't|dont|never)\b)[^,.;])*\b(?:cancel|take|remove|drop|delete|get rid|scratch|free)/.test(x) || /\b(?:doesn't|doesnt|does not|no longer) (?:want|wants|need|needs)\b[^,.;]*\b(?:appointment|appt|visit|booking|slot)\b[^,.;]*[,.;](?:(?!\b(?:no|not|don't|dont|never)\b)[^,.;])*\b(?:cancel|take|remove|drop|delete|get rid|scratch|free)/.test(x));
+    }
+    case "move": return target(x, line, no);
+    case "book": return twice(c.who) < 2 && !names2(c) && !has(/\b(?:has|had|have) (?:already )?(?:got )?an? (?:appointment|appt|visit)\b|\bbooked\b(?! (?:in|for me)\b)|\bshould(?:'ve| have)\b|\bis on\b|\b(?:visit|appointment|appt) (?:is|was)\b/) && (!/\bnext month\b/i.test(line) || has(/\bnext month\b/)) && (!/\bnext week\b/i.test(line) || has(/\bnext week\b/));
+    case "checkin": case "walkin": return !has(/\bwith\b|\b(?:have|get|needs?|wants?)\b.*\b(?:come|appointment)\b|\b(?:has|had) an? (?:appointment|visit)\b|\bcheck (?:on|\S+'s?|nora at)\b(?!.*\bin\b)/) && (c.do === "walkin" || has(/\bhere\b|\barriv|\bshow\w* up|\bcheck\w* (?:\S+ ){0,3}in\b|\bcheck-in\b|\bwait|\b(?:walked|came|come|signed|just got|turned) (?:right |just )?(?:in|up|through|here)\b|\bmade it\b|\bin (?:the|our) (?:waiting|lobby|front|reception|office)|\bat the (?:desk|front|window|counter|door)|\bsitting\b|\bstanding\b|\bsign \S+(?: \S+)? in\b/));
+    case "register": return !has(/\bnew (?:name|phone|number|address|insurance|email|last name)\b|\bnot (?:here|in)\b|\bwith\b/);
+    case "call": return has(/\b(?:called|calls|rang|rings|phoned|calling|hung up|voicemail|left a message|got a call|(?:on|off) (?:the )?(?:phone|line)|over the phone|by phone)\b/) && !has(/^\W*(?:tell|message|text|note to|let|have|make|get|ask|remind|call|ring|phone)\b|\b(?:have|need|needs|got|want) to (?:call|ring|phone|tell)\b/) && twice(words) < 2 && (!/\bnow\b/.test(x) || /\bnow\b/i.test(line)) && toks(words).filter((w) => !SMALL.has(w)).join(" ").includes(toks(c.said).filter((w) => !SMALL.has(w)).join(" "));
+    case "task": {
+      const roles = [/\b(?:billers?|billing)\b/, /\b(?:tech\w*|nurse|assistant)\b/, /\b(?:front ?desk|desk|reception\w*|scheduler|office|up front)\b/, /\b(?:doctors?|dr|physician|provider)\b(?! \p{Lu})/u].filter((r) => r.test(x.replace(/\bdr\.? \p{L}+/gu, " ")));
+      if (roles.length > 1 || (c.role === "biller" && !has(/\bbill(?:er|ers|ing)\b/))) return false;
+      if (has(/\bask\b.*\b(?:can|could|should|may|is|does|do|will)\b/) && !/\b(?:can|could|should|may|whether|if)\b/i.test(line)) return false;      // a question is not an order
+      if (/\b(?:now|asap|urgent\w*|immediately|right away|stat|today|tonight)\b/i.test(words.replace(/\bright now\b/gi, "now")) && !/\b(?:now|asap|urgent\w*|immediately|right away|stat|today|tonight)\b/i.test(line)) return false;
+      if ((x.match(/\b\p{L}{4,}ed\b/gu) ?? []).some((w) => !/^(?:need|want|ask|call|inform)ed$/.test(w) && !toks(line).includes(w))) return false;      // done is not to do
+      return pairs(c.title).every((p) => pairs(words).includes(p));
+    }
+    case "medicine": return !has(/\b(?:start|get|put|keep|try|ought|should|once(?! (?:a|an|daily|every|per|each)\b)|write|prescribe|order|refill)\b(?!.*\b(?:list|chart|record|file|medications?|medicines?|meds)\b)|\b(?:get|got) (?:her|him|\S+) (?:started|on)\b|\blist for\b|\bnow and then\b|\bstill on (?:her|his|the|\S+'s) list\b/);
+    case "problem": return !has(/\b(?:from|off|remove|out of|missing|one patient)\b/) && inOrder(c.description, toks(words));
+    case "allergy": return !has(/\bput (?:her|him|\S+) on\b/) && !has(/\b(?:off|away|remove|out of|no longer)\b|\bfrom (?:her|his|the|their|\S+'s) (?:allerg|list|chart|record)/);
+  }
+  return true;
+}
+/** "from Omar" is not "to Omar": the small word of direction and what stands behind it. */
+const pairs = (s: string) => [...s.toLowerCase().replace(/\b(?:the|a|an|her|his|dr\.?|mrs?\.?|ms\.?)\s+/g, "").matchAll(/\b(from|to|with|of|by) (\p{L}+)/gu)].filter((m) => !/^(?:front|desk|tech|nurse|biller|billing|doctor|know|call|tell|ask|that)/.test(m[2])).map((m) => `${m[1]} ${bare(m[2])}`);
+/** Two people are booked in one breath: the second one stands in the reason, with a day of their own. */
+const names2 = (c: { who: string; reason?: string }) => /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\b/i.test(c.reason ?? "") || /\b(?:and|if|tonight|today)\b/i.test(c.who);
+/** How many people are named. */
+const twice = (s: string) => new Set(namesIn(s, true).map((n) => bare(n.toLowerCase().split(" ")[0])).filter((n) => !ordinaryWord(n))).size;
+const DAY = "(?:(?:this|next|on) )*(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|(?:january|february|march|april|may|june|july|august|september|october|november|december) \\d+|week|month|\\d{1,2}(?::\\d\\d)?(?: ?[ap]\\.?m\\.?)?)";
+/** The new time has to be told as one ("to Monday", "Monday works", "instead"): the day somebody cannot come, or comes now, is none. "Two weeks back" is counted from the old day, which nobody here knows. */
+function target(x: string, line: string, no: boolean): boolean {
+  const t = /\b(?:appointment|visit|move \S+(?: \S+)?) (?:from .+? )?(?:to )?(.+)$/i.exec(line)?.[1].toLowerCase(); if (!t) return true;
+  if (/\bin (?:a|an|\d+|two|three|four|five|six) (?:day|week|month)/.test(t)) return /\bin (?:a|an|\d+|two|three|four|five|six|a couple of) (?:day|week|month)|\bfrom (?:now|today)\b/.test(x);
+  if (/\bnext (?:week|month)\b/.test(t) && !/\bnext (?:week|month)\b/.test(x)) return false;
+  const last = toks(t).filter((w) => DAYS.test(w)).at(-1) ?? toks(t).find((w) => /\d/.test(w)) ?? toks(t)[0], at = [...x.replace(/\ban? (?:week|month) from\b/g, "from").matchAll(new RegExp(`${DAY}(?!\\d)`, "g"))], mine = at.filter((m) => toks(m[0]).includes(last)); if (!mine.length) return at.length === 0 || !/\p{L}{3}/u.test(last);
+  const m = mine.at(-1)!, before = x.slice(0, m.index).trimEnd(), after = x.slice(m.index + m[0].length);
+  if (/^(?:'s)? (?:(?:\S+ )?(?:appointment|appt|visit|slot|booking|time|one)\b|(?:can't|cannot|cant|won't|doesn't|isn't|is out|is bad|needs|should|has to)\b)/.test(after)) return false;
+  if (no && new RegExp(`\\b(?:can't|cannot|cant|can not|won't|not able to|couldn't|not|doesn't)\\b(?:(?!,|;|\\.|\\bbut\\b|\\bso\\b|\\bmove\\b|\\bpush\\b|\\bwants?\\b|\\bcan we\\b|\\binstead\\b|\\bmake it\\b|\\bswitch\\b|\\bput\\b).)*$`).test(before)) return false;
+  return /\b(?:to|for|until|till|on|it|be|do|prefers?|likes?|wants?|needs|rather|how about|come|better|by|at)$/.test(before.replace(/\b(?:around|about|the|like|maybe)$/, "").trimEnd()) && !/\b(?:visit|appointment|appt|slot|one|time|her|his|is|was|booked|scheduled) (?:is |was )?(?:on|for|at)$/.test(before) || /^ (?:instead|works?|would|suits?|is (?:better|good|fine|ok)|if|please)\b/.test(after) || /[,;.] *(?:maybe |then )?$/.test(x.slice(0, m.index)) || (/\b(?:move|push|bump|reschedule|switch|change)\b/.test(before) && !/^ ?back\b/.test(after) && !/'s$/.test(before));
 }
 /** "2 drops 3 times a day" is not "3 drops 2 times a day". */
 const inOrder = (s: string, had: string[]) => { let at = -1; return toks(s).every((w) => { const k = had.findIndex((x, i) => i > at && (same(x, w) || same(w, x))); if (k < 0) return SMALL.has(w); at = k; return true; }); };

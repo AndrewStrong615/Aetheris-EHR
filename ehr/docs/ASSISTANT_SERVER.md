@@ -8,7 +8,7 @@ It can run in three places. No AI company is involved in any of them.
 
 | Where | What leaves the device | What it needs |
 | --- | --- | --- |
-| **On the device itself** (build with `NEXT_PUBLIC_READER=device`; the public demo does this) | Nothing | Nothing. Our own small model, about 100 MB, once per browser |
+| **On the device itself** (build with `NEXT_PUBLIC_READER=device`; the public demo does this) | Nothing | Nothing. Our own small model, about 123 MB, once per browser |
 | **A computer in the clinic** | The words, inside the clinic's network | A computer with a graphics card of 8 GB or more, or a recent Mac mini |
 | **A private cloud server you rent** | The words, encrypted, to that server | A server with a graphics card, and a signed BAA with the hosting company |
 

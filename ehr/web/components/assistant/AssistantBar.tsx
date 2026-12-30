@@ -27,7 +27,7 @@ import { showPart } from "@/lib/assistant/onPage";
 import { Cards, Help } from "./Cards";
 import { Talk, TalkItems } from "./Talk";
 import { ReaderItem, ReaderLine } from "./Reader";
-import { missed, readAs, reading, reads } from "@/lib/assistant/useReader";
+import { missed, offer, readAs, reading, reads, replied } from "@/lib/assistant/useReader";
 import "../encounter/encounter.css";
 
 const NOBODY: string[] = [];
@@ -59,6 +59,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     // Words that no rule here knows: the reading model may know them in our own wording (reader.ts). A command goes the way of every command; a question is asked as it was said, and in that wording only if the record does not understand it
     if ((!day || day.kind === "none") && !(doctor && heard(words, false).asks.some((q) => q.what !== "free"))) { if (!reads()) missed(words); else {
       setWaits(true); const r = await reading(words, { today: new Date().toLocaleDateString("en-CA") }); if (n.current !== mine) return; setWaits(false);
+      if (r && !r.ask && !r.sure) return offer(words, r.say, () => { if (cmdNow.current.tell(r.say, "typed")) clear(); });      // it was read on the screen, so it counts as typed
       if (r && !r.ask && cmdNow.current.tell(r.say, how)) return readAs({ said: words, say: r.say });
       if (r?.ask) { say = r.say; const other = here ? forClinic(say) : clinicAsk(say, true); if (doctor && other && other.kind !== "none") { day = other; readAs({ said: words, say }); return void clinic.ask(say, day); } }
     } }
@@ -84,7 +85,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   const cmd = useCommands({ me, here: about, otherwise: doctor ? (words) => void now.current.question(words, of.current) : undefined,
     again: (words, p) => void askOf(p, words), earlier: () => dispatchEvent(new Event("aetheris:earlier")), fill: (words) => { setQ(words); box.current?.focus(); } });
   cmdNow.current = cmd;
-  const run = (words: string, how: How) => { const t = words.trim(); if (!t) return; thread.said(t); readAs(null); of.current = now.current.about; if (cmd.tell(t, how)) clear(); else { cmd.drop(); void question(t, of.current, how); } };      // the card stays until it is known that these words are no answer to it
+  const run = (words: string, how: How) => { const t = words.trim(); if (!t) return; thread.said(t); if (replied(t)) return; readAs(null); of.current = now.current.about; if (cmd.tell(t, how)) clear(); else { cmd.drop(); void question(t, of.current, how); } };      // the card stays until it is known that these words are no answer to it
   const type = () => { if (!q.trim()) return; run(q, "typed"); setQ(""); shown.current = ""; };
 
   // ---- by voice: one press, one sentence. The microphone is closed again behind it
