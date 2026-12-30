@@ -1,9 +1,6 @@
-// The conversation with the assistant, its rules without a browser: lib/assistant/talk.ts (answers, small words, places) and live.ts (what the demo's Claude may ask for).
+// The conversation with the assistant, its rules without a browser: lib/assistant/talk.ts (answers, small words, places).
 // Run: node --experimental-transform-types e2e/talk_unit.mjs
 import { HOWS, narrow, nearly, PARTS, reword, talk, VISIT_PARTS } from "../lib/assistant/talk.ts";
-// Both builds, whatever this machine has set: the real EHR first (with the assistant built in), then the demo.
-process.env.NEXT_PUBLIC_ASSISTANT = "1"; process.env.NEXT_PUBLIC_DEMO = "0"; const real = await import("../lib/assistant/live.ts?real");
-process.env.NEXT_PUBLIC_DEMO = "1"; const { check, compact, costOf, isKey, LIVE, MODELS, toCmd, TOOLS, whyNot } = await import("../lib/assistant/live.ts");      // the form of a key is known to the demo only
 let n = 0; const bad = [], eq = (got, want, what) => { n++; const a = JSON.stringify(got), b = JSON.stringify(want); if (a !== b) bad.push(`${what}: ${a}, not ${b}`); };
 const today = "2026-12-30", say = (w, visit = false) => talk(w, { today, visit });
 
@@ -32,18 +29,6 @@ eq(nearly("scedule", ["Schedule", "Tasks"]), "Schedule", "a slip"); eq(nearly("T
 const rows = [{ first_name: "Marta", last_name: "Muster", dob: "1960-01-02", phone: "214-555-0110" }, { first_name: "Marta", last_name: "Muster", dob: "1988-11-30", phone: "214-555-0199" }];
 eq(narrow(rows, "the one born 1988")?.length, 1, "born 1988"); eq(narrow(rows, "1/2/1960")?.[0].dob, "1960-01-02", "a birthday"); eq(narrow(rows, "Otto"), null, "somebody else"); eq(narrow(rows, "Marta")?.length, 2, "both");
 
-// ---- the demo's Claude: off here (no demo build), nothing it asks for is taken unchecked, and nothing it can ask for stores, signs or sends
-eq(real.LIVE, false, "live in the real EHR"); eq(real.isKey("sk-ant-" + "a".repeat(40)), false, "a key in the real EHR");
-eq(LIVE, true, "live in the demo"); eq(isKey("sk-ant-" + "a".repeat(40)), true, "a key in the demo");
-for (const [name, i] of [["prepare", { action: "sign", patient_id: "p1" }], ["prepare", { action: "add_allergy", patient_id: "p1" }], ["prepare", { action: "add_allergy", what: "latex" }], ["prepare", { action: "book", patient_id: "p1", day: "2026-02-30" }], ["prepare", { action: "book", patient_id: "p1", time: "9" }], ["prepare", { action: "add_medicine", patient_id: "p1", what: "timolol", eye: "right" }], ["prepare", { action: "task", to: "nobody", text: "x" }], ["prepare", {}],
-  ["open_page", { page: "/etc" }], ["open_page", { page: "constructor" }], ["open_patient", { patient_id: "p1", place: "x" }], ["go_to_part", { part: "x" }], ["read_list", { list: "users" }], ["find_patient", {}], ["find_patient", { query: 5 }], ["delete_chart", { patient_id: "p1" }], ["tell_visit", { words: " " }]]) { n++; if (!check(name, i)) bad.push(`taken unchecked: ${name} ${JSON.stringify(i)}`); }
-for (const a of TOOLS.find((t) => t.name === "prepare").input_schema.properties.action.enum) { const i = { action: a, patient_id: "p1", what: "latex", text: "call her", to: "frontdesk", day: "2026-12-31", time: "09:00", eye: "OD" }; eq(check("prepare", i), "", a); n++; if (!toCmd("prepare", i)) bad.push(`no command for ${a}`); }
-n++; if (TOOLS.some((t) => /sign|send|store|delete|bill/.test(t.name))) bad.push("a tool that acts by itself");
-eq(toCmd("open_page", { page: "schedule", day: "2026-12-31" }), { do: "page", path: "/schedule", go: true, day: "2026-12-31" }, "a day of the schedule");
-for (const [k, y] of [["sk-ant-" + "a".repeat(40), true], [" sk-ant-" + "a".repeat(40) + " ", true], ["hunter2", false], ["sk-ant-", false], ["sk-" + "a".repeat(40), false], ["sk-ant-" + "a".repeat(40) + "\nx", false]]) eq(isKey(k), y, "key");
-eq(costOf(MODELS[0].id, { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 0, cache_creation_input_tokens: null }), 24, "cost"); eq(costOf("claude-haiku-5-5", { input_tokens: 5e4, output_tokens: 0 }).toFixed(4), "0.0050", "short"); eq(costOf("claude-haiku-5-5", { input_tokens: 2e5, output_tokens: 0 }).toFixed(4), "0.1000", "long");
-eq(compact({ patient_id: "p1", visit_id: "x", a: null, b: "", c: [], d: { e: 0, f: false } }), '{"patient_id":"p1","d":{"e":0,"f":false}}', "empty fields go, 0 and false stay"); eq(/Nothing is on file/.test(compact({})), true, "nothing"); eq(/CUT HERE/.test(compact({ a: Array(50).fill("x".repeat(50)) }, 500)), true, "a cut is said");
-for (const x of [{ status: 401 }, { status: 403 }, { status: 429 }, { status: 529 }, { status: 400, message: "credit balance too low" }, { status: 413 }, {}]) { n++; if (/sk-ant|undefined/.test(whyNot(x)) || whyNot(x).length < 20) bad.push("no reason"); }
 // ---- what a reviewer broke: praise is no yes, a thing is no patient, a question is no order
 for (const w of ["great", "good", "fine", "perfect", "ok great", "sounds good", "that's good"]) eq(say(w), { do: "yes", weak: true }, w); eq(say("yes, great"), { do: "yes" }, "yes, great"); eq(say("great, add it"), { do: "yes", verb: "add" }, "great, add it");
 for (const w of ["What about timolol?", "i mean latanoprost", "for Medicare", "for free", "for now", "how about surgery?", "where is the doctor", "where is the technician", "open doctor", "can you think of a reason her pressure is up", "do you think she has glaucoma?", "can you understand why her vision is worse"]) eq(say(w), null, w);

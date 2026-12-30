@@ -11,6 +11,6 @@
 @media (max-width: 760px) { .ws .cmd { padding: 12px 14px; } }
 /* The conversation (Talk.tsx) */
 .ws .talk .you { margin: 0 0 6px; color: var(--muted); overflow-wrap: anywhere; } .ws .talk .it { overflow-wrap: anywhere; } .ws .talk .it p { margin: 0 0 8px; } .ws .talk [data-testid=talk-it] { font-size: 16px; line-height: 1.5; } .ws .talk .it ul { list-style: disc; margin: 0 0 8px; padding-left: 22px; } .ws .talk .it ul li { margin: 3px 0; }
-.ws .talk details > ul > li { margin: 10px 0; } .ws .talk details button.mini { white-space: normal; text-align: left; } .ws .cmd .models { border: 0; margin: 8px 0; padding: 0; } .ws .cmd .models label { display: block; margin: 4px 0; font-weight: 400; } .ws .cmd .models input { width: auto; min-height: 0; margin: 0 4px 0 0; }
+.ws .talk details > ul > li { margin: 10px 0; } .ws .talk details button.mini { white-space: normal; text-align: left; }
 /* "Go to her insurance": what was meant is marked for a moment (onPage.ts) */
 .hereitis { outline: 3px solid #7aa7e8; outline-offset: 4px; border-radius: 10px; scroll-margin-top: 90px; }

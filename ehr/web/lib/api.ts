@@ -119,7 +119,7 @@ export function refreshSession(): Promise<boolean | null> {
 
 // Nobody is signed in any more: the chart leaves the screen at once, whatever is unsaved, and the sign-in page says so when something was.
 export function sessionEnded(): Promise<never> {
-  for (const k of ["token", "aetheris.talk", "aetheris.live", "aetheris.handover"]) sessionStorage.removeItem(k);      // what was said to the assistant names patients
+  for (const k of ["token", "aetheris.talk", "aetheris.handover"]) sessionStorage.removeItem(k);      // what was said to the assistant names patients
   const lost = wouldLose() ? "&lost=1" : "";
   document.documentElement.dataset.covered = "Your session ended.";
   leaveAnyway();

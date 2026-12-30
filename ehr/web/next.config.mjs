@@ -5,8 +5,8 @@
 const API = process.env.API_URL || "http://localhost:8000";
 const demo = process.env.NEXT_PUBLIC_DEMO === "1";
 // A variable that is not set is not written into the build, so "is this the demo?" would only be asked in the browser and the
-// demo's own parts (its Claude, its key box) would travel along in the real EHR. "0" lets the build leave them out.
-const env = { NEXT_PUBLIC_DEMO: demo ? "1" : "0" };
+// demo's own parts (its made-up patients, its own backend) would travel along in the real EHR. "0" lets the build leave them out.
+const env = { NEXT_PUBLIC_DEMO: demo ? "1" : "0", NEXT_PUBLIC_READER: process.env.NEXT_PUBLIC_READER || "" };
 export default demo
   ? { env, output: "export", trailingSlash: true, basePath: process.env.NEXT_PUBLIC_BASE_PATH || "" }
   : { env,

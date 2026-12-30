@@ -24,10 +24,8 @@ import { PatientPicker, Who } from "../PatientPicker";
 import * as thread from "@/lib/assistant/thread";
 import { PARTS } from "@/lib/assistant/talk";
 import { showPart } from "@/lib/assistant/onPage";
-import { LIVE } from "@/lib/assistant/live";
-import { useLive, type Live } from "@/lib/assistant/useLive";
 import { Cards, Help } from "./Cards";
-import { LiveBox, Talk, TalkItems } from "./Talk";
+import { Talk, TalkItems } from "./Talk";
 import { ReaderItem, ReaderLine } from "./Reader";
 import { missed, readAs, reading, reads } from "@/lib/assistant/useReader";
 import "../encounter/encounter.css";
@@ -43,11 +41,11 @@ const UNREAD = /^\s*(?:please\s+|(?:can|could) you\s+)*(?:add|put|enter|record|w
 type Choice = { words: string; said?: string; /** the same in our own wording */ say?: string; rows: Patient[]; none: string } | null;
 function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   const here = useHere(), doctor = me === "provider", today = page === "/worklist";
-  const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [keyBox, setKeyBox] = useState(false), [help, setHelp] = useState<"" | "asked" | "lists" | "unread" | "wanted">("");
+  const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [help, setHelp] = useState<"" | "asked" | "lists" | "unread" | "wanted">("");
   const page0 = useRef(""); page0.current = here?.patient_id ?? "";
   const n = useRef(0), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), shown = useRef("");
   const clinic = useClinic(null, today);
-  const clear = () => { n.current++; clinic.close(); setOpen(false); setWaits(false); setErr(""); setRead(""); setNote(""); setChoice(null); setHelp(""); setKeyBox(false); };
+  const clear = () => { n.current++; clinic.close(); setOpen(false); setWaits(false); setErr(""); setRead(""); setNote(""); setChoice(null); setHelp(""); };
 
   // ---- questions: only a doctor's
   /** From the record of one patient, whose name stands in the answer. It is read anew for every question. */
@@ -57,7 +55,6 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     if (n.current === mine) setWaits(false);
   };
   const question = async (words: string, here: Here | null, how: How = "typed") => {
-    if (claude.current?.on) { clear(); return claude.current.ask(words); }      // everything that is no command: the demo only (live.ts)
     clear(); const mine = n.current; let day = here ? forClinic(words) : clinicAsk(words, true), say: string | undefined;
     // Words that no rule here knows: the reading model may know them in our own wording (reader.ts). A command goes the way of every command; a question is asked as it was said, and in that wording only if the record does not understand it
     if ((!day || day.kind === "none") && !(doctor && heard(words, false).asks.some((q) => q.what !== "free"))) { if (!reads()) missed(words); else {
@@ -83,12 +80,11 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   const about = asked && open && asked.enc.patient_id !== here?.patient_id ? (({ patient_id, first_name, last_name, dob, phone }: any) => ({ patient_id, first_name, last_name, dob, phone }) as Here)(asked.enc) : here;
   const now = useRef({ question, about }); now.current = { question, about };
   const of = useRef(about);      // whom the last words were about
-  const claude = useRef<Live | null>(null);
   const cmdNow = useRef<Commands>(null!);
-  const cmd = useCommands({ me, here: about, otherwise: doctor || claude.current?.on ? (words) => void now.current.question(words, of.current) : undefined, live: () => !!claude.current?.on,
+  const cmd = useCommands({ me, here: about, otherwise: doctor ? (words) => void now.current.question(words, of.current) : undefined,
     again: (words, p) => void askOf(p, words), earlier: () => dispatchEvent(new Event("aetheris:earlier")), fill: (words) => { setQ(words); box.current?.focus(); } });
-  cmdNow.current = cmd; const live = useLive({ me, here, cmd }); claude.current = live;
-  const run = (words: string, how: How) => { const t = words.trim(); if (!t) return; if (live.busy) { live.stop(); if (/^(?:stop|never ?mind|cancel|wait)\W*$/i.test(t)) return; } thread.said(t); readAs(null); of.current = now.current.about; if (cmd.tell(t, how)) clear(); else { cmd.drop(); void question(t, of.current, how); } };      // the card stays until it is known that these words are no answer to it
+  cmdNow.current = cmd;
+  const run = (words: string, how: How) => { const t = words.trim(); if (!t) return; thread.said(t); readAs(null); of.current = now.current.about; if (cmd.tell(t, how)) clear(); else { cmd.drop(); void question(t, of.current, how); } };      // the card stays until it is known that these words are no answer to it
   const type = () => { if (!q.trim()) return; run(q, "typed"); setQ(""); shown.current = ""; };
 
   // ---- by voice: one press, one sentence. The microphone is closed again behind it
@@ -97,7 +93,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     heard: (text, _live, part) => { const t = text.replace(/[\ue000-\uf8ff]/g, " ").replace(/\s+/g, " ").trim(); shown.current = t; setQ(t); if (!t) setNote("Nothing was heard. Please press again."); else if (part) setNote("Some of the words were not heard. Please correct them here and press Enter."); else talk.current(t, "said"); return ""; } }).current;
   const mic = useDictation(() => {}, assist), hears = mic.asking === "hearing";
   useEffect(() => mic.tell(here ? [here.first_name, here.last_name] : NOBODY), [here?.patient_id]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const some = open || waits || !!err || !!choice || !!help || !!clinic.x || !!cmd.card || !!note || keyBox;
+  const some = open || waits || !!err || !!choice || !!help || !!clinic.x || !!cmd.card || !!note;
   const close = (back = false) => { clear(); cmd.close(); if (back && !matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
   const keys = useRef({ mic, close, some, waits: cmd.waits, press: cmd.press }); keys.current = { mic, close, some, waits: cmd.waits, press: cmd.press };      // Escape never throws an entry away that nobody has decided about
   useEffect(() => {
@@ -130,17 +126,16 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
         placeholder={hears ? "" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading what you said…" : about ? doctor ? `Ask about ${about.first_name}, or tell me what to do` : `Tell me what to do for ${about.first_name}, or open another patient` : doctor ? "Ask, open a patient, or tell me what to do" : "Open a patient, or tell me what to do"} data-testid="bar-box" />
       {q.trim() && !hears && <button className="primary round" aria-label="Go" title="Go" data-testid="bar-go"><Svg d={SEND} /></button>}
       {hears || mic.asking === "opening" ? <button type="button" onClick={mic.unask} data-testid="bar-never">Never mind</button> : <Round d={MIC} name="Ask by voice (A)" onClick={mic.question} disabled={mic.asking === "reading"} data-testid="bar-voice" />}
-      <Menu label="Assistant settings" testId="bar-menu"><MenuItem onClick={() => { close(); setHelp("wanted"); }} data-testid="bar-help">What can it do?</MenuItem><TalkItems live={live} settings={() => { close(); setKeyBox(true); }} /><ReaderItem /><MenuItem onClick={() => { mic.unask(); off(); }} data-testid="bar-off">Turn off the assistant</MenuItem></Menu></form>
+      <Menu label="Assistant settings" testId="bar-menu"><MenuItem onClick={() => { close(); setHelp("wanted"); }} data-testid="bar-help">What can it do?</MenuItem><TalkItems /><ReaderItem /><MenuItem onClick={() => { mic.unask(); off(); }} data-testid="bar-off">Turn off the assistant</MenuItem></Menu></form>
     <div className="sr" role="status" data-testid="bar-said">{waits ? "Looking for it…" : read}</div>
     {mic.fetching && !!mic.asking && <p className="muted small" role="status">The speech engine is being loaded{DEMO ? " (once, about 94 MB)" : ""}. What you say is kept.</p>}
     {waits && <p className="muted small" aria-hidden="true">Looking for it…</p>}
     {err && <p className="bad small" role="alert" data-testid="bar-error">{err}{q.trim() && err.includes(`“${q.trim()}”`) && " The question stands in the box."}</p>}
     {note && <p className="warn small" role="status" data-testid="bar-note">{note}</p>}
-    <Talk live={live} hide={some} here={here?.patient_id} ask={(t) => run(t, "typed")} />
+    <Talk hide={some} here={here?.patient_id} ask={(t) => run(t, "typed")} />
     <ReaderLine again={(t) => run(t, "typed")} />
     <Cards c={cmd} examples={(e) => { setQ(e); cmd.close(); box.current?.focus(); }} />
-    {help && !cmd.card && <section className="cmd">{help !== "wanted" && <p className="ans warn" role="status" data-testid="bar-not">{help === "unread" ? "Nothing was done: I could not read all of that. Please say one thing at a time, in simple words." : help === "lists" ? "The lists on Today and Schedule show that." : "I did not understand that as something to do. Questions about a patient’s record are answered for doctors only."}</p>}{help === "lists" && <p className="acts">{[["/worklist", "Open Today"], ["/schedule", "Open the schedule"]].filter(([h]) => NAV[me].some(([x]) => x === h)).map(([h, l]) => <button key={h} onClick={() => leaveTo(h)} data-testid="bar-list">{l}</button>)}</p>}{LIVE && !live.on && <p className="acts"><button className="mini" onClick={() => { setHelp(""); setKeyBox(true); }} data-testid="live-offer">Let Claude answer freely (needs your own API key)</button></p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
-    {keyBox && <LiveBox live={live} close={() => { setKeyBox(false); box.current?.focus(); }} />}
+    {help && !cmd.card && <section className="cmd">{help !== "wanted" && <p className="ans warn" role="status" data-testid="bar-not">{help === "unread" ? "Nothing was done: I could not read all of that. Please say one thing at a time, in simple words." : help === "lists" ? "The lists on Today and Schedule show that." : "I did not understand that as something to do. Questions about a patient’s record are answered for doctors only."}</p>}{help === "lists" && <p className="acts">{[["/worklist", "Open Today"], ["/schedule", "Open the schedule"]].filter(([h]) => NAV[me].some(([x]) => x === h)).map(([h, l]) => <button key={h} onClick={() => leaveTo(h)} data-testid="bar-list">{l}</button>)}</p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
     {choice && <section className="cmd" data-testid="bar-choose"><p className="ans" role="status">{choice.none}</p>{choice.rows.length > 0 ? <ul className="people">{choice.rows.map((p) => <li key={p.patient_id}><button onClick={() => void askOf(p, choice.words, false, choice.said, choice.say)} data-testid="bar-pick" data-patient={p.patient_id}><Who p={p} /></button></li>)}</ul> : <PatientPicker find action="Ask about" onPick={(p) => askOf(p, choice.words)} />}<p className="q small muted">You asked: “{choice.said ?? choice.words}”</p></section>}
     <ClinicAnswer a={clinic} hide={!!here} {...(here && { own: { id: here.patient_id, name: here.first_name, ask: () => clinic.x && void askOf(here, clinic.x.words, true) } })} close={() => close(true)} />
     {asked && <Answer key="answer" x={asked} open={open} ask={(t) => void askOf(asked.enc as Here, t)} close={(back) => close(back)} read={setRead} />}

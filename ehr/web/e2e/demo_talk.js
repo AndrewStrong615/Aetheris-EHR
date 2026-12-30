@@ -1,44 +1,24 @@
-// A conversation with the assistant in the PUBLIC DEMO, over several pages (lib/assistant/talk.ts, thread.ts), and Claude in it with the visitor's own key (live.ts, useLive.ts).
-//  1. what was said stands on the next page, and the next words build on it: "make it 4 pm", "go back", "go to her insurance", "yes, add it", "undo that"; 2. the box for the key: what is no key
-//  is not taken, the key is in no address, no storage that outlives the tab and no text of the page; 3. Claude (played by this script: nothing goes to Anthropic) looks a patient up, reads the record, opens the
-//  chart and goes on talking on the new page; what it prepares is stored by a press only; the history that is sent only grows; 4. what is known here never goes to it; 5. Stop, a refused key, no credit; 6. sign-out takes all of it.
+// A conversation with the assistant in the PUBLIC DEMO, over several pages (lib/assistant/talk.ts, thread.ts). No outside company takes part in it, so nothing may leave the page here.
+//  1. what was said stands on the next page, and the next words build on it: "make it 4 pm", "go back", "go to her insurance", "yes, add it", "undo that"; 2. the open visit; 3. sign-out takes all of it, and no script of the demo names Anthropic.
 // Run: node e2e/demo_talk.js (site served at E2E_BASE, default :8765/Aetheris-EHR)
 const { chromium } = require('playwright');
 const fs = require('fs');
-const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR', SHOTS = process.env.E2E_SHOTS || '/tmp/shots', KEY = 'sk-ant-api03-' + 'made-up-for-this-test_'.repeat(3);
+const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR', SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 fs.mkdirSync(SHOTS, { recursive: true });
 const ok = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log('ok  ' + m); };
-/** An answer the way the API streams it. */
-const sse = (blocks, stop, usage = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }) => {
-  const ev = [['message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], stop_reason: null, stop_sequence: null, usage: { ...usage, output_tokens: 1 } } }]];
-  blocks.forEach((b, index) => {
-    if (typeof b === 'string') ev.push(['content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } }], ...b.match(/[\s\S]{1,12}/g).map((t) => ['content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: t } }]));
-    else if (b.thinking) ev.push(['content_block_start', { type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } }], ['content_block_delta', { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: b.thinking } }]);
-    else ev.push(['content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id: b.id, name: b.name, input: {} } }], ['content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(b.input) } }]);
-    ev.push(['content_block_stop', { type: 'content_block_stop', index }]); });
-  ev.push(['message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }], ['message_stop', { type: 'message_stop' }]);
-  return ev.map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
-};
 (async () => {
-  const browser = await chromium.launch(), errs = [], asked = []; let play = () => ({ blocks: ['?'], stop: 'end_turn' }), n = 0;
+  const browser = await chromium.launch(), errs = [], urls = [];
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: Number(process.env.DSF || 1) });
-  await ctx.route('https://api.anthropic.com/**', async (r) => {
-    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }; if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
-    const body = r.request().postDataJSON(); asked.push({ url: r.request().url(), body, key: (r.request().headers().authorization ?? '').replace('Bearer ', ''), raw: body.messages.map((m) => JSON.stringify(m)) }); const a = await play(body);
-    if (a.gone) return r.abort(); if (a.status) return r.fulfill({ status: a.status, headers: { ...cors, 'x-should-retry': 'false' }, contentType: 'application/json', body: JSON.stringify({ type: 'error', error: { type: a.type ?? 'error', message: a.message ?? 'no' } }) });
-    await r.fulfill({ status: 200, headers: cors, contentType: 'text/event-stream', body: sse(a.blocks, a.stop ?? (a.blocks.some((b) => b.name) ? 'tool_use' : 'end_turn'), a.usage) }).catch(() => {}); });
-  await ctx.route((u) => !/localhost|127\.0\.0\.1|api\.anthropic\.com/.test(u.hostname), (r) => { errs.push('left the page: ' + r.request().url()); return r.abort(); });
-  const page = await ctx.newPage(); page.setDefaultTimeout(20000); page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => { errs.push('asked: ' + d.message()); void d.accept(); });
-  const box = page.getByTestId('bar-box'), now = page.getByTestId('talk-now'), card = page.getByTestId('cmd'), use = (name, input) => ({ id: `toolu_${++n}`, name, input });
-  const tell = async (t) => { await box.fill(t); await box.press('Enter'); }, said = (rx) => page.waitForFunction((s) => new RegExp(s, 'i').test(document.querySelector('[data-testid=talk-it]')?.innerText ?? ''), rx.source);
-  const done = () => page.waitForFunction(() => !!document.querySelector('[data-testid=talk-it]') && !document.querySelector('[data-testid=talk-stop]'));
-  const last = () => asked.at(-1).body.messages.at(-1), words = (m) => (typeof m.content === 'string' ? m.content : m.content.map((b) => b.text ?? (typeof b.content === 'string' ? b.content : '')).join('\n'));
+  await ctx.route((u) => !/localhost|127\.0\.0\.1/.test(u.hostname), (r) => { errs.push('left the page: ' + r.request().url()); return r.abort(); });
+  const page = await ctx.newPage(); page.setDefaultTimeout(20000); page.on('request', (r) => urls.push(r.url())); page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => { errs.push('asked: ' + d.message()); void d.accept(); });
+  const box = page.getByTestId('bar-box'), now = page.getByTestId('talk-now'), card = page.getByTestId('cmd');
+  const tell = async (t) => { await box.fill(t); await box.press('Enter'); };
   const signIn = async (who) => { await page.goto(B + '/'); await page.fill('input[autocomplete=username]', `${who}@demo.example`); await page.fill('input[type=password]', 'x'); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")'); await box.waitFor(); };
   const lists = (what) => page.evaluate((w) => { const d = JSON.parse(localStorage[Object.keys(localStorage).find((x) => x.startsWith('aetheris-demo-v'))]); return (d[w] ?? []).length; }, what);
   try {
     await signIn('frontdesk');
-    // ---- 1. without Claude
+    // ---- 1. over the pages
     await tell('open patients'); await page.waitForURL(/\/patients/); await now.waitFor(); await page.waitForFunction(() => document.activeElement?.dataset.testid === 'bar-box'); ok(true, 'who has typed goes on typing on the next page');
     await tell('Can Nora come in tomorrow at 3 for a pressure check?'); const pick = card.getByTestId('cmd-pick'); await Promise.race([pick.first().waitFor(), page.waitForURL(/schedule/)]); if (!/schedule/.test(page.url())) await tell('yes');
     await page.waitForURL(/schedule/); await now.waitFor(); const slot = page.locator('input[type=datetime-local]').first(); await slot.waitFor();
@@ -67,68 +47,16 @@ const sse = (blocks, stop, usage = { input_tokens: 1000, output_tokens: 100, cac
     await page.locator('button.primary', { hasText: /^Move$/ }).click(); await page.getByText(/^Moved Examplewood/).waitFor(); ok(await lists('appointments') === booked + 1, '"no, at 5 pm" moves that very booking and makes no second one');
     await tell('add an allergy to iodine to Nora Examplewood’s chart'); await card.getByTestId('cmd-add').waitFor(); await page.waitForTimeout(800); await tell('yes, add it'); await page.getByText(/^Added to the chart/).first().waitFor(); await tell('open Omar Testwell'); await page.waitForURL(/patient|visit/); await page.waitForTimeout(700); const undoBox = page.locator('[data-testid=bar-box], [data-testid=ask-box]').first(); await undoBox.waitFor(); await undoBox.fill('undo that'); await undoBox.press('Enter'); await card.getByText(/Take back: allergy to iodine, for Nora/i).waitFor(); ok(true, '"undo that" still knows what was stored when something else was opened since');
     await page.waitForTimeout(800); await undoBox.fill('yes, do it'); await undoBox.press('Enter'); await card.getByText(/^Taken back/).waitFor(); await page.goto(B + '/worklist/'); await box.waitFor();
-    ok(asked.length === 0, 'nothing was sent to Anthropic without a key');
 
-    // ---- 2. the key
-    await page.getByTestId('bar-menu').click(); await page.getByTestId('live-open').click(); await page.getByTestId('live-key').fill('hunter2'); await page.getByTestId('live-save').click(); ok(await page.getByTestId('live-bad').count() === 1 && asked.length === 0, 'what is no key is not taken');
-    if (process.env.PICS) await page.screenshot({ path: SHOTS + '/talk_key.png' });
-    await page.getByTestId('live-key').fill(KEY); await page.getByTestId('live-save').click(); await page.getByTestId('live-box').waitFor({ state: 'detached' });
-    ok(await page.evaluate((k) => !JSON.stringify(localStorage).includes(k) && !document.body.innerHTML.includes(k) && !document.cookie.includes(k), KEY), 'the key stands in no lasting storage and nowhere on the page');
-
-    // ---- 3. a conversation over two pages
-    let nora = ''; play = (b) => { const m = b.messages.at(-1), t = words(m); if (/pressure doing/.test(t)) return { blocks: [{ thinking: 'sig-1' }, use('find_patient', { query: 'Nora Examplewood' })] };
-      if (/Nora Examplewood/.test(t) && !nora) { nora = JSON.parse(t)[0].patient_id; return { blocks: [use('read_chart', { patient_id: nora })] }; }
-      return { blocks: ['Her last pressure was **22** on the right.\n\n- right eye: 22\n- left eye: 21\n\n<img src=x onerror=alert(1)>'], stop: 'end_turn' }; };
-    await tell('How is Nora’s pressure doing, in your own words?'); await said(/last pressure was 22/); await done();
-    ok(asked.length === 3 && asked.every((a) => a.key === KEY && new URL(a.url).host === 'api.anthropic.com' && !a.url.includes('sk-ant')), 'three rounds, the key goes to Anthropic alone and in no address');
-    const first = asked[0].body; ok(/signed in as: provider/.test(words(first.messages[0])) && /How is Nora/.test(words(first.messages[0])) && first.model === 'claude-opus-5-6' && first.output_config.effort === 'low', 'it is told where the person is and who they are');
-    ok(/latanoprost/i.test(words(asked[2].body.messages.at(-1))) && /allerg/i.test(words(asked[2].body.messages.at(-1))), 'the record it read is hers'); console.log('    record: ' + words(asked[2].body.messages.at(-1)).length + ' letters');
-    ok(await now.locator('b').first().innerText() === '22' && await now.locator('li').count() === 2 && await page.locator('[data-testid=talk-now] img').count() === 0, 'bold words and lists are shown, anything else is only text'); ok(/about \$0\.0\d|under 1 cent/.test(await now.innerText()), 'what it has cost stands below it');
-    if (process.env.PICS) await page.screenshot({ path: SHOTS + '/talk_claude.png' });
-    play = (b) => { const t = words(b.messages.at(-1)); return /show me/.test(t) ? { blocks: ['Opening her chart.', use('open_patient', { patient_id: nora, place: 'chart' })] } : { blocks: ['It is open. Anything else?'] }; };
-    await tell('show me why, please, wherever that is best seen'); await page.waitForURL(/\/patient/); await said(/It is open/); await done(); const there = words(last());
-    ok(/Nora Examplewood/.test(there) && /\/patient/.test(there), 'the page was loaded anew, and Claude goes on there and knows what is open'); ok(/Opening her chart/.test(await now.innerText()), 'what it said before stands with it');
-    const sent = asked.map((a) => a.raw); ok(sent.every((s, i) => !i || sent[i - 1].every((m, k) => m === s[k])), 'what was sent once is never changed, only added to'); ok(asked.at(-1).body.messages.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === 'thinking' && b.signature === 'sig-1')), 'its own thinking goes back unchanged');
-    // what it prepares waits for a press
-    const was = await lists('allergies'); play = (b) => (/gives her a rash/.test(words(b.messages.at(-1))) ? { blocks: [use('prepare', { action: 'add_allergy', patient_id: nora, what: 'latex', reaction: 'rash' })] } : { blocks: ['It is ready: press Add.'] });
-    await tell('she just told me that latex gives her a rash, could you see to that?'); await card.getByTestId('cmd-add').waitFor(); await done(); ok(/NOTHING is stored/.test(words(last())) && await lists('allergies') === was, 'Claude is told that nothing is stored, and nothing is'); ok(/press Add/.test(await now.innerText()), 'its words stand beside the card');
-    if (process.env.PICS) await page.screenshot({ path: SHOTS + '/talk_prepare.png' });
-    const k = asked.length; await page.waitForTimeout(800); await tell('yes, add it'); await page.getByText(/^Added to the chart/).first().waitFor(); ok(await lists('allergies') === was + 1 && asked.length === k, 'the answer "yes, add it" presses the button here, without Claude');
-    await tell('undo that'); await card.getByText(/Take back/).first().waitFor(); await page.waitForTimeout(800); await tell('yes, do it'); await card.getByText(/^Taken back/).waitFor(); ok(asked.length === k, '"undo that" is done here, too');
-    // a made-up tool, a wrong number, a missing field
-    play = (b) => (/strange/.test(words(b.messages.at(-1))) ? { blocks: [use('sign_note', {}), use('read_chart', { patient_id: 'nobody' }), use('prepare', { action: 'book', patient_id: nora, day: '2027-02-31' })] } : { blocks: ['None of that worked.'] });
-    await tell('something strange'); await said(/None of that/); await done(); ok(last().content.length === 3 && last().content.every((b) => b.is_error), 'a tool that does not exist, a patient who does not exist and a day that does not exist are refused');
-    ok(/Since your last answer[\s\S]*undo that/.test(words(asked.at(-2).body.messages.at(-1))), 'it is told what was done without it');
-    // ---- 4. commands stay here
-    const c = asked.length; await tell('open the schedule'); await page.waitForURL(/schedule/); await now.waitFor(); ok(asked.length === c, '"open the schedule" costs nothing');
-
-    // ---- 5. Stop, and what can go wrong
-    let free; play = async () => { await new Promise((r) => { free = r; }); return { blocks: ['Too late.'] }; };
-    await tell('tell me something long about our week'); await page.getByTestId('talk-stop').click(); free?.(); await page.waitForTimeout(400); ok(/Stopped/.test(await now.innerText()) && !/Too late/.test(await now.innerText()), 'Stop stops it');
-    for (const [a, rx, m] of [[{ status: 429 }, /asked too often/, 'too many questions'], [{ status: 529 }, /overloaded/, 'overloaded'], [{ status: 400, message: 'Your credit balance is too low to access the Anthropic API.' }, /no credit left/, 'no credit'], [{ blocks: ['no'], stop: 'refusal' }, /declined/, 'declined'], [{ status: 401 }, /did not accept this key/, 'a refused key']]) { play = () => a; await tell(`what would you do differently (${m})?`); await said(rx); await done(); }
-    ok(await page.evaluate((k) => !sessionStorage['aetheris.live'].includes(k), KEY), 'each of them is said in plain words; a refused key is forgotten');
-    // ---- an entry waits, and Claude talks on
-    const again = async (id) => { await page.getByTestId('bar-menu').click(); await page.getByTestId('live-open').click(); if (id) await page.getByTestId(`live-${id}`).check(); }, key = async (id) => { await again(id); if (!id) await page.getByTestId('live-key').fill(KEY); await page.getByTestId('live-save').click(); await page.getByTestId('live-box').waitFor({ state: 'detached' }); };
-    await key(); await chart(n1); const all0 = await lists('allergies'); play = (b) => { const m = b.messages.at(-1), t = words(m); return /see to nickel/.test(t) ? { blocks: [use('prepare', { action: 'add_allergy', patient_id: n1, what: 'nickel' })] } : /NOTHING is stored/.test(t) ? { blocks: [use('go_to_part', { part: 'insurance', patient_id: o1 })] } : { blocks: ['It is ready. Shall I also book her?'] }; };
-    await tell('could you see to nickel for her, somehow'); await said(/Shall I also book/); await done(); ok(/Not done: this waits/.test(words(last())) && page.url().includes(n1), 'Claude cannot leave the page while an entry waits'); await page.waitForTimeout(800);
-    await tell('yes'); await card.getByTestId('cmd-hint').waitFor(); ok(await lists('allergies') === all0 && await card.getByTestId('cmd-add').count() === 1, 'a bare yes behind a question of Claude’s stores nothing'); await tell('no'); await gone();
-    let go2; play = async () => { await new Promise((r) => { go2 = r; }); return { blocks: ['Looking.', use('find_patient', { query: 'Nora' })] }; }; await tell('think about our week, at length'); await page.getByTestId('talk-stop').waitFor(); const c2 = asked.length; await again(); await page.getByTestId('live-drop').click(); go2(); await page.waitForTimeout(900); ok(asked.length === c2 && await page.getByTestId('talk-stop').count() === 0 && await page.evaluate((k) => !sessionStorage['aetheris.live'].includes(k), KEY), 'the key is taken away: the answer under way ends with it');
-    await key(); play = async () => { await new Promise((r) => { go2 = r; }); return { blocks: ['Too late.'] }; }; await tell('think about our week again'); await page.getByTestId('talk-stop').waitFor(); const other = await page.evaluate(() => JSON.parse(sessionStorage['aetheris.live']).model) === 'claude-opus-5-6' ? 'claude-sonnet-5-6' : 'claude-opus-5-6'; await key(other); go2(); play = () => ({ blocks: ['A new beginning.'] }); await tell('and now in short, please, our week'); await said(/new beginning/); await done();
-    ok(asked.at(-1).body.model === other && asked.at(-1).body.messages[0].role === 'user' && asked.at(-1).body.messages.length === 1, 'another model begins with a history of its own');
-    await again('claude-opus-5-6'); await page.getByTestId('live-drop').click();
-    // ---- the visit without Claude
+    // ---- 2. the open visit
     await tell('open Nora’s visit'); await page.waitForURL(/\/visit/); const vb = page.getByTestId('ask-box'); await vb.waitFor(); const vt = async (t) => { await vb.fill(t); await vb.press('Enter'); }, turns = () => page.evaluate(() => JSON.parse(sessionStorage['aetheris.talk']).turns.slice(-4).map((t) => [t.you, t.it]));
     await vt('yes, add it'); await page.getByText(/Nothing is waiting for an answer/).first().waitFor(); ok(!/No entry holds/.test(await page.locator('main').innerText()), 'in the visit a yes to nothing is no search');
     await vt('add an allergy to nickel for Nora Examplewood'); await card.getByTestId('cmd-add').waitFor(); await page.waitForTimeout(800); await vt('yes, add it'); await page.getByText(/^Added to the chart/).first().waitFor(); await vt('what was her last pressure?'); await page.waitForFunction(() => /\d/.test(JSON.parse(sessionStorage['aetheris.talk']).turns.at(-1).it)); const t4 = await turns();
     ok(t4.filter((t) => t[0] === 'what was her last pressure?').length === 1 && /nickel/i.test(t4.filter((t) => t[0] === 'yes, add it').at(-1)[1]) && /Nothing is waiting/.test(t4.find((t) => t[0] === 'yes, add it')[1]) && !/nickel/i.test(t4.at(-1)[1]), 'each answer stands under its own words: ' + JSON.stringify(t4)); await vt('undo that'); await card.getByText(/Take back: allergy to nickel/i).waitFor(); await page.waitForTimeout(800); await vt('yes, do it'); await card.getByText(/^Taken back/).waitFor(); ok(await lists('allergies') === all0, 'and in the visit, too, it can be taken back');
     await page.goto(B + '/worklist/'); await box.waitFor();
-    // ---- the open visit
-    await page.getByTestId('bar-menu').click(); await page.getByTestId('live-open').click(); await page.getByTestId('live-key').fill(KEY); await page.getByTestId('live-save').click(); await tell('open Nora’s visit'); await page.waitForURL(/\/visit/); const ask = page.getByTestId('assistant').locator('input').first(); await ask.waitFor();
-    play = (b) => { const t = words(b.messages.at(-1)); return /worry/.test(t) ? { blocks: [use('tell_visit', { words: 'Order an OCT of the optic nerve, both eyes' })] } : { blocks: ['The order stands there and waits for your press.'] }; };
-    await ask.fill('I worry about her nerves, what test makes sense, and get it ready'); await ask.press('Enter'); await said(/waits for your press/); await done(); ok(/A visit of this patient is open/.test(words(asked.at(-2).body.messages.at(-1))) && await page.getByTestId('ready').count() === 1, 'in the visit it hands an order over as a line that waits for the press');
-    if (process.env.PICS) await page.screenshot({ path: SHOTS + '/talk_visit.png' });
-    // ---- 6. sign-out
-    await page.goto(B + '/worklist/'); await box.waitFor(); await page.click('button:has-text("Sign out")'); await page.waitForTimeout(800); ok(await page.evaluate(() => !sessionStorage['aetheris.live'] && !sessionStorage['aetheris.talk']), 'signing out takes the key and the conversation');
+    // ---- 3. sign-out
+    await page.goto(B + '/worklist/'); await box.waitFor(); await page.click('button:has-text("Sign out")'); await page.waitForTimeout(800); ok(await page.evaluate(() => !sessionStorage['aetheris.talk']), 'signing out takes the conversation');
+    for (const u of new Set(urls.filter((x) => /\.js(\?|$)/.test(x)))) if (/api\.anthropic\.com|sk-ant-/.test(await (await fetch(u)).text())) throw new Error('FAILED: the demo names Anthropic: ' + u);
     ok(errs.filter((e) => !/^asked: /.test(e)).length === 0, 'no errors, and nothing else left the browser: ' + errs.join(' | '));
     console.log('all good');
   } catch (e) { await page.screenshot({ path: SHOTS + '/demo_talk_failed.png' }); console.error(e.message.slice(0, 900), '\n', page.url(), errs.join(' | ')); process.exitCode = 1; }

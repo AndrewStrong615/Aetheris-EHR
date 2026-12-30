@@ -111,7 +111,7 @@ const saidOf = (rows: TakesRow[], q: { what: Ask["what"]; words: string }) => {
 };
 /** The search knew what was asked, not only some of the words. */
 const understood = (l: Look) => !!(l.short || l.story || l.who || l.since || l.worked || l.may || l.kind || Object.keys(l.beside?.fields ?? {}).length);
-/** freed: Claude in the public demo (live.ts), asked for what nobody here knows; `known`: a question this file has an answer to. True: it is answered there. */
+/** freed: whoever is asked first for what nobody here knows (the reading model, reader.ts); `known`: a question this file has an answer to. True: it is answered there. */
 export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = [], freed?: { current: ((words: string, known: boolean) => boolean) | null }) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");

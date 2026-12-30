@@ -2,7 +2,7 @@
 //  T1  every page and every part of a page or chart that can be asked for is found, for each role that has it; one that is not there is said in words, never silence and never a wrong place
 //  T2  the conversation goes on over pages: "yes" alone stores nothing, "yes, add it" stores once and for the right patient, "undo that" takes exactly that off again (with its reason in the record)
 //  T3  sign-out ends the conversation; no patient's name is ever in an address
-//  T4  the real EHR holds nothing of the demo's live Claude: no address of Anthropic, no box for a key, no such line in the menu
+//  T4  no outside AI company: no address of Anthropic in any script, nothing sent there, no such line in the menu
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=talk_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -85,8 +85,8 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
     await until(() => off() === '0|1', '"undo that" on another page takes exactly that entry off, and it stays on file'); check(sql(`SELECT count(*) FROM allergies WHERE patient_id = '${P}' AND removed_reason <> ''`) === '1', 'with a reason');
 
     // ---- T3 and T4
-    check(!await d.getByTestId('live-open').count(), 'no live Claude in the menu'); await d.getByTestId('bar-menu').click(); check(!/Claude|key/i.test((await d.locator('[data-menu]').allInnerTexts()).join(' ')), 'nor behind the three dots'); await d.keyboard.press('Escape');
-    const scripts = [...new Set(urls.filter((u) => /\.js(\?|$)/.test(u)))]; let bytes = 0; for (const u of scripts) { const s = await (await fetch(u)).text(); bytes += s.length; if (/api\.anthropic\.com|sk-ant-/.test(s)) throw new Error('FAILED: the real EHR holds the demo\'s Claude: ' + u); } check(bytes > 1e6, `none of its ${scripts.length} scripts names Anthropic`);
+    await d.getByTestId('bar-menu').click(); check(!/Claude|key/i.test((await d.locator('[data-menu]').allInnerTexts()).join(' ')), 'nothing of an outside AI behind the three dots'); await d.keyboard.press('Escape');
+    const scripts = [...new Set(urls.filter((u) => /\.js(\?|$)/.test(u)))]; let bytes = 0; for (const u of scripts) { const s = await (await fetch(u)).text(); bytes += s.length; if (/api\.anthropic\.com|sk-ant-/.test(s)) throw new Error('FAILED: a script names Anthropic: ' + u); } check(bytes > 1e6, `none of its ${scripts.length} scripts names Anthropic`);
     check(!urls.some((u) => /anthropic/i.test(new URL(u).hostname)), 'and nothing went there'); check(!urls.some((u) => decodeURIComponent(u).toLowerCase().includes(fam.toLowerCase())), "no patient's name in an address");
     await d.locator('button:has-text("Sign out")').first().click(); await d.waitForURL((u) => /^\/?$/.test(u.pathname)); check(await d.evaluate(() => !sessionStorage['aetheris.talk']), 'signing out ends the conversation');
     check(!errs.length, 'no page error ' + errs.join('; ')); console.log('ALL PASSED');
