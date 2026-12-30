@@ -69,9 +69,9 @@ export const lookAtClinic = (ask: ClinicAsk, here: string | null, page = false) 
 export const goesBy = (ask: ClinicAsk, c: Clinic) => (ask.go && c.by && c.go) || null;
 /** Called when "next patient" is asked: true while nothing was pressed or typed since. A slow answer never takes the page away from under the next question; its button is there. */
 export const untouched = () => {
-  let still = true; const stop = () => { still = false; off(); }, on = ["keydown", "pointerdown", "input"], off = () => on.forEach((e) => removeEventListener(e, stop, true)), t = setTimeout(stop, 4000);
+  let still = true; const stop = () => { still = false; off(); }, on = ["keydown", "pointerdown", "input"], off = () => on.forEach((e) => removeEventListener(e, stop, true)); setTimeout(stop, 4000);
   setTimeout(() => still && on.forEach((e) => addEventListener(e, stop, true)));      // not the press that asked
-  return () => { const is = still; stop(); clearTimeout(t); return is; };
+  return () => still;      // asked more than once on the way (the name is found, then the visit): it listens until something is pressed, or for 4 s
 };
 /** Not a question and no reminder: only then is the server asked whether it corrects the note. */
 export const mayFix = (t: string) => !!t.trim() && !/\?\s*$/.test(t) && !/^\s*(?:what|when|which|how|who|whose|why|where|did|does|do|is|are|was|were|has|have|had|can|could|would|should|any|show|last|remind|catch|open|close|read)\b/i.test(t);

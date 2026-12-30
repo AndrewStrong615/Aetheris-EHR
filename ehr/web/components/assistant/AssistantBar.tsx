@@ -4,7 +4,7 @@
 // patient who is named. In an open visit the visit's own assistant stands in this place (encounter/Assistant.tsx): it also knows the dictation and the note.
 // It is not the dictation: nothing said here goes into a note.
 import { useEffect, useRef, useState } from "react";
-import { DEMO, errText, type Role } from "@/lib/api";
+import { DEMO, errText, leaveTo, NAV, type Role } from "@/lib/api";
 import { clinicAsk } from "@/lib/assistant/clinic";
 import { without } from "@/lib/assistant/commands";
 import { handed } from "@/lib/assistant/handover";
@@ -30,38 +30,45 @@ export function AssistantBar({ me, page }: { me: Role; page: string }) {
   return mode === "off" ? <div className="ws asstbar off" data-testid="assistant-bar" data-mode="off"><button className="mini" onClick={() => change("screen")} data-testid="bar-on"><Svg d={SPARK} /> Turn on the assistant</button></div> : <Bar me={me} page={page} off={() => change("off")} />;
 }
 
-type Choice = { words: string; rows: Patient[]; none: string } | null;
+const UNREAD = /^\s*(?:please\s+|(?:can|could) you\s+)*(?:add|put|enter|record|write down|book|schedule|reschedule|cancel|move|register|make (?:an?|the) app)\b|\b(?:is|was) (?:also )?(?:not )?allergic to\b/i;
+type Choice = { words: string; said?: string; rows: Patient[]; none: string } | null;
 function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   const here = useHere(), doctor = me === "provider", today = page === "/worklist";
-  const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [help, setHelp] = useState<"" | "asked" | "wanted">("");
+  const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [help, setHelp] = useState<"" | "asked" | "lists" | "unread" | "wanted">("");
+  const page0 = useRef(""); page0.current = here?.patient_id ?? "";
   const n = useRef(0), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), shown = useRef("");
   const clinic = useClinic(null, today);
   const clear = () => { n.current++; clinic.close(); setOpen(false); setWaits(false); setErr(""); setRead(""); setNote(""); setChoice(null); setHelp(""); };
 
   // ---- questions: only a doctor's
   /** From the record of one patient, whose name stands in the answer. It is read anew for every question. */
-  const askOf = async (p: { patient_id: string }, words: string, own = false) => {
+  const askOf = async (p: { patient_id: string }, words: string, own = false, said = words) => {
     clear(); const mine = n.current; setWaits(true);
-    try { const enc = await askChart(p.patient_id); if (n.current === mine) { setAsked({ n: mine, words, enc, own }); setOpen(true); } } catch (x) { if (n.current === mine) { setErr(`Not answered: “${words}”. ${errText(x)}`); setQ((old) => (old.trim() ? old : words)); } }
+    try { const enc = await askChart(p.patient_id); if (n.current === mine) { setAsked({ n: mine, words, enc, own, said }); setOpen(true); } } catch (x) { if (n.current === mine) { setErr(`Not answered: “${said}”. ${errText(x)}`); setQ((old) => (old.trim() ? old : said)); } }
     if (n.current === mine) setWaits(false);
   };
-  const question = async (words: string) => {
+  const question = async (words: string, here: Here | null) => {
     clear(); const mine = n.current, day = here ? forClinic(words) : clinicAsk(words, true);
-    if (!doctor) return setHelp("asked");
+    // told to be entered and not understood: never a search, which would look as if something had been done
+    if (UNREAD.test(words) && !/\?\s*$/.test(words)) { setHelp("unread"); setQ((old) => (old.trim() ? old : words)); return; }
+    if (!doctor) return setHelp(clinicAsk(words, true) && clinicAsk(words, true)!.kind !== "none" ? "lists" : "asked");
     if (day && (here || day.kind !== "none")) return void clinic.ask(words, day);
     // somebody else is named: this patient's record must not answer for them
     setWaits(true); let who: Awaited<ReturnType<typeof named>> = null; try { who = await named(words, here); } catch (x) { if (!here && n.current === mine) { setErr(`Not answered: “${words}”. ${errText(x)}`); setWaits(false); return; } }
     if (n.current !== mine) return; setWaits(false);
     if (!who) return here ? askOf(here, words) : day ? void clinic.ask(words, day) : setChoice({ words, rows: [], none: "About which patient? Choose one, or say the name in the question." });
     const about = without(words, who.who);
-    if (!here && who.sure.length === 1) return askOf(who.sure[0], about);
-    setChoice({ words: about, rows: [...who.sure.slice(0, 12), ...(here ? [here as Patient] : [])], none: here ? `This page is about ${nameOf(here)}. Whose record do you mean?` : "Several patients have that name. Which one?" });
+    if (!here && who.sure.length === 1 && who.exact) return askOf(who.sure[0], about, false, words);
+    setChoice({ words: about, said: words, rows: [...who.sure.slice(0, 12), ...(here ? [here as Patient] : [])], none: here ? `${here.patient_id === page0.current ? "This page" : "The answer before"} is about ${nameOf(here)}. Whose record do you mean?` : who.sure.length === 1 ? "Is it this patient?" : "Several patients have that name. Which one?" });
   };
 
   // ---- what it is told to do
-  const now = useRef({ question, here }); now.current = { question, here };
-  const cmd = useCommands({ me, here, otherwise: doctor ? (words) => void now.current.question(words) : undefined });
-  const run = (words: string, how: How) => { const t = words.trim(); if (!t) return; clear(); cmd.close(); if (!cmd.tell(t, how)) void question(t); };
+  // While an answer about somebody else stands open, "and the left eye?" and "add sulfa to his allergies" mean that person; closed, the patient of the page counts again
+  const about = asked && open && asked.enc.patient_id !== here?.patient_id ? (({ patient_id, first_name, last_name, dob, phone }: any) => ({ patient_id, first_name, last_name, dob, phone }) as Here)(asked.enc) : here;
+  const now = useRef({ question, about }); now.current = { question, about };
+  const of = useRef(about);      // whom the last words were about
+  const cmd = useCommands({ me, here: about, otherwise: doctor ? (words) => void now.current.question(words, of.current) : undefined });
+  const run = (words: string, how: How) => { const t = words.trim(); if (!t) return; of.current = now.current.about; cmd.drop(); if (cmd.tell(t, how)) clear(); else void question(t, of.current); };
   const type = () => { if (!q.trim()) return; run(q, "typed"); setQ(""); shown.current = ""; };
 
   // ---- by voice: one press, one sentence. The microphone is closed again behind it
@@ -72,10 +79,10 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   useEffect(() => mic.tell(here ? [here.first_name, here.last_name] : NOBODY), [here?.patient_id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const some = open || waits || !!err || !!choice || !!help || !!clinic.x || !!cmd.card || !!note;
   const close = (back = false) => { clear(); cmd.close(); if (back && !matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
-  const keys = useRef({ mic, close, some }); keys.current = { mic, close, some };
+  const keys = useRef({ mic, close, some, waits: cmd.waits, press: cmd.press }); keys.current = { mic, close, some, waits: cmd.waits, press: cmd.press };      // Escape never throws an entry away that nobody has decided about
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { if (e.defaultPrevented || dialogOpen()) return; if (keys.current.mic.unask()) e.preventDefault(); else if (keys.current.some) { e.preventDefault(); keys.current.close(root.current?.contains(document.activeElement)); } else if (document.activeElement === box.current) box.current?.blur(); }
+      if (e.key === "Escape") { if (e.defaultPrevented || dialogOpen()) return; if (keys.current.mic.unask()) e.preventDefault(); else if (keys.current.some) { e.preventDefault(); if (keys.current.waits) keys.current.press(); else keys.current.close(root.current?.contains(document.activeElement)); } else if (document.activeElement === box.current) box.current?.blur(); }
       else if (!e.shiftKey && ((e.key.toLowerCase() === "a" && !shortcutBlocked(e)) || (e.key === "F9" && !shortcutBlocked(e, { allowTyping: true })))) { e.preventDefault(); keys.current.mic.question(); }
     };
     addEventListener("keydown", k); return () => removeEventListener("keydown", k);
@@ -91,7 +98,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   return <div ref={root} tabIndex={-1} className="ws askchart asstbar" data-testid="assistant-bar" data-mode="on" data-patient={here?.patient_id ?? ""} data-asking={mic.asking}>
     <form className={"askbox" + (hears ? " hears" : "")} onSubmit={(e) => { e.preventDefault(); type(); }}><Svg d={SPARK} />{hears && <b className="hearnow" role="status">Listening…</b>}
       <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onFocus={(e) => { if (q && q === shown.current) e.target.select(); }} maxLength={400} autoComplete="off" aria-label="Ask the assistant, or tell it what to do"
-        placeholder={hears ? "" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading what you said…" : here ? doctor ? `Ask about ${here.first_name}, or tell me what to do` : `Tell me what to do for ${here.first_name}, or open another patient` : doctor ? "Ask, open a patient, or tell me what to do" : "Open a patient, or tell me what to do"} data-testid="bar-box" />
+        placeholder={hears ? "" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading what you said…" : about ? doctor ? `Ask about ${about.first_name}, or tell me what to do` : `Tell me what to do for ${about.first_name}, or open another patient` : doctor ? "Ask, open a patient, or tell me what to do" : "Open a patient, or tell me what to do"} data-testid="bar-box" />
       {q.trim() && !hears && <button className="primary round" aria-label="Go" title="Go" data-testid="bar-go"><Svg d={SEND} /></button>}
       {hears || mic.asking === "opening" ? <button type="button" onClick={mic.unask} data-testid="bar-never">Never mind</button> : <Round d={MIC} name="Ask by voice (A)" onClick={mic.question} disabled={mic.asking === "reading"} data-testid="bar-voice" />}
       <Menu label="Assistant settings" testId="bar-menu"><MenuItem onClick={() => { close(); setHelp("wanted"); }} data-testid="bar-help">What can it do?</MenuItem><MenuItem onClick={() => { mic.unask(); off(); }} data-testid="bar-off">Turn off the assistant</MenuItem></Menu></form>
@@ -101,8 +108,8 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     {err && <p className="bad small" role="alert" data-testid="bar-error">{err}{q.trim() && err.includes(`“${q.trim()}”`) && " The question stands in the box."}</p>}
     {note && <p className="warn small" role="status" data-testid="bar-note">{note}</p>}
     <Cards c={cmd} examples={(e) => { setQ(e); cmd.close(); box.current?.focus(); }} />
-    {help && !cmd.card && <section className="cmd">{help === "asked" && <p className="ans warn" role="status" data-testid="bar-not">I did not understand that as something to do. Questions about a patient’s record are answered for doctors only.</p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
-    {choice && <section className="cmd" data-testid="bar-choose"><p className="ans" role="status">{choice.none}</p>{choice.rows.length > 0 ? <ul className="people">{choice.rows.map((p) => <li key={p.patient_id}><button onClick={() => void askOf(p, choice.words)} data-testid="bar-pick" data-patient={p.patient_id}><Who p={p} /></button></li>)}</ul> : <PatientPicker find action="Ask about" onPick={(p) => askOf(p, choice.words)} />}<p className="q small muted">You asked: “{choice.words}”</p></section>}
+    {help && !cmd.card && <section className="cmd">{help !== "wanted" && <p className="ans warn" role="status" data-testid="bar-not">{help === "unread" ? "Nothing was done: I could not read all of that. Please say one thing at a time, in simple words." : help === "lists" ? "The lists on Today and Schedule show that." : "I did not understand that as something to do. Questions about a patient’s record are answered for doctors only."}</p>}{help === "lists" && <p className="acts">{[["/worklist", "Open Today"], ["/schedule", "Open the schedule"]].filter(([h]) => NAV[me].some(([x]) => x === h)).map(([h, l]) => <button key={h} onClick={() => leaveTo(h)} data-testid="bar-list">{l}</button>)}</p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
+    {choice && <section className="cmd" data-testid="bar-choose"><p className="ans" role="status">{choice.none}</p>{choice.rows.length > 0 ? <ul className="people">{choice.rows.map((p) => <li key={p.patient_id}><button onClick={() => void askOf(p, choice.words, false, choice.said)} data-testid="bar-pick" data-patient={p.patient_id}><Who p={p} /></button></li>)}</ul> : <PatientPicker find action="Ask about" onPick={(p) => askOf(p, choice.words)} />}<p className="q small muted">You asked: “{choice.said ?? choice.words}”</p></section>}
     <ClinicAnswer a={clinic} hide={!!here} {...(here && { own: { id: here.patient_id, name: here.first_name, ask: () => clinic.x && void askOf(here, clinic.x.words, true) } })} close={() => close(true)} />
     {asked && <Answer key="answer" x={asked} open={open} ask={(t) => void askOf(asked.enc as Here, t)} close={(back) => close(back)} read={setRead} />}
   </div>;

@@ -5,7 +5,7 @@ import { PatientPicker, Who } from "@/components/PatientPicker";
 import { noRepeat } from "@/lib/keys";
 import type { Patient } from "@/lib/people";
 import { clock } from "@/lib/time";
-import type { Eye } from "@/lib/assistant/commands";
+import { noEye, type Eye } from "@/lib/assistant/commands";
 import { about, entry, nameOf, ROLES, type Commands, type Entry } from "@/lib/assistant/useCommands";
 import { CLOSE, Round } from "../encounter/Assistant";
 import "./bar.css";
@@ -33,7 +33,8 @@ export function Cards({ c, off, examples }: { c: Commands; /** something else is
     {card.is === "booked" && <><p className="ans" data-testid="cmd-line">{{ move: "Move which booking of", cancel: "Cancel which booking of", checkin: "Check in" }[card.what]} {nameOf(card.p)}? <span className="muted small">{about(card.p)}</span></p>
       <ul className="people">{card.rows.map((a) => <li key={a.appointment_id}><Press label={`${{ move: "Move", cancel: "Cancel", checkin: "Check in" }[card.what]}: ${day(a.starts_at)}, ${clock(a.starts_at)}${a.reason ? ` · ${a.reason}` : ""}`} go={() => card.pick(a)} /></li>)}</ul></>}
     {card.is === "add" && <Add key={card.n} c={c} p={card.p} first={card.rows} off={off} />}
-    {card.is === "task" && <Task key={card.n} c={c} p={card.p} role={card.role} first={card.title} off={off} />}
+    {card.is === "task" && <Task key={card.n} c={c} p={card.p} role={card.role} first={card.title} not={card.not} off={off} />}
+    {c.held && <p className="bad" role="alert" data-testid="cmd-held">{c.held.trim() ? `“${c.held}” was not done. ` : ""}First decide about this: press one of the two buttons.</p>}
     {words}
   </section>;
 }
@@ -49,7 +50,7 @@ function Press({ label, main, go, off, id = "cmd-act" }: { label: string; main?:
 
 /** What goes onto the lists of the chart: read from the words, corrected here, stored by the one button. */
 function Add({ c, p, first, off }: { c: Commands; p: Patient; first: Entry[]; off?: boolean }) {
-  const [rows, setRows] = useState(first), [eyes, setEyes] = useState<(Eye | "")[]>(first.map((r) => (r.do === "allergy" ? "NA" : r.eye !== "NA" ? r.eye : r.do === "problem" ? "NA" : ""))), [err, setErr] = useState("");
+  const [rows, setRows] = useState(first), [eyes, setEyes] = useState<(Eye | "")[]>(first.map((r) => (r.do === "allergy" ? "NA" : r.eye !== "NA" ? r.eye : r.do === "problem" || noEye(r) ? "NA" : ""))), [err, setErr] = useState("");
   // some were stored before one failed: only what is left stands here
   useEffect(() => { if (first.length < rows.length) { setEyes((e) => e.slice(e.length - first.length)); setRows((r) => r.slice(r.length - first.length)); } }, [first]);   // eslint-disable-line react-hooks/exhaustive-deps
   const set = (i: number, x: object) => { setErr(""); setRows((all) => all.map((r, k) => (k === i ? { ...r, ...x } as Entry : r))); };
@@ -63,16 +64,16 @@ function Add({ c, p, first, off }: { c: Commands; p: Patient; first: Entry[]; of
       {r.do !== "allergy" && <span className="eyes" role="group" aria-label="Eye">{EYES.map(([k, l]) => <button key={k} type="button" className="mini" aria-pressed={eyes[i] === k} onClick={() => { setErr(""); setEyes((all) => all.map((x, j) => (j === i ? k : x))); }} data-testid={`cmd-eye-${k}`}>{l}</button>)}</span>}
     </div>)}
     {err && <p className="bad" role="alert" data-testid="cmd-err">{err}</p>}
-    <p className="acts"><Press main id="cmd-add" off={off || missing || blind} label={blind ? "First: which eye?" : `Add for ${nameOf(p)}: ${rows.map((r, i) => entry(r.do === "allergy" ? r : { ...r, eye: eyes[i] || "NA" })).join(" and ")}`} go={async () => setErr(await c.add(rows.map((r, i) => (r.do === "allergy" ? r : { ...r, eye: eyes[i] || "NA" }))))} /> <button type="button" onClick={c.close} data-testid="cmd-cancel">Don’t add</button></p>
+    <p className="acts"><Press main id="cmd-add" off={off || missing || blind} label={missing ? "First: fill in the empty box" : blind ? "First: which eye?" : `Add for ${nameOf(p)}: ${rows.map((r, i) => entry(r.do === "allergy" ? r : { ...r, eye: eyes[i] || "NA" })).join(" and ")}`} go={async () => setErr(await c.add(rows.map((r, i) => (r.do === "allergy" ? r : { ...r, eye: eyes[i] || "NA" }))))} /> <button type="button" onClick={c.close} data-testid="cmd-cancel">Don’t add</button></p>
   </form>;
 }
 
-function Task({ c, p, role, first, off }: { c: Commands; p: Patient | null; role: keyof typeof ROLES; first: string; off?: boolean }) {
+function Task({ c, p, role, first, not, off }: { c: Commands; p: Patient | null; role: keyof typeof ROLES; first: string; not?: string; off?: boolean }) {
   const [title, setTitle] = useState(first), [err, setErr] = useState(""), [choose, setChoose] = useState(false);
   return <form onSubmit={(e) => e.preventDefault()}>
     <p className="ans" data-testid="cmd-line">A task for {ROLES[role]}?</p>
     <div className="grid"><label>What<input value={title} maxLength={300} onChange={(e) => { setErr(""); setTitle(e.target.value); }} data-testid="cmd-what" /></label></div>
-    <p>{p ? <>About <b>{nameOf(p)}</b> <span className="muted">{about(p)}</span></> : "About no patient."} {!choose && <button type="button" className="mini" onClick={() => setChoose(true)} data-testid="cmd-about">{p ? "Another patient" : "Choose a patient"}</button>} {p && <button type="button" className="mini" onClick={() => c.about(null)}>No patient</button>}</p>
+    <p>{p ? <>About <b>{nameOf(p)}</b> <span className="muted">{about(p)}</span></> : not ? <>No patient is called “{not}”, so this is about no patient.</> : "About no patient."} {!choose && <button type="button" className="mini" onClick={() => setChoose(true)} data-testid="cmd-about">{p ? "Another patient" : "Choose a patient"}</button>} {p && <button type="button" className="mini" onClick={() => c.about(null)}>No patient</button>}</p>
     {choose && <PatientPicker find action="Choose" onPick={(x) => { c.about(x); setChoose(false); }} />}
     {err && <p className="bad" role="alert" data-testid="cmd-err">{err}</p>}
     <p className="acts"><Press main id="cmd-add" off={off || title.trim().length < 3} label={`Send to ${ROLES[role]}${p ? `, about ${nameOf(p)}` : ""}`} go={async () => setErr(await c.send(title, p))} /> <button type="button" onClick={c.close} data-testid="cmd-cancel">Don’t send</button></p>

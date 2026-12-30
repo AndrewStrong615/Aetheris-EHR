@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { clock } from "@/lib/time";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { handed } from "@/lib/assistant/handover";
+import { askBeforeLeaving } from "@/lib/keys";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
 import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
@@ -66,6 +67,7 @@ export default function Schedule() {
       setAdding(true); start(b.p, { ...slot(b), reason: b.reason ?? "", ...(k.length && { provider: named.length === 1 ? named[0].user_id : "" }) });
       if (b.doctor && named.length !== 1) setMsg({ text: `No single doctor here is called ${b.doctor}. Please choose the doctor.`, cls: "warn" }); });
     else if (m) { move(m.a); if (m.day || m.time) edit(slot(m, local(new Date(m.a.starts_at)).slice(0, 16))); }
+    else { const d = handed("day"); if (d) setDate(d.day); }      // "Open tomorrow's schedule"
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 2 || reason === booking.call?.said;   // nothing to ask about
   const check = () => api<{ ask: boolean }>(`/patients/${booking!.p.patient_id}/calls/check`, { body: { said: reason, booked: true }, background: true })
@@ -94,6 +96,8 @@ export default function Schedule() {
   const own = (p: Patient, moving = false) => (moving ? [p.provider_id] : [doctor, p.provider_id, providers.length === 1 ? providers[0].user_id : ""]).find((x) => x && providers.some((d) => d.user_id === x)) ?? "";
   // the day on screen (today when it is over)
   const start = (p: Patient, more: Partial<NonNullable<typeof booking>> = {}) => { setMsg(null); change({ p, at: `${date > ymd(new Date()) ? date : ymd(new Date())}T09:00`, auto: "looking", reason: "", provider: own(p), ...more }); };
+  const form = useRef(""); form.current = booking && !booking.move && !busy && booking.reason.trim() && booking.reason.trim() !== booking.call?.said ? `The booking of ${booking.p.first_name} ${booking.p.last_name} is not saved yet. Leave anyway?` : "";
+  useEffect(() => askBeforeLeaving(() => form.current), []);
   const close = () => { setBooking(null); setAdding(false); setSecond(null); };
   const change = (b: typeof booking) => { setBooking(b); setSecond(null); };
   const edit = (x: Partial<NonNullable<typeof booking>>) => { setBooking((b) => b && { ...b, ...x }); setSecond(null); };

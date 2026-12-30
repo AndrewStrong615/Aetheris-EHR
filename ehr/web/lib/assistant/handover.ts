@@ -8,6 +8,7 @@ import type { Patient } from "@/lib/people";
 export type Handover =
   | { to: "book"; p: Patient; day?: string; time?: string; reason?: string; doctor?: string }
   | { to: "move"; a: any; day?: string; time?: string }
+  | { to: "day"; day: string }
   | { to: "register"; text: string }
   | { to: "call"; patient_id: string; said: string }
   | { to: "ask"; patient_id: string; words: string };

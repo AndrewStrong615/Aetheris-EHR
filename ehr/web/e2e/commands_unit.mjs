@@ -17,6 +17,15 @@ is("Open Nora's chart", open('Nora', 'chart')); is('open noras chart', open('nor
 is('Open Nora and show me her last pressure', open('Nora', '', 'show me her last pressure')); is('Open Nora, then what is her target pressure?', open('Nora', '', 'what is her target pressure?'));
 for (const [w, p] of [['open the schedule', '/schedule'], ['go to tasks', '/tasks'], ['open patients', '/patients'], ['open balances', '/balances']]) is(w, page(p));
 for (const w of ['Show Nora', 'open the last OCT', 'open her last visual field', 'show me the pressure history', 'pull up everybody with DME', 'find everyone on Flomax', 'What was her last pressure?', 'Is there a next visit?', 'open it', 'Nora', '', '   ', 'open']) is(w, null);
+is('show the last visit', null); is('open the last visit', open('', 'last')); is("show Nora's last visit", open('Nora', 'last'));      // the first is a question about the open record
+// ---- what a separate reviewer walked past (2026-12-30): an allergy is a closed rule, "OD" behind a tablet is once a day, "for 3 days" is no time
+for (const w of ['Nora tolerates penicillin', 'add allergy penicillin ruled out for Nora', 'add sulfa allergy for her mother', 'allergies of nora', 'add allergy sulfa no sorry penicillin for Nora']) is(w, null);
+is('add an allergy', { do: 'allergy', who: '', substance: '', reaction: '' }); is('Nora is allergic to flubbox', { do: 'allergy', who: 'Nora', substance: 'Flubbox', reaction: '' });
+for (const w of ['Nora takes aspirin 81 mg OD', 'Add aspirin 81 mg OD for Nora', 'add metformin 500 mg OD to her medications', 'Nora takes aspirin OD']) { n++; const r = command(w, { today }); if (r?.some((x) => x.do === 'medicine' && x.eye !== 'NA')) { bad++; console.log('FAILED an eye for a tablet: ' + w); } }
+is('Nora takes latanoprost OD at bedtime', { do: 'medicine', who: 'Nora', name: 'Latanoprost', eye: 'OD', sig: 'at bedtime' });
+is('Book Nora a week from Friday at 9.30', { do: 'book', who: 'Nora', day: '2027-01-08', time: '09:30' }); is('book Nora in 4 weeks', { do: 'book', who: 'Nora', day: '2027-01-27' }); is('Move Nora from Friday to Monday', { do: 'move', who: 'Nora', day: '2027-01-04' });
+{ n++; const r = command('Book Nora tomorrow for 3 days', { today }); if (r?.[0]?.day !== '2026-12-31' || r[0].time) { bad++; console.log('FAILED for 3 days'); } }
+is("What is Mrs. Long's phone number?", { do: 'phone', who: 'Long' }); is('Cancel Nora on Friday', { do: 'cancel', who: 'Nora', day: '2027-01-01' });
 // ---- the schedule
 is('Book Nora tomorrow at 3 for a pressure check', { do: 'book', who: 'Nora', day: '2026-12-31', time: '15:00', reason: 'Pressure check' }); is('Book Nora next Tuesday at 10:30 with Dr. Kim for pressure check', { do: 'book', who: 'Nora', day: '2027-01-05', time: '10:30', doctor: 'Kim', reason: 'Pressure check' });
 is('Schedule an appointment for Nora on January 12 at 9 am', { do: 'book', who: 'Nora', day: '2027-01-12', time: '09:00' }); is('book her at noon', { do: 'book', who: '', time: '12:00' }); is('Book Nora', { do: 'book', who: 'Nora' });

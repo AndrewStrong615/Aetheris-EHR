@@ -281,6 +281,7 @@
 .ws .actions .mic { width: 32px; height: 32px; min-height: 32px; border-radius: 50%; background: #c4552c; border: 0; padding: 0; display: grid; place-items: center; flex: none; }
 .ws .actions .mic::after { content: ""; width: 9px; height: 13px; border-radius: 6px; background: #fff; }
 .ws .actions .mic:hover { background: #d0653d; }
+.ws .actions .mic.live { background: #fff; } .ws .actions .mic.live::after { width: 12px; height: 12px; border-radius: 2px; background: var(--red); }      /* recording: a red square, Stop */
 .ws .actions .dots { display: flex; gap: 4px; }
 .ws .actions .dots i { width: 8px; height: 8px; border-radius: 50%; background: #e2b33c; }
 .ws .actions .dots i.r { background: #d36a4c; } .ws .actions .dots i.b { background: #7f93c9; }
@@ -435,7 +436,7 @@
 .ws :is(.margin, .paper) .sec.amb { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 10px 30px rgba(20, 30, 50, .06); } .ws .paper .sec.amb { margin-top: 18px; } .ws .col-note > .amb-identity { margin-top: 14px; }
 .ws .dhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .ws .paper .dict h2, .ws .margin .dict h2 { font: 650 15px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 0; } .ws .dict h2 .muted { font-weight: 400; }
 .ws .rec-state { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12.5px; color: var(--ink2); }
-.ws .dctl { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; } .ws .dctl button { flex: 1 1 auto; white-space: nowrap; } .ws .dctl button.primary, .ws .dctl button.rec { min-height: 42px; font-size: 14px; }
+.ws .dctl { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; } .ws .dctl button { flex: 1 1 auto; white-space: nowrap; } .ws .dctl button svg { margin-right: 7px; } .ws .dctl button.primary, .ws .dctl button.rec { min-height: 42px; font-size: 14px; }
 .ws .dict .tx { background: #f6f7f9; border-color: transparent; line-height: 1.5; min-height: 150px; } .ws .dict .tx:focus { background: #fff; border-color: var(--focus); }
 .ws .dict button:has(> svg) { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
 .ws .dict .tx { margin-top: 10px; } .ws .dict p.small { margin: 6px 0 0; font-size: 12px; }

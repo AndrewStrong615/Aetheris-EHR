@@ -37,7 +37,7 @@ const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "fail
 function MicButton({ w, dict, phase, onStop, onStart }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void }) {
   const listening = dict.status === "listening", live = listening || dict.status === "loading", words = !!w.transcript.trim();
   return <button type="button" className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={(e) => { if (e.detail < 2) (live ? onStop : onStart)(); }} disabled={phase === "processing" || w.sign.status === "submitting" || !live && (!!w.whose.busy || w.whose.unsure)} data-testid="dict-toggle">
-    <Svg d={live ? STOP : MIC} /> {live ? "Stop" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>;
+    <Svg d={live ? STOP : MIC} />{live ? "Stop" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>;
 }
 
 /** A card of its own, with its own button: what is said here is written down. The assistant (Assistant.tsx) is another thing beside it. `differs`: what the chart says otherwise stands here. */

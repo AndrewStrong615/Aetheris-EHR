@@ -16,7 +16,7 @@ import { useAssistant } from "@/lib/assistant/useAssistant";
 import { wrongChart } from "@/lib/assistant/wrongChart";
 import { mayName, named, useCommands } from "@/lib/assistant/useCommands";
 import { bare } from "@/lib/assistant/ask";
-import { command } from "@/lib/assistant/commands";
+import { VALUE } from "@/lib/assistant/press";
 import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { handed } from "@/lib/assistant/handover";
 import { Cards } from "../assistant/Cards";
@@ -76,21 +76,25 @@ function Inner({ id }: { id: string }) {
   const here = w.enc ? { patient_id: w.enc.patient_id, first_name: w.enc.first_name, last_name: w.enc.last_name, dob: w.enc.dob, phone: w.enc.phone } : null; usePatientHere(here); useChartChanged(w.enc?.patient_id, () => w.refreshChart());
   const cmd = useCommands({ me: "provider", here, visit: true, otherwise: (words) => helper.type(words) }), asks = useRef(0);
   const ask = (words: string) => {
-    const mine = ++asks.current, own = () => helper.type(words); if (wrongChart(bare(words)) !== null) { cmd.close(); return own(); }      // "Move this note to Maria Garcia" is about these words, not about that chart
-    if (cmd.tell(words, "typed")) return helper.close(); cmd.close();
+    const mine = ++asks.current, own = () => helper.type(words); if (wrongChart(bare(words)) !== null) { cmd.drop(); return own(); }      // "Move this note to Maria Garcia" is about these words, not about that chart
+    if (cmd.tell(words, "typed")) return helper.close(); cmd.drop();
     if (!mayName(words)) return own();
     void named(words, here).then((x) => { if (mine === asks.current) { if (x) { helper.close(); cmd.elsewhere(words, x.who, x.sure, own); } else own(); } }, () => mine === asks.current && own());      // nobody could look the name up: this patient's record, whose name stands over the answer
   };
   // "Open Nora and show me her last pressure", said on another page: the question came along (handover.ts)
   useEffect(() => { const e = w.enc; if (!e || !helper.can) return; const x = handed("ask", (y) => y.patient_id === e.patient_id); if (x) ask(x.words); }, [w.enc?.encounter_id, helper.can]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const told = useRef({ helper, cmd, here }); told.current = { helper, cmd, here };
+  const told = useRef({ helper, cmd, here, w }); told.current = { helper, cmd, here, w };
   const spoken = useRef({ ...helper.assist,
     // asked with the assistant's own button: never a part of the note
-    heard: (text: string, live: boolean, part: boolean) => { const { helper, cmd, here } = told.current, on = helper.can && helper.mode !== "off" && wrongChart(bare(text)) === null; asks.current++; cmd.close(); if (on && !part && !/[\ue000-\uf8ff]/.test(text) && cmd.tell(text, "said")) { helper.close(); return ""; }
+    heard: (text: string, live: boolean, part: boolean) => { const { helper, cmd, here } = told.current, on = helper.can && helper.mode !== "off" && wrongChart(bare(text)) === null; asks.current++; cmd.drop(); if (on && !part && !/[\ue000-\uf8ff]/.test(text) && cmd.tell(text, "said")) { helper.close(); const cut = live ? text.search(/[,;]/) : -1, tail = cut < 0 ? "" : text.slice(cut + 1).trim(); return VALUE(tail) ? tail : ""; }      // "Book Otto Friday for pain, cornea clear left eye": the finding is dictated, too. Twice is seen, not at all is lost
       const mine = asks.current; if (on && !live && mayName(text)) void named(text, here).then((x) => { if (x && mine === asks.current) { helper.close(); cmd.elsewhere(text, x.who, x.sure, () => helper.type(text)); } }, () => {});
       return helper.assist.heard(text, live, part); },
-    // "Chart, open Otto Beispiel." in the middle of the dictation, as a passage of its own. Everything else is the dictation's
-    take: (text: string, waits: boolean, fresh: boolean, began: number) => { const { helper, cmd } = told.current, t = bare(text); if (waits && helper.can && helper.mode !== "off" && t !== text.trim()) { const c = command(t, { today: "2000-01-01", visit: true }); if (c?.[0].do === "open" && cmd.tell(t, "said")) return ""; } return helper.assist.take(text, waits, fresh, began); } }).current;
+    // "Chart, open Otto Beispiel." in the middle of the dictation, as a passage of its own. "Chart open angles both eyes." begins the same way, so the words STAY in the text; only when a patient has
+    // exactly this name is the chart offered, and choosing it takes them out
+    take: (text: string, waits: boolean, fresh: boolean, began: number) => { const left = helper.assist.take(text, waits, fresh, began), { helper: h, cmd } = told.current, t = bare(text);
+      if (left.trim() && waits && h.can && h.mode !== "off" && t !== text.trim()) cmd.offer(t, async () => { const { w } = told.current, at = w.transcript.lastIndexOf(left.trim()), drawn = () => new Promise((r) => setTimeout(r, 60)); if (at < 0) return;
+        w.setText((w.transcript.slice(0, at).trimEnd() + " " + w.transcript.slice(at + left.trim().length).trimStart()).trim()); await drawn(); await told.current.w.words.flush(3000); await drawn(); });      // kept first: else leaving asks about words that are saved a second later
+      return left; } }).current;
   const dict = useDictation(w.onCommit, helper.can ? spoken : undefined);
   const [cancelling, setCancelling] = useState(false);
   const [finishing, setFinishing] = useState<false | "make" | "add" | "auto" | "said">(false);   // what happens once the last words are written down
@@ -217,7 +221,7 @@ function Inner({ id }: { id: string }) {
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
         {w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={waits} shown={cancelling} onClose={() => setCancelling(false)} />}
-        <ActionBar w={w} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} live={live} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

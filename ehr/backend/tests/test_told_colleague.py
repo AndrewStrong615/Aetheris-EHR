@@ -1,6 +1,7 @@
 """POST /tasks: a colleague is asked to do something outside a visit ("Tell the front desk to call Nora", from the assistant on any page)."""
 import uuid
 
+import psycopg
 import pytest
 
 from tests.test_phase1 import ADMIN, env, login  # noqa: F401  (env: a fresh database for this module)
@@ -54,3 +55,28 @@ def test_what_is_refused(env, h, pid):
     assert c.post("/tasks", headers=h["elsewhere"], json={"role": "frontdesk", "title": "call", "patient_id": pid}).status_code == 404
     assert c.post("/tasks", json={"role": "frontdesk", "title": "call"}).status_code == 401
     assert len(of(env, h, "frontdesk")) == before
+
+
+def test_a_chore_about_nobody_is_no_doctors_decision(env, h):
+    c = env["client"]
+    tid = c.post("/tasks", headers=h["frontdesk"], json={"role": "biller", "title": "Order blue toner"}).json()["task_id"]
+    assert c.post(f"/tasks/{tid}/done", headers=h["biller"], json={"resolution": "no money", "outcome": "not-done"}).status_code == 200
+    assert not [t for t in of(env, h, "provider").values() if "blue toner" in t["title"]]
+
+
+def test_words_that_put_a_call_first_put_this_first(env, h, pid):
+    c = env["client"]
+    for title, urgent in (("Nora has sudden vision loss", True), ("She sees flashes since this morning", True), ("Call her about the glasses", False)):
+        r = c.post("/tasks", headers=h["frontdesk"], json={"role": "provider", "title": title, "patient_id": pid})
+        assert r.json()["urgent"] is urgent and of(env, h, "provider")[r.json()["task_id"]]["urgent"] is urgent
+    assert c.post("/tasks", headers=h["frontdesk"], json={"role": "provider", "title": "Poster about sudden vision loss"}).json()["urgent"] is False
+
+
+def test_only_what_a_physician_asked_for_or_what_is_urgent_is_late_for_the_physicians(env, h, pid):
+    c = env["client"]
+    ids = {k: c.post("/tasks", headers=h[asks], json={"role": "technician", "title": title, "patient_id": pid}).json()["task_id"]
+           for k, asks, title in (("doctor", "provider", "Recheck her glasses"), ("staff", "frontdesk", "Look for her glasses"), ("urgent", "frontdesk", "She has severe pain"))}
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("UPDATE tasks SET created_at = created_at - interval '5 days' WHERE task_id = ANY(%s::uuid[])", (list(ids.values()),))
+    late = {t["task_id"] for t in c.get("/tasks/overlooked", headers=h["provider"]).json()}
+    assert {k for k, v in ids.items() if v in late} == {"doctor", "urgent"}
