@@ -550,7 +550,9 @@ def test_the_address_a_child_and_what_is_missing(env, h, owing):
     force(env, "UPDATE patients SET zip = '78701' WHERE patient_id = %s", pid)
     assert not s["no_address"] and s["page"]["to"][1:] == ["4 Elm St", "Austin, TX 78701"] and s["page"]["to"][0] == s["page"]["patient"]
     today = dt.date.fromisoformat(db_today(env))
-    for born, child in ((today.replace(year=today.year - 18, day=min(today.day, 28)), today.day > 28), (dt.date(today.year - 9, 5, 5), True)):
+    # 18 today (or a few days ago: 18 years back there may be no such day) is no child; who turns 18 on the first of next month still is one, on every day of the year
+    soon = (today.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    for born, child in ((today.replace(year=today.year - 18, day=min(today.day, 28)), False), (soon.replace(year=soon.year - 18), True), (dt.date(today.year - 9, 5, 5), True)):
         force(env, "UPDATE patients SET dob = %s WHERE patient_id = %s", born, pid)
         assert page(env, h, pid)["page"]["to"][0].startswith("Parent or guardian of ") == child, born
 
