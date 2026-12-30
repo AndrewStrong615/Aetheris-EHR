@@ -3,6 +3,7 @@
 // The newest one stands open, the ones before wait behind "Earlier". An answer in it is as old as the time beside it; a press on the words asks anew.
 import { useEffect, useRef, useState } from "react";
 import * as thread from "@/lib/assistant/thread";
+import { useReader } from "@/lib/assistant/useReader";
 import { MenuItem } from "../encounter/Menu";
 import { CLOSE, Round } from "../encounter/Assistant";
 import "./bar.css";
@@ -13,7 +14,8 @@ const at = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", 
 export function Talk({ hide, only, here, ask, off }: { hide?: boolean; /** the patient of the page: what was answered about another one stands behind "Earlier", with the name */ here?: string; only?: number; ask: (words: string) => void; off?: boolean }) {
   const turns = thread.useThread(), last = turns.at(-1), shut = thread.useShut(), [more, setMore] = useState(false), [all, setAll] = useState(false), box = useRef<HTMLElement>(null);
   useEffect(() => { const f = () => { setMore(true); requestAnimationFrame(() => box.current?.scrollIntoView({ block: "nearest" })); }; addEventListener("aetheris:earlier", f); return () => removeEventListener("aetheris:earlier", f); }, []);
-  const now = !!last && (only === undefined ? !hide : last.id === only) && !!last.it && last.id > shut && Date.now() - last.at < 10 * 60e3 && (!here || !last.pids?.length || last.pids.includes(here)) ? last : null, before = turns.filter((t) => t !== now && (t.it || t.you)).reverse();
+  const asks = !!useReader().offer;      // "Did you mean ...?" stands below, with its buttons
+  const now = !!last && !asks && (only === undefined ? !hide : last.id === only) && !!last.it && last.id > shut && Date.now() - last.at < 10 * 60e3 && (!here || !last.pids?.length || last.pids.includes(here)) ? last : null, before = turns.filter((t) => t !== now && (t.it || t.you)).reverse();
   if (!now && !more) return null;
   const row = (t: thread.Turn) => <li key={t.id}><span className="muted small">{at(t.at)}{t.who ? ` · ${t.who}` : ""}</span> <button className="mini" onClick={() => ask(t.you)} disabled={off} title="Ask this again">{t.you}</button>{t.it && <div className="it muted">{t.it}</div>}</li>;
   return <section ref={box} className="cmd talk" aria-label="The conversation" data-testid="talk">

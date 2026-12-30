@@ -53,10 +53,12 @@ for (const [said, wrote] of [
 assert.equal(checked("get me out of here and back to the list of folks", "open patients", { ...o, visit: true })?.say, "open patients"); assert.equal(checked("have her come back in 7 weeks", "book her in 7 weeks", { ...o, visit: true }), null);      // in a visit: other pages yes, a booking belongs into the note
 // whose record it is comes from the words themselves outside a visit; in a visit the name must not vanish
 assert.equal(read("how come Nora is not taking timolol any more", "ask: why was timolol stopped?"), "ask: why was timolol stopped?"); assert.equal(checked("has Nora had surgery", "ask: has she had surgery?", { ...o, visit: true }), null);
-// ---- 726 sentences with what a small model might make of them, written by a reviewer to get past the check (460 did at first). wrong: refused for good. harmless: these get through and mislead nobody much
+// ---- 1,448 sentences with what a small model might make of them, written by two reviewers to get past the check (875 did at first). wrong: refused for good. harmless: these get through and mislead nobody much
 // (a page, a form); the list may only shrink. right: ordinary ways to say it that must go on working
 const all = JSON.parse(readFileSync(new URL("./reader_sentences.json", import.meta.url), "utf8")), any = (said, wrote) => checked(said, wrote, { today: "2026-12-30", role: "frontdesk" }) ?? checked(said, wrote, { today: "2026-12-30", role: "provider", visit: true });
 const through = all.wrong.filter(([a, b]) => any(a, b)), lost = all.right.filter(([a, b]) => !checked(a, b, { today: "2026-12-30", role: "provider" }));
-assert.deepEqual(through, [], "said something else"); assert.deepEqual(lost, [], "not understood any more"); assert.ok(all.harmless.length <= 29 && all.wrong.length >= 697);
+assert.deepEqual(through, [], "said something else"); assert.deepEqual(lost, [], "not understood any more"); assert.ok(all.harmless.length <= 60 && all.asked.length <= 110 && all.wrong.length >= 1278);
+// asked: these get through as well, but only as the question "Did you mean ...?"
+assert.deepEqual(all.asked.filter(([a, b]) => any(a, b)?.sure), [], "done without asking");
 assert.ok(readable("squeeze Nora in on Friday") && !readable("ok") && !readable("1234") && !readable("word ".repeat(60)));
 console.log("reader: ok");

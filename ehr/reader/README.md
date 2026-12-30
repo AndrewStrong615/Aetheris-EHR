@@ -13,5 +13,5 @@ python export.py out/ reader-1/              # its own Python environment, see t
 ```
 
 A new wording the assistant should understand: a template in `sentences.py`, a pair in `web/e2e/reader_unit.mjs` (both what must go through and what must not), train again. A new model needs a
-new name (`reader-2`): browsers keep the old files. The files go to this repository's releases; their fingerprints into `web/reader_files.mjs`, their size into `web/lib/assistant/readerModel.ts`.
+new name (`reader-2`): browsers keep the old files. The files lie in `reader-1/` here (123 MB; replace the folder, do not add a second one: every version stays in git's history); their fingerprints go into `web/reader_files.mjs`, their size into `web/lib/assistant/readerModel.ts`.
 A better model never makes the check looser: the check is what keeps a made-up name, eye or number out, not the model.
