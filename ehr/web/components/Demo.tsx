@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { ASSISTANT_PATIENT } from "@/lib/demo";
 import { ASSISTANT_ENABLED, WORKSPACE_ENABLED } from "@/lib/encounter/flag";
 import { Menu, MenuItem } from "@/components/encounter/Menu";
-import { useTalking } from "@/lib/assistant/useLive";
 import { engineState, kept, NOT_HERE, NOT_KEPT } from "@/lib/demo_engine";
 
 // Everything a visitor could look for and not find. A part that is added to the demo leaves this sentence.
@@ -14,9 +13,7 @@ export const LEFT_OUT = "The note, its questions, the drug checks and the codes 
 export function DemoBanner() {
   const [s, set] = useState<string>(engineState);
   useEffect(() => { const f = () => set(kept ? engineState : "full"); f(); addEventListener("demo-engine", f); return () => removeEventListener("demo-engine", f); }, []);
-  const talking = useTalking();      // with a key typed in, "nothing is sent" would not be true any more
   return <span role="status">{s === "full" ? NOT_KEPT : s === "loading" ? "DEMO: loading the note maker and its checks (about 10 MB, once)…" : s === "broken" ? NOT_HERE
-    : talking ? "DEMO: made-up patients only. What Claude needs for an answer goes to Anthropic with your key; nothing is billed to a patient."
     : "DEMO: runs only in your browser with made-up patients. No server, nothing is sent or billed."}</span>;
 }
 
@@ -37,7 +34,7 @@ export function ReadyDictations({ onPick, patient }: { onPick: (text: string) =>
 const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?", "why was timolol stopped?", "can she take Diamox?", "which pressure drops are left?", "show the patient the pressure"];
 /** Where to try it. */
 export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
-  ? <p className="muted sm" data-testid="assistant-hint">The assistant is on every page. Try “Open Nora Examplewood”, “Book Nora tomorrow at 3 for a pressure check” or “Add an allergy to sulfa for Nora” in the line above, answer it (“yes, add it”, “no, Friday”, “undo that”), or say where to go (“go to her insurance”). To talk freely, put in your own Claude key: the three dots beside the line.</p> : null;
+  ? <p className="muted sm" data-testid="assistant-hint">The assistant is on every page. Try “Open Nora Examplewood”, “Book Nora tomorrow at 3 for a pressure check” or “Add an allergy to sulfa for Nora” in the line above, answer it (“yes, add it”, “no, Friday”, “undo that”), or say where to go (“go to her insurance”). Say it in your own words, too: then it offers to load its own small AI model, which runs on your device.</p> : null;
 export function AskByPress({ a, live }: { a: { press: (words: string, live: boolean) => void }; live: boolean }) {
   return <p className="small ready" data-testid="ask-by-press">{ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
 }

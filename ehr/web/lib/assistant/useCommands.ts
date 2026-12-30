@@ -52,7 +52,7 @@ export const exact = (p: { first_name: string; last_name: string }, who: string)
 
 /** otherwise: what is done with the words when they were no command after all (nobody has that name). Undefined: this page has nothing else to offer. */
 export function useCommands(o: { me: Role | null; here: Here | null; /** the open visit on the screen */ visit?: boolean; otherwise?: (words: string, how: How) => void;
-  /** a question asked before, now about this patient */ again?: (q: string, p: Patient) => void; /** shows the whole conversation */ earlier?: () => void; /** puts an example into the box */ fill?: (words: string) => void; /** the visit can undo a correction of its note, too */ undoes?: () => { label: string; go: () => void } | null; /** Claude answers (live.ts): what this file does not know goes there */ live?: () => boolean }) {
+  /** a question asked before, now about this patient */ again?: (q: string, p: Patient) => void; /** shows the whole conversation */ earlier?: () => void; /** puts an example into the box */ fill?: (words: string) => void; /** the visit can undo a correction of its note, too */ undoes?: () => { label: string; go: () => void } | null }) {
   const [card, setCard] = useState<Card | null>(null), [held, setHeld] = useState(""), [hint, setHint] = useState(""), n = useRef(0), now = useRef(o); now.current = o;
   const shown = useRef(card); shown.current = card;
   const since = useRef(0);      // when the card that stands there was shown: an answer counts only for a card somebody can have read
@@ -99,8 +99,6 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
   const answers = (t: Talk | null, words: string, how: How): boolean => {
     const c = shown.current; if (!c || c.is === "busy" || c.is === "help") return false;
     const stores = c.is === "add" || c.is === "task" || (c.is === "booked" && c.what !== "move") || (c.is === "say" && !!c.acts?.some((a) => a.stores)), choice = c.is === "who" || c.is === "booked", tip = (s: string) => { setHeld(""); setHint(s); return true; };
-    // Claude asked something after this card was shown: then nobody can tell which of the two a "yes" is for
-    const both = () => { const x = thread.all().at(-2); return !!x?.live && /\?/.test(x.it) && thread.all().at(-1)!.at >= since.current; };
     const press = (k?: number) => { if (storing.current) return tip("One moment, please."); if (Date.now() - since.current < 700) return tip("This came up only just now. Please read it, then say it again."); const got = pressCard(k); return got === "done" ? (setHeld(""), setHint(""), true) : got === "none" ? false : tip(got); };
     if (c.is === "say" && !c.acts?.length) return false;
     if (c.is === "booked" && c.what === "cancel" && /^\W*(?:please )?cancel\b/i.test(words) && !(t?.do === "yes" && t.verb !== "cancel")) return command(words, { today: local(), visit: now.current.visit }) ? false : tip("Which one? Press the booking to cancel, or say “no”.");
@@ -109,7 +107,6 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
       const fits: Record<string, string[]> = { add: ["add"], task: ["send", "add"], who: ["open", "add"], booked: c.is === "booked" ? [{ move: "move", cancel: "cancel", checkin: "check" }[c.what]] : [], say: ["open", "start", "add", "cancel"] };
       if (t.verb && t.verb !== "it" && !fits[c.is]?.includes(t.verb)) return tip("That does not fit what stands here. Please press the button.");
       if (t.weak && !t.verb) return tip(choice ? "Which one? Press it, or say “the second one”." : c.is === "task" ? "To send it: say “yes, send it”, or press the button." : "To do it: say “yes, do it”, or press the button.");
-      if (!t.verb && both()) return tip("Is that “yes” for this, or for the question below? Please press the button here, or say “yes, do it”.");
       if (stores && how === "said" && !t.verb) return tip(c.is === "task" ? "To be sure: say “yes, send it”, or press the button." : "To be sure: say “yes, do it”, or press the button.");
       return press() || tip(choice ? "Which one? Press it, or say “the second one”." : "Please press the button.");
     }
@@ -123,29 +120,28 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
     return false;
   };
 
-  /** The small words that belong to the conversation (talk.ts). False: they are for somebody else (a question, Claude, the visit's own assistant). */
+  /** The small words that belong to the conversation (talk.ts). False: they are for somebody else (a question, the visit's own assistant). */
   const converse = (t: Talk, words: string, how: How): boolean => {
-    const { visit, here, live, me } = now.current, l = thread.last(), alive = !!live?.();
+    const { visit, here, me } = now.current, l = thread.last();
     if (waiting.current) { if (["say", "scroll", "earlier"].includes(t.do)) { /* these take nothing away */ } else { setHeld(words); return true; } }
     const mine = () => ++n.current, say = (lines: string[], acts?: Act[]) => { if (!waiting.current) put(mine(), { is: "say", words, lines, acts }); else thread.came(lines[0]); return true; };
     if (t.do === "scroll") { const at = document.scrollingElement ?? document.documentElement, top = { top: 0, bottom: at.scrollHeight, up: at.scrollTop - innerHeight * 0.8, down: at.scrollTop + innerHeight * 0.8 }[t.to]; scrollTo({ top, behavior: "smooth" }); return true; }
     if (t.do === "back") { const to = thread.before(); if (!to) return say(["There is no page before this one."]); close(); thread.came("Went back."); if (askLeave()) go(to); return true; }
     if (t.do === "refresh") { close(); if (askLeave()) location.reload(); return true; }
     if (t.do === "signout") return say(["Sign out?"], [{ label: "Sign out", main: true, go: () => signOut() }]);
-    if (t.do === "earlier") { if (alive) return false; now.current.earlier?.(); return true; }
+    if (t.do === "earlier") { now.current.earlier?.(); return true; }
     if (t.do === "clear") { close(); thread.forget(); dispatchEvent(new Event("aetheris:forget")); return true; }
     if (t.do === "part") return part(t, words, how);
-    if (t.do === "say") return alive ? false : say(t.lines);
+    if (t.do === "say") return say(t.lines);
     if (visit && t.do !== "undo") return false;
-    if (t.do === "how") { const h = t.how; if (alive) return false; if (!h) return say(["I cannot explain that. This is what I can do:"], [{ label: "Show me", main: true, go: () => put(++n.current, { is: "help", words }) }]);
+    if (t.do === "how") { const h = t.how; if (!h) return say(["I cannot explain that. This is what I can do:"], [{ label: "Show me", main: true, go: () => put(++n.current, { is: "help", words }) }]);
       const p = h.part && PARTS.find((x) => x.key === h.part), path = p ? p.at : h.path;
       return say(h.lines, [...(h.example ? [{ label: `Try: “${h.example}”`, go: () => { close(); now.current.fill?.(h.example!); } }] : []), ...(path && mayOpen(me!, path) && !on(path) ? [{ label: h.label ?? "Open it", go: () => { close(); leaveWith(path, p ? { to: "part", part: p.key } : undefined); } }] : [])]); }
     if (t.do === "undo") {
-      const d = thread.undoable()?.all; if (!d) return alive || visit ? false : say(["Nothing was added just now that I could take back."]);
+      const d = thread.undoable()?.all; if (!d) return visit ? false : say(["Nothing was added just now that I could take back."]);
       const own = now.current.undoes?.(); if (own) return say(["Take back what?"], [{ label: `Undo in the note: ${own.label}`, go: () => { close(); own.go(); } }, { label: `Take off the chart: ${d.map((x) => x.label).join(" and ")}`, go: () => undo(d, words) }]);
       return undo(d, words);
     }
-    if (alive && l?.live) return false;      // the words before were answered by Claude: so are these
     // "no, Friday", "an hour later", "and Otto?": what was told last, changed in one point
     if ((t.do === "when" || t.do === "shift") && l?.p && (l.cmd?.do === "book" || l.cmd?.do === "move")) {
       const c = l.cmd; let { day, time } = c;
@@ -163,7 +159,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
       const { q, cmd: c } = l, m = mine(), still = untouched(); put(m, { is: "busy", words });
       void find(t.who).then(({ rows }) => rows.length || !now.current.otherwise ? whose(m, words, t.who, how, q ? "phone" : c!.do, still, (p) => (q ? (close(), now.current.again?.(q, p)) : act(m, words, [{ ...c!, who: t.who } as Cmd], p, still))) : m === n.current && (close(), now.current.otherwise(words, how))).catch((x) => put(m, { is: "say", words, lines: [errText(x)], bad: true })); return true;
     }
-    if (["yes", "no", "nth"].includes(t.do)) return alive ? false : t.do === "no" ? (now.current.otherwise ? (close(), true) : true) : t.do === "yes" && t.weak ? say(["Good."]) : say([here && l?.p ? "I did not ask anything just now. Please say what to do." : "Nothing is waiting for an answer. Please say what to do."]);
+    if (["yes", "no", "nth"].includes(t.do)) return t.do === "no" ? (now.current.otherwise ? (close(), true) : true) : t.do === "yes" && t.weak ? say(["Good."]) : say([here && l?.p ? "I did not ask anything just now. Please say what to do." : "Nothing is waiting for an answer. Please say what to do."]);
     return false;
   };
 
@@ -178,8 +174,8 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
 
   /** "Go to her insurance": on this page it is shown; on another one it is opened there. It presses nothing. */
   const part = (t: Extract<Talk, { do: "part" }>, words: string, how: How): boolean => {
-    const { me, visit, live } = now.current, p: Part = t.part;
-    if (!t.go && (me === "provider" || live?.())) return false;      // "show me her allergies" is a question: the record answers
+    const { me, visit } = now.current, p: Part = t.part;
+    if (!t.go && me === "provider") return false;      // "show me her allergies" is a question: the record answers
     const m = ++n.current, say = (lines: string[], acts?: Act[]) => put(m, { is: "say", words, lines, acts });
     const show = async () => { close(); const k = n.current; if (await showPart(p, 3000)) thread.came(`Here: ${p.label}.`); else if (k === n.current) put(++n.current, { is: "say", words, lines: [`This page shows no part called “${p.label}” now.`] }); };
     if (p.at === "visit") { void show(); return true; }
@@ -329,37 +325,15 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
     catch (x) { return `Not sent: ${errText(x)}`; }
     finally { storing.current = false; }
   };
-  /** Claude's hands (live.ts): a command that is worked out already, for a patient who was looked up by number. The same cards, the same presses. Gives back what the page shows now, or that it is being left. */
-  const carry = async (c: Cmd, p: Patient | null): Promise<string> => {
-    if (waiting.current) return `Not done: this waits for the user's own press first: ${waiting.current}`;
-    const m = ++n.current; put(m, { is: "busy", words: "" });
-    try {
-      if (c.do === "task") put(m, { is: "task", words: "", p, role: c.role, title: c.title });
-      else if (c.do === "register") { close(); return leaveWith("/patients", { to: "register", text: c.text }) ? LEAVING : STAYED; }
-      else if (c.do === "page") { if (!mayOpen(now.current.me!, c.path)) { close(); return "That page is not open to this user's role."; } if (on(c.path) && !c.day) { close(); return "The user is on that page already."; } close(); return leaveWith(c.path, c.day ? { to: "day", day: c.day } : undefined) ? LEAVING : STAYED; }
-      else if (p) { const went = await act(m, "", [c], p, () => true); if (went === true) return LEAVING; if (went === false) return STAYED; }
-    } catch (x) { close(); return `That failed: ${errText(x)}`; }
-    const s = shown.current as Card | null; return s ? `${inWords(s)}${["add", "task", "booked", "who"].includes(s.is) || (s.is === "say" && s.acts?.length) ? " (This stands on the screen as a card with its buttons. NOTHING is stored until the user presses.)" : ""}` : "Done.";
-  };
-  /** Shows a part of a page or of a chart. */
-  const goPart = async (key: string, p: Patient | null): Promise<string> => {
-    const { visit } = now.current, x = (visit && VISIT_PARTS.find((y) => y.key === key)) || PARTS.find((y) => y.key === key); if (!x) return "There is no such part.";
-    const show = async () => ((await showPart(x, 3000)) ? `The page shows “${x.label}” now.` : `This page has no part called “${x.label}” now.`);
-    if (x.at === "visit") return show();
-    if (waiting.current && !(x.at === "chart" ? on("/patient") && p && now.current.here?.patient_id === p.patient_id : on(x.at))) return `Not done: this waits for the user's own press first: ${waiting.current}`;
-    if (x.at !== "chart") { if (!mayOpen(now.current.me!, x.at)) return "That page is not open to this user's role."; return on(x.at) ? show() : leaveWith(x.at, { to: "part", part: x.key }) ? LEAVING : STAYED; }
-    if (!p) return "Say which patient (patient_id)."; let there: unknown; const got = await toPart(x, p, async () => { there = await show(); return true; }); return typeof there === "string" ? there : got ? LEAVING : STAYED;
-  };
-  return { card, tell, carry, goPart, offer, elsewhere, close, drop, edit, /** words that wait until the entry on the card is decided */ held, /** what an answer in words still lacks */ hint, press: () => setHeld(" "), add, send, waits, about: (p: Patient | null) => { const c = shown.current; if (c?.is === "task") put(c.n, { ...c, p, not: "" }); } };
+  return { card, tell, offer, elsewhere, close, drop, edit, /** words that wait until the entry on the card is decided */ held, /** what an answer in words still lacks */ hint, press: () => setHeld(" "), add, send, waits, about: (p: Patient | null) => { const c = shown.current; if (c?.is === "task") put(c.n, { ...c, p, not: "" }); } };
 }
-export const LEAVING = "leaving", STAYED = "The page was not left: something on it is not saved, and the user chose to stay.";
 const on = (path: string) => location.pathname.replace(/\/$/, "").endsWith(path);
 const pageName = (me: Role, path: string) => NAV[me].find(([h]) => h === path)?.[1] ?? { "/schedule": "Schedule", "/claims/prices": "Prices", "/sessions": "Sessions", "/bring": "Bring patients over" }[path] ?? path.slice(1);
 const dayWords = (d: string) => new Date(`${d}T12:00`).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
 /** What stands in the conversation when a page is left for another one. */
 const goneTo = (path: string, name: string, x?: { to: string; day?: string; time?: string }) => x?.to === "book" ? `Opened the booking form for ${name}${x.day ? `, ${dayWords(x.day)}` : ""}${x.time ? ` at ${new Date(`2000-01-01T${x.time}`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}. Nothing is booked before you press Book.` : x?.to === "move" ? `Opened the booking of ${name} to move it.` : `Opened: ${name}${/^\/visit|^\/intake/.test(path) ? ", the visit" : /^\/(statement|record|summary)/.test(path) ? `, ${path.slice(1).split("?")[0]}` : ", the chart"}.`;
-/** A card in one line, for the conversation and for Claude. */
-export const inWords = (c: Card): string => c.is === "busy" ? "" : c.is === "help" ? "What I can do." : c.is === "say" ? c.lines.join(" ") : c.is === "who" ? `${c.none}${c.rows.length ? ` ${c.rows.map(nameOf).join(", ")}` : ""}` : c.is === "add" ? `Add for ${nameOf(c.p)}: ${c.rows.map(entry).join(" and ")}? Waits for your press.` : c.is === "task" ? `A task for ${ROLES[c.role]}: “${c.title}”? Waits for your press.` : `Which booking of ${nameOf(c.p)}? ${c.rows.length} to choose from.`;
+/** A card in one line, for the conversation. */
+const inWords = (c: Card): string => c.is === "busy" ? "" : c.is === "help" ? "What I can do." : c.is === "say" ? c.lines.join(" ") : c.is === "who" ? `${c.none}${c.rows.length ? ` ${c.rows.map(nameOf).join(", ")}` : ""}` : c.is === "add" ? `Add for ${nameOf(c.p)}: ${c.rows.map(entry).join(" and ")}? Waits for your press.` : c.is === "task" ? `A task for ${ROLES[c.role]}: “${c.title}”? Waits for your press.` : `Which booking of ${nameOf(c.p)}? ${c.rows.length} to choose from.`;
 export type Commands = ReturnType<typeof useCommands>;
 const EYES: Record<Eye, string> = { OD: ", right eye", OS: ", left eye", OU: ", both eyes", NA: "" };
 export const entry = (r: Entry) => r.do === "allergy" ? `allergy to ${r.substance}${r.reaction ? ` (${r.reaction})` : ""}` : r.do === "medicine" ? `${r.name}${EYES[r.eye]}${r.sig ? `, ${r.sig}` : ""}` : `${r.description}${EYES[r.eye]}`;

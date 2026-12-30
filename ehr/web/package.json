@@ -8,7 +8,6 @@
     "start": "next start"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0",
     "@huggingface/transformers": "^4.3.2",
     "an-array-of-english-words": "2.0.0",
     "next": "^16.5.1",

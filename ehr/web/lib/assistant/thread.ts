@@ -9,9 +9,9 @@ import type { Here } from "./here";
 
 /** Something that was stored and can be taken back. */
 export type Did = { what: "allergies" | "medications" | "problems"; id: string; label: string; p: Here } | { what: "tasks"; id: string; label: string; p: Here | null; /** whose list it stands on: only they can take it off */ role: string; title: string } | { what: "cancelled"; label: string; p: Here; /** to book it again */ slot: { day: string; time: string; reason: string } };
-export type Turn = { id: number; at: number; you: string; it: string; /** whose record the answer came from: their names, and their numbers. It never stands open on another patient's page */ who?: string; pids?: string[]; /** Claude answered */ live?: boolean };
+export type Turn = { id: number; at: number; you: string; it: string; /** whose record the answer came from: their names, and their numbers. It never stands open on another patient's page */ who?: string; pids?: string[] };
 /** What the last words were about. page: where they were said. */
-export type Last = { at: number; page: string; p?: Here | null; cmd?: Cmd; /** a question about a record, without the name */ q?: string; /** the booking that was made or moved with the form: "no, Friday" moves that very one */ booked?: string; /** Claude answered it (live.ts) */ live?: boolean };
+export type Last = { at: number; page: string; p?: Here | null; cmd?: Cmd; /** a question about a record, without the name */ q?: string; /** the booking that was made or moved with the form: "no, Friday" moves that very one */ booked?: string };
 type Talked = { by: string | null; turns: Turn[]; last: Last | null; /** what was stored last */ did?: { at: number; all: Did[] }; /** the last chart that was on the screen */ saw?: { at: number; p: Here }; /** pages in the order they were seen, for "go back" */ trail: string[]; /** up to this turn the conversation was closed by hand */ shut?: number };
 const KEY = "aetheris.talk", KEEP = 30, HOURS = 2 * 3600e3, RECENT = 10 * 60e3, NONE: Talked = { by: null, turns: [], last: null, trail: [] };
 let now: Talked | null = null;
@@ -33,15 +33,15 @@ export const page = () => location.pathname.slice(link("/").length - 1).replace(
 /** Somebody said or typed this. */
 export function said(you: string) { const t = read().turns; write({ turns: [...t, { id: (t.at(-1)?.id ?? 0) + 1, at: Date.now(), you: you.slice(0, 400), it: "" }].slice(-KEEP) }); }
 /** What came of it. A later word about the same sentence takes the place of the earlier one ("Add ...?" becomes "Added ..."). whose: the patients it speaks of. turn: another sentence than the last one. */
-export function came(it: string, whose: readonly (Named | null | undefined)[] = [], x: { live?: boolean; turn?: number } = {}) {
+export function came(it: string, whose: readonly (Named | null | undefined)[] = [], x: { turn?: number } = {}) {
   const t = read().turns, i = x.turn === undefined ? t.length - 1 : t.findIndex((y) => y.id === x.turn), old = t[i]; if (!old || !it) return;
   const all = whose.filter((p, k, a): p is Named => !!p && a.findIndex((y) => y?.patient_id === p.patient_id) === k), pids = all.map((p) => p.patient_id); if (old.it === it && pids.join() === (old.pids ?? []).join()) return;
-  const { who: _, pids: __, ...rest } = old; write({ turns: t.map((y, k) => (k !== i ? y : { ...rest, it: it.slice(0, x.live ? 6000 : 600), ...(all.length && { who: all.map((p) => `${p.first_name} ${p.last_name}`).join(", "), pids }), ...(x.live && { live: true }) })) });
+  const { who: _, pids: __, ...rest } = old; write({ turns: t.map((y, k) => (k !== i ? y : { ...rest, it: it.slice(0, 600), ...(all.length && { who: all.map((p) => `${p.first_name} ${p.last_name}`).join(", "), pids }) })) });
 }
 type Named = { patient_id: string; first_name: string; last_name: string };
 /** The turn these words stand in already, else a new one. The visit's own assistant answers in its own time, also when something else was said meanwhile. */
 export function turnOf(words: string): number {
-  const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(), w = flat(words), x = w && read().turns.slice(-3).reverse().find((t) => !t.live && Date.now() - t.at < 60e3 && (flat(t.you) === w || flat(t.you).includes(w)));
+  const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim(), w = flat(words), x = w && read().turns.slice(-3).reverse().find((t) => Date.now() - t.at < 60e3 && (flat(t.you) === w || flat(t.you).includes(w)));
   if (!x) said(words); return x ? x.id : read().turns.at(-1)!.id;
 }
 /** These words were for somebody else after all (dictation): they are no part of the conversation. */
