@@ -264,7 +264,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   // the first note is on the server, but its answer never came, and the dictation was corrected since
   const E10 = await visit(), lL = await scan('oct_macula', 'OS', E10);
   await page.goto(`${WEB}/visit?id=${E10}`); await pictures(page, lL);
-  await page.route('**/process', async (x) => { await x.fetch(); await x.abort(); });
+  await page.route('**/process', async (x) => { await x.fetch(); await x.abort().catch(() => {}); });      // (the page sends it again for a while: one may still be under way when the route is taken off below)
   await page.locator('[data-testid=dictation] textarea').fill('OCT macula left eye trace fluid.'); await page.click('[data-testid=structure]');
   await page.locator('[data-testid=dictation] textarea').fill('OCT macula left eye dry.');
   await back(page); await page.waitForTimeout(800);
