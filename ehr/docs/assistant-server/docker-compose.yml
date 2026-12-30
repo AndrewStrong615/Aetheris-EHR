@@ -1,0 +1,18 @@
+# The assistant's language model on a server of your own: ../ASSISTANT_SERVER.md. MODEL_HOST and MODEL_KEY stand in a file .env beside this one, which stays out of git.
+services:
+  model:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda      # no graphics card: ghcr.io/ggml-org/llama.cpp:server, and leave out "deploy" (slower)
+    command: ["-m", "/models/reader.gguf", "--host", "0.0.0.0", "--port", "8080", "-ngl", "99", "-c", "8192", "-np", "2", "--log-disable", "--no-webui"]
+    volumes: ["./models:/models:ro"]
+    networks: [inside]
+    restart: unless-stopped
+    deploy: { resources: { reservations: { devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }] } } }
+  lock:
+    image: caddy:2
+    environment: { MODEL_HOST: "${MODEL_HOST:?the name of this server}", MODEL_KEY: "${MODEL_KEY:?openssl rand -hex 32}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "keys:/data"]
+    ports: ["443:443"]
+    networks: [inside, outside]
+    restart: unless-stopped
+networks: { inside: { internal: true }, outside: {} }      # the model itself reaches nothing and nobody
+volumes: { keys: {} }

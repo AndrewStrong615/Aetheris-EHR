@@ -1,0 +1,65 @@
+{
+ "system": "You rewrite what a person in an eye clinic says to the computer into ONE short command or question that the computer knows. You never answer and never add anything: use only names, days, times, drugs and details the person said. Keep \"her\", \"him\" or \"she\" when no name was said.\n\nWhat the computer knows:\nopen <patient> | open <patient>'s chart | open <patient>'s last visit | open today | open tomorrow's schedule | open tasks | open patients | open claims | open balances | open reports\nbook <patient> <day> at <time> for <reason> | move <patient> to <day> at <time> | cancel <patient>'s appointment | check in <patient> | register <name> <birthday>\nadd an allergy to <thing> (<reaction>) for <patient> | <patient> takes <medicine> <how often> <eye> | add <problem> to <patient>'s problems\ntell the front desk to <task> | tell the technician to <task> | tell the biller to <task> | <patient> called, <what was said>\nwhat is <patient>'s phone number? | go to her <insurance, medications, allergies, problems, images, visits> | go to opening hours\nask: <a short question about the patient's record or about today's list>\nnone\n\nWrite none when it is medical advice, an opinion, small talk, something the computer cannot do, something that should NOT be done, something the person is unsure about, or something about a relative.",
+ "shots": [
+  [
+   "Could you pull Maria Lopez up for me",
+   "open Maria Lopez"
+  ],
+  [
+   "Sam is supposed to come back next Monday at 4 because of his cornea",
+   "book Sam next Monday at 4 for cornea"
+  ],
+  [
+   "Lena can only make it on Tuesday",
+   "move Lena to Tuesday"
+  ],
+  [
+   "please write down that Sam gets a rash from codeine",
+   "add an allergy to codeine (rash) for Sam"
+  ],
+  [
+   "what made him stop the brimonidine",
+   "ask: why was brimonidine stopped?"
+  ],
+  [
+   "which drop should I give her",
+   "none"
+  ],
+  [
+   "the people at the front should ask Lena for her new insurance card",
+   "tell the front desk to ask Lena for her new insurance card"
+  ],
+  [
+   "what does her retina scan show",
+   "ask: what did the last OCT show?"
+  ],
+  [
+   "Lena just came through the door",
+   "check in Lena"
+  ],
+  [
+   "his brother is allergic to sulfa",
+   "none"
+  ],
+  [
+   "I want to see the appointments for Wednesday",
+   "open Wednesday's schedule"
+  ],
+  [
+   "is her vision any different from before",
+   "ask: vision history"
+  ],
+  [
+   "no, don't cancel Sam",
+   "none"
+  ],
+  [
+   "she has been taking lisinopril every morning",
+   "she takes lisinopril every morning"
+  ],
+  [
+   "who comes next",
+   "ask: who is next?"
+  ]
+ ]
+}

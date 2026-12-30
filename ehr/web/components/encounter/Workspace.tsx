@@ -26,6 +26,8 @@ import { PARTS } from "@/lib/assistant/talk";
 import { showPart } from "@/lib/assistant/onPage";
 import { Cards } from "../assistant/Cards";
 import { LiveBox, Talk, TalkItems } from "../assistant/Talk";
+import { ReaderItem, ReaderLine } from "../assistant/Reader";
+import { missed, readAs, reading, reads } from "@/lib/assistant/useReader";
 import { Assistant, Reminders } from "./Assistant";
 import { MyPlans } from "./MyPlans";
 import { Ready } from "./Ready";
@@ -84,19 +86,26 @@ function Inner({ id }: { id: string }) {
   const cmd = useCommands({ me: "provider", here, visit: true, otherwise: (words) => helper.type(words), live: () => !!claude.current?.on, undoes: () => { const d = w.fixes.done; return d ? { label: d.say, go: () => { w.fixes.undo(); } } : null; }, earlier: () => dispatchEvent(new Event("aetheris:earlier")) }), asks = useRef(0);
   // The conversation of every page goes on here (thread.ts). In the public demo Claude answers what the visit's own assistant does not know, and what follows on an answer of Claude's; an instruction, a fact,
   // a correction and everything that is dictated stay where they were
-  const [first] = useState(() => thread.all().at(-1)?.id ?? 0), [keyBox, setKeyBox] = useState(false);
+  const [first] = useState(() => thread.all().at(-1)?.id ?? 0), [keyBox, setKeyBox] = useState(false), [isRead, setReads] = useState(false);
   const talker = useLive({ me: w.enc ? "provider" : null, here, cmd, visit: { open: w.open, note: !!w.note, tell: (words) => { if (!helper.can || !instructions(bare(words)).does.length) return "Not understood by the visit as an order, refill, prescription, return visit or letter. Nothing was done: the doctor can dictate it, or you can put it in simpler words.";
     helper.type(words); return "It stands on the screen as a line that waits for the doctor's press. NOTHING is in the note before that press."; } } }); claude.current = talker;
-  other.current = (words, known) => { if (!talker.on || (known && !thread.last()?.live)) return false; thread.turnOf(words); talker.ask(words); return true; };
+  // What the visit's own assistant does not know goes to the reading model first (reader.ts), which may know it in other words: a command, or a question for the record. Whatever it says, the record is asked with the words as they were said
+  const read = (words: string, mine: number, else_: (say?: string) => void) => { setReads(true); void reading(words, { today: new Date().toLocaleDateString("en-CA"), visit: true }).then((r) => { if (mine !== asks.current) return; setReads(false);
+    if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, "typed")) helper.close(); else helper.type(r.say); } else else_(r?.ask ? r.say : undefined); }); };
+  other.current = (words, known) => {
+    if (talker.on) { if (known && !thread.last()?.live) return false; thread.turnOf(words); talker.ask(words); return true; }
+    if (known) return false; if (!reads()) { missed(words); return false; }
+    thread.turnOf(words); read(words, ++asks.current, (say) => helper.asRead(words, say)); return true; };
   const row = helper.asked.at(-1), rowed = useRef({ row: 0, turn: 0 });      // each answer stands under its own words, also when it comes after something else was said
   useEffect(() => { if (!row) return; if (rowed.current.row !== row.id) rowed.current = { row: row.id, turn: thread.turnOf(row.words) }; thread.came([...(row.today ?? []), ...row.lines].join(" "), [here], { turn: rowed.current.turn }); }, [row?.id, row?.lines.join()]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!w.enc) return; thread.step(); const x = handed("part"), p = x && PARTS.find((y) => y.key === x.part); if (p) void showPart(p); }, [!!w.enc]);
   const ask = (words: string) => {
-    if (talker.busy) { talker.stop(); if (/^(?:stop|never ?mind|cancel|wait)\W*$/i.test(words)) return; } thread.said(words);
+    if (talker.busy) { talker.stop(); if (/^(?:stop|never ?mind|cancel|wait)\W*$/i.test(words)) return; } thread.said(words); readAs(null); setReads(false);
     const mine = ++asks.current, own = () => helper.type(words); if (wrongChart(bare(words)) !== null) { cmd.drop(); return own(); }      // "Move this note to Maria Garcia" is about these words, not about that chart
     if (cmd.tell(words, "typed")) return helper.close(); cmd.drop();
     if (!mayName(words)) return own();
-    void named(words, here).then((x) => { if (mine === asks.current) { if (x) { helper.close(); if (talker.on) talker.ask(words); else cmd.elsewhere(words, x.who, x.sure, own); } else own(); } }, () => mine === asks.current && own());      // nobody could look the name up: this patient's record, whose name stands over the answer
+    const whose = () => void named(words, here).then((x) => { if (mine === asks.current) { if (x) { helper.close(); if (talker.on) talker.ask(words); else cmd.elsewhere(words, x.who, x.sure, own); } else own(); } }, () => mine === asks.current && own());      // nobody could look the name up: this patient's record, whose name stands over the answer
+    if (talker.on || !reads() || instructions(bare(words)).does.length) whose(); else read(words, mine, whose);
   };
   // "Open Nora and show me her last pressure", said on another page: the question came along (handover.ts)
   useEffect(() => { const e = w.enc; if (!e || !helper.can) return; const x = handed("ask", (y) => y.patient_id === e.patient_id); if (x) ask(x.words); }, [w.enc?.encounter_id, helper.can]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -230,8 +239,8 @@ function Inner({ id }: { id: string }) {
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
         {assistant && <Assistant a={helper} enc={enc} live={live} off={off} mic={dict} beside={mid && side} made={!!w.note} differs={under} ask={ask} once={once}
-          menu={<TalkItems live={talker} settings={() => { cmd.drop(); setKeyBox(true); }} />}
-          ready={<>{keyBox && <LiveBox live={talker} close={() => setKeyBox(false)} />}<Talk live={talker} only={first} here={w.enc.patient_id} ask={ask} off={off} /><Cards c={cmd} off={off} /><MyPlans own={helper.own} made={!!w.note} off={off} /><Told a={helper} off={off} /><Ready a={helper} made={!!w.note} off={off} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} />}
+          menu={<><TalkItems live={talker} settings={() => { cmd.drop(); setKeyBox(true); }} /><ReaderItem /></>}
+          ready={<>{keyBox && <LiveBox live={talker} close={() => setKeyBox(false)} />}<Talk live={talker} only={first} here={w.enc.patient_id} ask={ask} off={off} />{isRead && <p className="muted small" role="status">Reading that…</p>}<ReaderLine again={ask} /><Cards c={cmd} off={off} /><MyPlans own={helper.own} made={!!w.note} off={off} /><Told a={helper} off={off} /><Ready a={helper} made={!!w.note} off={off} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} />}
         <div className={mid ? "paperlay" + (side ? "" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} menu={menu} />
             {!mid && w.open && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}

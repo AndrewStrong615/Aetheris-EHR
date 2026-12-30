@@ -1,0 +1,14 @@
+# Only the one question the EHR asks, only with the key, only encrypted. No access log: the words can name a patient.
+{$MODEL_HOST} {
+	# Inside a clinic, where the name is not on the internet, take the # away: Caddy then makes its own certificate (ASSISTANT_SERVER.md, step 4)
+	# tls internal
+	@ehr {
+		method POST
+		path /v1/chat/completions
+		header Authorization "Bearer {$MODEL_KEY}"
+	}
+	handle @ehr {
+		reverse_proxy model:8080
+	}
+	respond 404
+}
