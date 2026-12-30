@@ -26,6 +26,7 @@ import { showPart } from "@/lib/assistant/onPage";
 import { Cards } from "../assistant/Cards";
 import { Talk, TalkItems } from "../assistant/Talk";
 import { ReaderItem, ReaderLine } from "../assistant/Reader";
+import { readable } from "@/lib/assistant/reader";
 import { missed, offer, readAs, reading, reads, replied } from "@/lib/assistant/useReader";
 import { Assistant, Reminders } from "./Assistant";
 import { MyPlans } from "./MyPlans";
@@ -78,7 +79,7 @@ function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
 
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
-  const other = useRef<((words: string, known: boolean) => boolean) | null>(null);
+  const other = useRef<((words: string, known: boolean, aloud?: boolean) => boolean) | null>(null);
   const takes = useTakes(w), helper = useAssistant(w, takes.heard, other);
   // "Open Otto Beispiel", "Add sulfa to her allergies": what the assistant does on every page (useCommands.ts), told in the visit. What it does not know goes to the visit's own assistant
   const here = w.enc ? { patient_id: w.enc.patient_id, first_name: w.enc.first_name, last_name: w.enc.last_name, dob: w.enc.dob, phone: w.enc.phone } : null; usePatientHere(here); useChartChanged(w.enc?.patient_id, () => w.refreshChart());
@@ -86,13 +87,14 @@ function Inner({ id }: { id: string }) {
   // The conversation of every page goes on here (thread.ts)
   const [first] = useState(() => thread.all().at(-1)?.id ?? 0), [isRead, setReads] = useState(false);
   // What the visit's own assistant does not know goes to the reading model first (reader.ts), which may know it in other words: a command, or a question for the record. Whatever it says, the record is asked with the words as they were said
+  // go: not as if it had been typed, so that a visit is never left on a guess; aloud: the words were spoken, so the answer is said, too
   // how: a chart opens by itself only for a name that was typed; words that came by voice (or from who knows where) end at a press
-  const read = (words: string, mine: number, else_: (say?: string) => void, how: "typed" | "said" = "said") => { setReads(true); void reading(words, { today: new Date().toLocaleDateString("en-CA"), visit: true }).then((r) => { if (mine !== asks.current) return; setReads(false);
-    if (r && !r.ask && !r.sure) offer(words, r.say, () => { if (cmd.tell(r.say, "typed")) helper.close(); else helper.type(r.say); });      // it was read on the screen, so it counts as typed
-    else if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, how)) helper.close(); else helper.type(r.say); } else else_(r?.ask ? r.say : undefined); }); };
-  other.current = (words, known) => {
-    if (known) return false; if (!reads()) { missed(words); return false; }
-    thread.turnOf(words); read(words, ++asks.current, (say) => helper.asRead(words, say)); return true; };
+  const read = (words: string, mine: number, else_: (say?: string) => void, how: "typed" | "said" = "said", aloud = false) => { const go = (say: string) => helper.asRead(say, undefined, aloud ? "read" : ""); setReads(true); void reading(words, { today: new Date().toLocaleDateString("en-CA"), visit: true }).then((r) => { if (mine !== asks.current) return; setReads(false);
+    if (r && !r.ask && !r.sure) offer(words, r.say, () => { if (cmd.tell(r.say, "typed")) helper.close(); else go(r.say); });      // it was read on the screen, so it counts as typed
+    else if (r && !r.ask) { readAs({ said: words, say: r.say }); if (cmd.tell(r.say, how)) helper.close(); else go(r.say); } else else_(r?.ask ? r.say : undefined); }); };
+  other.current = (words, known, aloud) => {
+    if (known || !readable(words)) return false; if (!reads()) { missed(words); return false; }
+    thread.turnOf(words); read(words, ++asks.current, (say) => helper.asRead(words, say, aloud ? "own" : ""), "said", aloud); return true; };
   const row = helper.asked.at(-1), rowed = useRef({ row: 0, turn: 0 });      // each answer stands under its own words, also when it comes after something else was said
   useEffect(() => { if (!row) return; if (rowed.current.row !== row.id) rowed.current = { row: row.id, turn: thread.turnOf(row.words) }; thread.came([...(row.today ?? []), ...row.lines].join(" "), [here], { turn: rowed.current.turn }); }, [row?.id, row?.lines.join()]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!w.enc) return; thread.step(); const x = handed("part"), p = x && PARTS.find((y) => y.key === x.part); if (p) void showPart(p); }, [!!w.enc]);

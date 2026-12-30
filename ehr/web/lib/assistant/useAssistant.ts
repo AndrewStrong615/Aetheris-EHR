@@ -111,8 +111,8 @@ const saidOf = (rows: TakesRow[], q: { what: Ask["what"]; words: string }) => {
 };
 /** The search knew what was asked, not only some of the words. */
 const understood = (l: Look) => !!(l.short || l.story || l.who || l.since || l.worked || l.may || l.kind || Object.keys(l.beside?.fields ?? {}).length);
-/** freed: whoever is asked first for what nobody here knows (the reading model, reader.ts); `known`: a question this file has an answer to. True: it is answered there. */
-export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = [], freed?: { current: ((words: string, known: boolean) => boolean) | null }) {
+/** freed: whoever is asked first for what nobody here knows (the reading model, reader.ts); `known`: a question this file or the clinic's lists have an answer to; aloud: it was spoken, so the answer is said, too. True: it is answered there. */
+export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = [], freed?: { current: ((words: string, known: boolean, aloud?: boolean) => boolean) | null }) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");
   useEffect(() => { setModeState(modeOf()); }, []);
@@ -217,7 +217,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
           const known = heard(inOurs, false).asks.some((x) => x.what !== "free") || !!clinicAsk(inOurs); let better: Look | null = null;
           if (!known) better = await search(inOurs).then((x) => (understood(x) ? x : null), () => null);
           if (seq.current !== mine) return;
-          if (known) { setAsked((a) => a.filter((x) => x.id !== id)); asRead(inOurs); }
+          if (known) { setAsked((a) => a.filter((x) => x.id !== id)); asRead(inOurs, undefined, fresh ? "read" : ""); }
           if (known || better) readAs({ said: asked, say: inOurs }); if (known) return; if (better) look = better;
         }
         if (seq.current !== mine) return;
@@ -359,8 +359,12 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     return true;
   };
   /** The words once more, after the reading model was asked (reader.ts). say: the same question in our own wording, used only when the record's search does not understand the words as they were said. */
-  const asRead = (words: string, say?: string) => { asItIs.current = true; second.current = say ?? ""; try { typed(words); } finally { asItIs.current = false; second.current = ""; } };
+  /** voice: the words were spoken, so they go the way of every spoken question (its answer is said aloud, what is no question stands in the text). "read": it is the model's sentence, of which not a word may get into the text. */
+  const asRead = (words: string, say?: string, voice: "" | "own" | "read" = "") => { asItIs.current = true; second.current = say ?? "";
+    try { if (voice === "own" || (voice && heard(words, false).asks.length)) { const rest = questioned(words, false, false); if (rest && voice === "own") now.current.w.onCommit(rest); } else typed(words); } finally { asItIs.current = false; second.current = ""; } };
   const asItIs = useRef(false), second = useRef("");
+  /** Our own rules have an answer to these words (this record, or the clinic's lists): no model is asked for them. */
+  const ours = (words: string, asks: Found[]) => asks.some((q) => q.what !== "free") || !!clinicAsk(bare(words));
   const typed = (words: string) => {
     let t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
@@ -379,7 +383,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     const about = tells(rest || bare(t)), sure = about.told.some((f) => f.kind !== "maybe"); if (about.off) tell(TAKEN); else if (about.told.length) place(about.told, false);
     if (sure || about.off) { if (!about.rest) { drop(); setSheet(null); setLeft(null); return; } t = about.rest; }
     if (!does.length && !off && !sure && refused(t)) return;
-    const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false); if (!ownOnly.current && !asItIs.current && freed?.current?.(t2, asks.some((q) => q.what !== "free"))) { drop(); setSheet(null); return; } const rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
+    const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false); if (!ownOnly.current && !asItIs.current && freed?.current?.(t2, ours(t2, asks))) { drop(); setSheet(null); return; } const rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]); add(rows.map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })));
   };
   const tell = (s: string) => setNote(muted.current ? [s, SILENT].filter(Boolean).join(" ") : s);      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
@@ -422,7 +426,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
   };
   const questioned = (text: string, live: boolean, part: boolean): string => {
     const { asks, rest } = heard(text, live); if (!now.current.can) return rest; if (now.current.mode === "off") { setAsked((a) => [...a, ...asks.map((q) => ({ id: ++ids.current, words: q.words, what: q.what, lines: ["Not answered: the assistant was turned off."], voice: true }))]); return rest; } pressed.current = !live; told.current = null; setLeft(null);
-    if (!live && !part && !/[\ue000-\uf8ff]/.test(text) && freed?.current?.(text, asks.some((q) => q.what !== "free"))) { setSaid(text.trim()); drop(); setSheet(null); return ""; }      // never while somebody dictates: those words are for the note
+    if (!live && !part && !asItIs.current && !/[\ue000-\uf8ff]/.test(text) && freed?.current?.(text, ours(text, asks), true)) { setSaid(text.trim()); drop(); setSheet(null); return ""; }      // never while somebody dictates: those words are for the note
     if (!asks.length) { tell(`No question was heard${/remind me|reminder/i.test(rest) ? ", and no reminder was kept" : ""}. Press Ask, ask, and wait a moment.`); return rest; }
     const said = rest.replace(/[\ue000-\uf8ff]/g, "…").replace(/\s+/g, " ").trim(), into = said ? `${asks.some((q) => q.what === "remind") ? "This is in your text:" : "Not part of the question, so it is in your text:"} “${said.length > 160 ? said.slice(0, 160) + "…" : said}”` : "";      // the page says it: words between a question and a finding are easily on the wrong side
     tell(into || (part ? "Some of the words were not heard. If the question is not right, correct it above and press Enter or the arrow." : "")); setSaid(asks.map((q) => q.words).join(" "));
