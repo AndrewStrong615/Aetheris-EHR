@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { clock } from "@/lib/time";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
+import { handed } from "@/lib/assistant/handover";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
 import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
@@ -43,7 +44,7 @@ export default function Schedule() {
     return () => clearInterval(t);
   }, [date]);
   useEffect(() => void api<Hours>("/clinic/hours", { background: true }).then(setHours).catch(() => {}), [got]);   // only for the words "closed" and "away" under the date
-  const loadDoctors = () => api("/providers").then((x) => { setProviders(x); setNoDoctors(""); }).catch((x) => setNoDoctors(errText(x)));
+  const loadDoctors = () => api<Doctor[]>("/providers").then((x) => { setProviders(x); setNoDoctors(""); return x; }).catch((x) => { setNoDoctors(errText(x)); return null; });
   useEffect(() => void loadDoctors(), []);
   useEffect(() => setBooking((b) => (b && !b.provider ? { ...b, provider: own(b.p, !!b.move) } : b)), [providers, booking?.call?.task]);   // the list came after the patient was chosen, or a call opened the form
 
@@ -59,6 +60,13 @@ export default function Schedule() {
       start({ ...c, provider_id: c.doctor_id ?? c.answered_by }, { reason: said, call: { task, said, today: c.answer === "today" } });
     }).catch((x) => setMsg({ text: `Could not open the call. ${errText(x)} Press Book on the task again.`, cls: "bad" }));
   }, []);
+  useEffect(() => {   // "Book Nora tomorrow at 3": the assistant filled the form in; nothing is booked before the button is pressed
+    const b = handed("book"), m = b ? null : handed("move"), slot = (x: { day?: string; time?: string }, was?: string) => ({ at: `${x.day ?? was?.slice(0, 10) ?? ymd(new Date())}T${x.time ?? was?.slice(11, 16) ?? "09:00"}`, auto: x.time ? undefined : "looking" as const });   // a time that was named stands, whoever has it
+    if (b) void loadDoctors().then((all) => { const k = (b.doctor ?? "").toLowerCase().split(/\s+/).filter(Boolean), named = k.length ? (all ?? []).filter((d) => { const w = d.full_name.toLowerCase().split(/[^\p{L}'-]+/u); return k.every((x) => w.includes(x)); }) : [];
+      setAdding(true); start(b.p, { ...slot(b), reason: b.reason ?? "", ...(k.length && { provider: named.length === 1 ? named[0].user_id : "" }) });
+      if (b.doctor && named.length !== 1) setMsg({ text: `No single doctor here is called ${b.doctor}. Please choose the doctor.`, cls: "warn" }); });
+    else if (m) { move(m.a); if (m.day || m.time) edit(slot(m, local(new Date(m.a.starts_at)).slice(0, 16))); }
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 2 || reason === booking.call?.said;   // nothing to ask about
   const check = () => api<{ ask: boolean }>(`/patients/${booking!.p.patient_id}/calls/check`, { body: { said: reason, booked: true }, background: true })
     .then((r) => r.ask, () => true).then((ask) => { setAsking({ of, ask }); return ask; });   // no answer: ask

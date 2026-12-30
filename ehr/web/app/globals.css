@@ -455,3 +455,5 @@ html:has(.urgnow) { scroll-padding-bottom: 260px; }
 .pastcall { padding: 6px 0; font-size: 14px; overflow-wrap: anywhere; } .pastcall + .pastcall { border-top: 1px solid var(--line2); }
 @media (pointer: coarse) { .call .acts button, .takecall button, .news button, .call .ordered button, .call .refill .row { min-height: 44px; } .call header a, .calls .waitcall .nmlink { display: inline-flex; align-items: center; min-height: 40px; } }
 .told { color: var(--ink); font-weight: 600; white-space: nowrap; }
+/* the assistant's line on every page (components/assistant): between the page's head and its sheet, as wide as the sheet */
+.barrow { margin: 0 28px; } @media (max-width: 900px) { .barrow { margin: 10px 12px 0; } } @media print { .barrow { display: none; } }

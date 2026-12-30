@@ -3,6 +3,7 @@
 // here. Days or an eye that nobody said are written down here, after asking the physician. Once it has gone the page shows the paper as it went.
 import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
+import { usePatientHere } from "@/lib/assistant/here";
 import { addDays } from "@/lib/encounter/papers";
 import { askBeforeLeaving } from "@/lib/keys";
 import { day, Msg, Shell } from "@/components/Shell";
@@ -23,6 +24,7 @@ export default function PaperPage() {
   const load = async (i: string) => { try { setP(await api(`/papers/${i}`)); setLost(""); } catch (x) { setLost(errText(x)); } };
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
   const open = p && !p.given_at && p.task_status === "open";
+  usePatientHere(p);
   useEffect(() => askBeforeLeaving(() => open && printed ? "Nobody has written down yet how this paper went out, so it stays on the task list. Leave anyway?" : ""), [open, printed]);
   const save = async (path: string, body: unknown, done: string) => {
     if (busy) return;

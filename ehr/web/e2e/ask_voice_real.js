@@ -1,11 +1,11 @@
 // Real-stack check of "Ask by voice" (lib/assistant/press.ts, lib/useDictation.ts), built with NEXT_PUBLIC_ASSISTANT=1, with the real speech model and recordings of a computer voice:
 //  1. with the dictation off: a press, a question without "chart", a pause: answered on the screen and aloud, the microphone is closed again, nothing is dictated;
 //  2. in the middle of a dictation: what was said before the press and after the pause is dictated, in order, the question is not; a finding said behind the question without a pause is;
-//     The same without a press: a question that is simply asked in the dictation (ask.ts plainly);
+//     Without a press a question said in the dictation is dictated; the page offers to answer it (ask.ts plainly);
 //  3. never mind, silence, a microphone that is refused, Stop and Start dictation while a question is open: no dictated word is lost, and the page says what happened.
 // Run: NEXT_PUBLIC_ASSISTANT=1 E2E_REBUILD=1 E2E_SCRIPTS=ask_voice_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
-const { assistant, assistantOpen, inMenu, menuItems } = require('./visit');
+const { assistant, assistantOpen, inMenu } = require('./visit');
 const crypto = require('crypto');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -99,16 +99,13 @@ async function apiLogin(seeded) {
     end = await say('press_eye'); await answered('Right eye: 17 today, 18 on'); console.log(`    during a dictation after ${((await page.evaluate((e) => performance.now() - e, end)) / 1000).toFixed(1)} s`);
     await wait(6000); await say('after'); await has('cornea[^]*macula'); check(!/pressure|17|18|november|december|october/i.test(await text()), 'before the press and after the answer: dictated, the question not: ' + await text());
     check(await phase() === 'recording', 'the dictation went on');
-    // one microphone: a question said in the middle of the dictation, without a press and without "chart"
-    await wait(1500); await page.fill('#tx', ''); await page.keyboard.press('Escape'); const asked0 = await page.getByTestId('answer').count(); check(asked0 === 0, 'nothing is open'); await say('cornea'); await wait(1500); end = await say('plain'); await answered('Right eye: 17 today, 18 on');
-    console.log(`    just asked, answered after ${((await page.evaluate((e) => performance.now() - e, end)) / 1000).toFixed(1)} s`); await wait(6000); await say('after'); await has('cornea[^]*macula');
-    check(!/pressure|17|18|november|december|october/i.test(await text()), 'a question that is simply asked is answered, and only the findings are in the text: ' + await text()); await wait(1500);
-    // the engine writes the drug as "Timilaw" about once in five times: then the page offers the name, and one press asks with it
-    await say('plain_free'); await page.waitForFunction(() => /Stopped on/.test(document.querySelector('[data-testid=found]')?.textContent) || document.querySelector('[data-testid=meant] button'), null, { timeout: 40000 }).catch(async () => { throw new Error('FAILED: not answered: ' + await page.getByTestId('assistant').innerText() + ' | the text: ' + await text()); });
-    if (await page.getByTestId('meant').count()) { console.log('    ' + await page.getByTestId('meant').innerText()); await page.getByTestId('meant').getByRole('button', { name: 'timolol', exact: true }).click(); await page.waitForFunction(() => /Stopped on/.test(document.querySelector('[data-testid=found]')?.textContent), null, { timeout: 10000 }); }
-    check(!/tim[io]l|stop/i.test(await text()), 'one in own words, too: ' + await text()); await wait(5000);
-    // the same kind of question, asked of somebody in the room: their answer brings both into the text
-    await page.fill('#tx', ''); await say('plain_room'); await page.waitForFunction(() => /injection/i.test(document.querySelector('[data-testid=ask-drop]')?.textContent), null, { timeout: 40000 }); await wait(400); console.log('    ' + (await page.getByTestId('ask-drop').innerText()).split('\n').slice(5, 9).join(' | ')); await page.waitForFunction(() => { const l = window.__played.at(-1); return !l || performance.now() > l.at + l.secs * 1000 + 700; }); await say('plain_reply'); await has('last injection[^]*month ago'); check(/Somebody answered it/.test(await page.getByTestId('assistant').innerText()), 'somebody in the room answered: question and answer are dictated: ' + await text()); await wait(1500);
+    // the dictation is not the assistant: a question said in the middle of it, without a press and without "chart", is written down like every other word. One press answers it and takes it out
+    await wait(1500); await page.fill('#tx', ''); await page.keyboard.press('Escape'); const asked0 = await page.getByTestId('answer').count(); check(asked0 === 0, 'nothing is open'); await say('cornea'); await wait(1500); await say('plain'); await has('cornea[^]*pressure');
+    const offer = page.getByTestId('written-question'); await offer.waitFor(); check(await page.getByTestId('answer').count() === 0 && /pressure/i.test(await offer.innerText()), 'it stands in the text, nothing is answered by itself, and the page offers to answer it: ' + await offer.innerText());
+    await page.getByTestId('answer-left').click(); await answered('Right eye: 17 today, 18 on'); check(/cornea/i.test(await text()) && !/pressure/i.test(await text()), 'one press: answered, and out of the text: ' + await text());
+    await wait(6000); await say('after'); await has('cornea[^]*macula'); check(!/pressure|17|18|november|december|october/i.test(await text()), 'only the findings are in the text: ' + await text()); await wait(1500);
+    // the same kind of question, asked of the patient or somebody in the room, and their answer: both are in the text, in their order, and nothing came between
+    await page.fill('#tx', ''); await page.keyboard.press('Escape'); await say('plain_free'); await wait(1500); await say('plain_room'); await wait(1500); await say('plain_reply'); await has('stop[^]*last injection[^]*month ago'); check(await page.getByTestId('answer').count() === 0, 'a talk in the room is dictated whole, and the assistant says nothing: ' + await text()); await wait(1500);
     await wait(1500); await page.fill('#tx', ''); await button.click(); await wait(400); await say('press_on'); await has('cornea clear'); check(!/pressure/i.test(await text()) && /in your text: .*clear/i.test(await page.getByTestId('assistant-note').innerText()), 'a finding said behind the question without a pause is dictated: ' + await text()); await wait(6000);
     await page.fill('#tx', ''); await button.click(); await wait(400); await say('after'); await page.keyboard.press('Escape'); await has('macula'); check(!(await asking()), 'never mind: what was said is dictated');
     // what belongs to the question, and what does not
@@ -126,7 +123,7 @@ async function apiLogin(seeded) {
     // 3. nothing is said, or nothing can be heard
     await page.fill('#tx', ''); await button.click(); await state('hearing'); await state(''); check(/No question was heard/.test(await page.getByTestId('assistant-note').innerText()) && await open() === 0, 'silence: it says so, and the microphone is closed');
     await button.click(); await state('hearing'); await page.getByTestId('ask-never').click(); check(await open() === 0 && !(await asking()), 'never mind closes the microphone');
-    await page.evaluate(() => { window.__denied = true; }); await button.click(); await page.waitForFunction(() => /permission was denied/.test(document.querySelector('[data-testid=assistant-note]')?.textContent)); check(await phase() === 'ready' && (await menuItems(page, 'assistant-menu')).some((x) => x.id === 'ask-voice' && !x.off), 'a refused microphone is said, and typing still works');
+    await page.evaluate(() => { window.__denied = true; }); await button.click(); await page.waitForFunction(() => /permission was denied/.test(document.querySelector('[data-testid=assistant-note]')?.textContent)); check(await phase() === 'ready' && await page.getByTestId('ask-voice').isEnabled(), 'a refused microphone is said, and typing still works');
     for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot(`ask_voice_${w}`); }
     check(!writes.some((x) => !/look-up$|listen$|said-meds$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
     check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');

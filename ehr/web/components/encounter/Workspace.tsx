@@ -13,7 +13,13 @@ import { Context } from "./Context";
 import { NoteColumn, NoteReview } from "./Note";
 import { useTakes } from "@/lib/encounter/useTakes";
 import { useAssistant } from "@/lib/assistant/useAssistant";
-import { AskChart } from "./AskChart";
+import { wrongChart } from "@/lib/assistant/wrongChart";
+import { mayName, named, useCommands } from "@/lib/assistant/useCommands";
+import { bare } from "@/lib/assistant/ask";
+import { command } from "@/lib/assistant/commands";
+import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
+import { handed } from "@/lib/assistant/handover";
+import { Cards } from "../assistant/Cards";
 import { Assistant, Reminders } from "./Assistant";
 import { MyPlans } from "./MyPlans";
 import { Ready } from "./Ready";
@@ -23,7 +29,7 @@ import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
 import { NextTime } from "./NextTime";
 import { Recap } from "./Recap";
-import { Dictation, MicButton, phaseOf } from "./Dictation";
+import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
@@ -65,7 +71,27 @@ function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
 
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
-  const takes = useTakes(w), helper = useAssistant(w, takes.heard), dict = useDictation(w.onCommit, helper.can ? helper.assist : undefined);
+  const takes = useTakes(w), helper = useAssistant(w, takes.heard);
+  // "Open Otto Beispiel", "Add sulfa to her allergies": what the assistant does on every page (useCommands.ts), told in the visit. What it does not know goes to the visit's own assistant
+  const here = w.enc ? { patient_id: w.enc.patient_id, first_name: w.enc.first_name, last_name: w.enc.last_name, dob: w.enc.dob, phone: w.enc.phone } : null; usePatientHere(here); useChartChanged(w.enc?.patient_id, () => w.refreshChart());
+  const cmd = useCommands({ me: "provider", here, visit: true, otherwise: (words) => helper.type(words) }), asks = useRef(0);
+  const ask = (words: string) => {
+    const mine = ++asks.current, own = () => helper.type(words); if (wrongChart(bare(words)) !== null) { cmd.close(); return own(); }      // "Move this note to Maria Garcia" is about these words, not about that chart
+    if (cmd.tell(words, "typed")) return helper.close(); cmd.close();
+    if (!mayName(words)) return own();
+    void named(words, here).then((x) => { if (mine === asks.current) { if (x) { helper.close(); cmd.elsewhere(words, x.who, x.sure, own); } else own(); } }, () => mine === asks.current && own());      // nobody could look the name up: this patient's record, whose name stands over the answer
+  };
+  // "Open Nora and show me her last pressure", said on another page: the question came along (handover.ts)
+  useEffect(() => { const e = w.enc; if (!e || !helper.can) return; const x = handed("ask", (y) => y.patient_id === e.patient_id); if (x) ask(x.words); }, [w.enc?.encounter_id, helper.can]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const told = useRef({ helper, cmd, here }); told.current = { helper, cmd, here };
+  const spoken = useRef({ ...helper.assist,
+    // asked with the assistant's own button: never a part of the note
+    heard: (text: string, live: boolean, part: boolean) => { const { helper, cmd, here } = told.current, on = helper.can && helper.mode !== "off" && wrongChart(bare(text)) === null; asks.current++; cmd.close(); if (on && !part && !/[\ue000-\uf8ff]/.test(text) && cmd.tell(text, "said")) { helper.close(); return ""; }
+      const mine = asks.current; if (on && !live && mayName(text)) void named(text, here).then((x) => { if (x && mine === asks.current) { helper.close(); cmd.elsewhere(text, x.who, x.sure, () => helper.type(text)); } }, () => {});
+      return helper.assist.heard(text, live, part); },
+    // "Chart, open Otto Beispiel." in the middle of the dictation, as a passage of its own. Everything else is the dictation's
+    take: (text: string, waits: boolean, fresh: boolean, began: number) => { const { helper, cmd } = told.current, t = bare(text); if (waits && helper.can && helper.mode !== "off" && t !== text.trim()) { const c = command(t, { today: "2000-01-01", visit: true }); if (c?.[0].do === "open" && cmd.tell(t, "said")) return ""; } return helper.assist.take(text, waits, fresh, began); } }).current;
+  const dict = useDictation(w.onCommit, helper.can ? spoken : undefined);
   const [cancelling, setCancelling] = useState(false);
   const [finishing, setFinishing] = useState<false | "make" | "add" | "auto" | "said">(false);   // what happens once the last words are written down
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
@@ -85,15 +111,16 @@ function Inner({ id }: { id: string }) {
   useEffect(() => { w.setExternal([...amb.blockers, ...(w.whose.holds && w.note ? [{ id: "state:chart", group: "state" as const, fix: "none" as const, message: "Is this the right chart? The question stands over the dictated words." }] : []), ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
     ...(helper.prepared.length ? [{ id: "state:ready", group: "state" as const, fix: "none" as const, message: `Not decided yet: “${helper.prepared[0].say}”` }] : []),
     ...(helper.told.waits ? [{ id: "state:told", group: "state" as const, fix: "none" as const, message: `Being checked: “${helper.told.waits}”` }] : []),
+    ...(cmd.waits ? [{ id: "state:cmd", group: "state" as const, fix: "none" as const, message: cmd.waits }] : []),
     ...(helper.own.waits ? [{ id: "state:plan", group: "state" as const, fix: "none" as const, message: helper.own.waits }] : []),
-    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, helper.prepared[0]?.say, helper.own.waits, helper.told.waits, w.whose.holds]);   // eslint-disable-line react-hooks/exhaustive-deps
+    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, cmd.waits, helper.prepared[0]?.say, helper.own.waits, helper.told.waits, w.whose.holds]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
   useEffect(() => { setListening(listening); if (listening) { const c = tm.current; if (c.startAt && c.startMs == null) c.startMs = Math.round(performance.now() - c.startAt); const t = setInterval(() => setRecSecs((s) => s + 1), 1000); return () => clearInterval(t); } }, [listening]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const c = tm.current; if (dict.partial && c.startAt && c.partialMs == null) c.partialMs = Math.round(performance.now() - c.startAt); }, [dict.partial]);   // eslint-disable-line react-hooks/exhaustive-deps
   const begun = useRef({ text: "", typed: 0 });   // the box when the microphone went on, and how often it was typed into when it went off
-  const hit = useRef(-1e9), once = () => { const t = performance.now(); if (t - hit.current < 450) return false; hit.current = t; return true; };      // a double click on the one button is one press
+  const hit = useRef(-1e9), once = () => { const t = performance.now(); if (t - hit.current < 450) return false; hit.current = t; return true; };      // a double click on a button of the assistant is one press
   const start = () => { begun.current.text = w.transcript; Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); setFinishing(false); dict.start(); };
   const stop = () => { tm.current.stopAt = performance.now(); dict.stop(); };
   // The first note makes itself after Stop (model.saidAll). Not when nothing new was heard, somebody stands in the text to correct it, or there is a recorded
@@ -134,17 +161,18 @@ function Inner({ id }: { id: string }) {
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."
     : !ambientOn || ["idle", "discarded", "withdrawn"].includes(amb.phase) ? "" : amb.openHolds.length ? "The conversation may be about another patient, so its words are not used here."
     : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
-  // the assistant and the dictation are one thing: one microphone, the words right below it (Assistant.tsx)
-  const joined = helper.can && !ambientOn;
+  // The assistant is a line across the page, the dictation a card beside the note: two things (andrew, 2026-12-29). They know of each other: "Chart, ..." while dictating is answered, and what is
+  // said is compared with the chart. That comparison stands with the dictated words; when these are below the note (one column), right under the assistant's line instead.
+  const assistant = helper.can && !ambientOn, under = !mid && !!w.note;
   // a correction of the note is one row beside the words it was said in (Corrections.tsx)
   const fixes = w.open && w.note && !ambientOn && <Corrections w={w} off={dict.pending ? live ? "You are dictating. Stop, then press." : "Your last words are still being written down." : phase === "processing" || w.sign.status === "submitting" || unclear} />;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation chart={<WrongChart w={w} live={dict.pending} stop={() => { setFinishing(false); if (live) stop(); }} on={(what) => what && setFinishing(what)} />} w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} takes={takes} panel={joined} />{!joined && fixes}</>;
-  const side = w.open && (joined ? draft || amb.phase !== "off" : w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
+      <Dictation chart={<WrongChart w={w} live={dict.pending} stop={() => { setFinishing(false); if (live) stop(); }} on={(what) => what && setFinishing(what)} />} w={w} dict={dict} phase={phase} onStop={stopped} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} helper={helper} takes={takes} differs={!under} />{!assistant && fixes}</>;
+  const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const review = <NoteReview w={w} writing={writing} setWriting={setWriting} answers={helper.answers} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
-  const waits = dict.pending || w.gen.status === "processing" || w.sign.status === "submitting";
+  const off = phase === "processing" || w.sign.status === "submitting", waits = dict.pending || w.gen.status === "processing" || w.sign.status === "submitting";
   const menu = <Menu label="More for this visit" testId="visit-menu">
     <MenuLink href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</MenuLink>
     {draft && <SaveExit w={w} />}
@@ -158,14 +186,14 @@ function Inner({ id }: { id: string }) {
       {w.staleSource && w.open && <div className="banner2 warn" role="status" data-testid="stale-source"><span><b>An earlier saved draft exists for an older AI version.</b> It was not applied to this newer draft. {w.staleSource.mine.length ? "It differed in: " + w.staleSource.mine.map((d) => `${d.field.replace(/_/g, " ")} (“${d.mine || "empty"}”)`).join("; ") + "." : ""}</span></div>}
       {w.sign.status === "signed" && <div className="banner2 ok" role="status" data-testid="signed-banner"><span><b>Signed.</b> {w.sign.claim} Your active time on this visit: {Math.floor(w.secs / 60)}:{String(w.secs % 60).padStart(2, "0")}.</span>
         {w.next && <button className="primary" onClick={() => leaveTo("/visit?id=" + w.next.encounter_id)}>Open next: {w.next.last_name}</button>}</div>}
-      {!joined && <Reminders a={helper} />}
+      {!assistant && <Reminders a={helper} />}
       {w.sign.status === "rejected" && !w.note && <div className="banner2 bad" role="alert" data-testid="sign-rejected"><span><b>The server did not sign this note.</b><ul style={{ margin: "4px 0 0" }}>{w.sign.problems?.map((p) => <li key={p}>{p}</li>)}</ul></span></div>}
       {w.sign.status === "stale" && <div className="banner2 warn" role="alert" data-testid="sign-stale"><span><b>This draft is no longer the latest.</b> {w.sign.message} Your corrections are not merged: loading the latest draft lists them so you can re-enter them.</span><button className="primary" onClick={w.reloadLatest} data-testid="load-latest">Load latest draft</button></div>}
       {w.sign.status === "failed" && <div className="banner2 bad" role="alert" data-testid="sign-failed"><span>{w.sign.code !== "open" && <b>Not signed.</b>} {w.sign.message}</span></div>}
       {w.sign.status === "unknown" && <div className="banner2 bad" role="alert" data-testid="sign-unknown"><span><b>Signed or not? The answer was lost.</b> {w.sign.message}</span></div>}
       {w.rescued.length > 0 && <div className="banner2 warn" role="status" data-testid="rescued"><span><b>Your earlier entries were not applied to the newer draft.</b> Re-enter them if still right: {w.rescued.map((r) => `${r.field.replace(/_/g, " ")}: “${r.value ?? "(removed)"}”`).join("; ")}.</span><button onClick={() => w.setRescued([])}>Dismiss</button></div>}
       {phase === "processing" && !w.note && <p className="making" role="status" data-testid="making">Making the note from your dictation…</p>}
-      {!w.open && (enc.status === "cancelled" ? <CancelledView enc={enc} /> : <><AskChart patient={enc.patient_id} name={enc.first_name} /><SignedView w={w} /></>)}
+      {!w.open && (enc.status === "cancelled" ? <CancelledView enc={enc} /> : <SignedView w={w} />)}
       {!draft && enc.status !== "cancelled" && w.open && before}
       {w.open && <NoteColumn w={w} beside={helper.can && helper.mode !== "off"} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}
@@ -173,24 +201,23 @@ function Inner({ id }: { id: string }) {
       {(draft ? !mid : !w.open) && before}
     </div>);
   return (
-    <Shell wide right={draft ? <SaveState w={w} />
+    <Shell wide own={assistant || ambientOn} right={draft ? <SaveState w={w} />
       : w.open && w.dirty && w.words.trouble ? <span className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</span> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
-        {joined && <Assistant a={helper} enc={enc} live={live} off={phase === "processing" || w.sign.status === "submitting"} mic={dict} beside={mid && side} made={!!w.note} words={dictation} start={start}
-          ready={<><MyPlans own={helper.own} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} /><Told a={helper} off={phase === "processing" || w.sign.status === "submitting"} /><Ready a={helper} made={!!w.note} off={phase === "processing" || w.sign.status === "submitting"} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} once={once}
-          button={(first, plain) => <MicButton w={w} dict={dict} phase={phase} onStart={() => once() && start()} onStop={() => once() && stopped()} secs={recSecs} first={first} plain={plain} />} />}
-        <div className={mid ? "paperlay" + (side ? "" : joined ? " open" : " closed") : "onecol"}>
+        {assistant && <Assistant a={helper} enc={enc} live={live} off={off} mic={dict} beside={mid && side} made={!!w.note} differs={under} ask={ask} once={once}
+          ready={<><Cards c={cmd} off={off} /><MyPlans own={helper.own} made={!!w.note} off={off} /><Told a={helper} off={off} /><Ready a={helper} made={!!w.note} off={off} add={() => { if (w.note && !dict.pending) setFinishing("said"); }} />{fixes}</>} />}
+        <div className={mid ? "paperlay" + (side ? "" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} menu={menu} />
-            {!mid && w.open && !joined && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}
+            {!mid && w.open && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}
             {center}
-            {!mid && w.open && w.note && !joined && !ambientOn && dictation}</div>
-          {mid && side && <aside className="margin" aria-label={joined ? "Review" : "Dictation and review"}>{!joined && dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
+            {!mid && w.open && w.note && !ambientOn && dictation}</div>
+          {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}{review}{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
         {w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={waits} shown={cancelling} onClose={() => setCancelling(false)} />}
-        <ActionBar w={w} joined={joined} mic={!joined || (helper.mode === "off" && (live || !!w.note || !!w.transcript.trim()))} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );

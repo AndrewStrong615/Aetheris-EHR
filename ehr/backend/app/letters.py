@@ -515,7 +515,8 @@ def get_letter(letter_id: UUID, conn=conn_for):
         raise HTTPException(404, "letter not found")
     audit.read(conn, "letters", [r], "letter_id")
     audit.read(conn, "patients", [r], "patient_id")
-    return {**_to_whom(r), "content": r["content"] or compose(conn, r)}
+    who = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (r["patient_id"],)).fetchone()   # whose page this is, for the assistant's bar
+    return {**_to_whom(r), **who, "content": r["content"] or compose(conn, r)}
 
 
 class Gone(BaseModel):

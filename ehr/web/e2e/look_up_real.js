@@ -71,7 +71,7 @@ async function apiLogin(seeded) {
     await page.addInitScript(ROOM, CLIPS);
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
-    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); check(!(await page.getByTestId('ask-box').count()), 'off until this device switches it on'); await assistant(page, 'screen');
+    await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); await assistant(page, 'off'); check(!(await page.getByTestId('ask-box').count()), 'switched off on this device: no box'); await assistant(page, 'screen');
     const found = page.getByTestId('found'), box = page.getByTestId('ask-box');
     const ask = async (q) => { await box.fill(q); await box.press('Enter'); await page.waitForFunction((q) => document.querySelector('[data-testid=found]')?.dataset.asked.includes(q), q); await unfold(page); return found.innerText(); }, lines = async () => (await page.getByTestId('answer').allInnerTexts()).join(' // ');
 
@@ -175,7 +175,7 @@ async function apiLogin(seeded) {
     console.log('    heard: ' + (await found.innerText()).split('\n')[0]); await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500);
     check(!(await page.getByTestId('not-understood').count()), 'a question that was answered is not called "not answered"');
     check(!/chart|timolol|stop/i.test(await page.locator('#tx').inputValue()), 'the spoken question is answered and not in the text: ' + await page.locator('#tx').inputValue());
-    check(!writes.some((x) => !/look-up$|listen$|said-meds$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
+    check(!writes.some((x) => !/look-up$|patients\/search$|listen$|said-meds$|\/whose$|spoken-words|links$|telemetry|scan|check-meds|medication-list|assistant-kept|\/draft/.test(x)), 'asking wrote nothing: ' + [...new Set(writes)].join(', '));
     check(!urls.some((u) => /timolol|smoke|penicillin/i.test(u)), 'and no question stands in an address');
     check(!errs.length, 'no page errors ' + errs.join('; ')); console.log('ALL PASSED');
   } catch (e) { await shot('look_up_failed'); throw e; } finally { await browser.close(); }

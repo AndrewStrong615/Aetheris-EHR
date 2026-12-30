@@ -1,6 +1,6 @@
 // Real-stack check that TALKS to the assistant (lib/assistant): the visit page as built with NEXT_PUBLIC_ASSISTANT=1, the real speech model, and a microphone that
 // hears two things: the doctor (recordings of a computer voice, e2e/speech/ask_*.ogg) and, when a loudspeaker stands beside it, the assistant's own sound.
-//  1. off until this device switches it on; a question is answered right, on the screen and aloud, within a few seconds, and is not in the dictated text;
+//  1. there from the beginning beside the dictation, and off when this device switches it off; a question is answered right, on the screen and aloud, within a few seconds, and is not in the dictated text;
 //  2. a record opens and closes by voice while the dictation goes on; 3. what the doctor says over the answer is never lost: written, or marked with its sound;
 //  4. an eye named after the question, and words said right after the answer, are in the text; on a tablet the record stands under the dictation, not over it;
 //  5. with a loudspeaker beside the microphone (no echo cancelling at all) not one word of the answer gets into the text, and the voice goes silent for the visit.
@@ -91,7 +91,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     const visit = async () => { await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); };
     await visit();
     const mic = page.getByTestId('dict-toggle'), mode = () => page.getByTestId('assistant').getAttribute('data-mode');
-    check(await mode() === 'off', 'it is off until somebody switches it on on this device');
+    check(await mode() === 'screen' && await page.getByTestId('dictation').getAttribute('data-phase') !== 'recording', 'it is there from the beginning, silent, and opens no microphone');
+    await assistant(page, 'off'); check(!await page.getByTestId('ask-box').count() && await mic.count() === 1, 'switched off: the dictation stands alone');
     const listening = () => page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
     const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500); };
 

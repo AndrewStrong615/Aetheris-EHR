@@ -3,6 +3,7 @@
 // someone the server names the charts that can already be this person (backend/app/patients.py `near`): the allergies stand on the old one.
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText } from "@/lib/api";
+import { handed } from "@/lib/assistant/handover";
 import { askBeforeLeaving } from "@/lib/keys";
 import { born, startForm, type Patient } from "@/lib/people";
 import { INSURED, MoreInsurance, toSend } from "@/components/Insurance";
@@ -26,6 +27,7 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(""), [lost, setLost] = useState("");   // lost: why the search got no answer
   const newest = useRef(0), typed = useRef(false);
+  useEffect(() => { if (find || action !== "Open chart") return; const x = handed("register"); if (x) { setQ(x.text); setForm({ ...EMPTY, ...startForm(x.text) }); typed.current = true; } }, []);   // eslint-disable-line react-hooks/exhaustive-deps   // "Register Maria Garcia 3/14/1950", told to the assistant
   useEffect(() => askBeforeLeaving(() => (typed.current ? "The new patient is not registered yet. Leave and lose what you typed?" : "")), []);
 
   const search = (n: number) => api<Patient[]>("/patients/search", { body: { q } })   // a slow answer to earlier words never replaces a newer one

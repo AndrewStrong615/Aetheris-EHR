@@ -15,7 +15,7 @@ import { ClinicAnswer, useClinic } from "./Clinic";
 import { CLOSE, RecordSheet, Round, SEND, SPARK, Svg } from "./Assistant";
 import "./encounter.css";
 
-type Asked = { n: number; words: string; enc: any; own: boolean };      // own: "search this record instead", also when the words are about the clinic
+export type Asked = { n: number; words: string; enc: any; own: boolean };      // own: "search this record instead", also when the words are about the clinic
 /** `busy`: something is typed or an answer is open, so nothing on the page may move away under it. */
 export function AskChart({ patient, name, busy }: { patient: string; name: string; busy?: (b: boolean) => void }) {
   const [on, setOn] = useState(false);      // for whoever has turned the assistant on in a visit
@@ -58,7 +58,7 @@ function Box({ patient, name, busy }: { patient: string; name: string; busy?: (b
 }
 
 /** Stays in the page while it is closed: "and the left eye?" belongs to the question before. */
-function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean; ask: (words: string) => void; close: (back?: boolean) => void; read: (text: string) => void }) {
+export function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean; ask: (words: string) => void; close: (back?: boolean) => void; read: (text: string) => void }) {
   const { enc } = x, nobody = { open: true, provider: true, fromRecording: false, enc, note: null, transcript: "", setText: () => {}, onCommit: () => {}, fixes: { rows: [], done: null }, readiness: { blockers: [], headline: "", ready: false } } as unknown as ReturnType<typeof useEncounter>;      // all that a question needs of a visit
   const a = useAssistant(nobody), last = a.asked.at(-1), done = useRef(0), now = useRef(0), from = useRef(0);
   const mine = a.asked.filter((q) => q.id > from.current), lines = mine.at(-1)?.lines.join(" ") ?? "";      // "Any allergies? Last pressure right eye?": both

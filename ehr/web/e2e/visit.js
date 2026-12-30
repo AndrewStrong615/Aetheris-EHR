@@ -29,13 +29,12 @@ async function pressSign(page) {
   await page.click('[data-testid=confirm-sign]');
 }
 
-// The visit assistant (built in only with NEXT_PUBLIC_ASSISTANT=1) and the dictation are one thing: one button turns it on and opens the one microphone, which is closed again here
-// (a script that dictates presses `dict-toggle` itself). Whether answers are read aloud is an item of the menu in its line.
+// The assistant (built in only with NEXT_PUBLIC_ASSISTANT=1) is there from the beginning and is another thing than the dictation: turning it on or off touches no microphone. Whether answers are read aloud is an item of the menu in its line.
 async function assistant(page, want) {
-  const at = page.getByTestId('assistant'), mode = () => at.getAttribute('data-mode'), mic = page.getByTestId('dict-toggle'); await at.waitFor();
+  const at = page.getByTestId('assistant'), mode = () => at.getAttribute('data-mode'); await at.waitFor();
   if (want === 'off') { if (await mode() !== 'off') { await inMenu(page, 'assistant-menu', 'assistant-off'); await page.waitForTimeout(500); } }      // (a second press within half a second is a double click)
   else {
-    if (await mode() === 'off') { const was = /^Stop/.test(await mic.innerText()); await page.getByTestId('assistant-on').click(); if (!was) await micOff(page); }
+    if (await mode() === 'off') { await page.getByTestId('assistant-on').click(); await page.waitForTimeout(500); }
     if (await mode() !== want) await inMenu(page, 'assistant-menu', 'assistant-sound'); await page.keyboard.press('Escape'); }
   if (await mode() !== want) throw new Error(`FAILED: the assistant is ${await mode()}, not ${want}`);
 }

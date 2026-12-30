@@ -1894,6 +1894,23 @@ VISIT_AHEAD = (f"(NOT EXISTS (SELECT 1 FROM encounters e JOIN encounters o ON o.
                "FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.encounter_id = t.encounter_id AND r.status <> 'done' ORDER BY r.due_on LIMIT 1), false))")
 
 
+class TellIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["technician", "frontdesk", "biller", "provider"]
+    title: required_text(3, 300)
+    patient_id: UUID | None = None      # None: about nobody in particular ("order more paper")
+
+
+@app.post("/tasks", status_code=201)
+def add_task(body: TellIn, user=Depends(auth.current_user), conn=conn_for):
+    """A colleague is asked to do something outside a visit ("Tell the front desk to call Nora about her glasses", from the assistant). The words stand as they were written, with who
+    asked, on that role's Tasks page until somebody says what became of it. A visit's orders come from its signed note, never from here."""
+    if body.patient_id:
+        _patient_exists(conn, body.patient_id)
+    who = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"]
+    return {"task_id": _task(conn, body.patient_id, None, "clinical", body.title, None, body.role, detail=f"Asked by {who}, not from a visit.")}
+
+
 @app.get("/tasks/overlooked", dependencies=[Depends(auth.require_role("provider"))])
 def overlooked(conn=conn_for):
     """What the staff still have open past its time. Physicians hear of an order, referral or prescription that is put on hold or not

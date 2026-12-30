@@ -341,7 +341,7 @@ function checkIn(db: Db, a: Row) {
   Object.assign(a, { status: "checked-in", encounter_id: e.encounter_id });
   return { encounter: e, eligibility: elig, joined: !!own };
 }
-const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null, urgent = false) =>
+const task = (db: Db, pid: string | null, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null, urgent = false) =>
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail, urgent });
 // an appointment that carries no open follow-up yet
 const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
@@ -1015,6 +1015,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     }).filter((r) => r.last < today());
     return [...recalls, ...db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && from(t) < ymd(addDays(-after(t))) && !ahead(t))]
       .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || from(a).localeCompare(from(b))).map((t) => withName(db, t));
+  }
+  if (path === "/tasks" && method === "POST") {   // told to the assistant: "Tell the front desk to call Nora"
+    if (!["technician", "frontdesk", "biller", "provider"].includes(body.role) || String(body.title ?? "").trim().length < 3) fail("please say what is to be done");
+    task(db, body.patient_id ?? null, null, "clinical", body.title.trim(), null, body.role, null, `Asked by ${USERS.find((u) => u.role === role)!.full_name}, not from a visit.`);
+    return { task_id: db.tasks.at(-1)!.task_id };
   }
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
