@@ -3,6 +3,7 @@
 // reads what is still missing (the yellow box, not on the paper) and presses Print. What was printed is kept, so a later correction can be told to the patient.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
+import { usePatientHere } from "@/lib/assistant/here";
 import { Msg, Shell } from "@/components/Shell";
 import "./summary.css";
 import { TryAgain } from "@/components/TryAgain";
@@ -16,6 +17,7 @@ function List({ title, lines }: { title: string; lines: (string | null | undefin
 
 export default function SummaryPage() {
   const [s, setS] = useState<any>(null);
+  usePatientHere(s);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [lost, setLost] = useState("");   // why it could not be loaded

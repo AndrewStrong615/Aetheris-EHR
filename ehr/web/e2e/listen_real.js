@@ -68,7 +68,7 @@ async function apiLogin(seeded) {
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
     await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor();
     const mode = () => page.getByTestId('assistant').getAttribute('data-mode');
-    await box.fill('Last pressure was 12 in the right eye.'); await page.waitForTimeout(2500); check(!asked.length, 'off: nothing is compared');
+    await assistant(page, 'off'); await box.fill('Last pressure was 12 in the right eye.'); await page.waitForTimeout(2500); check(!asked.length, 'off: nothing is compared');
     await assistant(page, 'screen'); await page.getByTestId('fact').waitFor();
     let f = await facts(); check(f.length === 1 && /Right eye, last pressure/.test(f[0]) && /12/.test(f[0]) && /On file: 24/.test(f[0]), 'what differs from the chart is one line: ' + f[0]); await shot('listen_line');
     check((await said('Last pressure was 24 in the right eye.')).length === 0, 'corrected: the line is gone');

@@ -3,6 +3,7 @@
 // A value that differs from one already on file is not overwritten silently: both are shown.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs, role } from "@/lib/api";
+import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { askBeforeLeaving } from "@/lib/keys";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
@@ -60,6 +61,7 @@ export default function Intake() {
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => { if (n === sent.current) setLost(errText(x)); });
   useEffect(() => void (id && load()), [id]);
+  usePatientHere(enc); useChartChanged(enc?.patient_id, () => load());
   useEffect(() => { if (enc && location.hash === "#images") document.getElementById("images")?.scrollIntoView(); }, [!!enc]);   // "Add scans" on the visit
 
   // Urgent measurements (the server decides, app/urgent.py), told while the patient still sits here: asked when a box is left, before anything is saved.

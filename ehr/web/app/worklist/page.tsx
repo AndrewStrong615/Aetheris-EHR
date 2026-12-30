@@ -10,7 +10,6 @@
 // Above it, for a physician only: their own visits from earlier days that were never signed, and those of a physician who no longer can (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
-import dynamic from "next/dynamic";
 import { AssistantHint, LEFT_OUT } from "@/components/Demo";
 import { DemoReset, Shell } from "@/components/Shell";
 import { saidNone } from "@/components/ChartLists";
@@ -20,10 +19,10 @@ import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
 import { Reason } from "@/components/UrgentLine";
-import { TryAgain } from "@/components/TryAgain";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
+import { TryAgain } from "@/components/TryAgain";
+import { startVisit } from "@/lib/assistant/useCommands";
 
-const ClinicBox = dynamic(() => import("@/components/encounter/Clinic").then((m) => m.ClinicBox), { ssr: false });
 const done = (e: any) => e.status === "signed" || e.status === "billed";
 const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left unseen" : e.intake_done_at ? "ready for doctor" : "waiting for intake";
 // one status vocabulary everywhere (same words and dots as the sidebar): ready / in intake / signed
@@ -81,14 +80,7 @@ export default function Worklist() {
   const sorted = [...(rows ?? [])].sort((a, b) => Number(top(b)) - Number(top(a)) || order.indexOf(stage(a)) - order.indexOf(stage(b)) || String(since(a)).localeCompare(String(since(b))));
   const open = (e: any) => go((tech && !done(e) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
 
-  async function startWalkIn(pid: string) {
-    try {
-      const [now, who] = await Promise.all([api<any[]>("/encounters"), api("/auth/me")]);
-      const mine = now.find((e) => e.patient_id === pid && e.provider_id === who.user_id && !done(e));
-      if (mine) return void open(mine);   // already checked in: that visit, never a second one beside it
-      const e = await api("/encounters", { body: { patient_id: pid } }); go((tech ? "/intake?id=" : "/visit?id=") + e.encounter_id); }
-    catch (x) { setErr(errText(x)); }
-  }
+  const startWalkIn = (pid: string) => startVisit(pid, tech ? "technician" : "provider").then(go).catch((x) => setErr(errText(x)));
 
   const mine = tech ? "waiting for intake" : "ready for doctor";
   const TABS: [string, string[]][] = [
@@ -120,7 +112,6 @@ export default function Worklist() {
           {me === "provider" && <button onClick={() => setWalkIn(!walkIn)} aria-expanded={walkIn}>{walkIn ? "Close" : "+ Walk-in"}</button>}
         </div></div>
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
-      {ASSISTANT_ENABLED && me === "provider" && <ClinicBox />}
       {DEMO && me === "provider" && <AssistantHint />}
       {err && <p className="bad" role="alert">{err}</p>}
       <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />

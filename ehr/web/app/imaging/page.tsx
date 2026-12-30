@@ -2,6 +2,7 @@
 // One imaging study, full size: the patient banner first (so the study is never mistaken for another patient's), every
 // stored fact about the study (missing ones said as missing), and each image with its own eye, date and source.
 // /imaging?id=<study_id> (query string, not a path segment, as the static demo build has no [id] routes).
+import { usePatientHere } from "@/lib/assistant/here";
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, link, qs, role } from "@/lib/api";
 import { day, Msg, Shell } from "@/components/Shell";
@@ -19,6 +20,7 @@ export default function Imaging() {
 
 function Visit({ id }: { id: string }) {
   const [at, setAt] = useState<{ p: any; w: Scans } | null>(null);
+  usePatientHere(at?.p);
   return (
     <Shell wide crumb={<><span>Imaging</span>{at && <><span aria-hidden="true">›</span><a href={link(`/patient?id=${at.p.patient_id}`)}><b>{at.p.last_name}, {at.p.first_name}</b></a></>}</>}>
       {at && <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{at.p.last_name}, {at.p.first_name}</h1><div className="sub">DOB {at.p.dob} · scans of the visit of {day(at.w.date_of_service)}</div></div>
@@ -29,6 +31,7 @@ function Visit({ id }: { id: string }) {
 
 function Viewer() {
   const [s, setS] = useState<any>(null);
+  usePatientHere(s?.patient);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [lost, setLost] = useState("");   // why it could not be loaded
   const [text, setText] = useState("");

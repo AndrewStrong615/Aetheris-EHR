@@ -1,16 +1,15 @@
 "use client";
-// The answer to a question about the doctor's own day (lib/assistant/clinic.ts), and the box for such questions on Today. In a visit, on a chart and beside a call only the count
+// The answer to a question about the doctor's own day (lib/assistant/clinic.ts). In a visit, on a chart and beside a call only the count
 // stands there (`hide`): the patient in the chair can see the screen, so other patients' names need one more press, for every answer anew. Nothing here is ever read aloud, and the
 // page for the patient (ForPatient.tsx) refuses it.
 import { useEffect, useRef, useState } from "react";
-import { errText, leaveTo, role } from "@/lib/api";
-import { clinicAsk, type Clinic, type ClinicAsk, type Row } from "@/lib/assistant/clinic";
-import { goesBy, lookAtClinic, untouched, modeOf } from "@/lib/assistant/useAssistant";
-import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
+import { errText, leaveTo } from "@/lib/api";
+import { type Clinic, type ClinicAsk, type Row } from "@/lib/assistant/clinic";
+import { goesBy, lookAtClinic, untouched } from "@/lib/assistant/useAssistant";
 import { clock } from "@/lib/time";
 import { whenFree } from "@/lib/urgent";
 import { TryAgain } from "../TryAgain";
-import { CLOSE, Round, SEND, SPARK, Svg } from "./Assistant";
+import { CLOSE, Round } from "./Assistant";
 import "./encounter.css";
 
 const FIRST = 12, GO: Record<string, string> = { "/schedule": "Open the schedule", "/tasks": "Open Tasks", "/worklist": "Open Today", "/patients": "Open the patient search" };
@@ -53,20 +52,4 @@ export function ClinicAnswer({ a, hide, own, close }: { a: ReturnType<typeof use
   return <><div className="sr" role="status" data-testid="clinic-said">{x ? x.c?.line ?? (x.err ? "" : "Looking for it…") : ""}</div>
     {x && <div className="askdrop" data-testid="clinic-answer">{x.c && <p className="ans" aria-hidden="true" data-testid="clinic-line">{x.c.line}</p>}<p className="q small">You asked: “{x.words}”</p>
       <ClinicSheet key={x.n} c={x.c} err={x.err} hide={hide} own={own} again={() => a.ask(x.words, x.ask, true)} close={close} /></div>}</>;
-}
-
-/** On Today: for whoever has turned the assistant on in a visit. It never takes the cursor: N opens the next patient. */
-export function ClinicBox() {
-  const [on, setOn] = useState(false), [q, setQ] = useState(""), a = useClinic(null, true), box = useRef<HTMLInputElement>(null);
-  useEffect(() => { setOn(ASSISTANT_ENABLED && role() === "provider" && modeOf() !== "off"); }, []);
-  if (!on) return null;
-  const ask = (words: string) => { const t = words.trim(); if (!t) return; void a.ask(t, clinicAsk(t, true) ?? { kind: "none" }); setQ(""); };
-  const close = () => { a.close(); if (!matchMedia("(pointer: coarse)").matches) box.current?.focus(); };
-  return <div className="ws askchart" data-testid="clinic-box">
-    <form className="askbox" onSubmit={(e) => { e.preventDefault(); ask(q); }}><Svg d={SPARK} />
-      <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && a.x) { e.preventDefault(); close(); } }} maxLength={300} autoComplete="off" aria-label="Ask about your day or your patients" placeholder="Ask about your day or all your patients: who is waiting, who is above target…" data-testid="clinic-ask" />
-      {q.trim() && <button className="primary round" aria-label="Ask" title="Ask" data-testid="clinic-ask-go"><Svg d={SEND} /></button>}</form>
-    <ClinicAnswer a={a} close={close} />
-    {a.x?.ask.kind === "none" && <p className="small muted">For a question about one patient, open the patient first and ask there.</p>}
-  </div>;
 }

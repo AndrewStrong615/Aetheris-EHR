@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, call_words, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -1894,6 +1894,30 @@ VISIT_AHEAD = (f"(NOT EXISTS (SELECT 1 FROM encounters e JOIN encounters o ON o.
                "FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.encounter_id = t.encounter_id AND r.status <> 'done' ORDER BY r.due_on LIMIT 1), false))")
 
 
+class TellIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["technician", "frontdesk", "biller", "provider"]
+    title: required_text(3, 300)
+    patient_id: UUID | None = None      # None: about nobody in particular ("order more paper")
+
+
+@app.post("/tasks", status_code=201)
+def add_task(body: TellIn, user=Depends(auth.current_user), conn=conn_for):
+    """A colleague is asked to do something outside a visit ("Tell the front desk to call Nora about her glasses", from the assistant). The words stand as they were written, with who
+    asked, on that role's Tasks page until somebody says what became of it. A visit's orders come from its signed note, never from here."""
+    if body.patient_id:
+        _patient_exists(conn, body.patient_id)
+    who = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"]
+    # "Tell the doctor that Nora has sudden vision loss": the words that put a phone call first put this first, too
+    urgent = bool(body.patient_id and call_words.worrying(body.title))
+    return {"task_id": _task(conn, body.patient_id, None, "clinical", body.title, None, body.role, detail=f"Asked by {who} ({ASKERS.get(user['role'], user['role'])}), not from a visit.", urgent=urgent), "urgent": urgent}
+
+
+ASKERS = {"provider": "physician", "frontdesk": "front desk"}
+# What the staff ask of each other is on the physicians' late list only when it is urgent; what a physician asked for always is.
+STAFF_ASKED = r"^Asked by [^\n]* \((?!physician)[^()\n]*\), not from a visit\."
+
+
 @app.get("/tasks/overlooked", dependencies=[Depends(auth.require_role("provider"))])
 def overlooked(conn=conn_for):
     """What the staff still have open past its time. Physicians hear of an order, referral or prescription that is put on hold or not
@@ -1906,7 +1930,7 @@ def overlooked(conn=conn_for):
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         f"coalesce(t.due_on, t.created_at::date) AS since, CASE WHEN t.kind = 'order' AND NOT t.urgent AND t.due_on IS NULL THEN {VISIT_AHEAD} END AS visit_ahead FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
         "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter', 'call') AND coalesce(t.due_on, t.created_at::date) < current_date "
-        "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)
+        "AND (t.urgent OR coalesce(t.detail, '') !~ %s) ORDER BY t.urgent DESC, since, t.created_at", (STAFF_ASKED,)).fetchall() if (today - t["since"]).days > overlooked_after(t)
         and not (t.pop("visit_ahead") and scan_orders.at_next_visit(t["title"]))]
     # An appointment the patient has for something else does not count, but the physician sees its date.
     recalls = conn.execute(
@@ -2012,7 +2036,7 @@ def task_done(task_id: UUID, body: TaskDone, background: BackgroundTasks, user=D
     filed = body.outcome == "done" and "stored" in pages
     if filed and not body.result_to_read:
         raise HTTPException(409, "a report is filed with this order, and a physician still has to read it")
-    if title and t["role"] != "provider" and not filed:
+    if title and t["role"] != "provider" and not filed and not (t["patient_id"] is None and t["kind"] == "clinical"):      # "Order more printer paper" is nothing a physician has to decide
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
                            "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
                            (user["sub"], t["encounter_id"])).fetchone()

@@ -4,6 +4,7 @@
 // The answer arrives while it is written, so it says at its end how it went: "record-copy:<id>", or "record-copy-failed:<why>". Anything else was cut off on the way.
 import { useEffect, useRef, useState } from "react";
 import { api, detailText, errText, link, token } from "@/lib/api";
+import { usePatientHere } from "@/lib/assistant/here";
 import { day, Msg, Shell } from "@/components/Shell";
 import { TryAgain } from "@/components/TryAgain";
 import "./record.css";
@@ -20,6 +21,7 @@ const person = (s: any) => `${s.first_name} ${s.last_name}`;
 
 export default function RecordPage() {
   const [s, setS] = useState<any>(null);
+  usePatientHere(s);
   const [since, setSince] = useState<string | null>(null);      // null: the whole record
   const [who, setWho] = useState("patient"), [name, setName] = useState("");
   const [busy, setBusy] = useState("");

@@ -4,6 +4,7 @@
 import { UseWords } from "@/components/UseWords";
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
+import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { notPrinted } from "@/components/encounter/Glasses";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
@@ -31,6 +32,8 @@ export default function Chart() {
   useEffect(() => setId(qs("id")), []);
   const load = () => api(`/patients/${id}`).then((x) => { setP(x); setLost(""); }).catch((x) => { if (x.detail?.joined_into) return location.replace(link(`/patient?id=${x.detail.joined_into}`)); setLost(errText(x)); });   // an old number leads to the kept chart
   useEffect(() => void (id && load()), [id]);
+  useEffect(() => { if (p && location.hash === "#account") document.getElementById("account")?.scrollIntoView(); }, [!!p]);   // "Open Nora's payments"
+  usePatientHere(p); useChartChanged(p?.patient_id, load);
 
   const again = <TryAgain what={p ? "The chart below may be out of date." : "The chart could not be loaded."} err={lost} again={load} />;
   if (!p) return <Shell>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
@@ -124,7 +127,7 @@ export default function Chart() {
         {timeline}
       </div>
       <aside className="chartside">
-        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active && !p.second_payer_id && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
+        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box" id="account"><Account pid={id} copay={ins?.active && !p.second_payer_id && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
         {p.calls?.some((c: any) => c.answers.length || c.state === "answered") && <div className="box"><CallHistory calls={p.calls} /></div>}
         {boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}

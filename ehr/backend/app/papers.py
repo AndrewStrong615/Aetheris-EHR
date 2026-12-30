@@ -587,8 +587,9 @@ def get_paper(paper_id: UUID, conn=conn_for):
         raise HTTPException(404, "paper not found")
     audit.read(conn, "papers", [r], "paper_id")
     audit.read(conn, "patients", [r], "patient_id")
+    who = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (r["patient_id"],)).fetchone()   # whose page this is, for the assistant's bar
     shared = not r["content"] and r["kind"] == "insurer" and join_charts.mixed_up(conn, r["patient_id"], "frontdesk")
-    return {**{k: v for k, v in r.items() if k not in ("clinic_id", "given_by", "filled_by")}, "label": label(r), "content": r["content"] or compose(conn, r), "blocked": BLOCKED if shared else None}
+    return {**{k: v for k, v in r.items() if k not in ("clinic_id", "given_by", "filled_by")}, **who, "label": label(r), "content": r["content"] or compose(conn, r), "blocked": BLOCKED if shared else None}
 
 
 class Told(BaseModel):

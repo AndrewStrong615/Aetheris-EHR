@@ -3,6 +3,7 @@
 // went; nothing is sent from here. Once that is recorded the page shows the letter as it went.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, role } from "@/lib/api";
+import { usePatientHere } from "@/lib/assistant/here";
 import { askBeforeLeaving } from "@/lib/keys";
 import { day, Msg, Shell } from "@/components/Shell";
 import "./letter.css";
@@ -26,6 +27,7 @@ export default function LetterPage() {
   };
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
   const open = l && !l.sent_at && l.task_status === "open";
+  usePatientHere(l);
   useEffect(() => askBeforeLeaving(() => open && (printed || typed.current) ? "Nobody has written down yet how this letter went out, so it stays on the task list. Leave anyway?" : ""), [open, printed]);
   const changed = () => { typed.current = true; if (printed) { setPrinted(false); setStale(true); } };      // the paper names somebody else now
   const sent = async (how: string) => {

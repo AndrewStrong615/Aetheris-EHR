@@ -1,6 +1,6 @@
 // Real-stack check that TALKS to the assistant (lib/assistant): the visit page as built with NEXT_PUBLIC_ASSISTANT=1, the real speech model, and a microphone that
 // hears two things: the doctor (recordings of a computer voice, e2e/speech/ask_*.ogg) and, when a loudspeaker stands beside it, the assistant's own sound.
-//  1. off until this device switches it on; a question is answered right, on the screen and aloud, within a few seconds, and is not in the dictated text;
+//  1. there from the beginning beside the dictation, and off when this device switches it off; a question is answered right, on the screen and aloud, within a few seconds, and is not in the dictated text;
 //  2. a record opens and closes by voice while the dictation goes on; 3. what the doctor says over the answer is never lost: written, or marked with its sound;
 //  4. an eye named after the question, and words said right after the answer, are in the text; on a tablet the record stands under the dictation, not over it;
 //  5. with a loudspeaker beside the microphone (no echo cancelling at all) not one word of the answer gets into the text, and the voice goes silent for the visit.
@@ -91,7 +91,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     const visit = async () => { await page.goto(`${WEB}/visit?id=${E}`); await page.getByTestId('dictation').waitFor(); };
     await visit();
     const mic = page.getByTestId('dict-toggle'), mode = () => page.getByTestId('assistant').getAttribute('data-mode');
-    check(await mode() === 'off', 'it is off until somebody switches it on on this device');
+    check(await mode() === 'screen' && await page.getByTestId('dictation').getAttribute('data-phase') !== 'recording', 'it is there from the beginning, silent, and opens no microphone');
+    await assistant(page, 'off'); check(!await page.getByTestId('ask-box').count() && await mic.count() === 1, 'switched off: the dictation stands alone');
     const listening = () => page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 });
     const stopped = async () => { await mic.click(); await page.waitForFunction(() => !/recording|finalizing|loading/.test(document.querySelector('[data-testid=dictation]').dataset.phase), null, { timeout: 60000 }); await page.waitForTimeout(500); };
 
@@ -128,7 +129,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
     await page.waitForFunction(() => { const l = window.__played.at(-1); return l && performance.now() > l.at + l.secs * 1000 + 350; }); await page.evaluate(() => window.__say('left')); await silence(1700); await page.evaluate(() => window.__say('after'));
     await page.waitForFunction(() => /macula/i.test(document.querySelector('#tx').value), null, { timeout: 30000 }); check(/left eye.*macula/is.test(await text()) && !/missing|chart/i.test(await text()), 'the eye said after the answer is in the text, and what follows it: ' + await text());
     await silence(1500); await asked('oct', 'OCT macula, right eye', 'a record on a tablet'); await page.locator('[data-testid=record-sheet] img').first().waitFor(); await silence(300); await shot('assistant_tablet');
-    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= 0 && b.top < 500 && a.bottom > 0, 'the record stands where it is seen, however far the page is scrolled'); check(await page.evaluate(() => { const r = document.querySelector('[data-testid=dict-toggle]').getBoundingClientRect(); return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('[data-testid=dict-toggle]'); }), 'and the microphone can still be pressed');
+    const [a, b] = await page.evaluate(() => ['dictation', 'record-sheet'].map((t) => { const r = document.querySelector(`[data-testid=${t}]`).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; })); check(b.top >= 0 && b.top < 500 && a.bottom > 0, 'the record stands where it is seen, however far the page is scrolled'); check(await page.evaluate(() => ['dict-toggle', 'dock-mic'].some((t) => { const e = document.querySelector(`[data-testid=${t}]`), r = e?.getBoundingClientRect(); return !!r && !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(`[data-testid=${t}]`); })), 'and the dictation can still be stopped: on its card, or in the bar at the bottom');
     await page.focus('#tx'); await page.keyboard.press('Escape'); check(await page.getByTestId('record-sheet').count() === 0, 'Escape closes it, wherever the cursor is'); await stopped(); await page.setViewportSize({ width: 1440, height: 1000 });
 
     // a loudspeaker right beside the microphone

@@ -15,7 +15,7 @@ import { ClinicAnswer, useClinic } from "./Clinic";
 import { CLOSE, RecordSheet, Round, SEND, SPARK, Svg } from "./Assistant";
 import "./encounter.css";
 
-type Asked = { n: number; words: string; enc: any; own: boolean };      // own: "search this record instead", also when the words are about the clinic
+export type Asked = { n: number; words: string; enc: any; own: boolean; /** as it was asked, when a name was taken out of it */ said?: string };      // own: "search this record instead", also when the words are about the clinic
 /** `busy`: something is typed or an answer is open, so nothing on the page may move away under it. */
 export function AskChart({ patient, name, busy }: { patient: string; name: string; busy?: (b: boolean) => void }) {
   const [on, setOn] = useState(false);      // for whoever has turned the assistant on in a visit
@@ -58,7 +58,7 @@ function Box({ patient, name, busy }: { patient: string; name: string; busy?: (b
 }
 
 /** Stays in the page while it is closed: "and the left eye?" belongs to the question before. */
-function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean; ask: (words: string) => void; close: (back?: boolean) => void; read: (text: string) => void }) {
+export function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean; ask: (words: string) => void; close: (back?: boolean) => void; read: (text: string) => void }) {
   const { enc } = x, nobody = { open: true, provider: true, fromRecording: false, enc, note: null, transcript: "", setText: () => {}, onCommit: () => {}, fixes: { rows: [], done: null }, readiness: { blockers: [], headline: "", ready: false } } as unknown as ReturnType<typeof useEncounter>;      // all that a question needs of a visit
   const a = useAssistant(nobody), last = a.asked.at(-1), done = useRef(0), now = useRef(0), from = useRef(0);
   const mine = a.asked.filter((q) => q.id > from.current), lines = mine.at(-1)?.lines.join(" ") ?? "";      // "Any allergies? Last pressure right eye?": both
@@ -70,7 +70,7 @@ function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean; ask: (
     {!a.sheet && <Round d={CLOSE} name="Close" onClick={() => close(true)} data-testid="ask-chart-close" />}
     {!a.sheet && <p className="small whose"><b>{enc.last_name}, {enc.first_name}</b> <span className="muted">{born(enc.dob)}</span></p>}
     {mine.slice(0, -1).map((q) => <div key={q.id} data-testid="ask-chart-also">{q.lines.map((l, i) => <p key={i} className="ans">{l}</p>)}<p className="q small">You asked: “{q.words}”{q.lines.some((l) => l.startsWith("Not opened")) && <> <button className="mini" onClick={() => ask(q.words)}>Open it</button></>}</p></div>)}
-    <div>{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="ask-chart-line">{l}</p>)}<p className="q small">You asked: “{last.words}”</p></div>
+    <div>{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="ask-chart-line">{l}</p>)}<p className="q small">You asked: “{mine.length === 1 && x.said ? x.said : last.words}”</p></div>
     {a.note && <p className="small warn">{a.note}</p>}
     {enc.unsigned.length > 0 && <p className="small" data-testid="ask-chart-unsigned"><b>Not in this answer:</b> the visit of {enc.unsigned.map(dateWords).join(", ")}, which is not signed yet.</p>}
     {a.sheet && <RecordSheet a={{ ...a, type: ask }} enc={enc} close={() => { a.close(); close(true); }} />}

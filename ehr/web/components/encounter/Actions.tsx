@@ -92,7 +92,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, mic, joined, facts, reminders, medsLeft, onOpenNext, onWrite }: { w: E; /** its own way to the microphone: not where the one button stands in sight anyway */ mic: boolean; /** the assistant's line stands there: before there is a note this bar has nothing to add */ joined: boolean; reminders: Reminder[]; /** "Not needed" pressed on what the patient takes (useTakes.ts) */ medsLeft: string[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onWrite }: { w: E; /** the dictation is on: the button in this bar is its Stop, also when its card is out of sight */ live: boolean; reminders: Reminder[]; /** "Not needed" pressed on what the patient takes (useTakes.ts) */ medsLeft: string[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -196,11 +196,11 @@ export function ActionBar({ w, mic, joined, facts, reminders, medsLeft, onOpenNe
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   const [one, rest] = r.headline.split(/(?<=to resolve before signing)(?=:)/);   // one row: which kinds they are is said by the dots beside it, and read aloud
   return (
-    <div className={"actions" + (joined && w.open && !n && !mic ? " none" : "")} role="region" aria-label="Encounter actions" data-testid="actions">
+    <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
       <div className="why2" aria-live="polite">
         {signed ? <b className="ok" data-testid="action-signed">Signed. This record is read-only.</b>
-          : <>{w.provider && mic && <button className="mic" onClick={() => { const t = document.querySelector<HTMLButtonElement>("[data-testid=amb-pause],[data-testid=amb-resume],[data-testid=amb-start],[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
-                aria-label="Start or stop dictation" title="Start or stop dictation" data-testid="dock-mic" />}
+          : <>{w.provider && <button className={"mic" + (live ? " live" : "")} onClick={(e) => { if (e.detail > 1) return; const t = document.querySelector<HTMLButtonElement>("[data-testid=amb-pause],[data-testid=amb-resume],[data-testid=amb-start],[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
+                aria-label={live ? "Stop dictation" : "Start or stop dictation"} title={live ? "Stop dictation" : "Start or stop dictation"} data-testid="dock-mic" />}
             {work > 0 && <span className="dots" aria-hidden="true">{r.blockers.filter((b) => b.group !== "state").slice(0, 6).map((b, i) => <i key={i} className={b.group === "review" ? KIND_DOT[w.rows.find((x) => "review:" + x.id === b.id)?.kind ?? ""] ?? "" : DOT[b.group] ?? "r"} />)}</span>}
             {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{one}{rest && <span className="sr">{rest}</span>}</span>}
             {r.ready && <span className="ok" data-testid="ready">Ready to sign.</span>}

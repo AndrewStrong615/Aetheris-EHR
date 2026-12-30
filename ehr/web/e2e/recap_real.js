@@ -52,7 +52,7 @@ async function apiLogin(seeded) {
   try {
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
-    await open(E); await page.waitForTimeout(1200); check(!asked.length && !(await box.count()), 'off: nothing is looked up');
+    await open(E); await assistant(page, 'off'); asked.length = 0; await open(E); await page.waitForTimeout(1200); check(!asked.length && !(await box.count()), 'off: nothing is looked up');
     await assistant(page, 'screen'); await box.waitFor();
     const l = await lines(); console.log('    ' + l.join('\n    '));
     check(l.length === 2 && l[0].startsWith(`OD Pressure 29, was 16 on ${day}`) && /On the chart: Pred Forte \(steroid\) added to the list today/.test(l[0]) && l[1] === 'Added to the allergies: sulfa (today)', 'on: the pressure with what the chart holds since, and what was added, each once and with its day');

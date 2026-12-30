@@ -6,6 +6,7 @@
 // - one search box (Ctrl K or "/" from anywhere): patients by name, phone or birthday, today's visits, pages;
 // - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
 //   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { KEY } from "@/lib/demo";
 import { clock, minsSince, span } from "@/lib/time";
@@ -17,6 +18,10 @@ import { born } from "@/lib/people";
 import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
 import { SaveNotice } from "@/components/SaveNotice";
+import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
+
+// The assistant on every page. Loaded behind the page, which never waits for it; a build without it holds nothing of it.
+const AssistantBar = dynamic(() => import("@/components/assistant/AssistantBar").then((m) => m.AssistantBar), { ssr: false });
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -47,7 +52,7 @@ const ready = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_un
 const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_unseen && !e.intake_done_at;
 
 // crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
-export function Shell({ title, children, wide, crumb, right }: { title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
+export function Shell({ title, children, wide, crumb, right, own }: { /** this page has the assistant in a place of its own (the open visit) */ own?: boolean; title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
   const [me, setMe] = useState<Role | null>(null);
   const MOD = useMod();
   const [name, setName] = useState("");
@@ -225,6 +230,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         {urgent && here !== "/worklist" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
         {ringing && <a className="urgbar" href={link("/tasks")} data-testid="call-bar"><b>{me === "provider" ? "Patient called" : "Call the patient"}: {ringing.last_name}, {ringing.first_name}</b> {ringing.say}{more > 0 && ` · and ${more} more`}</a>}
         <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
+        {ASSISTANT_ENABLED && state === "ok" && me && !own && <div className={"barrow" + (wide ? " wide" : "")}><AssistantBar me={me} page={here} /></div>}
         <main className={wide ? "wide" : ""}>
           {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
             <p className="muted" role="status">Checking your session…</p>

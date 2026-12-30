@@ -341,7 +341,7 @@ function checkIn(db: Db, a: Row) {
   Object.assign(a, { status: "checked-in", encounter_id: e.encounter_id });
   return { encounter: e, eligibility: elig, joined: !!own };
 }
-const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null, urgent = false) =>
+const task = (db: Db, pid: string | null, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null, urgent = false) =>
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail, urgent });
 // an appointment that carries no open follow-up yet
 const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
@@ -1013,8 +1013,14 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const next = db.appointments.filter((a) => a.patient_id === r.patient_id && coming(a)).map((a) => ymd(new Date(a.starts_at))).sort()[0];
       return { ...r, last, kind: "recall", title: `Return visit not booked: ${r.reason ?? "follow-up"}`, role: "frontdesk", urgent: days <= 3, detail: [db.patients.find((x) => x.patient_id === r.patient_id)?.phone, next && `has an appointment on ${next}, not booked for this`].filter(Boolean).join(" · ") } as Row;
     }).filter((r) => r.last < today());
-    return [...recalls, ...db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && from(t) < ymd(addDays(-after(t))) && !ahead(t))]
+    return [...recalls, ...db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && (t.urgent || !/^Asked by [^\n]* \((?!physician)[^()\n]*\), not from a visit\./.test(t.detail ?? "")) && from(t) < ymd(addDays(-after(t))) && !ahead(t))]
       .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || from(a).localeCompare(from(b))).map((t) => withName(db, t));
+  }
+  if (path === "/tasks" && method === "POST") {   // told to the assistant: "Tell the front desk to call Nora"
+    if (!["technician", "frontdesk", "biller", "provider"].includes(body.role) || String(body.title ?? "").trim().length < 3) fail("please say what is to be done");
+    task(db, body.patient_id ?? null, null, "clinical", body.title.trim(), null, body.role, null, `Asked by ${USERS.find((u) => u.role === role)!.full_name} (${role === "provider" ? "physician" : role}), not from a visit.`,
+      !!body.patient_id && /\b(?:sudden\w*|severe|flash(?:es)?|floaters?|curtain|shadow|pain\w*|(?:lost|loss of|no) vision|vision loss|can(?:no|')t see|chemical|bleeding)\b/i.test(body.title));      // the EHR has the words of the phone calls (call_words.py)
+    const made = db.tasks.at(-1)!; return { task_id: made.task_id, urgent: !!made.urgent };
   }
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
@@ -1039,7 +1045,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     }
     outdated("the task was closed");
     Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what + (body?.result_to_read === false ? " (closed as: no result left to read)" : "") });
-    const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical", "call"].includes(t.kind) ? "Not done" : t.kind === "order" && body?.result_to_read !== false ? "Read the result" : null;
+    const title = !t.patient_id && t.kind === "clinical" ? null : t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical", "call"].includes(t.kind) ? "Not done" : t.kind === "order" && body?.result_to_read !== false ? "Read the result" : null;
     if (title && t.role !== "provider")
       task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.${t.news ? `\nThe patient does not know yet: ${t.detail.split("\nNumber:")[0]}` : ""}${t.title === ASK_MEDS ? `\n${t.detail}` : ""}`, t.urgent);
     if (t.refill_of) { save(db); await ask("refill-closed", { task_id: t.task_id }, undefined, { tasks: tasksOf(db, t.patient_id), patient: pat(t.patient_id) }); }

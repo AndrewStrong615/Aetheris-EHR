@@ -5,6 +5,7 @@
 // While the physician talks, a provisional draft is built in the background (never stored, never signable);
 // "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
 // and sent with the signature; no PHI in it.
+import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { UseWords } from "@/components/UseWords";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
@@ -238,7 +239,7 @@ export default function Visit() {
   useEffect(() => void (id && load().then(() => setShown(true))), [id]);
   // the chart around the note can change while this page is open (an allergy added at the front desk): read again on coming back; the note is not touched
   const refreshChart = (background = false) => { const mine = ++chartSeq.current; return openNow.current ? api(`/encounters/${id}`, { background }).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}) : undefined; };
-  useReturn(() => void refreshChart());
+  useReturn(() => void refreshChart()); usePatientHere(enc); useChartChanged(enc?.patient_id, () => refreshChart());
   useEffect(() => { noteRef.current = note; }, [note]);
   useEffect(() => { idRef.current = id; }, [id]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);

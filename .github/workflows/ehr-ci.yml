@@ -112,6 +112,7 @@ jobs:
       - run: node --experimental-transform-types e2e/hours_unit.mjs        # opening hours: the same answers as the server
       - run: node --experimental-transform-types e2e/unchanged_unit.mjs    # "same drops": when the names may be written into the plan
       - run: node --experimental-transform-types e2e/assistant_unit.mjs    # the assistant: what is a question, what is answered, its own voice
+      - run: node --experimental-transform-types e2e/commands_unit.mjs     # the assistant on every page: what is a command, and what it holds
       - run: node --experimental-transform-types e2e/answers_unit.mjs    # the open questions of a note answered in words
       - run: node --experimental-transform-types e2e/ask_clinic_unit.mjs   # questions about the doctor's day: which they are, 400 made-up days against a second count
       - run: node --experimental-transform-types e2e/speech_unit.mjs       # dictated speech: where it is cut, lost passages, drug names
@@ -196,9 +197,9 @@ jobs:
           - { group: workspace signing, scripts: encounter_readiness_real.js codes_real.js missed_treatment_real.js unchanged_real.js same_again_real.js plan_tasks_real.js prescribe_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           - { group: workspace drafts, scripts: encounter_combined.js }
           - { group: weak wireless, scripts: weak_wireless_real.js lost_saves_real.js }
-          # a recording is spoken into the page; the only two groups with the real speech model, and the only ones with the assistant built in (off on a device until chosen)
+          # a recording is spoken into the page; the only two groups with the real speech model, and the only ones with the assistant built in (there from the beginning, off on a device when somebody turns it off)
           - { group: speech, speech: '1', assistant: '1', scripts: speech_real.js assistant_real.js listen_real.js recap_real.js leaving_real.js wrong_chart_real.js }
-          - { group: assistant questions, speech: '1', assistant: '1', scripts: injection_real.js look_up_real.js exam_beside_real.js ask_voice_real.js assistant_goes_real.js doing_real.js told_facts_real.js takes_real.js own_plans_real.js correct_note_real.js answers_real.js next_time_real.js ask_clinic_real.js }
+          - { group: assistant questions, speech: '1', assistant: '1', scripts: injection_real.js look_up_real.js exam_beside_real.js ask_voice_real.js assistant_goes_real.js doing_real.js told_facts_real.js takes_real.js own_plans_real.js correct_note_real.js answers_real.js next_time_real.js ask_clinic_real.js assistant_everywhere_real.js }
           # the listening mode is switched on for these test builds only: the real API, then a server that has it off, then the page's own stand-in
           - { group: listening, ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
           - { group: listening off, ambient: '1', scripts: ambient_http_contract.js }

@@ -127,6 +127,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/cancel"): {"provider"},   # tested in test_cancelled_visits
     ("POST", "/encounters/{encounter_id}/amend"): {"provider"},
     ("GET", "/tasks"): ALL,                       # own queue only: tested in test_rbac
+    ("POST", "/tasks"): ALL,                      # a colleague is asked something: test_told_colleague
     ("POST", "/tasks/{task_id}/done"): ALL,       # own queue only: tested in test_rbac
     ("POST", "/claims/{claim_id}/approve"): {"biller", "admin"},
     ("GET", "/reports/metrics"): {"admin"},

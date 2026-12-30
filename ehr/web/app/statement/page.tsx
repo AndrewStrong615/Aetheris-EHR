@@ -2,6 +2,7 @@
 // The statement of one patient: what is left to pay, on paper (backend/app/statements.py). It writes itself. Usually nobody comes here: Balances prints everybody's at once.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, link } from "@/lib/api";
+import { usePatientHere } from "@/lib/assistant/here";
 import { LanguageChip } from "@/components/Language";
 import { longDay, Missing, notPrinted, Statement, usd, usePaper } from "@/components/Paper";
 import { Msg, Shell } from "@/components/Shell";
@@ -10,6 +11,7 @@ import { clock } from "@/lib/time";
 
 export default function StatementPage() {
   const [s, setS] = useState<any>(null);
+  usePatientHere(s);
   const [old, setOld] = useState("");      // an earlier page that is shown
   const [busy, setBusy] = useState(false), [lost, setLost] = useState("");
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);

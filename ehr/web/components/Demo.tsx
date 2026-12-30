@@ -34,7 +34,7 @@ export function ReadyDictations({ onPick, patient }: { onPick: (text: string) =>
 const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?", "why was timolol stopped?", "can she take Diamox?", "which pressure drops are left?", "show the patient the pressure"];
 /** Where to try it. */
 export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
-  ? <p className="muted sm" data-testid="assistant-hint">New here: the visit assistant. Open Nora Examplewood and press “Start”.</p> : null;
+  ? <p className="muted sm" data-testid="assistant-hint">The assistant is on every page. Try “Open Nora Examplewood”, “Book Nora tomorrow at 3 for a pressure check” or “Add an allergy to sulfa for Nora” in the line above.</p> : null;
 export function AskByPress({ a, live }: { a: { press: (words: string, live: boolean) => void }; live: boolean }) {
   return <p className="small ready" data-testid="ask-by-press">{ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
 }
