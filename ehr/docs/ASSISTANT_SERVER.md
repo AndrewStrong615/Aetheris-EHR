@@ -51,6 +51,8 @@ It can run in three places. No AI company is involved in any of them.
 - No other port is open; administration over the company's own console or a VPN.
 - The words can hold a name and a complaint. The server is told to keep no log of them (`--log-disable`, Caddy without an access log); do not switch logging on.
 
+What to expect: of 100 new requests that our own rules do not know, the small model in the browser understood about 31, Qwen3-4B on a server about 43. Neither did anything wrong on 20 sentences that ask for nothing. Without a graphics card one sentence took 2 to 7 seconds.
+
 These files were written and read with care, but not yet started on a real server with a graphics card: only the EHR's side was tested, against the same model on a computer without one.
 
 ## What is kept
