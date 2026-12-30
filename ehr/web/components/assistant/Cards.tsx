@@ -34,6 +34,7 @@ export function Cards({ c, off, examples }: { c: Commands; /** something else is
       <ul className="people">{card.rows.map((a) => <li key={a.appointment_id}><Press label={`${{ move: "Move", cancel: "Cancel", checkin: "Check in" }[card.what]}: ${day(a.starts_at)}, ${clock(a.starts_at)}${a.reason ? ` · ${a.reason}` : ""}`} go={() => card.pick(a)} /></li>)}</ul></>}
     {card.is === "add" && <Add key={card.n} c={c} p={card.p} first={card.rows} off={off} />}
     {card.is === "task" && <Task key={card.n} c={c} p={card.p} role={card.role} first={card.title} not={card.not} off={off} />}
+    {c.hint && <p className="warn" role="alert" data-testid="cmd-hint">{c.hint}</p>}
     {c.held && <p className="bad" role="alert" data-testid="cmd-held">{c.held.trim() ? `“${c.held}” was not done. ` : ""}First decide about this: press one of the two buttons.</p>}
     {words}
   </section>;
@@ -53,7 +54,10 @@ function Add({ c, p, first, off }: { c: Commands; p: Patient; first: Entry[]; of
   const [rows, setRows] = useState(first), [eyes, setEyes] = useState<(Eye | "")[]>(first.map((r) => (r.do === "allergy" ? "NA" : r.eye !== "NA" ? r.eye : r.do === "problem" || noEye(r) ? "NA" : ""))), [err, setErr] = useState("");
   // some were stored before one failed: only what is left stands here
   useEffect(() => { if (first.length < rows.length) { setEyes((e) => e.slice(e.length - first.length)); setRows((r) => r.slice(r.length - first.length)); } }, [first]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const set = (i: number, x: object) => { setErr(""); setRows((all) => all.map((r, k) => (k === i ? { ...r, ...x } as Entry : r))); };
+  // what stands in the form is the entry: "for Ben" said now takes these words along, not the ones that were heard first
+  const tell = (all: Entry[], at: (Eye | "")[]) => c.edit(all.map((r, i) => (r.do === "allergy" ? r : { ...r, eye: at[i] || "NA" })));
+  const set = (i: number, x: object) => { setErr(""); const next = rows.map((r, k) => (k === i ? { ...r, ...x } as Entry : r)); setRows(next); tell(next, eyes); };
+  const see = (i: number, k: Eye) => { setErr(""); const next = eyes.map((x, j) => (j === i ? k : x)); setEyes(next); tell(rows, next); };
   const what = { allergy: "allergies", medicine: "medication list (already takes it)", problem: "problem list" }[first[0].do], missing = rows.some((r) => !(r.do === "allergy" ? r.substance : r.do === "medicine" ? r.name : r.description).trim()), blind = rows.some((r, i) => r.do === "medicine" && !eyes[i]);
   return <form onSubmit={(e) => e.preventDefault()}>
     <p className="ans" data-testid="cmd-line">Add to the {what} of {nameOf(p)}? <span className="muted small">{about(p)}</span></p>
@@ -61,7 +65,7 @@ function Add({ c, p, first, off }: { c: Commands; p: Patient; first: Entry[]; of
       {r.do === "allergy" ? <><label>Allergy to<input value={r.substance} maxLength={200} onChange={(e) => set(i, { substance: e.target.value })} data-testid="cmd-what" /></label><label>Reaction<input value={r.reaction} maxLength={200} placeholder="not said" onChange={(e) => set(i, { reaction: e.target.value })} data-testid="cmd-more" /></label></>
         : r.do === "medicine" ? <><label>Medicine<input value={r.name} maxLength={200} onChange={(e) => set(i, { name: e.target.value })} data-testid="cmd-what" /></label><label>How it is taken<input value={r.sig} maxLength={200} placeholder="not said" onChange={(e) => set(i, { sig: e.target.value })} data-testid="cmd-more" /></label></>
           : <label>Problem<input value={r.description} maxLength={200} onChange={(e) => set(i, { description: e.target.value })} data-testid="cmd-what" /></label>}
-      {r.do !== "allergy" && <span className="eyes" role="group" aria-label="Eye">{EYES.map(([k, l]) => <button key={k} type="button" className="mini" aria-pressed={eyes[i] === k} onClick={() => { setErr(""); setEyes((all) => all.map((x, j) => (j === i ? k : x))); }} data-testid={`cmd-eye-${k}`}>{l}</button>)}</span>}
+      {r.do !== "allergy" && <span className="eyes" role="group" aria-label="Eye">{EYES.map(([k, l]) => <button key={k} type="button" className="mini" aria-pressed={eyes[i] === k} onClick={() => see(i, k)} data-testid={`cmd-eye-${k}`}>{l}</button>)}</span>}
     </div>)}
     {err && <p className="bad" role="alert" data-testid="cmd-err">{err}</p>}
     <p className="acts"><Press main id="cmd-add" off={off || missing || blind} label={missing ? "First: fill in the empty box" : blind ? "First: which eye?" : `Add for ${nameOf(p)}: ${rows.map((r, i) => entry(r.do === "allergy" ? r : { ...r, eye: eyes[i] || "NA" })).join(" and ")}`} go={async () => setErr(await c.add(rows.map((r, i) => (r.do === "allergy" ? r : { ...r, eye: eyes[i] || "NA" }))))} /> <button type="button" onClick={c.close} data-testid="cmd-cancel">Don’t add</button></p>

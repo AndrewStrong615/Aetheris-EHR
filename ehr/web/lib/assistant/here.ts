@@ -2,6 +2,7 @@
 // Who the page is about, for the assistant's bar on top of it (components/assistant/AssistantBar.tsx): "add sulfa to her allergies" means this patient. A page says so once it
 // has loaded somebody; it is gone with the page. Never taken from the address or from a list: only from what the page itself shows as its patient.
 import { useEffect, useSyncExternalStore } from "react";
+import { saw } from "./thread";
 
 export type Here = { patient_id: string; first_name: string; last_name: string; dob?: string; phone?: string | null };
 let now: Here | null = null;
@@ -13,7 +14,7 @@ export function usePatientHere(p: Here | null | undefined) {
   const { patient_id, first_name, last_name, dob, phone } = p ?? ({} as Partial<Here>);
   useEffect(() => {
     if (!patient_id) return;
-    const mine: Here = { patient_id, first_name: first_name!, last_name: last_name!, dob, phone }; now = mine; tell();
+    const mine: Here = { patient_id, first_name: first_name!, last_name: last_name!, dob, phone }; now = mine; tell(); saw(mine);
     return () => { if (now === mine) { now = null; tell(); } };
   }, [patient_id, first_name, last_name, dob, phone]);
 }
