@@ -3,4 +3,5 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 public/speech/
+public/reader/
 public/engine/

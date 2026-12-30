@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { api, claim, DEMO, errText, leaveTo } from "@/lib/api";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
+import { readAs } from "./useReader";
 import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime, type SaidToday, type TakesRow } from "@/lib/encounter/adapter";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { lately, todaysLine, type Over, type Measure } from "@/lib/encounter/overTime";
@@ -108,6 +109,8 @@ const saidOf = (rows: TakesRow[], q: { what: Ask["what"]; words: string }) => {
   const every = q.what === "medicines" || (q.what === "free" && /\b(?:taking|medicines?|medications?|meds|drops|drugs|pills)\b/i.test(q.words)), names = (r: TakesRow) => (r.name ?? r.label).toLowerCase().split(/[^a-z]+/).filter((x) => x.length > 4 && !["right", "both", "eyes"].includes(x));
   return [...new Set(rows.filter((r) => every || (q.what === "free" && names(r).some((x) => q.words.toLowerCase().includes(x)))).map((r) => `Said today, ${r.kind === "add" ? "not on the list yet" : "the list is not changed yet"}: “${r.said}”`))];
 };
+/** The search knew what was asked, not only some of the words. */
+const understood = (l: Look) => !!(l.short || l.story || l.who || l.since || l.worked || l.may || l.kind || Object.keys(l.beside?.fields ?? {}).length);
 /** freed: Claude in the public demo (live.ts), asked for what nobody here knows; `known`: a question this file has an answer to. True: it is answered there. */
 export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = [], freed?: { current: ((words: string, known: boolean) => boolean) | null }) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
@@ -197,7 +200,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
       return [`Reminder: “${keep.text}”.${keep.timed ? " It does not ring at a time or come back on another day: for that, say “Remind me next visit to ...” or put it into the plan." : ""} It stands below the dictation and in the signing window until you press Done, also after you have left this visit, for a day at most. It is not part of the note.`];
     }
     if (q.what === "free") {      // any other question: the entries of this record that hold its words
-      const mine = seq.current, asked = bare(q.words), clinic = q.ask || ownOnly.current ? null : clinicAsk(asked);
+      const mine = seq.current, asked = bare(q.words), inOurs = second.current, clinic = q.ask || ownOnly.current ? null : clinicAsk(asked);
       if (clinic) {      // about the doctor's day, not about this patient: from the clinic's lists. Only the count is said here, the names stand behind a press (Clinic.tsx)
         if (!w.enc.encounter_id) { drop(); setSheet(null); return ["That is a question about the clinic. Please ask it by itself."]; }
         const byHand = typing.current && untouched(); setSheet({ show: "clinic", eye: null, asked, n: id });
@@ -208,7 +211,15 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
         return [LOOKING];
       }
       setSheet({ show: "found", eye: null, asked }); const then = aboutNext(q.words); if (then || /\b(?:remind me|reminder)\b/i.test(q.words)) setNote((n) => [n, then ? "This was looked up, nothing was kept. To keep something for the next visit say “Remind me next visit to ...”." : "This was looked up, nothing was kept. For a reminder say “Remind me to ...”."].filter(Boolean).join(" "));
-      lookUp(w.enc, q.ask ?? asked, { transcript: `${w.transcript} ${before}`.trim(), told: w.note?.told ?? [] }).then((look) => {
+      const search = (words: string) => lookUp(w.enc, words, { transcript: `${w.transcript} ${before}`.trim(), told: w.note?.told ?? [] });
+      search(q.ask ?? asked).then(async (look) => {
+        if (inOurs && seq.current === mine && !understood(look)) {      // not understood as it was said: the reading model's wording of it, and the page says so
+          const known = heard(inOurs, false).asks.some((x) => x.what !== "free") || !!clinicAsk(inOurs); let better: Look | null = null;
+          if (!known) better = await search(inOurs).then((x) => (understood(x) ? x : null), () => null);
+          if (seq.current !== mine) return;
+          if (known) { setAsked((a) => a.filter((x) => x.id !== id)); asRead(inOurs); }
+          if (known || better) readAs({ said: asked, say: inOurs }); if (known) return; if (better) look = better;
+        }
         if (seq.current !== mine) return;
         const { w } = now.current, short = unsure(w.enc) ? null : look.short, own = short?.today ? todaysLine(w.enc, w.note?.findings ?? null, short.today, short.eye) : "", lines = short ? (short.first ? [own, ...short.lines] : [...short.lines, own]).filter(Boolean) : [];
         look = { ...look, short: short && lines.length ? { ...short, lines } : null };      // the numbers of today are in no signed note: the page adds them, and says so
@@ -347,6 +358,9 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     void f.ask(t).then((yes) => { if (mine !== turn.current) { tell(`Nothing was done with “${t}”: something else was asked meanwhile.`); return; } if (yes) { drop(); setSheet(null); setLeft(null); } else go(); });
     return true;
   };
+  /** The words once more, after the reading model was asked (reader.ts). say: the same question in our own wording, used only when the record's search does not understand the words as they were said. */
+  const asRead = (words: string, say?: string) => { asItIs.current = true; second.current = say ?? ""; try { typed(words); } finally { asItIs.current = false; second.current = ""; } };
+  const asItIs = useRef(false), second = useRef("");
   const typed = (words: string) => {
     let t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
@@ -365,7 +379,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     const about = tells(rest || bare(t)), sure = about.told.some((f) => f.kind !== "maybe"); if (about.off) tell(TAKEN); else if (about.told.length) place(about.told, false);
     if (sure || about.off) { if (!about.rest) { drop(); setSheet(null); setLeft(null); return; } t = about.rest; }
     if (!does.length && !off && !sure && refused(t)) return;
-    const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false); if (!ownOnly.current && freed?.current?.(t2, asks.some((q) => q.what !== "free"))) { drop(); setSheet(null); return; } const rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
+    const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false); if (!ownOnly.current && !asItIs.current && freed?.current?.(t2, asks.some((q) => q.what !== "free"))) { drop(); setSheet(null); return; } const rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
   };
   const tell = (s: string) => setNote(muted.current ? [s, SILENT].filter(Boolean).join(" ") : s);      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
@@ -474,5 +488,5 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
   useEffect(() => askBeforeLeaving(() => { if (telling.current) return `Still being looked up: ${telling.current} Leave this visit all the same?`; if (undone.current.length) return `Not ${undone.current.every((d) => d.next) ? "kept for the next visit" : "added to the note"} yet: ${undone.current.map((d) => d.say).join(" ")} Leave this visit all the same?`; const r = kept.now().reminders.filter((x) => !x.saved).map((x) => x.text); return r.length ? `You asked to be reminded, and that is ${kept.now().closed || !now.current.w.open ? "not kept, because this visit is closed" : "not saved yet"}: ${r.join("; ")}. Leave this visit all the same?` : ""; }) as () => void, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // turned on: as it was the last time here; the first time silent, because the patient would hear it (invented patients: aloud)
   const first = (): Mode => { try { return localStorage.getItem(key() + "sound") === "screen" ? "screen" : localStorage.getItem(key() + "sound") === "aloud" || DEMO ? "aloud" : "screen"; } catch { return "screen"; } };
-  return { answers, can, mode, setMode, first, typed: !!w.transcript.trim(), asked, said, press, type, facing, shield, waiting: !!facing && ((!!left && left !== facing.left) || asked.some((x) => x.id > facing.upto && x.what !== "patient")), blank: !!facing && (!can || !!unsure(w.enc)), face: () => face(sheet), unface, draw: (m: Measure) => setSheet((s) => s && { ...s, show: m === "va" ? "visions" : "pressures" }), left: left?.why === "unknown" && w.fixes.rows.some((r) => !r.typed && left.words.includes(r.say.replace(/[.!\s]+$/, ""))) ? null : left, answerLeft, own, told: statements, prepared, fixing: w.fixes.rows.filter((r) => r.typed).length, accept, putAway: away, note, sheet, close, putBack, assist, facts, dismiss, current, reminders: kept.reminders, reminded: kept.done, closed: kept.closed, noted: w.note?.findings ?? null, reviewed: w.review, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
+  return { asRead, answers, can, mode, setMode, first, typed: !!w.transcript.trim(), asked, said, press, type, facing, shield, waiting: !!facing && ((!!left && left !== facing.left) || asked.some((x) => x.id > facing.upto && x.what !== "patient")), blank: !!facing && (!can || !!unsure(w.enc)), face: () => face(sheet), unface, draw: (m: Measure) => setSheet((s) => s && { ...s, show: m === "va" ? "visions" : "pressures" }), left: left?.why === "unknown" && w.fixes.rows.some((r) => !r.typed && left.words.includes(r.say.replace(/[.!\s]+$/, ""))) ? null : left, answerLeft, own, told: statements, prepared, fixing: w.fixes.rows.filter((r) => r.typed).length, accept, putAway: away, note, sheet, close, putBack, assist, facts, dismiss, current, reminders: kept.reminders, reminded: kept.done, closed: kept.closed, noted: w.note?.findings ?? null, reviewed: w.review, years: (w.enc?.context?.trend ?? []).length > 1, injected: (w.enc?.context?.treatments ?? []).some((t: Given) => !t.removed_at && (isInjection(t) || !t.code)), check: (eye: "OD" | "OS" | null) => answer({ what: "before", eye }, w.enc, heardSoFar(w.transcript, w.note), dateWords).lines, open: (show: "exam" | "treatments" | "before") => { seq.current++; setSheet({ show, eye: null }); } };
 }

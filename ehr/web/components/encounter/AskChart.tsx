@@ -15,7 +15,7 @@ import { ClinicAnswer, useClinic } from "./Clinic";
 import { CLOSE, RecordSheet, Round, SEND, SPARK, Svg } from "./Assistant";
 import "./encounter.css";
 
-export type Asked = { n: number; words: string; enc: any; own: boolean; /** as it was asked, when a name was taken out of it */ said?: string };      // own: "search this record instead", also when the words are about the clinic
+export type Asked = { n: number; words: string; enc: any; own: boolean; /** as it was asked, when a name was taken out of it */ said?: string; /** the same question in our own wording (reader.ts), for when the record does not understand the words */ say?: string };      // own: "search this record instead", also when the words are about the clinic
 /** `busy`: something is typed or an answer is open, so nothing on the page may move away under it. */
 export function AskChart({ patient, name, busy }: { patient: string; name: string; busy?: (b: boolean) => void }) {
   const [on, setOn] = useState(false);      // for whoever has turned the assistant on in a visit
@@ -62,7 +62,7 @@ export function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean;
   const { enc } = x, nobody = { open: true, provider: true, fromRecording: false, enc, note: null, transcript: "", setText: () => {}, onCommit: () => {}, fixes: { rows: [], done: null }, readiness: { blockers: [], headline: "", ready: false } } as unknown as ReturnType<typeof useEncounter>;      // all that a question needs of a visit
   const a = useAssistant(nobody), last = a.asked.at(-1), done = useRef(0), now = useRef(0), from = useRef(0);
   const mine = a.asked.filter((q) => q.id > from.current), lines = mine.at(-1)?.lines.join(" ") ?? "";      // "Any allergies? Last pressure right eye?": both
-  useEffect(() => { if (done.current === x.n) return; done.current = x.n; from.current = last?.id ?? 0; a.type(x.words, x.own); }, [x.n]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (done.current === x.n) return; done.current = x.n; from.current = last?.id ?? 0; if (x.say) a.asRead(x.words, x.say); else a.type(x.words, x.own); }, [x.n]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (last && last.id !== now.current) { now.current = last.id; if (last.what === "close") close(); } }, [last?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const fresh = done.current === x.n; useEffect(() => { if (open && fresh && lines) read(`${enc.first_name} ${enc.last_name}: ${mine.map((q) => q.lines.join(" ")).join(" ")}`); }, [open, fresh, lines]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!open || !last || !fresh) return null;      // never the answer before under this question

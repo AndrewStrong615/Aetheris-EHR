@@ -16,9 +16,10 @@ def everything(env):  # noqa: F811
     return {t: owner(env, f'SELECT md5(coalesce(string_agg(x::text, chr(10) ORDER BY x::text), \'\')) FROM "{t}" x')[0][0] for t in tables}
 
 
-def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noqa: F811
+def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path, monkeypatch):  # noqa: F811
     """The POST routes that web/lib/api.ts treats as reads (LOOKS_UP). A route added there needs its example here."""
-    from app import storage
+    from app import reader, storage
+    monkeypatch.setenv("ASSISTANT_MODEL_URL", "http://localhost:9"); monkeypatch.setattr(reader, "_post", lambda *a: {"choices": [{"message": {"content": "none"}}]})
     c, pid = env["client"], patient(env, "Ada")
     doc, tech, desk = heads(env, "provider", "technician", "frontdesk")
     eid = visit(env, pid)
@@ -31,7 +32,7 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path):  # noq
         assert r.status_code == 201, r.text
         iid = owner(env, "SELECT instance_id FROM imaging_instances")[0][0]
         meds = [{"name": "acetazolamide", "eye": "NA", "sig": "250 mg twice a day"}]
-        asked = [(desk, "/patients/search", {"q": "Ada"}), (doc, "/diagnosis-codes", {"assessment": "dry eye both eyes"}), (doc, f"/imaging/instances/{iid}/links", None),
+        asked = [(desk, "/patients/search", {"q": "Ada"}), (desk, "/assistant/read", {"words": "could you get Ada up for me"}), (doc, "/diagnosis-codes", {"assessment": "dry eye both eyes"}), (doc, f"/imaging/instances/{iid}/links", None),
                  (desk, f"/patients/{pid}/calls/check", {"said": "severe pain right eye"}), (doc, f"/encounters/{eid}/check-meds", {"medications": meds}),
                  (doc, f"/encounters/{eid}/medication-list", {"medications": meds}), (tech, f"/encounters/{eid}/urgent-check", {"iop_od": 60}),
                  (doc, f"/encounters/{eid}/listen", {"transcript": "No known allergies. Start acetazolamide 250 mg twice a day."}),
