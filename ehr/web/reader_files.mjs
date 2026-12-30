@@ -8,6 +8,12 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url)), NAME = "reader-1", OUT = join(HERE, "public/reader", NAME);
 const FILES = {
+  "config.json": "89dd58ac31a9106ddac9a0bf8c8109380aaf3512675b659a28f822a2c4dda2a5",
+  "generation_config.json": "8145d7eecabff8e16a9876617a6d52728e9b8fbe24c426e6bf9ebbd6bfb87737",
+  "onnx/decoder_model_merged_quantized.onnx": "c2a91a7535cd1728ad06f41b399642cec20af7e86903a9adfba17bbd1572c7ba",
+  "onnx/encoder_model_quantized.onnx": "b203395f7d1fec72b48ae4154fa23949c2145a1a2f72d373f1db53ed96701464",
+  "tokenizer.json": "2432e8aa83414a69884a5cbd54a68f528c042d1f30780affbefcbb85091f022e",
+  "tokenizer_config.json": "2fad2dda4df13d539bd7a93206b5d0a582b24d65f9a5bcea8880dacb5ccdfe4e",
 };
 if ((process.env.NEXT_PUBLIC_READER || (process.env.NEXT_PUBLIC_DEMO === "1" ? "device" : "")) !== "device" && !process.argv.includes("--always")) { rmSync(join(HERE, "public/reader"), { recursive: true, force: true }); process.exit(0); }
 const right = (path, sum) => existsSync(path) && createHash("sha256").update(readFileSync(path)).digest("hex") === sum;
