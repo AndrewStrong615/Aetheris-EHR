@@ -11,14 +11,21 @@ export type Handover =
   | { to: "day"; day: string }
   | { to: "register"; text: string }
   | { to: "call"; patient_id: string; said: string }
-  | { to: "ask"; patient_id: string; words: string };
+  | { to: "ask"; patient_id: string; words: string }
+  | { to: "part"; /** talk.ts PARTS */ part: string };
+/** The page is told on the spot when it is the one that is open already: "no, Friday" fills the same form in anew. */
+export const HANDED = "aetheris:handed";
 const KEY = "aetheris.handover", GOOD = 60000;
+const whose = (x: Handover) => (x.to === "book" ? x.p.patient_id : x.to === "move" ? x.a.patient_id : ""); let filled = "";
 
 /** Goes to the page, unless something unsaved holds the person here: then nothing is left lying around. */
 export function leaveWith(path: string, x?: Handover) {
-  if (!askLeave()) return false;
+  const stay = !!x && ["book", "move", "day"].includes(x.to) && location.pathname.replace(/\/$/, "").endsWith(path) && !path.includes("?");
+  const same = stay && (x.to === "day" || (x.to === "book" || x.to === "move") && filled === whose(x));      // the form it filled in itself, for the same patient: nothing is lost
+  if (!same && !askLeave()) return false;
   try { sessionStorage.removeItem(KEY); if (x) sessionStorage.setItem(KEY, JSON.stringify({ x, by: claim("sub"), at: Date.now() })); } catch { /* the page opens with an empty form */ }
-  go(path); return true;
+  if (stay) dispatchEvent(new Event(HANDED)); else go(path);
+  return true;
 }
 /** Read once. Another page's stays for a moment (a redirect may lie between), but never longer than a minute. */
 export function handed<K extends Handover["to"]>(to: K, mine: (x: Extract<Handover, { to: K }>) => boolean = () => true): Extract<Handover, { to: K }> | null {
@@ -26,6 +33,6 @@ export function handed<K extends Handover["to"]>(to: K, mine: (x: Extract<Handov
     const raw = sessionStorage.getItem(KEY); if (!raw) return null;
     const { x, by, at } = JSON.parse(raw), good = by === claim("sub") && Date.now() - at < GOOD;
     if (good && (x.to !== to || !mine(x))) return null;
-    sessionStorage.removeItem(KEY); return good ? x : null;
+    sessionStorage.removeItem(KEY); if (good) filled = whose(x) || filled; return good ? x : null;
   } catch { return null; }
 }

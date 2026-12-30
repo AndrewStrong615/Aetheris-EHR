@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { clock } from "@/lib/time";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
-import { handed } from "@/lib/assistant/handover";
+import { handed, HANDED } from "@/lib/assistant/handover";
+import { booked } from "@/lib/assistant/thread";
 import { askBeforeLeaving } from "@/lib/keys";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
@@ -61,14 +62,15 @@ export default function Schedule() {
       start({ ...c, provider_id: c.doctor_id ?? c.answered_by }, { reason: said, call: { task, said, today: c.answer === "today" } });
     }).catch((x) => setMsg({ text: `Could not open the call. ${errText(x)} Press Book on the task again.`, cls: "bad" }));
   }, []);
-  useEffect(() => {   // "Book Nora tomorrow at 3": the assistant filled the form in; nothing is booked before the button is pressed
+  const told = useRef(() => {}); told.current = () => {   // "Book Nora tomorrow at 3": the assistant filled the form in; nothing is booked before the button is pressed
     const b = handed("book"), m = b ? null : handed("move"), slot = (x: { day?: string; time?: string }, was?: string) => ({ at: `${x.day ?? was?.slice(0, 10) ?? ymd(new Date())}T${x.time ?? was?.slice(11, 16) ?? "09:00"}`, auto: x.time ? undefined : "looking" as const });   // a time that was named stands, whoever has it
     if (b) void loadDoctors().then((all) => { const k = (b.doctor ?? "").toLowerCase().split(/\s+/).filter(Boolean), named = k.length ? (all ?? []).filter((d) => { const w = d.full_name.toLowerCase().split(/[^\p{L}'-]+/u); return k.every((x) => w.includes(x)); }) : [];
-      setAdding(true); start(b.p, { ...slot(b), reason: b.reason ?? "", ...(k.length && { provider: named.length === 1 ? named[0].user_id : "" }) });
+      setAdding(true); start(b.p, { ...slot(b), reason: b.reason ?? (booking?.p.patient_id === b.p.patient_id && !booking?.move ? booking?.reason : "") ?? "", ...(k.length && { provider: named.length === 1 ? named[0].user_id : "" }) });
       if (b.doctor && named.length !== 1) setMsg({ text: `No single doctor here is called ${b.doctor}. Please choose the doctor.`, cls: "warn" }); });
     else if (m) { move(m.a); if (m.day || m.time) edit(slot(m, local(new Date(m.a.starts_at)).slice(0, 16))); }
     else { const d = handed("day"); if (d) setDate(d.day); }      // "Open tomorrow's schedule"
-  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  useEffect(() => { const f = () => told.current(); f(); addEventListener(HANDED, f); return () => removeEventListener(HANDED, f); }, []);      // again while the page is open: "no, Friday"
   const reason = booking?.reason.trim() ?? "", of = `${booking?.p.patient_id}|${reason}`, plain = !booking || !!booking.move || DEMO || role() === "provider" || reason.length < 2 || reason === booking.call?.said;   // nothing to ask about
   const check = () => api<{ ask: boolean }>(`/patients/${booking!.p.patient_id}/calls/check`, { body: { said: reason, booked: true }, background: true })
     .then((r) => r.ask, () => true).then((ask) => { setAsking({ of, ask }); return ask; });   // no answer: ask
@@ -84,6 +86,7 @@ export default function Schedule() {
     try {
       const r: any = b.move ? await api(`/appointments/${b.move}/move`, { body: { starts_at, provider_id } })
         : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, provider_id, starts_at, reason: b.reason || undefined, ...(eye.current && { eye_problem: true }), ...(b.call && { call_task: b.call.task }) } });
+      if (r?.appointment_id) { const t = local(new Date(starts_at)); booked(b.p.patient_id, r.appointment_id, t.slice(0, 10), t.slice(11, 16)); }      // "no, Friday": this very booking is meant, as it was saved
       setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.called ? " The doctors see it now: tell one yourself as well if nobody answers within a few minutes." : eye.current && !b.move ? " The doctors have these words already." : ""}${b.call ? " The task to call them is closed." : ""}${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length || r.unusual ? "warn" : "ok" });
       if (doctor && doctor !== provider_id) setDoctor(provider_id);   // the row just made is never hidden
       close(); setDate(b.at.slice(0, 10)); load();

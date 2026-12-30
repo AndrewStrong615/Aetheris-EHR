@@ -47,7 +47,7 @@ export const Round = ({ d, name, ...rest }: { d: string; name: string } & React.
 
 /** The assistant's line of an open visit: across the page, in reach while it is scrolled. It is not the dictation (that is a card of its own, Dictation.tsx): what is typed or asked here with its own
  *  button is answered or done and never written into the note. It knows this visit, so it stands here in the place of the bar of the other pages (components/assistant/AssistantBar.tsx). */
-export function Assistant({ a, enc, live, off, mic, beside, made, ready, differs, ask, once }: { a: Helper; enc: any; live: boolean; off: boolean; mic: Mic; beside: boolean; made: boolean; /** what it was told to do, one line and one press each (Cards.tsx, Ready.tsx) */ ready: React.ReactNode; /** what differs from the chart stands here, and not beside the dictated words */ differs: boolean; ask: (words: string) => void; /** the second press of a double click must not undo the first: what lies under the finger has changed meanwhile */ once: () => boolean }) {
+export function Assistant({ a, enc, live, off, mic, beside, made, menu, ready, differs, ask, once }: { a: Helper; enc: any; live: boolean; off: boolean; mic: Mic; beside: boolean; made: boolean; /** more for its menu (Talk.tsx) */ menu?: React.ReactNode; /** what it was told to do, one line and one press each (Cards.tsx, Ready.tsx) */ ready: React.ReactNode; /** what differs from the chart stands here, and not beside the dictated words */ differs: boolean; ask: (words: string) => void; /** the second press of a double click must not undo the first: what lies under the finger has changed meanwhile */ once: () => boolean }) {
   const [q, setQ] = useState(""), [shut, setShut] = useState(true), [ideas, setIdeas] = useState(false), shown = useRef(""), now = useRef({ mic, on: false, open: false }), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), drop = useRef<HTMLDivElement>(null), line = useRef<HTMLDivElement>(null);
   // what was asked by voice stands in the box, where a misheard word can be corrected; what somebody is typing there stays
   useEffect(() => { const was = shown.current; if (a.said) { setQ((old) => (!old || old === was ? a.said : old)); shown.current = a.said; } }, [a.said]);
@@ -111,6 +111,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, ready, differs
         <Menu label="Assistant settings" testId="assistant-menu">
           <MenuItem on={a.mode === "aloud"} hint={a.mode === "aloud" ? "The patient hears them" : undefined} onClick={() => a.setMode(a.mode === "aloud" ? "screen" : "aloud")} data-testid="assistant-sound">Read answers aloud</MenuItem>
           {a.own.plans.length > 0 && <MenuItem onClick={() => a.own.open({ do: "list" })} disabled={off} hint="Use, rename or delete one" data-testid="my-plans">My plans</MenuItem>}
+          {menu}
           <MenuItem onClick={() => { if (!once()) return; mic.unask(); a.setMode("off"); if (q === shown.current) setQ(""); requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>("[data-testid=assistant-on]")?.focus()); }} data-testid="assistant-off">Turn off the assistant</MenuItem>
         </Menu>
       </form></div>

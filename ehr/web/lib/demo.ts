@@ -552,7 +552,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (p[2] === "problems" ? !body.description || (body.code != null && !/^[A-Z]\d{2}(\.\w{1,4})?$/.test(body.code)) : !words.length) fail(p[2] === "problems" ? "write what it is, and a code like H40.1131 or none" : "write what it is", 422);
     const { unless_listed, ...entry } = body;
     if (unless_listed && db.medications.some((m) => m.patient_id === p[1] && m.status === "active" && m.name.trim().toLowerCase() === body.name.trim().toLowerCase() && m.eye === (body.eye ?? "NA"))) fail("it is on the list already: somebody has put it there meanwhile", 409);
-    const row = { patient_id: p[1], source: role, recorded_at: now(), ...entry,
+    const nothing = p[2] === "allergies" ? { reaction: null, severity: null } : p[2] === "medications" ? { eye: null, sig: null } : { eye: null, code: null };      // a box nobody filled in is an empty column, as on the server: the engine reads every one
+    const row = { ...nothing, patient_id: p[1], source: role, recorded_at: now(), ...entry,
       ...(p[2] === "allergies" ? { allergy_id: uid() } : p[2] === "medications" ? { med_id: uid(), status: "active", erx_status: "n/a", sig: entry.sig ?? null } : { problem_id: uid(), status: "active" }) };
     (db as any)[p[2]].push(row); save(db);
     // what a visit asked to record is on the chart now: its reminder is over (the server's words decide; only asked when there is one)

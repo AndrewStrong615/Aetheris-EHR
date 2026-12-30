@@ -5,6 +5,7 @@
 // of a form, where they can be corrected before the press, so a part that was cut in the wrong place costs a correction and never a wrong entry.
 import { DRUGS, PARTS } from "../speech/names.ts";
 import { daysOf } from "./clinic.ts";
+import { reword } from "./talk.ts";
 
 export type Eye = "OD" | "OS" | "OU" | "NA";
 export type Staff = "frontdesk" | "technician" | "biller" | "provider";
@@ -36,7 +37,7 @@ const HIS = "(?:her|his|their|the|this patient's|the patient's|patient's)";
 const NO_NAME = /^(?:the|an?|all|any|every|my|our|her|his|their|this|that|these|those|it|its|last|latest|previous|next|new|old|first|more|another|other|some|who|whose|what|which|when|where|how|why|if|to|in|on|at|for|of|from|with|and|or|no|not|today|tomorrow|yesterday|right|left|both|eyes?|od|os|ou)\b/i;
 const THING = /\b(?:octs?|scans?|images?|imaging|photos?|pictures?|fields?|pressures?|iops?|vision|acuity|exams?|notes?|plans?|allerg\w*|medications?|medicines?|meds|drops?|drugs?|problems?|diagnos\w+|treatments?|injections?|lasers?|surger\w+|history|record|chart|visits?|schedule|tasks?|claims?|labs?|results?|reports?|letters?|referrals?|orders?|glasses|refraction|cornea|retina|macula|disc|lens|nerve|glaucoma|cataracts?|patients?|appointments?|follow ?-?ups?|everything|reminders?|settings?|menu|help)\b/i;
 // words that stand in nobody's name, wherever they stand: "has anybody called her", "dr patel's office called", "Mrs. Garcia's son is here"
-const NOBODY = /(?:^|[\s,])(?:i|he|she|they|we|any(?:body|one)|nobody|no one|every(?:body|one)|some(?:body|one)|has|have|is|was|who|with|the|me|his|told|isn'?t|ain'?t|used|be|been|not|longer|every|before|after|since|until|office|clinic|pharmacy|pharmacist|hospital|optom\w*|interpreter|driver|nurse)(?=$|[\s,'])|'s\s+\S/i;
+const NOBODY = /(?:^|[\s,])(?:i|he|she|they|we|any(?:body|one)|nobody|no one|every(?:body|one)|some(?:body|one)|has|have|is|was|who|with|the|me|his|told|isn'?t|ain'?t|used|be|been|not|longer|every|before|after|since|until|office|clinic|pharmacy|pharmacist|hospital|optom\w*|interpreter|driver|nurse|doctor|technician|biller)(?=$|[\s,'])|'s\s+\S/i;
 const TITLE = /^(?:(?:the )?(?:patient|pt)(?: named)?|mrs?|ms|miss)\.?\s+/i;
 /** Another sentence follows: a ? or !, or a full stop behind anything but a short form ("St. James", "Maria J. Garcia"). */
 const more = (s: string) => [...s.matchAll(/(\S*?)([.?!])(?=\s+\S)/g)].some((m) => m[2] !== "." || !/^(?:\p{L}|st|jr|sr|dr|mrs?|ms|vs)$/iu.test(m[1].replace(/^[^\p{L}\d]+/u, "")));
@@ -176,7 +177,7 @@ const THEN = /(?:[.?!;]\s+|,?\s+(?:and|then)(?:\s+then)?\s+)(?=(?:what|when|whic
  *  goes the way of facts.ts, where it counts in every drug check at once, also before anybody has pressed. */
 export function command(words: string, o: { today: string; visit?: boolean }): Cmd[] | null {
   const s = plainWords(words); if (!s || s.length > 400) return null;
-  const asks = /\?\s*$/.test(words) && !/^\s*(?:please |ok(?:ay)?,? |hey,? )*(?:can|could|would|will) (?:you|i|we)\b/i.test(words), all = read(s.replace(/\?+$/, "").trim(), asks, o);
+  const asks = /\?\s*$/.test(words) && !/^\s*(?:please |ok(?:ay)?,? |hey,? )*(?:can|could|would|will) (?:you|i|we)\b/i.test(words), said = s.replace(/\?+$/, "").trim(), other = o.visit ? null : reword(said, o.today), all = read(said, asks, o) ?? (other && !more(said) ? read(other, false, o) : null);      // "Can Nora come in on Friday?" is "book Nora on Friday"
   if (!all) return null;
   const c0 = all[0]; if (c0.do === "open" && c0.then && /\?\s*$/.test(words)) c0.then += "?";      // it is still a question on the page it is asked on
   // what goes onto a list of the chart is one sentence: a second one may be a finding, a doubt or a correction ("Add sulfa to her allergies. Sorry, penicillin.")
@@ -194,7 +195,7 @@ function read(s: string, asks: boolean, { today, visit }: { today: string; visit
   // ---- the lists of the chart. First "for Nora" at the end, or in front of a colon
   if (!asks) {
     if ((m = /^(?:add|put|enter|record|write down|list|note)? ?(?:an? |the |new |another )*allerg(?:y|ies)(?: entry)?(?: (?:for|of) ([^:]+?))?(?:\s*:\s*| to )(.+)$/i.exec(s)) && !DOUBT.test(m[2])) {
-      const back = m[1] ? null : /^(.+?) (?:for|to|on) (\S.*?)(?:'s (?:chart|list|record))?$/i.exec(m[2]); who = m[1] ? possessor(m[1]) : back ? possessor(back[2]) : ""; const what = back && who !== null ? back[1] : m[2];
+      const back = m[1] ? null : /^(.+?) (?:for|to|on) (\S.*?)(?:(?:'s)? (?:chart|list|record))?$/i.exec(m[2]); who = m[1] ? possessor(m[1]) : back ? possessor(back[2]) : ""; const what = back && who !== null ? back[1] : m[2];
       return allergies(who ?? "", what);
     }
     if ((m = /^(?:add|enter|record|write down) (?:an? |the |new |another )*allergy(?: (?:for|to|of) (.+?))?$/i.exec(s)) && (who = name(m[1] ?? "")) !== null) return allergies(who, "");

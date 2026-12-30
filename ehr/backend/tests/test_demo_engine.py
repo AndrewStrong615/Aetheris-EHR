@@ -383,6 +383,18 @@ def test_an_allergy_recorded_after_the_visit_ends_its_reminder(both):
     same(both, "reminder", story)
 
 
+def test_entries_with_empty_boxes_can_be_asked_about(both):
+    """An allergy without a reaction, a medicine without directions: the demo's rows lacked those columns, and every question about that record failed there."""
+    def story(a):
+        pid, eid = new_visit(a)
+        for kind, row in (("allergies", {"substance": "latex"}), ("medications", {"name": "timolol 0.5%"}), ("problems", {"description": "asthma"})):
+            ok(a("technician", "POST", f"/patients/{pid}/{kind}", row))
+        seen = [ok(a("provider", "POST", f"/encounters/{eid}/look-up", {"question": q})) for q in ("what is she allergic to?", "is timolol on the list?", "does she have asthma?")]
+        assert all("latex" in str(x) or "timolol" in str(x) or "asthma" in str(x) for x in seen)
+        return [x.get("short") for x in seen]
+    same(both, "empty boxes", story)
+
+
 def test_a_diagnosis_signed_later_ends_the_reminder_about_it(both):
     asthma = {"code": "J45.909", "description": "Asthma", "eye": "NA"}
 

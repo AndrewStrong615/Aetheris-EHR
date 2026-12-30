@@ -25,6 +25,8 @@ import { wrongChart } from "./wrongChart";
 import { reminder } from "./remind";
 import { isInjection, type Given } from "../encounter/treatments";
 import { askClinic, clinicAsk, type Clinic, type ClinicAsk } from "./clinic";
+import { talk } from "./talk";
+import * as thread from "./thread";
 import { useKept } from "./useKept";
 import { useFacts } from "./useFacts";
 import { useAnswers } from "./useAnswers";
@@ -106,7 +108,8 @@ const saidOf = (rows: TakesRow[], q: { what: Ask["what"]; words: string }) => {
   const every = q.what === "medicines" || (q.what === "free" && /\b(?:taking|medicines?|medications?|meds|drops|drugs|pills)\b/i.test(q.words)), names = (r: TakesRow) => (r.name ?? r.label).toLowerCase().split(/[^a-z]+/).filter((x) => x.length > 4 && !["right", "both", "eyes"].includes(x));
   return [...new Set(rows.filter((r) => every || (q.what === "free" && names(r).some((x) => q.words.toLowerCase().includes(x)))).map((r) => `Said today, ${r.kind === "add" ? "not on the list yet" : "the list is not changed yet"}: “${r.said}”`))];
 };
-export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = []) {
+/** freed: Claude in the public demo (live.ts), asked for what nobody here knows; `known`: a question this file has an answer to. True: it is answered there. */
+export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = [], freed?: { current: ((words: string, known: boolean) => boolean) | null }) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
   const [mode, setModeState] = useState<Mode>("off");
   useEffect(() => { setModeState(modeOf()); }, []);
@@ -320,7 +323,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
   };
   /** Something the assistant does not do is said in one line, not looked up in the record. */
   const refused = (t: string): boolean => {
-    const no = questions(`Chart, ${bare(t)}`).length ? null : cannot(bare(t)); if (!no) return false;
+    const no = questions(`Chart, ${bare(t)}`).length ? null : cannot(bare(t)); if (!no) return false; if (freed?.current?.(t, false)) { drop(); setSheet(null); return true; }
     drop(); setSheet(null); setAsked((a) => [...a, { id: ++ids.current, words: t, what: "free", lines: [!now.current.w.enc?.encounter_id && no.includes("ready to add") ? ELSEWHERE : no], pressed: true }]); return true;
   };
   /** Typed into the box: a wording that is known is answered at once, everything else is looked up. The doctor sits at the screen, so nothing is said aloud. */
@@ -348,6 +351,8 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     let t = words.trim(); if (!t || !now.current.can) return;
     setLeft((l) => (l?.why === "hand" ? l : null)); if (!muted.current) setNote("");      // what was said about the question before does not belong under this one; its words are in the text
     if (wrong(t)) return;
+    // "yes", "no", "the second one", and nothing on the screen asked anything: never a search in the record
+    const small = talk(bare(t), { today: "2000-01-01", visit: true })?.do; if (small === "yes" || small === "no" || small === "nth") { if (freed?.current?.(t, true)) { drop(); setSheet(null); return; } const why = linesOpen() ? "Please press the button beside the line." : small === "no" ? "Nothing was done, and nothing is waiting for an answer." : "Nothing is waiting for an answer. Please say what to do."; tell(why); thread.came(why); return; }
     const others = ownPlans(bare(t)); if (others !== null) { if (!others) return; t = others; }
     const by = now.current.w.enc.encounter_id && instructions(bare(t)).does.length ? beside(bare(t), orders) : null; if (by) { place([by.told], false); t = by.rest; }      // it counts now, the instruction waits for its press
     const { does, rest, off, aside } = instructions(bare(t)); const undone = aside ? `Nothing was done with this: “${aside}”. Please tell it by itself.` : ""; if (off && !does.length) { tell([NOT_KEPT, undone].filter(Boolean).join(" ")); if (!rest) { drop(); setSheet(null); return; } }
@@ -360,7 +365,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     const about = tells(rest || bare(t)), sure = about.told.some((f) => f.kind !== "maybe"); if (about.off) tell(TAKEN); else if (about.told.length) place(about.told, false);
     if (sure || about.off) { if (!about.rest) { drop(); setSheet(null); setLeft(null); return; } t = about.rest; }
     if (!does.length && !off && !sure && refused(t)) return;
-    const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false), rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
+    const t2 = (sure || about.off ? about.rest : rest) || t, { asks } = heard(t2, false); if (!ownOnly.current && freed?.current?.(t2, asks.some((q) => q.what !== "free"))) { drop(); setSheet(null); return; } const rows = (asks.length ? asks : [{ what: "free" as const, eye: null, words: t2, start: 0, end: 0 }]).map((q) => ({ ...row(q, false, now.current.w.transcript), pressed: true })); add(rows);
   };
   const tell = (s: string) => setNote(muted.current ? [s, SILENT].filter(Boolean).join(" ") : s);      // "the microphone hears the voice" stays for the visit
   /** Asked by press (press.ts). Gives back what belongs into the dictated text: sentences said behind the question. */
@@ -403,6 +408,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
   };
   const questioned = (text: string, live: boolean, part: boolean): string => {
     const { asks, rest } = heard(text, live); if (!now.current.can) return rest; if (now.current.mode === "off") { setAsked((a) => [...a, ...asks.map((q) => ({ id: ++ids.current, words: q.words, what: q.what, lines: ["Not answered: the assistant was turned off."], voice: true }))]); return rest; } pressed.current = !live; told.current = null; setLeft(null);
+    if (!live && !part && !/[\ue000-\uf8ff]/.test(text) && freed?.current?.(text, asks.some((q) => q.what !== "free"))) { setSaid(text.trim()); drop(); setSheet(null); return ""; }      // never while somebody dictates: those words are for the note
     if (!asks.length) { tell(`No question was heard${/remind me|reminder/i.test(rest) ? ", and no reminder was kept" : ""}. Press Ask, ask, and wait a moment.`); return rest; }
     const said = rest.replace(/[\ue000-\uf8ff]/g, "…").replace(/\s+/g, " ").trim(), into = said ? `${asks.some((q) => q.what === "remind") ? "This is in your text:" : "Not part of the question, so it is in your text:"} “${said.length > 160 ? said.slice(0, 160) + "…" : said}”` : "";      // the page says it: words between a question and a finding are easily on the wrong side
     tell(into || (part ? "Some of the words were not heard. If the question is not right, correct it above and press Enter or the arrow." : "")); setSaid(asks.map((q) => q.words).join(" "));
@@ -464,7 +470,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
     w.setText(!t ? say : /[.?!]$/.test(t) ? `${t} ${say}` : `${t}\n${say}`); return had;
   };
   // a prepared line that was not pressed, and a reminder the server does not have yet (no connection): only these would be lost
-  const telling = useRef(""); telling.current = statements.waits; const undone = useRef(prepared); undone.current = prepared.filter((d) => d.typed || d.next);
+  const telling = useRef(""); telling.current = statements.waits; const undone = useRef(prepared); undone.current = prepared.filter((d) => d.typed || d.next); const linesOpen = () => undone.current.length > 0;
   useEffect(() => askBeforeLeaving(() => { if (telling.current) return `Still being looked up: ${telling.current} Leave this visit all the same?`; if (undone.current.length) return `Not ${undone.current.every((d) => d.next) ? "kept for the next visit" : "added to the note"} yet: ${undone.current.map((d) => d.say).join(" ")} Leave this visit all the same?`; const r = kept.now().reminders.filter((x) => !x.saved).map((x) => x.text); return r.length ? `You asked to be reminded, and that is ${kept.now().closed || !now.current.w.open ? "not kept, because this visit is closed" : "not saved yet"}: ${r.join("; ")}. Leave this visit all the same?` : ""; }) as () => void, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // turned on: as it was the last time here; the first time silent, because the patient would hear it (invented patients: aloud)
   const first = (): Mode => { try { return localStorage.getItem(key() + "sound") === "screen" ? "screen" : localStorage.getItem(key() + "sound") === "aloud" || DEMO ? "aloud" : "screen"; } catch { return "screen"; } };
