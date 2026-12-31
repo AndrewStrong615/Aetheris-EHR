@@ -62,7 +62,7 @@ async function confirmAll(p) {
     await page.click('button:has-text("Continue")'); await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
     await page.click('button:has-text("Sign in")'); await page.waitForURL(home); return page; };
   const left = [];      // the browser's own "Leave site?": never after something was done
-  const [front, eye, techPage] = await Promise.all([as(mail.desk, /schedule/), as(mail.doctor, /worklist/), as(mail.tech, /worklist/)]);
+  const [front, eye, techPage] = await Promise.all([as(mail.desk, /patients/), as(mail.doctor, /patients/), as(mail.tech, /patients/)]);
 
   // ---------- until somebody joins them ----------
   await eye.goto(`${WEB}/visit?id=${visit}`);
@@ -79,7 +79,7 @@ async function confirmAll(p) {
 
   // ---------- side by side ----------
   await front.goto(WEB + '/patients');
-  const pair = front.locator('[data-testid=doubles] .row', { hasText: last });
+  const pair = front.locator('[data-testid=doubles]', { hasText: last });
   await pair.waitFor(); await shot(front, 'patients');
   await pair.locator('text=Compare').click(); await front.waitForURL(/join\?a=/);
   const table = front.locator('[data-testid=side-by-side]'), joinB = front.locator('button:has-text("Join the two charts")');
@@ -97,7 +97,7 @@ async function confirmAll(p) {
   await front.locator('[data-testid=which-insurer] label', { hasText: 'AETNA' }).click(); await shot(front, 'side-by-side');
   check(/DEMO1, then will be AETNA/.test(await table.innerText()) && /M1, then will be W77/.test(await table.innerText()), 'the table says which insurance will stand there');
   await techPage.goto(`${WEB}/intake?id=${visitB}`); await techPage.locator('[data-testid=other-chart]').waitFor();      // open at the technician's when the charts are joined
-  const money = await as(mail.desk, /schedule/); await money.goto(`${WEB}/patient?id=${B}`); await money.locator('[data-testid=account]').waitFor();      // and at the desk, where somebody is paying
+  const money = await as(mail.desk, /patients/); await money.goto(`${WEB}/patient?id=${B}`); await money.locator('[data-testid=account]').waitFor();      // and at the desk, where somebody is paying
   await money.locator('text=Edit details').first().click(); await money.locator('[data-testid=details]').waitFor();
   await joinB.click(); await front.waitForURL((u) => u.pathname === '/patient' && u.search.includes(A));
 

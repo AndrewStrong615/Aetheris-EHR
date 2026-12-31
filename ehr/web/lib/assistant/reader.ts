@@ -155,8 +155,7 @@ const UNDOING = set("undo take back off out last one thing what i did do didn't 
 const SCROLLING = set("scroll go move page down up top bottom end further farther lower higher see more bit little rest below above show me all way");
 const GOING = set("go back take me where i was were we previous page last before return one step came from screen that this there what had reload refresh again update load newest latest");
 /** What must have been spoken of when a page is opened: the model names one also for words that mean none. */
-const PAGE: Record<string, RegExp> = { "/worklist": /\b(?:today\w*|day|lists?|home|start|main|first|worklist|front page|dashboard|overview|patients?|begin\w*|landing)\b/i, "/schedule": /\b(?:schedul\w*|calendar|appointments?|bookings?|booked|agenda|plan(?:ner)?|day|week|slots?|coming|comes|times?|diary|appts?|appointment book|today\w*|tomorrow\w*)\b/i,
-  "/tasks": /\b(?:tasks?|to[- ]?dos?|jobs?|work|open|do|done|finish\w*|chores|follow\w*|pending|left|list)\b/i, "/patients": /\b(?:patients?|people|persons?|folks|names?|search|everybody|everyone|charts?|somebody|someone|find|list)\b/i };
+const PAGE: Record<string, RegExp> = { "/patients": /\b(?:today\w*|day|lists?|home|start|main|first|worklist|front page|dashboard|overview|patients?|begin\w*|landing|tasks?|to[- ]?dos?|jobs?|work|open|do|done|finish\w*|chores|follow\w*|pending|left|people|persons?|folks|names?|search|everybody|everyone|charts?|somebody|someone|find)\b/i, "/patients?show=day": /\b(?:schedul\w*|calendar|appointments?|bookings?|booked|agenda|plan(?:ner)?|day|week|slots?|coming|comes|times?|diary|appts?|appointment book|today\w*|tomorrow\w*)\b/i };
 
 /** One command against the words it was made of. */
 function fits(c: Cmd, line: string, words: string, had: string[], o: On): boolean {
@@ -176,7 +175,7 @@ function fits(c: Cmd, line: string, words: string, had: string[], o: On): boolea
   const day = () => { const a = when(c.do === "move" ? words.replace(CANT, " ") : words, o.today), b = c as { day?: string; time?: string }; return (a.day === undefined ? !b.day || stands(dayWords(line)) : a.day === b.day) && (a.time === undefined ? !b.time || stands(dayWords(line)) : a.time === b.time) && (c.do === "move" ? toks(words.replace(CANT, " ")) : had).every((w) => !DAYS.test(w) || (/^(?:morning|afternoon)$/.test(w) && !!a.time) || toks(line).some((x) => same(x, w))); };
   switch (c.do) {
     case "help": return !no;
-    case "page": return (PAGE[c.path] ?? /./).test(words) && (!no || /\b(?:un)?(?:paid|pay|signed)\b/i.test(words)) && (day() || (c.path === "/worklist" && /\btoday/i.test(words))) && !KIN.test(words);
+    case "page": return (PAGE[c.path] ?? /./).test(words) && (!no || /\b(?:un)?(?:paid|pay|signed)\b/i.test(words)) && (day() || (c.path === "/patients" && /\btoday/i.test(words))) && !KIN.test(words);
     case "open": return !no && !c.then && had.every((w) => !DAYS.test(w) || w === "today" || toks(line).some((x) => same(x, w))) && (!question || /\b(?:open|show|see|pull|bring|look|jump|get|take|go|put|fetch|pop|flip)\b/i.test(words));
     case "phone": return !no;
     case "register": return inOrder(line.replace(/^register\b/i, ""), had) && (!no || /\bnever been\b|\bnot (?:in|here|been)\b/i.test(words)) && stands(line.replace(/^register\b/i, ""));

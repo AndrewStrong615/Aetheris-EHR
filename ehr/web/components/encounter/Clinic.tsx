@@ -13,7 +13,7 @@ import { GetReady } from "../assistant/GetReady";
 import { CLOSE, Round } from "./Assistant";
 import "./encounter.css";
 
-const FIRST = 12, GO: Record<string, string> = { "/schedule": "Open the schedule", "/tasks": "Open Tasks", "/worklist": "Open Today", "/patients": "Open the patient search" };
+const FIRST = 12, GO: Record<string, string> = { "/patients?show=day": "Open the schedule", "/patients": "Open the patient list" };
 /** own: the same words, looked for in the record of the patient this stands beside. */
 export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { id: string; name: string; ask: () => void }; close: () => void }) {
   // "Get me ready" is read through from top to bottom, so it is never cut
@@ -30,7 +30,7 @@ export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: C
         {open && c.rows.length > 0 && <ul ref={list} tabIndex={-1} data-testid="clinic-rows">{(whole ? c.rows : c.rows.slice(0, FIRST)).map((r) => <Line key={r.key} r={r} />)}</ul>}
         {open && !whole && c.rows.length > FIRST && <p><button className="mini" onClick={() => show(() => setAll(true))} data-testid="clinic-all">Show all {c.rows.length}</button></p>}
         <p className="acts">{c.go && <button className="primary" onClick={() => leaveTo(c.go!)} data-testid="clinic-go">{GO[c.go] ?? "Open the next patient"}</button>}
-          {c.to && c.to[1] !== c.go && !(c.to[1] === "/worklist" && !own) && <button className="mini" onClick={() => leaveTo(c.to![1])} data-testid="clinic-to">{c.to[0]}</button>}
+          {c.to && c.to[1] !== c.go && !(c.to[1] === "/patients" && !own) && <button className="mini" onClick={() => leaveTo(c.to![1])} data-testid="clinic-to">{c.to[0]}</button>}
           {own && <button className="mini" onClick={own.ask} data-testid="clinic-own">Search {own.name}’s record instead</button>}</p></>}
     </section>);
 }

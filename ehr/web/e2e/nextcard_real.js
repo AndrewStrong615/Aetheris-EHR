@@ -61,23 +61,23 @@ async function apiLogin(seeded) {
   await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
   await page.click('button:has-text("Sign in")');
   await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
-  if (!page.url().includes('/worklist')) await page.goto(WEB + '/worklist');
-  await page.waitForSelector('[data-testid=next-card] .nc-facts[data-encounter]');
+  if (!page.url().includes('/patients')) await page.goto(WEB + '/patients');
+  await page.waitForSelector('.li.next .nc-facts[data-encounter]');
 
   // R5: the card's visit and the details' visit are the same
-  const cardEnc = await page.getAttribute('[data-testid=next-card] .nc-facts', 'data-encounter');
+  const cardEnc = await page.getAttribute('.li.next .nc-facts', 'data-encounter');
   const enc = await api(`/encounters/${cardEnc}`, { token: prov });
-  const cardName = (await page.locator('[data-testid=next-card] h2 button').innerText()).trim();
+  const cardName = (await page.locator('.li.next .n button').innerText()).trim();
   check(cardName === `${enc.last_name}, ${enc.first_name}`, `R5: the details on the card belong to the visit on the card (${cardName})`);
   const pid = enc.patient_id;
-  const facts = () => page.locator('[data-testid=next-card] .nc-facts').innerText();
+  const facts = () => page.locator('.li.next .nc-facts').innerText();
   const detailsPath = (u) => new URL(u).pathname === `/api/encounters/${cardEnc}`;
 
   // R1: an allergy added by another client shows without a reload
   const tag1 = 'e2e-latex-' + crypto.randomBytes(2).toString('hex');
   await api(`/patients/${pid}/allergies`, { token: desk, body: { substance: tag1, reaction: 'hives', severity: 'moderate' } });
   const t1 = Date.now();
-  await page.waitForFunction((t) => document.querySelector('[data-testid=next-card] .nc-facts')?.textContent.includes(t), tag1, { timeout: 12500 });
+  await page.waitForFunction((t) => document.querySelector('.li.next .nc-facts')?.textContent.includes(t), tag1, { timeout: 12500 });
   check(true, `R1: allergy added by another client appears on the card in ${((Date.now() - t1) / 1000).toFixed(1)} s, no reload`);
 
   // R2: a slow OLD answer (taken before the change) is released only after a newer answer arrived: the card keeps the newer
@@ -93,7 +93,7 @@ async function apiLogin(seeded) {
   const tag2 = 'e2e-iodine-' + crypto.randomBytes(2).toString('hex');
   await api(`/patients/${pid}/allergies`, { token: desk, body: { substance: tag2, severity: 'mild' } });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));   // request 2 (passes)
-  await page.waitForFunction((t) => document.querySelector('[data-testid=next-card] .nc-facts')?.textContent.includes(t), tag2, { timeout: 8000 });
+  await page.waitForFunction((t) => document.querySelector('.li.next .nc-facts')?.textContent.includes(t), tag2, { timeout: 8000 });
   release(); await sleep(1500);
   check((await facts()).includes(tag2), 'R2: the older answer, arriving last, did not replace the newer one');
   check(slow >= 2, `R2: the race really happened (${slow} detail requests while held)`);
@@ -104,7 +104,7 @@ async function apiLogin(seeded) {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForSelector('[data-testid=nc-stale]', { timeout: 8000 });
   const f3 = await facts();
-  check(/Not updated since/.test(f3) && f3.includes(tag2) && /IOP/.test(f3), 'R3: a failed refresh keeps the last details and says "Not updated since ..."');
+  check(/Not updated since/.test(f3) && f3.includes(tag2) && /Pressure/.test(f3), 'R3: a failed refresh keeps the last details and says "Not updated since ..."');
   await page.unroute(detailsPath);
   await page.click('[data-testid=nc-stale] button:has-text("Retry")');
   await page.waitForSelector('[data-testid=nc-stale]', { state: 'detached', timeout: 8000 });
@@ -114,10 +114,10 @@ async function apiLogin(seeded) {
   await page.route(detailsPath, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }));
   await page.reload(); await page.waitForSelector('[data-testid=nc-error]', { timeout: 15000 });
   const f4 = await facts();
-  check(/Could not load/.test(f4) && !/IOP|VA |Allergy|No allergies/.test(f4), 'R4: a failed first load shows no clinical value, only "Could not load"');
+  check(/Could not load/.test(f4) && !/Pressure|Vision|Allergy|No allergies/.test(f4), 'R4: a failed first load shows no clinical value, only "Could not load"');
   await page.unroute(detailsPath);
   await page.click('[data-testid=nc-error] button:has-text("Retry")');
-  await page.waitForFunction((t) => document.querySelector('[data-testid=next-card] .nc-facts')?.textContent.includes(t), tag2, { timeout: 8000 });
+  await page.waitForFunction((t) => document.querySelector('.li.next .nc-facts')?.textContent.includes(t), tag2, { timeout: 8000 });
   check(true, 'R4: Retry loads the details');
   check(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
   await browser.close();

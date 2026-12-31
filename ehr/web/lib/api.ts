@@ -20,15 +20,17 @@ export const leaveTo = (path: string) => { if (askLeave()) go(path); };   // a b
 export type Role = "provider" | "technician" | "frontdesk" | "biller" | "admin";
 
 // Where each role lands after sign-in, and what its top bar shows (brief section 19: role workspaces).
-export const HOME: Record<Role, string> = { provider: "/worklist", technician: "/worklist", frontdesk: "/schedule", biller: "/claims", admin: "/schedule" };
-export const NAV: Record<Role, [string, string][]> = {
-  provider: [["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
-  technician: [["/worklist", "Intake"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
-  frontdesk: [["/schedule", "Schedule"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/balances", "Balances"]],
-  biller: [["/claims", "Claims"], ["/balances", "Balances"], ["/tasks", "Tasks"], ["/patients", "Patients"]],
-  admin: [["/schedule", "Schedule"], ["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"],
+export const HOME: Record<Role, string> = { provider: "/patients", technician: "/patients", frontdesk: "/patients", biller: "/claims", admin: "/patients" };
+export const NAV: Record<Role, [string, string][]> = {      // one list of patients (2026-12-31); money and settings are pages of their own
+  provider: [["/patients", "Patients"]],
+  technician: [["/patients", "Patients"]],
+  frontdesk: [["/patients", "Patients"], ["/balances", "Balances"]],
+  biller: [["/claims", "Claims"], ["/balances", "Balances"], ["/patients", "Patients"]],
+  admin: [["/patients", "Patients"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"],
     ...(DEMO ? [] : [["/staff", "Staff"] as [string, string]])],   // the demo has no accounts to manage
 };
+/** Today, Schedule and Tasks are the one patient list now: their old addresses lead there, with whatever stood behind the "?". */
+export const oldPage = (more = "") => location.replace(link("/patients" + ([location.search.slice(1), more].some(Boolean) ? "?" : "") + [location.search.slice(1), more].filter(Boolean).join("&")));
 export const errText = (x: any) => (x instanceof Error ? x.message : String(x));
 export const qs = (k: string) => (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get(k) ?? "");
 

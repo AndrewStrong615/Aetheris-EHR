@@ -15,7 +15,7 @@ for (const w of ['Open Nora Examplewood', 'open nora examplewood', 'Please open 
 is("Open Nora's chart", open('Nora', 'chart')); is('open noras chart', open('noras', 'chart'));      // (the search tries it without the s)
  is('Show me her chart', open('', 'chart')); is("Open Nora's visit", open('Nora', 'visit')); is('Open the bill of Nora', open('Nora', 'statement')); is('Open St. James', open('St. James')); is("Open Mary Ann O'Brien", open("Mary Ann O'Brien")); is('open garcia 3/14/1950', open('garcia 3/14/1950'));
 is('Open Nora and show me her last pressure', open('Nora', '', 'show me her last pressure')); is('Open Nora, then what is her target pressure?', open('Nora', '', 'what is her target pressure?'));
-for (const [w, p] of [['open the schedule', '/schedule'], ['go to tasks', '/tasks'], ['open patients', '/patients'], ['open balances', '/balances']]) is(w, page(p));
+for (const [w, p] of [['open the schedule', '/patients?show=day'], ['go to tasks', '/patients'], ['open patients', '/patients'], ['open balances', '/balances']]) is(w, page(p));
 for (const w of ['Show Nora', 'open the last OCT', 'open her last visual field', 'show me the pressure history', 'pull up everybody with DME', 'find everyone on Flomax', 'What was her last pressure?', 'Is there a next visit?', 'open it', 'Nora', '', '   ', 'open']) is(w, null);
 is('show the last visit', null); is('open the last visit', open('', 'last')); is("show Nora's last visit", open('Nora', 'last'));      // the first is a question about the open record
 // ---- what a separate reviewer walked past (2026-12-30): an allergy is a closed rule, "OD" behind a tablet is once a day, "for 3 days" is no time

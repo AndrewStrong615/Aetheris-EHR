@@ -1,5 +1,5 @@
 // "Get me ready for today" (lib/assistant/ready.ts, backend/app/get_ready.py) on the REAL stack, built with NEXT_PUBLIC_ASSISTANT=1:
-//  R1  on Today: one press on the button, nobody types; one line per booked patient in the order of the day, with what is new, open or not on file, and the day of each
+//  R1  on the patient list: one press on the button, nobody types; one line per booked patient in the order of the day, with what is new, open or not on file, and the day of each
 //  R2  a patient who is only booked opens their chart, one who is here their visit; tomorrow is asked in words
 //  R3  in a visit and on a chart: only the count, no other patient's name before the press; the page for the patient refuses it
 //  R4  it cannot be read: no number at all, and "Try again"; other roles have no button and get no answer; no command opens a patient called "ready for today"
@@ -49,7 +49,7 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
   const opened = () => sql(`SELECT count(*) FROM audit_logs WHERE action = 'READ' AND user_id = '${me}' AND record_id = '${ann}' AND detail->>'route' <> '/get-ready' AND table_name = 'patients'`), wrote = () => sql(`SELECT count(*) FROM audit_logs WHERE action <> 'READ' AND user_id = '${me}'`);
   try {
     // R1
-    await page.goto(WEB + '/worklist'); const bar = page.getByTestId('assistant-bar'), line = page.getByTestId('clinic-line'), press = page.getByTestId('bar-ready'); await press.waitFor(); await shot(page, 'today-button'); const before = [opened(), wrote()].join();
+    await page.goto(WEB + '/patients'); const bar = page.getByTestId('assistant-bar'), line = page.getByTestId('clinic-line'), press = page.getByTestId('bar-ready'); await press.waitFor(); await shot(page, 'today-button'); const before = [opened(), wrote()].join();
     await press.click(); await line.waitFor(); check(await line.innerText() === '3 patients of yours today, 1 with something new or open.', 'one press, nobody types: ' + await line.innerText());
     check(await rows.count() === 3 && !await press.count(), 'every patient of the day has a line, and the button makes room'); const texts = await rows.allInnerTexts(); check(NAMES.slice(0, 3).every((n, i) => texts[i].includes(n)) && !texts.join().includes(NAMES[3]), 'in the order of the day'); await shot(page, 'today');
     const a = await flat(rows.nth(0)); console.log('    ' + a);
@@ -67,9 +67,9 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
     await page.getByTestId('ask-box').fill('show the patient'); await page.getByTestId('ask-box').press('Enter'); await page.waitForTimeout(700); check(!await page.getByTestId('for-patient').count(), 'it is never turned to the patient');
     await page.getByTestId('ask-box').fill('Get me ready for today'); await page.getByTestId('ask-box').press('Enter'); await page.getByTestId('clinic-names').click(); check(named(await drop.innerText()).length >= 2, 'one press: who'); await rows.filter({ hasText: NAMES[2] }).click(); await page.waitForURL((u) => u.search.includes(C)); check(true, 'who is here: their visit');
     // R4
-    await page.goto(WEB + '/worklist'); await press.waitFor(); await page.route('**/get-ready*', (r) => r.fulfill({ status: 503, body: '{}' })); await press.click(); await bar.getByTestId('try-again').waitFor({ timeout: 40000 }); check(!await line.count() && !await rows.count(), 'it cannot be read: no number and no empty day');
+    await page.goto(WEB + '/patients'); await press.waitFor(); await page.route('**/get-ready*', (r) => r.fulfill({ status: 503, body: '{}' })); await press.click(); await bar.getByTestId('try-again').waitFor({ timeout: 40000 }); check(!await line.count() && !await rows.count(), 'it cannot be read: no number and no empty day');
     await page.unroute('**/get-ready*'); await bar.getByRole('button', { name: 'Try again' }).click(); await line.waitFor(); check(/^3 patients/.test(await line.innerText()), 'Try again: answered');
-    const tech = await open(TECH); await tech.goto(WEB + '/worklist'); await tech.getByTestId('bar-box').waitFor(); check(!await tech.getByTestId('bar-ready').count(), 'a technician has no button'); await tech.getByTestId('bar-box').fill('Get me ready for today'); await tech.getByTestId('bar-box').press('Enter'); await tech.getByTestId('bar-not').waitFor(); check(!await tech.getByTestId('cmd-pick').count() && !await tech.getByTestId('clinic-sheet').count(), 'and gets no answer, nor a patient called "ready"');
+    const tech = await open(TECH); await tech.goto(WEB + '/patients'); await tech.getByTestId('bar-box').waitFor(); check(!await tech.getByTestId('bar-ready').count(), 'a technician has no button'); await tech.getByTestId('bar-box').fill('Get me ready for today'); await tech.getByTestId('bar-box').press('Enter'); await tech.getByTestId('bar-not').waitFor(); check(!await tech.getByTestId('cmd-pick').count() && !await tech.getByTestId('clinic-sheet').count(), 'and gets no answer, nor a patient called "ready"');
     check(!errs.length, 'no error on any page: ' + errs.join(' | ')); console.log('get_ready_real: all good');
   } catch (e) { await page.screenshot({ path: '/tmp/get_ready_fail.png' }).catch(() => {}); console.log((await page.locator('body').innerText().catch(() => '')).slice(0, 1500)); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

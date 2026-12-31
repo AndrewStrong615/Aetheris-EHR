@@ -25,7 +25,7 @@ export default function PaperPage() {
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
   const open = p && !p.given_at && p.task_status === "open";
   usePatientHere(p);
-  useEffect(() => askBeforeLeaving(() => open && printed ? "Nobody has written down yet how this paper went out, so it stays on the task list. Leave anyway?" : ""), [open, printed]);
+  useEffect(() => askBeforeLeaving(() => open && printed ? "Nobody has written down yet how this paper went out, so it stays on the patient list. Leave anyway?" : ""), [open, printed]);
   const save = async (path: string, body: unknown, done: string) => {
     if (busy) return;
     setBusy(true); setMsg(null);
@@ -35,9 +35,9 @@ export default function PaperPage() {
   };
   const again = <TryAgain what={p ? "This page could not be refreshed." : "The paper could not be loaded."} err={lost} again={() => load(id)} />;
   if (!p) return <Shell crumb={<b>Paper</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
-  const c = p.content, back = role() === "provider" ? `/visit?id=${p.encounter_id}` : "/tasks", asked = p.kind === "work" ? !p.days : !p.eye;
+  const c = p.content, back = role() === "provider" ? `/visit?id=${p.encounter_id}` : "/patients", asked = p.kind === "work" ? !p.days : !p.eye;
   return (
-    <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Tasks"}</a><span aria-hidden="true">›</span><b>{p.label}</b></>}>
+    <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Patients"}</a><span aria-hidden="true">›</span><b>{p.label}</b></>}>
       <div className="noprint">
         <h1>{p.corrects ? "Corrected: " : ""}{p.label}</h1>
         <Msg m={msg} />{again}
@@ -53,7 +53,7 @@ export default function PaperPage() {
             {Object.entries(HOW).map(([k, t]) => <button key={k} disabled={busy || stale} onClick={() => void save("given", { how: k, version: c.version }, "Written down. The task is closed.")}>{t}</button>)}
           </div></>}
           {c?.missing?.length > 0 && <div className="warn" data-testid="missing"><b>Not in the record</b> (this list is not printed):<ul>{c.missing.map((x: string) => <li key={x}>{x}</li>)}</ul></div>}
-          <p className="muted small">{p.kind === "insurer" && "Fill in the insurer's own form from it. "}Nothing is sent from here. Not needed any more? Close it on the <a href={link("/tasks")}>Tasks page</a> with the reason.</p></>}
+          <p className="muted small">{p.kind === "insurer" && "Fill in the insurer's own form from it. "}Nothing is sent from here. Not needed any more? Close it on the <a href={link("/patients")}>patient list</a> with the reason.</p></>}
       </div>
       {c && (c.kind === "work" ? <WorkNote c={c} p={p} /> : <Sheet c={c} p={p} />)}
     </Shell>

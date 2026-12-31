@@ -69,7 +69,7 @@ async function signIn(page, u) {
   await page.click('button:has-text("Continue")');
   await page.fill('input[autocomplete=one-time-code]', await freshCode(u.secret));
   await page.click('button:has-text("Sign in")');
-  await page.waitForURL(/\/worklist/);
+  await page.waitForURL(/\/patients/);
   await page.waitForSelector(READY);
 }
 const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'));
@@ -134,7 +134,7 @@ async function expectEnded(tab, log, since, label) {
     let sid = claimsOf(await accessToken(page)).sid;
 
     let t0 = Date.now();
-    await page.goto(WEB + '/worklist');
+    await page.goto(WEB + '/patients');
     await page.waitForSelector(READY);
     check(confirmedFirst(log, page, t0), 'valid session: the page asks the server (/auth/me 200) before showing anything');
 
@@ -192,15 +192,15 @@ async function expectEnded(tab, log, since, label) {
     const outage = async (label, how, { openTab = false } = {}) => {
       const tab = await ctx.newPage();
       if (openTab) {   // an open tab: its token in sessionStorage, the server down when it reloads
-        await tab.goto(WEB + '/worklist');
+        await tab.goto(WEB + '/patients');
         await tab.waitForSelector(READY);
         await tab.route('**/api/**', how);   // the whole API down, as in a real outage
       } else {
         await tab.route('**/api/auth/refresh', how);
       }
       const since = Date.now();
-      if (openTab) await tab.reload(); else await tab.goto(WEB + '/worklist');
-      await expectDown(tab, '/worklist', log, since, label);
+      if (openTab) await tab.reload(); else await tab.goto(WEB + '/patients');
+      await expectDown(tab, '/patients', log, since, label);
       return tab;
     };
     const tabs = [
@@ -218,7 +218,7 @@ async function expectEnded(tab, log, since, label) {
       const since = Date.now();
       await t.click('button:has-text("Try again")');
       await t.waitForSelector(READY);
-      check(new URL(t.url()).pathname === '/worklist' && claimsOf(await accessToken(t)).sid === sid && calls <= 1
+      check(new URL(t.url()).pathname === '/patients' && claimsOf(await accessToken(t)).sid === sid && calls <= 1
         && confirmedFirst(log, t, since), `recovery after ${label}: "Try again" confirms with the server, no sign-in`);
       await t.close();
     }
@@ -240,7 +240,7 @@ async function expectEnded(tab, log, since, label) {
       shotPage = tabs3[0];
       await signIn(tabs3[0], usr);
       check(await tabs3[0].evaluate(() => !!navigator.locks) === locks, `${kind}: browser set up as intended`);
-      for (const t of tabs3.slice(1)) { await t.goto(WEB + '/worklist'); await t.waitForSelector(READY); }
+      for (const t of tabs3.slice(1)) { await t.goto(WEB + '/patients'); await t.waitForSelector(READY); }
       const s = claimsOf(await accessToken(tabs3[0])).sid;
       const refreshes = [];
       c.on('response', (r) => { if (r.url().endsWith('/api/auth/refresh')) refreshes.push(r.status()); });
@@ -262,7 +262,7 @@ async function expectEnded(tab, log, since, label) {
 
       // the lock itself: 4 tabs x 8 critical sections of 20-60 ms; no two may overlap
       const four = [...tabs3, await c.newPage()];
-      await four[3].goto(WEB + '/worklist'); await four[3].waitForSelector(READY);
+      await four[3].goto(WEB + '/patients'); await four[3].waitForSelector(READY);
       // Entering and leaving are reported to this one process, and awaited INSIDE the lock, so "two inside" is counted
       // directly. (Comparing the tabs' own clocks is not reliable: each tab fixes performance.timeOrigin when it loads, so
       // tabs disagree by however much the machine's clock was corrected in between, and touching sections look overlapping.)

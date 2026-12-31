@@ -704,7 +704,7 @@ export function useEncounter(id: string) {
   };
   const retrySave = () => { retries.current = 0; saveNow(); };
   // a moment for the screen to know that it is saved: then only words that really are nowhere are asked about on the way out
-  const saveAndExit = async () => { const ok = await saveNow(); if (ok) { await new Promise((r) => setTimeout(r, 50)); if (alive.current) leaveTo("/worklist"); } return ok; };
+  const saveAndExit = async () => { const ok = await saveNow(); if (ok) { await new Promise((r) => setTimeout(r, 50)); if (alive.current) leaveTo("/patients"); } return ok; };
   /** Notes for the next visit, as the server answered the press; a look at the chart that is under way knows them not yet, so it is asked again. */
   const setNextTime = (visit: string, rows: srv.NextTime[]) => { setEnc((old: any) => (old?.encounter_id === visit ? { ...old, context: { ...old.context, next_time: rows } } : old)); void refreshChart(); };
   const reloadLatest = loadServerVersion; loadRef.current = loadServerVersion;

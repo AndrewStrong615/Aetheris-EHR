@@ -2297,7 +2297,9 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
         "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
-        "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id AND n.kind <> 'moved') AS note_started "
+        "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id AND n.kind <> 'moved') AS note_started, "
+        "e.intake_done_at IS NOT NULL AS intake_done, "   # with the technician, or ready for the doctor
+        "EXISTS (SELECT 1 FROM visit_summaries s WHERE s.encounter_id = a.encounter_id AND s.kind = 'printed') AS checked_out "   # the take-home page went with the patient: the desk is done
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id "
         "LEFT JOIN LATERAL (SELECT active, copay FROM eligibility_checks x WHERE x.patient_id = a.patient_id "

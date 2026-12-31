@@ -81,7 +81,7 @@ async function apiLogin(seeded) {
     const box = page.locator(isNew ? '#tx' : 'textarea[aria-label="Dictation"]'), makeIt = page.locator(isNew ? '[data-testid=structure]' : 'button:has-text("tructure")'),
       make = { click: async () => { if (isNew && !await makeIt.count()) await box.focus(); await makeIt.click(); } };      // once there is a note, "Make the note again" stands beside the words as soon as the cursor is in them
     const sign = page.locator(isNew ? '[data-testid=review-sign]' : 'button:has-text("Review & Sign")'), more = page.locator(isNew ? '[data-testid=requirement][data-fix=dictation]' : '[data-testid=more]'), out = page.getByTestId('more-out');
-    const today = () => page.locator('a:visible', { hasText: /^Today$/ }).last();      // an ordinary link off the page
+    const today = () => page.locator('a:visible', { hasText: /^Patients/ }).last();      // an ordinary link off the page
     const signable = () => page.waitForFunction((n) => { const b = n ? document.querySelector('[data-testid=review-sign]') : [...document.querySelectorAll('button')].find((x) => /Review & Sign/.test(x.textContent)); return b && !b.disabled; }, isNew);
 
     // ---- 3. before anything is said

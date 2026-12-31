@@ -98,7 +98,7 @@ const secrets = {};
     await pw.nth(1).fill(NEW);
     await doc.fill('input.otp', await freshCode(secret));
     await doc.click('button:has-text("Save and open")');
-    await doc.waitForURL(/\/worklist/);
+    await doc.waitForURL(/\/patients/);
     secrets[DOC] = secret;
     check(true, 'the doctor is signed in with their own password and phone');
     const thief = await open(); page = thief;
@@ -133,7 +133,7 @@ const secrets = {};
     secrets[DOC] = (await doc.textContent('pre')).trim();
     await doc.fill('input.otp', await freshCode(secrets[DOC]));
     await doc.click('button:has-text("Save and open")');
-    await doc.waitForURL(/\/worklist/);
+    await doc.waitForURL(/\/patients/);
     check(true, 'and is back with the new code');
 
     // ---- one's own password ----

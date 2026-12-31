@@ -4,8 +4,9 @@ import type { Part } from "./talk";
 
 const text = (e: Element) => (e.getAttribute("aria-label") ?? e.textContent ?? "").replace(/\s+/g, " ").trim();
 const shown = (e: Element) => { for (let d = e.parentElement; d; d = d.parentElement) if (d instanceof HTMLElement && getComputedStyle(d).display === "none") return false; return e.getClientRects().length > 0 || !!e.closest("details:not([open])"); };
-/** Headings first, then the names of sections, then buttons ("Edit details"). */
+/** On the patient list the first row about it. Else headings first, then the names of sections, then buttons ("Edit details"). */
 function look(find: RegExp): HTMLElement | null {
+  for (const e of document.querySelectorAll<HTMLElement>(".qlist.one .li")) if (find.test(e.dataset.what ?? "")) return e;
   for (const q of ["main h1, main h2, main h3, main h4, main summary", "main section[aria-label], main [role=region][aria-label]", ".topbar button, .topbar a"])
     for (const e of document.querySelectorAll<HTMLElement>(q)) if (!e.closest(".asstbar, .helper, .cmd, [aria-modal=true]") && shown(e) && find.test(text(e))) return e;
   return null;
@@ -18,7 +19,7 @@ export async function showPart(p: Part, ms = 8000): Promise<boolean> {
   if (e.tagName === "SUMMARY") (e.parentElement as HTMLDetailsElement).open = true;
   for (let d = e.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
   await new Promise((r) => requestAnimationFrame(() => r(0)));
-  const box = (e.tagName === "SUMMARY" ? e.parentElement! : e.closest<HTMLElement>("section, .box, details") ?? e), own = box === e || e.tagName === "SUMMARY" || box.querySelector("h1, h2, h3, h4, summary") === e, mark = !own || box.getBoundingClientRect().height > innerHeight * 1.5 ? e : box;      // "Closed days" stands inside the box "Opening hours": then its own heading is shown
+  const box = (e.matches(".li") ? e : e.tagName === "SUMMARY" ? e.parentElement! : e.closest<HTMLElement>("section, .box, details") ?? e), own = box === e || e.tagName === "SUMMARY" || box.querySelector("h1, h2, h3, h4, summary") === e, mark = !own || box.getBoundingClientRect().height > innerHeight * 1.5 ? e : box;      // "Closed days" stands inside the box "Opening hours": then its own heading is shown
   mark.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   mark.classList.add("hereitis"); setTimeout(() => mark.classList.remove("hereitis"), 2600);
   return true;

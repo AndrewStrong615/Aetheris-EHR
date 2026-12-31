@@ -93,9 +93,9 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   await t.goto(B + '/'); await t.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await t.goto(B + '/');
   await t.fill('input[autocomplete=username]', 'provider@demo.example'); await t.fill('input[type=password]', 'x');
   await t.tap('text=Continue'); await t.fill('input[autocomplete=one-time-code]', '123456'); await t.tap('button:has-text("Sign in")');
-  await t.waitForSelector('[data-testid=next-card]');
-  const nextName = (await t.locator('[data-testid=next-card] h2 button').innerText()).trim();
-  await t.tap('[data-testid=next-card] .nc-open');
+  await t.waitForSelector('.li.next');
+  const nextName = (await t.locator('.li.next .n button').innerText()).trim();
+  await t.tap('.li.next .a button.primary');
   await t.waitForSelector('[data-testid=workspace]');
   ok((await t.locator('.crumb b').first().innerText()).trim() === nextName, `tap "Open visit" opens the patient on the card (${nextName})`);
   const turl = t.url();

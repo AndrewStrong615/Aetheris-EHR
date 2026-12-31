@@ -57,12 +57,12 @@ async function apiLogin(email) {
   let page;
   try {
     // ---- the front desk registers
-    page = await signedIn('frontdesk@demo.example', '/schedule');
+    page = await signedIn('frontdesk@demo.example', '/patients');
     const last = 'Synthtwo' + Date.now().toString(36);
-    await page.goto(WEB + '/patients');
+    await page.goto(WEB + '/patients?show=find');
     await page.click('button:has-text("New patient")');
-    const box = page.getByTestId('more-insurance');
-    check(await box.count() === 0 && await page.locator('select').count() === 2, 'nobody with one insurer sees more boxes');
+    const box = page.getByTestId('more-insurance');   // counted in the registration form alone: the list beside it has a choice of doctors when several work that day
+    check(await box.count() === 0 && await page.locator('.picker select').count() === 2, 'nobody with one insurer sees more boxes');
     for (const [l, v] of [['First name', 'Tess'], ['Last name', last], ['Date of birth', '2012-01-02'], ['Payer ID', 'DEMO1'], ['Member ID', 'A1']]) await page.getByLabel(l, { exact: true }).fill(v);
     await page.click('button:has-text("Second insurer, or a plan held by someone else")');
     check(await box.getByLabel('Who holds this plan?').evaluate((x) => x === document.activeElement), 'the keyboard goes on in the first new box');
@@ -120,9 +120,8 @@ async function apiLogin(email) {
     await account.locator('text=waiting for DEMO2, $40.00').waitFor();
     check(await page.getByTestId('balance').innerText() === 'nothing owed', 'the front desk sees that it waits, not that the patient owes');
     await account.scrollIntoViewIfNeeded(); await shot(page, '4_account');
-    await page.goto(WEB + '/schedule');
-    await page.locator('tr', { hasText: last }).waitFor();
-    const today = page.locator('tr', { hasText: last });
+    await page.goto(WEB + '/patients');
+    const today = page.locator('.one .li', { hasText: last }); await today.waitFor();
     check(await today.locator('text=owes').count() === 0 && await today.locator('text=copay').count() === 0 && await today.locator('text=then DEMO2').count() === 1, 'the schedule does not ask for money either: it names who is asked next');
 
     // ---- the second one denies: asked before it is sent again; then the patient owes the rest

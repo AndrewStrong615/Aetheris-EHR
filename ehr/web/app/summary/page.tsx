@@ -49,7 +49,7 @@ export default function SummaryPage() {
   if (!s) return <Shell crumb={<b>Take-home page</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
   const c = s.content, desk = role() === "frontdesk";
   return (
-    <Shell crumb={<><a href={link(desk ? "/schedule" : `/patient?id=${s.patient_id}`)}>{desk ? "Schedule" : "Patient"}</a><span aria-hidden="true">›</span><b>Take-home page</b></>}>
+    <Shell crumb={<><a href={link(desk ? "/patients" : `/patient?id=${s.patient_id}`)}>{desk ? "Patients" : "Patient"}</a><span aria-hidden="true">›</span><b>Take-home page</b></>}>
       <div className="noprint">
         <h1>Take-home page for {c.patient}</h1>
         <Msg m={msg} />{again}

@@ -52,7 +52,7 @@ function filesWith(dir, text) {
     await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secret));
     await page.click('button:has-text("Sign in")');
-    await page.waitForURL(/worklist/);
+    await page.waitForURL(/patients/);
     // Find the patient by name, as the desk does all day, and open the chart
     await page.keyboard.press('Control+k');
     await page.fill('.palette input', last);
@@ -97,13 +97,13 @@ function filesWith(dir, text) {
     await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secret));
     await page.click('button:has-text("Sign in")');
-    await page.waitForURL(/worklist/);
-    await page.goto(WEB + '/patients');
+    await page.waitForURL(/patients/);
+    await page.goto(WEB + '/patients?show=find');
     await page.fill('.picker input', last);
     await page.locator('.picker', { hasText: 'Test' }).getByText(last).first().waitFor();
     await hold();
-    await page.click('nav a:has-text("Tasks")');
-    await page.waitForURL(/tasks/);
+    await page.click('.side a:has-text("Sessions")');
+    await page.waitForURL(/sessions/);
     await page.goBack({ waitUntil: 'commit' });
     check(await ask(() => window.__same === true), 'Back while signed in: the browser put the old page back from memory');
     await page.keyboard.press('Control+k');   // shortcuts must not work on a page nobody can see yet

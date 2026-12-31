@@ -11,7 +11,7 @@ import { TryAgain } from "@/components/TryAgain";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], WEEK = [1, 2, 3, 4, 5, 6, 0];
 type M = { text: string; cls: string } | null;
-const booked = (n: number) => (n ? ` ${n} patient${n === 1 ? " is" : "s are"} booked then: the front desk sees ${n === 1 ? "this patient" : "them"} on the schedule, to move or to keep.` : "");
+const booked = (n: number) => (n ? ` ${n} patient${n === 1 ? " is" : "s are"} booked then: the front desk sees ${n === 1 ? "this patient" : "them"} on the patient list, to move or to keep.` : "");
 const NONE = { who: "", from: "", to: "", label: "" };
 
 export function ClinicHours() {

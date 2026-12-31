@@ -15,7 +15,7 @@ export function CancelVisit({ id, unsaved, busy, shown, onClose }: { id: string;
   const [has, setHas] = useState<string[]>([]), [err, setErr] = useState(""), [sending, setSending] = useState(false);
   const cancel = async () => {
     setSending(true); setErr("");
-    try { await api(`/encounters/${id}/cancel`, { body: { reason: reason.trim(), seen: has } }); leaveAnyway(); go("/worklist"); }
+    try { await api(`/encounters/${id}/cancel`, { body: { reason: reason.trim(), seen: has } }); leaveAnyway(); go("/patients"); }
     catch (x: any) { setSending(false); if (x.detail?.code === "has_content") setHas(x.detail.has); else setErr(errText(x)); }
   };
   if (!open) return onClose ? null : <p className="muted small"><button className="link" onClick={() => setOpen(true)} disabled={busy} data-testid="cancel-open">Opened by mistake? Cancel this visit</button></p>;

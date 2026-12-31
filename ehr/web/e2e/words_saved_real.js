@@ -75,7 +75,7 @@ async function apiLogin(seeded) {
     await crash(A); await value(FIRST);
     check(/^Your words from \d{1,2}:\d\d( [AP]M)?$/.test((await line().innerText()).trim()), `the page crashed and was opened again: the words are in the box, with one line ("${(await line().innerText()).trim()}")`);
     await page.screenshot({ path: `${SHOTS}/words_back_${isNew ? 'new' : 'old'}.png`, fullPage: true });
-    asked.length = 0; leave = false; await page.locator('a:visible', { hasText: /^Today$/ }).last().click(); await page.waitForURL('**/worklist**');
+    asked.length = 0; leave = false; await page.locator('a:visible', { hasText: /^Patients/ }).last().click(); await page.waitForURL('**/patients**');
     check(asked.length === 0, 'they are kept, so leaving asks nothing'); leave = true;
     await open(A); await value(FIRST); check(true, 'and they are there again');
 
@@ -117,7 +117,7 @@ async function apiLogin(seeded) {
     // ---- 6. the server is away
     await page.route('**/spoken-words', (r) => r.abort()); await box().fill('Pupils round OU.'); await page.waitForTimeout(2500);
     if (isNew) check(/Not saved on the server/.test(await page.getByTestId('unsaved').innerText()), 'no connection: the page says that the words are not saved');
-    asked.length = 0; leave = false; await page.locator('a:visible', { hasText: /^Today$/ }).last().click(); await page.waitForTimeout(400);
+    asked.length = 0; leave = false; await page.locator('a:visible', { hasText: /^Patients/ }).last().click(); await page.waitForTimeout(400);
     check(asked.length === 1 && page.url().includes(B) && await box().inputValue() === 'Pupils round OU.', 'and asks before it is left'); leave = true;
     await page.unroute('**/spoken-words'); await until(async () => await kept(B) === 'Pupils round OU.', 'the connection is back: they are saved without a press');
     if (isNew) await until(async () => await page.getByTestId('unsaved').count() === 0, 'and the warning is gone');

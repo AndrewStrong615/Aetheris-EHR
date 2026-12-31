@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { entry, more } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -53,10 +54,10 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.goto(WEB + '/');
   await page.fill('input[autocomplete=username]', deskMail); await page.fill('input[type=password]', PASSWORD);
   await page.click('button:has-text("Continue")'); await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[deskMail]));
-  await page.click('button:has-text("Sign in")'); await page.waitForURL(/schedule/);
+  await page.click('button:has-text("Sign in")'); await page.waitForURL(/patients/);
 
   // ---------- one search box ----------
-  await page.goto(WEB + '/patients');
+  await page.goto(WEB + '/patients?show=find');
   const box = page.locator('[aria-label="Search patients"]'), hit = page.locator('.picker .li', { hasText: last });
   const seven = phone.replace(/\D/g, '').slice(3);
   for (const q of [`${first} ${last}`, `${last}, ${first}`, last.slice(2).toUpperCase(), phone, phone.replace(/\D/g, ''), seven, `1/22/1960 ${last}`, `01-22-1960 ${first}`]) {
@@ -85,7 +86,7 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.waitForSelector('text=did not answer'); check(!(await page.locator('.palette >> text=No match').count()), 'a search that failed is not "No match"'); await page.keyboard.press('Escape'); await page.unroute('**/api/patients/search');
 
   // ---------- the question before a second chart ----------
-  await page.goto(WEB + '/patients'); await box.fill(`${first} ${last.slice(0, -1)} 1/12/1960`); await page.waitForSelector('text=No match');
+  await page.goto(WEB + '/patients?show=find'); await box.fill(`${first} ${last.slice(0, -1)} 1/12/1960`); await page.waitForSelector('text=No match');
   await page.click('button:has-text("New patient")');
   check(await page.getByLabel('First name').inputValue() === cap(first) && await page.getByLabel('Date of birth').inputValue() === '1960-01-12', 'what was typed into the search starts the form');
   await page.click('button:text-is("Register")');
@@ -97,14 +98,14 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.waitForURL((u) => u.search.includes(G.patient_id)); await page.waitForSelector('.chip.bad:has-text("sulfa")');
   check((await api('/patients/search', { token: desk, body: { q: first } })).length === 1, 'the chart on file is used, with its allergy; no second one was made');
   // "None of these" pressed while another desk makes the same chart: asked again, with the new one
-  await page.goto(WEB + '/patients'); await box.fill(`${first} ${last} 1/23/1960`); await page.waitForSelector('text=No match'); await page.click('button:has-text("New patient")');
+  await page.goto(WEB + '/patients?show=find'); await box.fill(`${first} ${last} 1/23/1960`); await page.waitForSelector('text=No match'); await page.click('button:has-text("New patient")');
   await page.click('button:text-is("Register")'); await near.waitFor(); const rows = await near.locator('.row').count();
   await api('/patients?confirm_new=true', { token: desk, body: { first_name: first, last_name: last, dob: '1960-01-24', phone: '972-555-0001' } });
   await near.locator('button:has-text("None of these")').click(); await page.waitForFunction((n) => document.querySelectorAll('[data-testid=near-matches] .row').length > n, rows);
   check((await near.innerText()).includes('01/24/1960'), 'a chart made meanwhile is a new question, not covered by the earlier no');
   let asked = 0; page.on('dialog', (d) => { asked++; return d.accept(); });
-  await page.getByLabel('Phone', { exact: true }).fill('1'); await page.locator('a[href*="/schedule"]').first().click(); await page.waitForURL(/schedule/); check(asked === 1, 'leaving with a half typed registration asks once');
-  await page.goto(WEB + '/patients'); await page.click('button:has-text("New patient")');
+  await page.getByLabel('Phone', { exact: true }).fill('1'); await page.locator('a[href*="/patients"]').first().click(); await page.waitForURL(/patients/); check(asked === 1, 'leaving with a half typed registration asks once');
+  await page.goto(WEB + '/patients?show=find'); await page.click('button:has-text("New patient")');
   const husband = { 'First name': 'Bartholomew', 'Last name': last, 'Date of birth': '1957-08-30', Phone: phone };
   for (const [k, v] of Object.entries(husband)) await page.getByLabel(k, { exact: true }).fill(v);
   await page.click('button:text-is("Register")'); await page.waitForURL(/patient\?id=/); check(!page.url().includes(G.patient_id), 'her husband, same name and phone, is registered without a question');
@@ -117,7 +118,7 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.waitForSelector(`h1:has-text("${married}")`); const kept = page.locator('[data-testid=corrections]');
   check((await kept.innerText()).includes(`${first} ${last}`) && (await kept.innerText()).includes('marriage') && (await page.locator('text=City: Frisco').count()) === 1, 'corrected in one step with the rest; the old name stays on the chart');
   await shot(page, 'corrected');
-  await page.goto(WEB + '/patients'); await box.fill(last); await page.locator('.picker .li', { hasText: married }).waitFor();
+  await page.goto(WEB + '/patients?show=find'); await box.fill(last); await page.locator('.picker .li', { hasText: married }).waitFor();
   check((await page.locator('.picker .li', { hasText: married }).innerText()).includes('formerly'), 'she is still found by her old name');
   await page.goto(WEB + '/patient?id=' + G.patient_id); await page.click('button:has-text("Edit details")');
   await box2.getByLabel('First name').fill('Wilhelmina'); await box2.getByLabel('Last name').fill('Zwick'); await box2.getByLabel('Date of birth').fill('1988-05-06'); await box2.getByLabel('Why is this changed?').fill('wrong patient'); await save.click();
@@ -142,10 +143,10 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   const day = (() => { const d = new Date(Date.now() + 40 * 864e5); while ([0, 6].includes(d.getUTCDay()) || holidays.includes(d.toISOString().slice(0, 10))) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
   const other = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Ottokar', last_name: 'Quast' + letters(5), dob: '1941-06-07' } });
   await api('/appointments', { token: desk, body: { patient_id: other.patient_id, provider_id: A, starts_at: day + 'T09:00:00Z', reason: 'pressure check' } });
-  await page.goto(WEB + '/schedule'); await page.fill('input[aria-label=Day]', day); await page.locator('tr', { hasText: other.last_name }).waitFor();
-  check((await page.locator('tr', { hasText: other.last_name }).innerText()).includes(adams), "every row names its doctor");
-  await page.getByLabel('Doctor', { exact: true }).selectOption(B); check(!(await page.locator('tr', { hasText: other.last_name }).count()), "one doctor's day on its own"); await page.getByLabel('Doctor', { exact: true }).selectOption('');
-  const pick = async (words) => { await page.click('button:has-text("+ Book appointment")'); await box.fill(words); await page.locator('.picker .li', { hasText: married }).click(); };
+  await page.goto(WEB + '/patients'); await page.fill('input[aria-label=Day]', day); await page.locator('.one .li', { hasText: other.last_name }).waitFor();
+  check((await page.locator('.one .li', { hasText: other.last_name }).innerText()).includes(adams), "every row names its doctor");
+  await page.getByLabel('Doctor', { exact: true }).selectOption(B); check(!(await page.locator('.one .li', { hasText: other.last_name }).count()), "one doctor's day on its own"); await page.getByLabel('Doctor', { exact: true }).selectOption('');
+  const pick = async (words) => { await page.click('button:has-text("+ Book")'); await box.fill(words); await page.locator('.picker .li', { hasText: married }).click(); };
   const when = page.locator('input[type=datetime-local]'), hint = page.locator('[data-testid=booked-then]'), bookIt = page.locator('.card button.primary:text-is("Book")');
   await page.route('**/api/appointments?day=*', async (route) => { await new Promise((r) => setTimeout(r, 900)); await route.continue(); });
   await pick(phone); await page.waitForSelector('text=Looking for the first free time'); check(await bookIt.isDisabled(), 'nothing can be booked before the free time is known');
@@ -160,14 +161,14 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.click('.card button.primary:text-is("Book")'); const said = page.locator('.msg', { hasText: 'That time is shared' }); await said.waitFor();
   check((await said.innerText()).includes('Ottokar') && (await said.innerText()).includes(adams), 'and it is booked all the same, said once more'); await shot(page, 'schedule');
   // moving her: her own appointment is not in her way; another doctor is free
-  await page.locator('tr', { hasText: married }).locator('button:text-is("Move")').click(); await hint.waitFor();
+  await more(page, await entry(page, 'booking', married), 'Move'); await hint.waitFor();
   check((await when.inputValue()) === `${day}T09:10` && !(await hint.innerText()).includes(first), 'moving keeps the time until another is chosen, and she is not in her own way');
   await page.getByLabel('Provider').selectOption(B); check(!(await hint.innerText()).includes('Ottokar'), 'the other doctor is free then');
   await page.getByLabel('Doctor', { exact: true }).selectOption(A); await page.click('.card button.primary:text-is("Move")'); await page.locator('.msg.ok', { hasText: 'Moved' }).waitFor();
-  check((await page.locator('tr', { hasText: married }).innerText()).includes(baker), 'the row just moved is never hidden by the filter');
+  check((await (await entry(page, 'booking', married)).innerText()).includes(baker), 'the row just moved is never hidden by the filter');
   // a full day goes on to the next one with a free time
   for (let i = 0; i < 24; i++) await api('/appointments?confirm_second=true', { token: desk, body: { patient_id: other.patient_id, provider_id: B, starts_at: `${day}T${String(9 + Math.floor(i / 3)).padStart(2, '0')}:${String((i % 3) * 20).padStart(2, '0')}:00Z` } });
-  await page.click('button:has-text("+ Book appointment")'); await box.fill(married); await page.locator('.picker .li', { hasText: married }).click(); await page.getByLabel('Provider').selectOption(B);
+  await page.click('button:has-text("+ Book")'); await box.fill(married); await page.locator('.picker .li', { hasText: married }).click(); await page.getByLabel('Provider').selectOption(B);
   await page.waitForFunction((d) => { const v = document.querySelector('input[type=datetime-local]').value; return v.slice(0, 10) > d && ![0, 6].includes(new Date(v.slice(0, 10) + 'T12:00Z').getUTCDay()); }, day);
   await page.waitForSelector('[data-testid=booked-then]:has-text("First free time after")'); check((await when.inputValue()).endsWith('T09:00') && await bookIt.isEnabled(), 'a full day goes on to the next working day, and says so');
   await page.setViewportSize({ width: 390, height: 800 }); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'on a phone the page is not wider than the screen'); await shot(page, 'phone');

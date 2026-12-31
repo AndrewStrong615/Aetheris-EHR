@@ -88,7 +88,7 @@ function wrongCode(secret) {
     const techSecret = (await page2.textContent('pre')).trim();
     const used = await freshCode(techSecret); sent.push(used);
     await page2.fill('input[autocomplete=one-time-code]', used);
-    await Promise.all([page2.waitForURL(/\/worklist/), page2.click('button:has-text("Sign in")')]);
+    await Promise.all([page2.waitForURL(/\/patients/), page2.click('button:has-text("Sign in")')]);
     check(true, 'technician signed in in the browser');
     let login = await api('/auth/login', { email: TECH, password: PASSWORD });
     check(login.status === 200, 'password step again (API through Next.js)');

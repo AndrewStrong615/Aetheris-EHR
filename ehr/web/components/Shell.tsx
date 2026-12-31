@@ -3,18 +3,20 @@
 // - left sidebar with the role's areas only, each with a live count (patients ready, open tasks),
 //   so the doctor sees "what is waiting for me" without opening anything; on narrow screens it
 //   becomes a bottom tab bar (iPad portrait / phone);
-// - one search box (Ctrl K or "/" from anywhere): patients by name, phone or birthday, today's visits, pages;
-// - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
-//   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
+// - one search box (Ctrl K or "/" from anywhere): anybody by name, phone or birthday, on the list or not, today's visits, pages;
+// - 2026-12-31: everybody is on ONE list, the page Patients (andrew: "too many lists of people"). The menu has one number for it, and away from it only who is next and
+//   anything urgent. J / K still jump to the next / previous visit of the day.
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { KEY } from "@/lib/demo";
-import { clock, minsSince, span } from "@/lib/time";
+import { minsSince, span } from "@/lib/time";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
-import { byPatient } from "@/lib/late";
 import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
+import { people } from "@/lib/patientList";
+import { tellLists } from "@/lib/useLists";
+import { leaveWith } from "@/lib/assistant/handover";
 import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
 import { SaveNotice } from "@/components/SaveNotice";
@@ -25,10 +27,7 @@ const AssistantBar = dynamic(() => import("@/components/assistant/AssistantBar")
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
-  "/worklist": "M4 6h16M4 12h16M4 18h10",
-  "/schedule": "M5 5h14v15H5zM5 10h14M9 3v4M15 3v4",
-  "/patients": "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6",
-  "/tasks": "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2",
+  "/patients": "M4 6h16M4 12h16M4 18h10",
   "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   "/balances": "M3 7h18v12H3zM3 11h18M7 15h4",
   "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
@@ -58,7 +57,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   const [name, setName] = useState("");
   const [uid, setUid] = useState<string | null>(null);
   const [here, setHere] = useState("");
-  const [count, setCount] = useState<Record<string, number>>({});
+  const [claims, setClaims] = useState(0), [lists, setLists] = useState<Record<string, any[]>>({});   // what waits for this role, list by list
   const [find, setFind] = useState(false);
   const [calls, setCalls] = useState<any[]>([]);   // patients on the phone: what no doctor has answered yet, and for the desk whom to call now
   const [encs, setEncs] = useState<any[]>([]);
@@ -102,7 +101,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
       setState("ok");
       // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen
       // left open does not keep the session alive).
-      const has = (h: string) => NAV[r].some(([x]) => x === h);
+      const has = (h: string) => NAV[r].some(([x]) => x === h), clinical = r === "provider" || r === "technician" || r === "admin", keep = (k: string) => (x: any[]) => { setLists((l) => ({ ...l, [k]: x })); tellLists(k, x); };
       const day = new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local
       // Latest request wins, per list (PR 83 review round 4): the timer and focus refreshes can overlap, and an older
       // answer arriving last would put back a stale day (a signed patient as "Up next", J / K over old statuses). A failed
@@ -115,21 +114,22 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
       };
       // the doctor: calls nobody has answered. The desk: the doctor has said "come today", or answered an urgent call, and the patient does not know it yet
       const desk = r === "frontdesk" || r === "admin", now = (t: any) => t.title.endsWith("come today");
-      const tell = (x: any[]) => whenFree(() => { dispatchEvent(new CustomEvent(TASKS, { detail: x }));   // the Tasks page shows the same rows
+      const tell = (x: any[]) => whenFree(() => { dispatchEvent(new CustomEvent(TASKS, { detail: x }));   // the patient list shows the same rows
         if (desk) setCalls(x.filter((t) => t.kind === "call" && t.urgent && !(t.due_on > day)).sort((a, b) => +now(b) - +now(a)).map((t) => ({ ...t, first: true, mine: true, say: t.title.replace(/^Call the patient: /, "") }))); });
-      const ring = () => one("calls", r === "provider" && !DEMO, "/calls?brief=true", (x) => whenFree(() => { setCount((c) => ({ ...c, calls: x.length })); setCalls(x.map((c: any) => ({ ...c, say: c.state === "told" ? `not told yet: ${ANSWER[c.answer]}` : `${c.answer === "again" ? "asked again: " : ""}${c.words.join(", ") || "eye problem"}` }))); }));
+      const ring = () => one("calls", r === "provider" && !DEMO, "/calls?brief=true", (x) => whenFree(() => { keep("calls")(x); setCalls(x.map((c: any) => ({ ...c, say: c.state === "told" ? `not told yet: ${ANSWER[c.answer]}` : `${c.answer === "again" ? "asked again: " : ""}${c.words.join(", ") || "eye problem"}` }))); }));
       phone = () => { ring(); one("tasks", true, "/tasks", tell); }; addEventListener(CALLS, phone);
       const load = () => {
-        one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); dispatchEvent(new CustomEvent(VISITS, { detail: x })); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
-        one("tasks", true, "/tasks", (x) => { setCount((c) => ({ ...c, "/tasks": x.length })); tell(x); });
+        one("enc", clinical, "/encounters", (x) => { setEncs(x); dispatchEvent(new CustomEvent(VISITS, { detail: x })); });
+        one("tasks", true, "/tasks", (x) => { keep("tasks")(x); tell(x); });
         ring();
-        // the front desk's follow-ups to book are on its Tasks page too (components/FollowUps.tsx)
-        one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
-        one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
-        one("unread", r === "provider", "/imaging/unread", (x) => setCount((c) => ({ ...c, unread: x.length })));   // on Tasks too
-        one("overlooked", r === "provider", "/tasks/overlooked", (x) => setCount((c) => ({ ...c, overlooked: byPatient(x).length })));   // on Tasks too, one row per patient
-        one("claims", has("/claims"), "/claims/count", (x) => setCount((c) => ({ ...c, "/claims": x.attention })));
-        one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a: any) => a.status === "scheduled").length })));
+        // all of these are rows of the patient list (components/list), which hears the answers too
+        one("recalls", desk, "/recalls", keep("recalls"));
+        one("past", desk, "/appointments?unresolved=true", keep("past"));
+        one("appts", desk, `/appointments?day=${day}`, keep("appts"));
+        one("unsigned", r === "provider", "/encounters/unsigned", keep("unsigned"));
+        one("unread", r === "provider", "/imaging/unread", keep("unread"));
+        one("overlooked", r === "provider", "/tasks/overlooked", keep("overlooked"));
+        one("claims", has("/claims"), "/claims/count", (x) => setClaims(x.attention));
       };
       load();
       t = setInterval(load, 20000);
@@ -161,58 +161,36 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
     const k = n < 0 ? (d > 0 ? 0 : today.length - 1) : n + d;
     if (k >= 0 && k < today.length && mayLeave()) go(pathOf(today[k]));
   };
-  const time = (s: string) => clock(s);
-  const n = (h: string) => (count[h] ?? 0) + (h === "/tasks" ? (count.recalls ?? 0) + (count.past ?? 0) + (count.unread ?? 0) + (count.overlooked ?? 0) + (count.calls ?? 0) : 0);
-  const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
-  // the red "now" line goes before the first visit checked in after this moment
-  const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
   // (a physician's own urgent patient goes first, also while the technician still has them, and for the technician one who came with urgent words; not the one already open)
   const urgent = me === "provider" || tech ? nextUrgent(today.filter((e) => e.encounter_id !== openId && (!tech || waiting(e))), uid, tech) : undefined;
-  const ringing = here === "/tasks" ? undefined : calls.find((c) => c.first);   // the server's order: whoever is on the phone, then patients who have come in or are booked for today
+  const ringing = here === "/patients" ? undefined : calls.find((c) => c.first);   // the server's order: whoever is on the phone, then patients who have come in or are booked for today
   const more = calls.filter((c) => c.first).length - 1;
   const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
-  const red = (href: string) => (href === "/worklist" ? !!urgent : href === "/tasks" && calls.some((c) => c.first));
+  // one number beside "Patients": how many people need this role now, and red as soon as one of them must not wait
+  const mine = me === "frontdesk" ? [] : today.filter((e) => (tech ? waiting(e) : ready(e) || waitsFirst(e))), { calls: phoned = [], appts = [], ...rest } = lists;
+  const n = (h: string) => (h === "/claims" ? claims : h === "/patients" ? people(me === "admin" ? [] : mine, phoned, appts.filter((a) => a.status === "scheduled"), ...Object.values(rest)) : 0);
+  const red = (href: string) => href === "/patients" && (!!urgent || calls.some((c) => c.first) || [lists.tasks, lists.overlooked, lists.unread].some((all) => (all ?? []).some((t) => t.urgent && !(t.due_on > new Date().toLocaleDateString("en-CA")))));
   const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at ?? (e === urgent ? e.created_at : null); return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
-  const seen = today.filter((e) => ["signed", "billed"].includes(e.status)).length;
-  const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
 
   return (
     <div className="app">
       <nav className="side" aria-label="Main">
         <b className="brand"><span className="logo" aria-hidden="true" />Aetheris Eye Clinic</b>
-        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Search or jump to…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
+        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Find a patient…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} size={16} /> <span>{label}</span>{n(href) || (urgent && href === "/worklist") ? <em className={red(href) ? "urg" : ""} aria-label={`${n(href)} waiting${red(href) ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
+            <Icon d={href} size={16} /> <span>{label}</span>{n(href) || red(href) ? <em className={red(href) ? "urg" : ""} aria-label={`${n(href)} waiting${red(href) ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
           </a>
         ))}
-        <div role="status">{ringing && <a className="upnext urg" href={link("/tasks")} data-testid="side-call">
+        <div role="status">{ringing && <a className="upnext urg" href={link("/patients")} data-testid="side-call">
             <small>{me === "provider" ? "Patient called" : "Call the patient"}{ringing.taken_at && ` · ${span(minsSince(ringing.taken_at))} ago`}</small>
             <b>{ringing.last_name}, {ringing.first_name}</b><span>{ringing.say}{more > 0 && <><br />and {more} more</>}</span><i aria-hidden="true">Open →</i></a>}</div>
-        {next && next.encounter_id !== openId && here !== "/worklist" && (
+        {next && next.encounter_id !== openId && here !== "/patients" && (
           <a className={"upnext" + (next === urgent ? " urg" : "")} href={link(pathOf(next))} data-testid="side-next">
             <small>{next === urgent ? "Urgent" : tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
             <b>{next.last_name}, {next.first_name}</b><span>{next === urgent ? say(next.urgent) : next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
           </a>)}
-        {today.length > 0 && (
-          <div className="day" aria-label="Today's patients">
-            <div className="dayh"><b>{new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}</b>
-              <span>{seen} of {today.length} signed</span></div>
-            <div className="dayprog" role="img" aria-label={`${seen} of ${today.length} visits signed`}><i style={{ width: `${(100 * seen) / today.length}%` }} /></div>
-            {today.map((e, n) => (
-              <div key={e.encounter_id}>
-                {n === nowAt && <div className="nowline" aria-hidden="true">{time(new Date().toISOString())}</div>}
-                <a href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
-                  aria-current={e.encounter_id === openId ? "page" : undefined}>
-                  <span className="tm">{time(e.created_at)}</span>
-                  <span><b>{e.last_name}, {e.first_name}</b>{e.urgent ? <small className={waitsFirst(e) ? "urgt" : ""}>{say(e.urgent)}</small> : <small className={e.worry?.length ? "warn" : ""}>{e.worry?.[0] ?? (e.chief_complaint || stateOf(e))}</small>}</span>
-                  <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
-                </a>
-              </div>
-            ))}
-          </div>
-        )}
         <span className="grow" />
         <p className="keys" aria-label="Keyboard shortcuts"><kbd>{MOD}K</kbd> search{today.length > 0 && <> · <kbd>J</kbd> <kbd>K</kbd> next / previous patient</>}</p>
         <div className="who">
@@ -227,8 +205,8 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
       </nav>
       <div className="pane">
         {/* narrow screens have no sidebar card: the urgent patient stands above the page there */}
-        {urgent && here !== "/worklist" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
-        {ringing && <a className="urgbar" href={link("/tasks")} data-testid="call-bar"><b>{me === "provider" ? "Patient called" : "Call the patient"}: {ringing.last_name}, {ringing.first_name}</b> {ringing.say}{more > 0 && ` · and ${more} more`}</a>}
+        {urgent && here !== "/patients" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
+        {ringing && <a className="urgbar" href={link("/patients")} data-testid="call-bar"><b>{me === "provider" ? "Patient called" : "Call the patient"}: {ringing.last_name}, {ringing.first_name}</b> {ringing.say}{more > 0 && ` · and ${more} more`}</a>}
         <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
         {ASSISTANT_ENABLED && state === "ok" && me && !own && <div className={"barrow" + (wide ? " wide" : "")}><AssistantBar me={me} page={here} /></div>}
         <main className={wide ? "wide" : ""}>
@@ -257,7 +235,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
   const [pts, setPts] = useState<{ q: string; rows: any[]; failed?: boolean }>({ q: "", rows: [] });   // which words these patients answer
   const [enter, setEnter] = useState(false);   // Enter was pressed before the answer came: it opens what is found, never what stood there for earlier words
   const newest = useRef(0);
-  const [i, setI] = useState(0);
+  const [i, setI] = useState(0), chosen = useRef(false);   // chosen: with the arrows or the mouse
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => { box.current?.focus(); api<any[]>("/encounters").then(setEncs).catch(() => {}); }, []);
   useEffect(() => {
@@ -268,26 +246,29 @@ function Find({ me, close }: { me: Role; close: () => void }) {
   }, [q]);
   const s = q.trim().toLowerCase(), words = s.split(/[\s,]+/).filter(Boolean);
   const visitPath = (e: any) => (me === "technician" && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id;
-  const items: { group: string; label: string; sub?: string; path: string }[] = [
+  const items: { group: string; label: string; sub?: string; path: string; go?: () => unknown }[] = [
     ...encs.filter((e) => !["signed", "billed"].includes(e.status) && words.every((w) => `${e.last_name} ${e.first_name}`.toLowerCase().includes(w)))
       .slice(0, 6).map((e) => ({ group: "Today's visits", label: `${e.last_name}, ${e.first_name}`, sub: e.chief_complaint ?? "", path: visitPath(e) })),
     ...pts.rows.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `born ${born(p.dob)}${p.phone ? ` · ${p.phone}` : ""}${p.former_names?.length ? ` · formerly ${p.former_names.join(", ")}` : ""}`, path: `/patient?id=${p.patient_id}` })),
     ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
+    ...(s && pts.q === q && !pts.failed && me !== "biller" ? [{ group: "Not found?", label: "Register a new patient", path: "/patients?show=find", go: () => leaveWith("/patients", { to: "register", text: q.trim() }) }] : []),
   ];
-  const pick = (n: number) => { if (items[n] && mayLeave()) go(items[n].path); };
-  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2 && !pts.rows[0]?.loose) pick(0); } }, [enter, pts]);   // several people, or one who is not quite what was typed: nobody has seen yet who stands there
+  const enters = () => (items[i]?.group === "Not found?" && !chosen.current ? -1 : i);   // Enter alone never registers a new patient: a name typed wrong, or a page's name, would open the form
+  const pick = (n: number) => { const x = items[n]; if (x?.go) x.go(); else if (x && mayLeave()) go(x.path); };
+  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2 && !pts.rows[0]?.loose) pick(enters()); } }, [enter, pts]);   // several people, or one who is not quite what was typed: nobody has seen yet who stands there
   return (
     <div className="scrim" onClick={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
         <div className="row"><Icon d="search" />
           <input ref={box} value={q} placeholder="Patient name, phone, birthday or page" aria-label="Search"
-            onChange={(e) => { setQ(e.target.value); setI(0); setEnter(false); }}
+            onChange={(e) => { setQ(e.target.value); setI(0); chosen.current = false; setEnter(false); }}
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); close(); }
               if (e.key === "Tab") e.preventDefault();   // one field: focus stays in the search box
+              if (e.key.startsWith("Arrow")) chosen.current = true;
               if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
-              if (e.key === "Enter") { if (s && pts.q !== q) setEnter(true); else pick(i); }
+              if (e.key === "Enter") { if (s && pts.q !== q) setEnter(true); else pick(enters()); }
             }} /><kbd>esc</kbd>
         </div>
         <div className="results" role="listbox">
@@ -296,8 +277,8 @@ function Find({ me, close }: { me: Role; close: () => void }) {
           {items.map((it, n) => (
             <div key={it.group + it.path}>
               {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
-              <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => setI(n)} onClick={() => pick(n)}>
-                {it.group !== "Go to" ? <span className="pav sm" aria-hidden="true">{it.label.split(", ").reverse().map((x) => x[0]).join("")}</span> : <span className="muted">→</span>}
+              <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => { setI(n); chosen.current = true; }} onClick={() => pick(n)}>
+                {it.label.includes(", ") ? <span className="pav sm" aria-hidden="true">{it.label.split(", ").reverse().map((x) => x[0]).join("")}</span> : <span className="muted">→</span>}
                 <span><b>{it.label}</b> {it.sub && <span className="muted sm">· {it.sub}</span>}</span>
                 {n === i && <kbd className="go">↵ open</kbd>}
               </button>

@@ -26,8 +26,8 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
   page.on('pageerror', (e) => errs.push(e.message)); page.on('response', (r) => { if (r.status() >= 400) errs.push(`${r.status()} ${r.url()}`); }); page.on('dialog', (d) => d.accept());
   const box = page.locator('#tx'), answers = () => page.getByTestId('answer').allInnerTexts(), facts = () => page.getByTestId('fact').allInnerTexts(), played = () => page.evaluate(() => window.__played.length);
   const signIn = async (p) => { await p.goto(B + '/'); await p.fill('input[autocomplete=username]', 'provider@demo.example'); await p.fill('input[type=password]', 'x'); await p.click('button:has-text("Continue")');
-    await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForURL(/worklist/); };
-  const open = async (name) => { await page.goto(B + '/worklist/'); await page.locator(`button:has-text("${name}")`).first().click(); await page.waitForURL(/\/visit\//); await box.waitFor(); };
+    await p.fill('input[autocomplete=one-time-code]', '123456'); await p.click('button:has-text("Sign in")'); await p.waitForURL(/patients/); };
+  const open = async (name) => { await page.goto(B + '/patients/'); await page.locator(`button:has-text("${name}")`).first().click(); await page.waitForURL(/\/visit\//); await box.waitFor(); };
   const examples = async (p) => { await assistantOpen(p); if (!await p.getByTestId('ask-by-press').isVisible()) await p.locator('.askdrop summary:has-text("More examples")').click(); };
   const press = async (q) => { await examples(page); await page.getByTestId('ask-by-press').getByRole('button', { name: q, exact: true }).click(); };
   const answered = (rx) => page.waitForFunction((s) => new RegExp(s, 'i').test([...document.querySelectorAll('[data-testid=answer]')].map((x) => x.innerText).join(' ')), rx.source);

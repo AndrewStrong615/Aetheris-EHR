@@ -32,7 +32,7 @@ const MIC = (b64) => { navigator.mediaDevices.getUserMedia = async () => {
   try {
     await page.addInitScript(MIC, fs.readFileSync(__dirname + '/speech/long.ogg').toString('base64'));
     await page.goto(B + '/'); await page.fill('input[autocomplete=username]', 'provider@demo.example'); await page.fill('input[type=password]', 'x'); await page.click('button:has-text("Continue")');
-    await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")'); await page.waitForURL(/worklist/);
+    await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")'); await page.waitForURL(/patients/);
     await page.locator('button:has-text("Synthetic")').first().click();
     const mic = page.getByTestId('dict-toggle'), wait = page.getByTestId('speech-loading'), box = page.locator('#tx'); await mic.waitFor();
     check(await page.evaluate(() => crossOriginIsolated), 'the demo may use more than one processor core for speech');

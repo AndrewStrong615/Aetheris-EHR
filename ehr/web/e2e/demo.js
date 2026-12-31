@@ -27,7 +27,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   // front desk: register + book + check in
   await login('frontdesk');
   await page.waitForSelector('text=Synthetic'); await shot('1_schedule');
-  await page.click('text=Book appointment');
+  await page.click('button:has-text("+ Book")');
   for (const q of ['Synthetic', 'ada synth', '3/14/1957']) {   // any part of a name, a birthday
     await page.fill('input[aria-label="Search patients"]', 'zz'); await page.waitForSelector('text=No match');
     await page.fill('input[aria-label="Search patients"]', q); await page.waitForSelector('.picker .li:has-text("Synthetic")'); }
@@ -39,11 +39,12 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForSelector('text=Is it one of these'); await shot('2_duplicate');
   await page.click('button:has-text("Use this chart")');
   await page.click('.card button.primary:has-text("Book")');
-  await page.waitForSelector('text=Booked');
-  // check in Ben
-  const ben = page.locator('tr', { hasText: 'Placeholder' }).first();
+  await page.waitForSelector('text=Booked Synthetic');
+  // check in Ben (the list shows the day of the booking just made: back to today)
+  const back = page.getByRole('button', { name: 'Today', exact: true }); if (await back.count()) await back.click();
+  const ben = page.locator('.one .li', { hasText: 'Placeholder' }).first();
   await ben.locator('button:has-text("Check in")').click();
-  await page.waitForSelector('text=checked in'); await shot('3_checked_in');
+  await ben.getByText('with technician').first().waitFor(); await shot('3_checked_in');
   // technician
   await login('technician');
   await page.waitForSelector('text=Placeholder'); await shot('4_intake_queue');
@@ -57,10 +58,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('button:has-text("Save")'); await page.waitForSelector('text=Different from what is already on file'); await shot('5_conflict');
   await page.click('text=Keep what is on file');
   await page.click('button:has-text("Save and send to doctor")');
-  await page.waitForURL(/worklist/);
+  await page.waitForURL(/patients/);
   // provider: Ada (prepared)
   await login('provider');
-  await page.waitForSelector('text=ready for doctor'); await shot('6_worklist');
+  await page.waitForSelector('[data-testid=wl-row]:has-text("Synthetic") >> text=/^ready$/'); await shot('6_worklist');
   await page.click('button:has-text("Synthetic")');
   await page.waitForSelector('text=Previous visits'); await shot('7_visit_prepared');
   await page.fill('textarea[aria-label="Dictation"]', 'Lids OU normal. Cornea OU clear. Lens OS possibly early cataract. Macula OU flat. Nerve OD 0.6 cup. Nerve OS 0.7 cup. IOP OS 24. Assessment: primary open angle glaucoma OU. Plan: start dorzolamide 2% OU tid. Order visual field OU. Return 6 weeks.');
@@ -83,7 +84,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('button:has-text("Review & Sign")');
   await page.waitForSelector('text=Signed. Your active time'); await shot('10_signed');
   // Ben: injection + NCCI -> review
-  await page.goto(B + '/worklist/'); await page.click('button:has-text("Placeholder")');
+  await page.goto(B + '/patients/'); await page.click('button:has-text("Placeholder")');
   await page.fill('textarea[aria-label="Dictation"]', 'Lids OU normal. Macula OS subretinal fluid. OCT macula today. Fundus photos taken. Eylea injection OS. Assessment: wet AMD OS. Plan: return 4 weeks.');
   await page.click('button:has-text("Done: structure note")'); await page.waitForSelector('text=Draft note');
   await page.reload(); await page.waitForSelector('text=Draft note');            // the stored draft comes back
@@ -95,7 +96,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   // a role cannot open another role's queue by changing the URL
   // admin reports + chart
   await login('admin'); await page.goto(B + '/reports/'); await page.waitForSelector('text=Median active physician time'); await shot('13_reports');
-  await page.goto(B + '/patients/'); await page.fill('input[aria-label="Search patients"]', 'Synth'); await page.click('button:has-text("Open chart")');
+  await page.goto(B + '/patients/?show=find'); await page.fill('input[aria-label="Search patients"]', 'Synth'); await page.click('button:has-text("Open chart")');
   await page.waitForSelector('text=Timeline'); await shot('14_chart');
   console.log('errors', JSON.stringify(errs));
   if (errs.length) process.exit(1);

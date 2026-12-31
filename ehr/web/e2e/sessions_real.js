@@ -48,8 +48,8 @@ async function signIn(page) {
   await page.click('button:has-text("Continue")');
   await page.fill('input[autocomplete=one-time-code]', await freshCode(SECRET));
   await page.click('button:has-text("Sign in")');
-  await page.waitForURL(/\/worklist/);
-  await page.waitForSelector('nav.side a:has-text("Today")');
+  await page.waitForURL(/\/patients/);
+  await page.waitForSelector('nav.side a:has-text("Patients")');
 }
 const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'));
 
@@ -78,9 +78,9 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     refreshes.length = 0;
     const tab2 = await ctx.newPage();
     tab2.on('dialog', (d) => d.accept());
-    await tab2.goto(WEB + '/worklist');
-    await tab2.waitForSelector('nav.side a:has-text("Today")');
-    check(tab2.url().includes('/worklist') && refreshes.length === 1, 'new tab: signed in through one refresh, no sign-in page');
+    await tab2.goto(WEB + '/patients');
+    await tab2.waitForSelector('nav.side a:has-text("Patients")');
+    check(tab2.url().includes('/patients') && refreshes.length === 1, 'new tab: signed in through one refresh, no sign-in page');
     check(sidOf(await accessToken(tab2)) === sid && live().length === 1, 'same session (rotated, not a new one)');
 
     // Break the access token and reload in ONE step: with two steps a background poll could refresh in between, which is
@@ -89,14 +89,18 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
 
     // ---- 3. a bad access token: many requests, one refresh ----
     refreshes.length = 0;
-    // the worklist page fires several requests at once on load (the list and the sidebar counts): all get 401
-    // (a token with a broken signature: it still names the role, so the page fires all its requests)
+    // (a token with a broken signature: it still names the role). The patient list asks for nothing before the server has said who is signed in, so its load is one refused request;
+    // coming back to an open list asks for the visits, the calls, the tasks and the counts at once: all get 401
     const r401 = [];
     const on = (r) => { if (r.status() === 401 && r.url().includes('/api/')) r401.push(r.url()); };
     page.on('response', on);
     await spoil(page);
-    await page.waitForSelector('nav.side a:has-text("Today")');
+    await page.waitForSelector('nav.side a:has-text("Patients")');
     await page.waitForSelector('main h1');
+    check(r401.length >= 1 && refreshes.length === 1, `the page load: ${r401.length} refused, ${refreshes.length} refresh`);
+    await page.waitForLoadState('networkidle'); r401.length = 0; refreshes.length = 0;
+    await page.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); dispatchEvent(new Event('focus')); });
+    await page.waitForTimeout(2500);
     page.off('response', on);
     check(r401.length >= 2, `several requests were refused at once (${r401.length})`);
     await page.waitForTimeout(500);
@@ -114,8 +118,8 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
       await new Promise((r) => setTimeout(r, 2500));
       await route.fulfill({ response });
     });
-    await spoil(page);
-    await page.waitForSelector('nav.side a:has-text("Today")');
+    await page.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); dispatchEvent(new Event('focus')); });
+    await page.waitForSelector('nav.side a:has-text("Patients")');
     await page.waitForTimeout(3500);
     await page.unroute(slow);
     check(late > 1 && lateStatus === 401 && refreshes.length === 1, `a late refusal starts no second refresh (saw ${refreshes.length})`);
@@ -123,7 +127,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     // ---- 4. two tabs refresh at the same moment ----
     refreshes.length = 0;
     await Promise.all([spoil(page), spoil(tab2)]);
-    await Promise.all([page, tab2].map((p) => p.waitForSelector('nav.side a:has-text("Today")')));
+    await Promise.all([page, tab2].map((p) => p.waitForSelector('nav.side a:has-text("Patients")')));
     await page.waitForTimeout(500);
     check(refreshes.length === 2, `two tabs, two refreshes in turn (saw ${refreshes.length})`);
     check(live().length === 1 && reason(sid) === null, 'session still open after both (no token reused)');
@@ -142,7 +146,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     await page.click('button:has-text("End session")');
     await page.waitForSelector('text=Session ended.');
     check(reason(otherSid) === 'revoked_by_user', 'the other device\'s session ended on the server');
-    await otherPage.goto(WEB + '/tasks');
+    await otherPage.goto(WEB + '/patients');
     await otherPage.waitForURL(/\/\?ended=1/);
     check(await otherPage.isVisible('text=Your session ended'), 'the other device is sent to sign-in with an explanation');
     await page.screenshot({ path: SHOTS + '/sessions_page.png' });

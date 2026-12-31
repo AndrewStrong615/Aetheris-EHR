@@ -54,7 +54,7 @@ async function apiLogin(seeded) {
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
     await page.click('button:has-text("Sign in")');
     await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
-    await page.goto(WEB + '/worklist'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]');
+    await page.goto(WEB + '/patients'); await page.waitForSelector('[data-testid=patient-list]');
     return page;
   };
   const page = await signIn('provider@demo.example');
@@ -78,7 +78,7 @@ async function apiLogin(seeded) {
   check(true, 'it opens the visit');
   const note = (await api(`/encounters/${E}`, { token: prov })).notes.at(-1);
   await api(`/encounters/${E}/sign`, { token: prov, body: { draft_version: note.version, ...Object.fromEntries(['findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, note.content[k]])) } });
-  await page.goto(WEB + '/worklist'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]'); await page.waitForTimeout(1500);
+  await page.goto(WEB + '/patients'); await page.waitForSelector('[data-testid=patient-list]'); await page.waitForTimeout(1500);
   check(await row.count() === 0, 'once signed it is gone');
 
   // opened by mistake: the technician measured something meanwhile, so the physician is told before it is cancelled
@@ -92,7 +92,7 @@ async function apiLogin(seeded) {
   check(/already has measurements/.test(await page.innerText('[data-testid=cancel-has]')) && (await api(`/encounters/${M}`, { token: prov })).status === 'in-progress', 'what it already holds is named first, and nothing has changed yet');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-cancel.png'), fullPage: true });
   await page.click('[data-testid=cancel-confirm]');
-  await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]');
+  await page.waitForURL((u) => u.pathname.startsWith('/patients')); await page.waitForSelector('[data-testid=patient-list]');
   check(await page.locator('[data-testid=wl-row]', { hasText: 'opened twice' }).count() === 0, 'cancelled: it is off the day list');
   await page.goto(WEB + '/visit?id=' + M); await page.waitForSelector('[data-testid=cancelled-visit]');
   check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && !(await page.getByTestId('visit-menu').count() && (await menuItems(page, 'visit-menu')).some((x) => x.id === 'cancel-open')) && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
@@ -103,12 +103,12 @@ async function apiLogin(seeded) {
   execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `WITH g AS (INSERT INTO users (clinic_id, email, full_name, role, password_hash, disabled_at)
     SELECT clinic_id, 'gone-' || gen_random_uuid(), 'Dr. Gone', 'provider', 'x', now() FROM users WHERE email = 'provider@demo.example' RETURNING user_id)
     UPDATE encounters SET date_of_service = current_date - 1, provider_id = (SELECT user_id FROM g) WHERE encounter_id = ${lit(G)}`]);
-  await page.goto(WEB + '/worklist');
+  await page.goto(WEB + '/patients');
   const left = page.locator('[data-testid=unsigned-row]', { hasText: 'left behind' }); await left.waitFor();
   check(/Dr. Gone can no longer sign: you can only cancel it/.test(await left.innerText()), 'a visit of a physician who left is listed for the others, with that name');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-gone.png') });
   await left.click(); await inMenu(page, 'visit-menu', 'cancel-open'); await page.click('button:has-text("Patient was not seen")'); await page.click('[data-testid=cancel-confirm]');
-  await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForTimeout(1500);
+  await page.waitForURL((u) => u.pathname.startsWith('/patients')); await page.waitForTimeout(1500);
   check(await left.count() === 0, 'cancelled with a reason, it is gone');
   await browser.close(); console.log(`${count} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });
