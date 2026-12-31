@@ -101,7 +101,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
   const [due, setDue] = useState<Due[]>([]);
   const [differs, setDiffers] = useState<Fact[]>([]), [told, setTold] = useState<Reminder[]>([]), asked = useRef(reminders); asked.current = reminders;      // from the assistant, about the note as it is now: they come with the list, and nothing moves afterwards
   // An injected eye whose vision nobody filled in today (lib/encounter/injection.ts), read off the chart as it is when the window opens: the technician may have typed it in the meantime.
-  const [noVision, setNoVision] = useState<ReturnType<typeof visionMissing>>([]), chartNow = useRef<Promise<any>>(Promise.resolve()), encNow = useRef(w.enc); encNow.current = w.enc;
+  const [noVision, setNoVision] = useState<ReturnType<typeof visionMissing>>([]), chartNow = useRef<Promise<any>>(Promise.resolve());
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
   const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [papersOn, setPapersOn] = useState<Record<string, PaperChoice>>({}), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
@@ -110,12 +110,13 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
-    const vision = (enc: any) => setNoVision(visionMissing(w.note!, enc ?? encNow.current, dateWords));
-    const slow = setTimeout(() => { if (on) { on = false; vision(null); setTold(asked.current); setMlErr(true); } }, 5000);
+    // The line about a vision: never from an old copy of the chart (no answer = no line), and a fault in it costs the line, never the window.
+    const vision = (enc: any) => { try { return enc ? visionMissing(w.note!, enc, dateWords) : []; } catch { return []; } };
+    const slow = setTimeout(() => { if (on) { on = false; setTold(asked.current); setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
-    const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list), chart = Promise.race([chartNow.current, new Promise((done) => setTimeout(done, 1500))]);
-    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now())), chart]).then(([d, , e]) => { clearTimeout(slow); if (on) { vision(e); setDiffers(d); setTold(asked.current); then(); } });
+    const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list), chart = vision(w.enc).length ? Promise.race([chartNow.current, new Promise((done) => setTimeout(done, 4000))]) : null;   // only such a visit waits for the chart
+    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now())), chart]).then(([d, , e]) => { clearTimeout(slow); if (on) { setNoVision(vision(e)); setDiffers(d); setTold(asked.current); then(); } });
     list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setPapersOn(Object.fromEntries((x.papers ?? []).filter((p) => !p.off).map((p) => [p.key, { key: p.key }]))); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps

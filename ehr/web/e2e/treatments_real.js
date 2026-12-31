@@ -100,7 +100,7 @@ async function confirmAll(p) {
   // nobody filled in this eye's vision (lib/encounter/injection.ts): one quiet line with the last injection beside it; it goes once the technician has typed the number, and holds nothing up
   const vision = doc.locator('[data-testid=sum-vision]'), reopen = async () => { await doc.click('[data-testid=sign-back]'); await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await windowReady(doc); };
   await windowReady(doc); await shot(doc, 'injection_no_vision');
-  check(/^OD\s+Not filled in for today\. Last injection [^:]+: bevacizumab \(Avastin\), 5 weeks ago\.$/.test((await vision.innerText()).trim()) && await doc.isEnabled('[data-testid=confirm-sign]'), 'an injected eye without a vision today is one line, and Sign stays free');
+  check(/^OD\s+The vision box of this visit is empty\. Last injection before it, [^:]+: bevacizumab \(Avastin\), 5 weeks earlier\.$/.test((await vision.innerText()).trim()) && await doc.isEnabled('[data-testid=confirm-sign]'), 'an injected eye without a vision today is one line, and Sign stays free');
   await api(`/encounters/${E1}/findings`, { method: 'PUT', token: tech, body: { va_cc_os: '20/25' } }); await reopen();
   check(await vision.count() === 1, 'the other eye was measured: the line stays');
   await api(`/encounters/${E1}/findings`, { method: 'PUT', token: tech, body: { va_cc_od: '20/60' } }); await reopen();
@@ -113,7 +113,7 @@ async function confirmAll(p) {
   await doc.goto(`${WEB}/visit?id=${E2}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
   check(await doc.inputValue('[data-testid=drug-OD]') === '' && /Same as [^:]+: faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=done-today]').innerText()), 'a drug nobody named is left empty, the last one is only offered');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
-  await vision.waitFor(); check(/Last 20\/60 cc on [^,]+, at the last injection: faricimab \(Vabysmo\), today\./.test(await vision.innerText()), 'at the next injection the last vision stands beside the last drug');
+  await vision.waitFor(); check(/Last before it: 20\/60 cc on [^,]+, with the last injection: faricimab \(Vabysmo\), the same day\./.test(await vision.innerText()), 'at the next injection the last vision stands beside the last drug');
   const ask = doc.locator('[data-testid=ask-drug-OD]'); await ask.waitFor();
   check(await ask.locator('[aria-pressed=true]').count() === 0 && /No answer: staff will ask you later/.test(await doc.locator('[data-testid=sign-asks]').innerText()), 'the signing window asks for it, with nothing chosen in advance'); await pressSign(doc); await doc.waitForSelector('[data-testid=action-signed]');
   const asked = async () => (await api('/tasks', { token: tech })).filter((x) => x.patient_id === P && /Which drug was given/.test(x.title)).length;
