@@ -332,3 +332,16 @@ def test_somebody_who_left_is_said_to_have_left(env, h):
 def test_the_eye_is_said_unless_the_title_names_it():
     for title, eye, said in (("Schirmer test, dry eye workup", "OS", ", left eye"), ("ketotifen eye drops", "OD", ", right eye"), ("OCT macula right eye", "OD", ""), ("OCT OD", "OD", ""), ("OCT right eye", "OU", ", both eyes"), ("OCT", None, ""), ("OCT", "NA", "")):
         assert get_ready._with_eye(title, eye) == title + said
+
+
+def test_two_open_visits_of_one_day_are_one_row_of_the_first(env, h):
+    """Found by the demo comparison: which of the two was shown was chance."""
+    pid = person(env, h)
+    book(env, pid, time="23:40")
+    first, second = open_visit(env, h, pid, iop_od=44, iop_os=15), open_visit(env, h, pid)
+    if first == second:      # the desk's rule joined them: nothing to choose
+        return
+    for _ in range(2):
+        r = row(env, h, pid)
+        assert r["encounter_id"] == first and parts(r)["Urgent or waiting"] == ["Today: pressure 44 right eye"] and [x for x in parts(r)["Still open"] if x.startswith("Visit of today not signed")]
+        owner(env, "UPDATE encounters SET chief_complaint = 'touched' WHERE encounter_id = %s", first)      # moves the row to the end of the table

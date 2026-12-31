@@ -33,7 +33,7 @@ _EPOCH = dt.datetime(1900, 1, 1, tzinfo=dt.timezone.utc)
 
 PEOPLE = "p.patient_id, p.first_name, p.last_name, p.dob"
 VISITS = (f"SELECT e.*, {PEOPLE}, (SELECT min(a.starts_at) FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status IN ('checked-in', 'left')) AS starts_at, {main.LEFT_UNSEEN} AS left_unseen, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved') AS note_started FROM encounters e JOIN patients p USING (patient_id, clinic_id) "
-          f"WHERE e.provider_id = %(me)s AND e.date_of_service = %(day)s AND e.status <> 'cancelled' AND NOT {main.PATIENT_LEFT}")
+          f"WHERE e.provider_id = %(me)s AND e.date_of_service = %(day)s AND e.status <> 'cancelled' AND NOT {main.PATIENT_LEFT} ORDER BY e.created_at, e.encounter_id")
 # a visit the doctor began without the front desk belongs to its booking (rows); once it is signed, the booking is over
 BOOKED = (f"SELECT a.appointment_id, a.starts_at, a.reason, {PEOPLE} FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
           f"WHERE a.provider_id = %(me)s AND a.starts_at::date = %(day)s AND a.status = 'scheduled' AND NOT EXISTS (SELECT 1 FROM encounters e WHERE {main.SEEN_WITHOUT_DESK} AND e.status IN ('signed', 'billed'))")
@@ -163,7 +163,8 @@ def rows(conn, visits: list[dict], booked: list[dict], user, day: dt.date, now: 
         people.setdefault(a["patient_id"], []).append((a["starts_at"], str(a["appointment_id"]), e))
     out, names = [], [f"{x[0][2]['last_name']}, {x[0][2]['first_name']}".casefold() for x in people.values()]
     for times in sorted((sorted(x, key=lambda t: t[:2]) for x in people.values()), key=lambda x: x[0][:2]):
-        e = next((x for _, _, x in times if x["encounter_id"] != NO_VISIT), times[0][2])      # who is here has a visit to open
+        # who is here has a visit to open; of two open ones the first begun, the other is named under "Still open"
+        e = min((x for _, _, x in times if x["encounter_id"] != NO_VISIT), key=lambda x: (x["created_at"], str(x["encounter_id"])), default=times[0][2])
         name = f"{e['last_name']}, {e['first_name']}"
         out.append({"patient_id": str(e["patient_id"]), "encounter_id": None if e["encounter_id"] == NO_VISIT else str(e["encounter_id"]), "times": list(dict.fromkeys(t.isoformat() for t, _, _ in times)), "came": e["encounter_id"] != NO_VISIT and not e["starts_at"] and e["patient_id"] not in due,
                     "name": name + (f" (born {recap._on(e['dob'], today)})" if names.count(name.casefold()) > 1 else ""), "reason": "; ".join(dict.fromkeys(x["chief_complaint"].strip() for _, _, x in times if (x["chief_complaint"] or "").strip())) or None,
