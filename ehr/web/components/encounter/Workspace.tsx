@@ -181,7 +181,8 @@ function Inner({ id }: { id: string }) {
   // not compared; editing it in the dictation box, or a newer note, ends that.
   const conv = useRef<{ note: number; text: string } | null>(null);
   if (w.note?.draft_version && conv.current?.note !== w.note.draft_version) conv.current = amb.fromThis ? { note: w.note.draft_version, text: w.made } : null;
-  if (!w.enc) return <Shell wide><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
+  // own: while the visit is loading the bar of the other pages does not stand here for a moment either. Words typed into it were lost when the visit's own line took its place, or left the visit without the press
+  if (!w.enc) return <Shell wide own={!w.loadError}><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
   if (w.whose.gone) return <Shell wide><div className="ws"><MovedAway w={w} /></div></Shell>;
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
