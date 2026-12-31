@@ -610,6 +610,7 @@ html:has(.helper:not(.off)) { scroll-padding-top: 84px; } .ws:has(.helper:not(.o
 /* "Get me ready for today" (GetReady.tsx): below each name what is new, open or not on file */
 .ws .clinic[data-kind=ready] li button { align-items: flex-start; padding: 10px 14px; } .ws .clinic .ready { display: block; margin-top: 4px; } .ws .clinic .ready .part { display: grid; grid-template-columns: 150px 1fr; gap: 12px; margin-top: 4px; } .ws .clinic .ready .part b { font-weight: 600; font-size: 13px; line-height: 20px; }
 .ws .clinic .ready .got { display: block; overflow-wrap: anywhere; } .ws.askchart .readybtn { margin: 8px 0 0; }
+.ws .clinic .ready .part[data-label="Urgent or waiting"] b { color: var(--red); }
 @media (max-width: 700px) { .ws .clinic .ready .part { grid-template-columns: 1fr; gap: 0; } }
 
 /* words of the doctor for the next visit (NextTime.tsx): on top of the visit, the technician's page and the chart */

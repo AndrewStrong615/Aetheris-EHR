@@ -12,7 +12,7 @@ import { clock, dateWords, span } from "../time.ts";
 import { nextUrgent, say, waitsFirst } from "../urgent.ts";
 
 export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "all" | "ready" | "none";
-export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; all?: AllAsk };
+export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; half?: true; all?: AllAsk };
 export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean; /** "Get me ready": what stands below the name */ parts?: Part[] };
 /** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. other: about another day than today. */
 export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string]; other?: boolean };
@@ -213,8 +213,8 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   }
   if (kind === "ready") {      // found by the server in every chart of the day (backend/app/get_ready.py)
     const days = daysOf(ask.day!, today), day = days[0]; if (days.length > 2) return out("One day at a time, please. For example: \u201cGet me ready for Monday\u201d.");
-    if (!day || day > plusDays(today, 31)) return out("That day is too far ahead. I can look up to a month ahead.");
-    const a = readyAnswer(await get(`/get-ready?day=${day}`) as Ready, day === today ? null : longDay(day)); return out(a.line, a.rows, a.notes, { other: day !== today, to: day === today ? ["Open Today", "/worklist"] : ["Open the schedule", "/schedule"] });
+    if (!day || day > plusDays(today, 31)) return out("I can look from today to a month ahead, and that day is not in there.");
+    const a = readyAnswer(await get(`/get-ready?day=${day}`) as Ready, day === today ? null : longDay(day), ask.half); return out(a.line, a.rows, a.notes, { other: day !== today, to: day === today ? ["Open Today", "/worklist"] : ["Open the schedule", "/schedule"] });
   }
   if (kind === "page") return out(`${{ "/schedule": "The schedule", "/tasks": "Your tasks", "/worklist": "Today’s list", "/patients": "The patient search" }[ask.page!]} is a page of its own.`, [], [], { go: ask.page, by: true });
 

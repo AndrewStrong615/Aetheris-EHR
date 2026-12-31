@@ -49,7 +49,13 @@ def _pressure(eyes, today):
         yield _line("pressure", f"Pressure {x['now']}, was {x['was']} {was}{' (note corrected later)' if x['amended'] else ''}{f", target {x['target']}" if x['target'] is not None else ''}. On the chart: {'; '.join(facts)}", x["eye"])
 
 
-def _calls(conn, e, last, top, shown, today):
+def bare(said: str) -> str:
+    """Words that are one quotation lose its marks, for they stand in ours; marks inside them stay."""
+    s = said.strip()
+    return s[1:-1] if len(s) > 1 and s[0] == s[-1] == '"' and '"' not in s[1:-1] else s
+
+
+def _calls(conn, e, last, top, shown, today, more="more"):
     """The worst first, then the newest. A call on the day of the last visit counts if it came after that patient's arrival. What stands at the top of the page already is left out: those
     calls by number (top), and lately ones by their words (shown); the same complaint months ago is another one."""
     rows = conn.execute("SELECT c.call_id, c.said, c.urgent, c.appointment_id, c.taken_at::date AS day, a.answer_id, a.answer, a.words, c.taken_at > %s - interval '14 days' AS lately FROM patient_calls c LEFT JOIN LATERAL "
@@ -64,24 +70,25 @@ def _calls(conn, e, last, top, shown, today):
     for c in rows[:CALLS]:
         # the words beside 'again' are the app's own, for the doctor who looked at the list then
         answer = c["words"] if c["answer"] == "line" else _ANSWER.get(c["answer"], "not answered yet") + (f": {c['words']}" if c["words"] and c["answer"] in _ANSWER else "")
-        yield _line("call", f"{'Reason of a booking' if c['appointment_id'] else 'Called'} {_on(c['day'], today)} ({answer}):", quote=c["said"].strip('"'))
+        yield _line("call", f"{'Reason of a booking' if c['appointment_id'] else 'Called'} {_on(c['day'], today)} ({answer}):", quote=bare(c["said"]))
     if len(rows) > CALLS:
-        yield _line("call", f"and {len(rows) - CALLS} more on the chart")
+        yield _line("call", f"and {len(rows) - CALLS} {more} on the chart")
 
 
-def since(conn, e, last, f, today, page=True) -> list[dict]:
-    """The lines for visit e since the visit `last`; f: today's pressures. page=False: not on the visit's own page, whose top already holds the strongest words and calls (get_ready.py: a list, also
-    of patients who are only booked; e is then a visit of that day that nobody has opened yet)."""
+def since(conn, e, last, f, today, listed=None) -> list[dict]:
+    """The lines for visit e since the visit `last`; f: today's pressures. listed: not for the visit's own page, whose top already holds the strongest words and calls, but for a list
+    (get_ready.py), which names these calls (by number) itself; e may then be a visit that nobody has opened yet, and a booking missed earlier on the same day counts too."""
+    page = listed is None
     eyes = pressure_change.since(conn, e, f)
     lines, named = [*_pressure(eyes, today)], set().union(*(x["meds"] for x in eyes))
     first, worry = urgent._words(conn, [e["encounter_id"]]).get(e["encounter_id"], ([], [])) if page else ([], [])
     # word for word at the top of the page already. The reason of today counts only if it says exactly that: "no eye pain" is not "eye pain"
     top = {r["field"].removeprefix("call ") for r in first}
     quotes = [r["text"].lower() for r in first if r["field"] != "said"] + [w.lower() for w in worry if w != e["chief_complaint"]]
-    lines += _calls(conn, e, last, top, [x for t in quotes for x in re.findall(r': "(.+)"$', t)] + [(e["chief_complaint"] or "").strip().lower()], today)
+    lines += _calls(conn, e, last, listed, [], today, "more calls") if not page else _calls(conn, e, last, top, [x for t in quotes for x in re.findall(r': "(.+)"$', t)] + [(e["chief_complaint"] or "").strip().lower()], today)
     gone = audit.read(conn, "appointments", conn.execute(      # a follow-up that nobody booked stands with the follow-ups of the page
-        "SELECT appointment_id, starts_at::date AS day, status FROM appointments WHERE patient_id = %s AND status IN ('no-show', 'left') AND starts_at::date > %s AND starts_at::date < %s ORDER BY starts_at",
-        (e["patient_id"], last["date_of_service"], e["date_of_service"])).fetchall(), "appointment_id")
+        "SELECT appointment_id, starts_at::date AS day, status FROM appointments WHERE patient_id = %s AND status IN ('no-show', 'left') AND starts_at::date > %s AND (starts_at::date < %s OR %s AND starts_at::date = %s AND encounter_id IS DISTINCT FROM %s) ORDER BY starts_at",
+        (e["patient_id"], last["date_of_service"], e["date_of_service"], not page, e["date_of_service"], e["encounter_id"])).fetchall(), "appointment_id")
     for status, one, many in (("no-show", "Appointment missed", "appointments missed"), ("left", "Left without being seen", "times left without being seen")):
         if days := [a["day"] for a in gone if a["status"] == status]:
             lines.append(_line("missed", f"{one if len(days) == 1 else f'{len(days)} {many}, the last'} {_on(days[-1], today)}"))

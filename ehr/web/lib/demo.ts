@@ -278,7 +278,7 @@ const localIso = (s: string) => { const d = new Date(s), off = -d.getTimezoneOff
 function chartOf(db: Db, e: Row, asked: Row) {
   const mine = (rows: Row[] | undefined, blank: string[] = []) => (rows ?? []).filter((x) => x.patient_id === e.patient_id).map((x) => {
     const row: Row = { ...Object.fromEntries(blank.map((k) => [k, null])), ...x };
-    for (const k of ["recorded_at", "stopped_at", "done_at", "created_at", "starts_at"]) if (k in row) row[k.replace(/_at$/, "_day")] = row[k] ? ymd(new Date(row[k])) : null;
+    for (const k of ["recorded_at", "stopped_at", "done_at", "created_at", "starts_at", "signed_at", "removed_at", "ended_at"]) if (k in row) row[k.replace(/_at$/, "_day")] = row[k] ? ymd(new Date(row[k])) : null;
     for (const k in row) if (k.endsWith("_at") && typeof row[k] === "string") row[k] = localIso(row[k]);
     return row;
   });
@@ -707,14 +707,14 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider"); const day = q.get("day") ?? today(), until = new Date(); until.setDate(until.getDate() + 31);
     if (day < today() || day > ymd(until)) fail("day must be from today to 31 days ahead", 422);
     const signed = (e: Row) => ["signed", "billed"].includes(e.status), seen = db.encounters.filter((e) => e.provider_id === me.sub && e.date_of_service === day && e.status !== "cancelled" && !gone(e)), visits = seen.filter((e) => !signed(e));
-    const begun = (a: Row) => db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === day && e.status !== "cancelled" && (!e.signed_at || e.signed_at > a.created_at) && !db.appointments.some((x) => x.encounter_id === e.encounter_id));
-    const booked = db.appointments.filter((a) => (a.provider_id ?? PROVIDER) === me.sub && a.status === "scheduled" && ymd(new Date(a.starts_at)) === day && !begun(a)), named = (pid: string) => (({ patient_id, first_name, last_name, dob }) => ({ patient_id, first_name, last_name, dob }))(pat(pid) as any);
+    const begun = (a: Row) => db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === day && e.status !== "cancelled" && e.signed_at && e.signed_at > a.created_at && !db.appointments.some((x) => x.encounter_id === e.encounter_id));
+    const booked = db.appointments.filter((a) => (a.provider_id ?? PROVIDER) === me.sub && a.status === "scheduled" && ymd(new Date(a.starts_at)) === day && !begun(a)).sort((a, b) => a.starts_at.localeCompare(b.starts_at) || a.appointment_id.localeCompare(b.appointment_id)), named = (pid: string) => (({ patient_id, first_name, last_name, dob }) => ({ patient_id, first_name, last_name, dob }))(pat(pid) as any);
     const people = [...new Set([...visits, ...booked].map((x) => x.patient_id as string))].map((pid) => {
       const e: Row = visits.find((x) => x.patient_id === pid) ?? { encounter_id: "00000000-0000-0000-0000-000000000000", patient_id: pid, provider_id: me.sub, date_of_service: day, status: "queued", chief_complaint: null, created_at: now() };
       const v = visitOf(db, e, me.sub); return { ...v, patient_id: pid, encounter: { signed_at: null, ...v.encounter }, next_shown: nextShown(db, e), gone: db.encounters.filter((x) => x.patient_id === pid && gone(x)).map((x) => x.encounter_id), chart: chartOf(db, e, lists(pid).asked) };
     });
     const rows = await ask("get-ready", {}, undefined, { for_day: day, people, booked: booked.map((a) => ({ appointment_id: a.appointment_id, starts_at: localIso(a.starts_at), reason: a.reason ?? null, ...named(a.patient_id) })),
-      day_visits: visits.map((e) => { const a = db.appointments.filter((x) => x.encounter_id === e.encounter_id && x.status === "checked-in").sort((x, y) => x.starts_at.localeCompare(y.starts_at))[0]; return { urgent_noted: null, urgent_noted_at: null, signed_at: null, chief_complaint: null, ...e, ...named(e.patient_id), created_at: localIso(e.created_at), starts_at: a ? localIso(a.starts_at) : null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }; }) });
+      day_visits: visits.map((e) => { const a = db.appointments.filter((x) => x.encounter_id === e.encounter_id && ["checked-in", "left"].includes(x.status)).sort((x, y) => x.starts_at.localeCompare(y.starts_at))[0]; return { urgent_noted: null, urgent_noted_at: null, signed_at: null, chief_complaint: null, ...e, ...named(e.patient_id), created_at: localIso(e.created_at), starts_at: a ? localIso(a.starts_at) : null, left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }; }) });
     return { day, signed: seen.length - visits.length, rows };
   }
   if (path === "/billing-codes") return ask("billing-codes", {});

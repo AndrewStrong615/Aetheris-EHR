@@ -35,7 +35,7 @@ class Charts:
 
     def put(self, conn, table, row, **more):
         row = {**row, **more, "clinic_id": self.clinic}
-        for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by"):
+        for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by", "use_by"):
             if row.get(k) or k in self.columns[table] and k in ("provider_id", "created_by", "recorded_by"):
                 row[k] = self.doctor
         row = {k: Jsonb(v) if isinstance(v, dict | list) else v for k, v in row.items() if k in self.columns[table]}
@@ -343,6 +343,10 @@ def test_get_ready_on_random_days(charts, first):
         for k in ("patients", "encounters", "notes", "claims", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
             db[k] += [x for x in more[k] if x.get("patient_id") != "p10"]
         db["findings"].update(more["findings"])
+        db["allergies_off"] = [*db.get("allergies_off", ()), *more.get("allergies_off", ())]
+        for i, m in enumerate(m for m in db["medications"] if m["status"] == "active"):
+            if r.random() < .3:      # one day each: which of two of one day stands first is chance
+                m.update(use_kind=r.choice(["not using", "differently"]), use_words="It burns", use_on=(T - dt.timedelta(days=3 * i)).isoformat(), use_by="u-provider")
         for p in [p["patient_id"] for p in db["patients"] if p["patient_id"] != "p10"]:
             mine = [e for e in db["encounters"] if e["patient_id"] == p]
             if r.random() < .5:      # nobody has opened a visit yet
