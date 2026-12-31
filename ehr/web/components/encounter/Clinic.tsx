@@ -9,13 +9,15 @@ import { goesBy, lookAtClinic, untouched } from "@/lib/assistant/useAssistant";
 import { clock } from "@/lib/time";
 import { whenFree } from "@/lib/urgent";
 import { TryAgain } from "../TryAgain";
+import { GetReady } from "../assistant/GetReady";
 import { CLOSE, Round } from "./Assistant";
 import "./encounter.css";
 
 const FIRST = 12, GO: Record<string, string> = { "/patients?show=day": "Open the schedule", "/patients": "Open the patient list" };
 /** own: the same words, looked for in the record of the patient this stands beside. */
 export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { id: string; name: string; ask: () => void }; close: () => void }) {
-  const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, title = c?.other ? "The clinic" : "The clinic, today";
+  // "Get me ready" is read through from top to bottom, so it is never cut
+  const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, whole = all || c?.kind === "ready", title = c?.other ? "The clinic" : "The clinic, today";
   const show = (f: () => void) => { f(); requestAnimationFrame(() => { if (document.activeElement === document.body) list.current?.focus({ preventScroll: true }); }); };      // the pressed button is gone. Whoever is typing the next question already keeps the cursor
   return (
     <section className="asheet clinic" role="region" aria-label={title} onKeyDown={(e) => { if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault(); }} data-testid="clinic-sheet" data-kind={c?.kind}>
@@ -25,15 +27,15 @@ export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: C
       {c && <>{c.notes.map((x) => <p key={x} className="muted small" data-testid="clinic-note">{x}</p>)}
         {own && c.kind === "all" && c.rows.some((r) => r.key === own.id) && <p className="muted small" data-testid="clinic-this">{own.name}, whose record this is, stands in this list, too.</p>}
         {named && !open && <p><button onClick={() => show(() => setNames(true))} data-testid="clinic-names">Show who ({c.rows.length})</button> <span className="muted small">Other patients’ names, on this screen.</span></p>}
-        {open && c.rows.length > 0 && <ul ref={list} tabIndex={-1} data-testid="clinic-rows">{(all ? c.rows : c.rows.slice(0, FIRST)).map((r) => <Line key={r.key} r={r} />)}</ul>}
-        {open && !all && c.rows.length > FIRST && <p><button className="mini" onClick={() => show(() => setAll(true))} data-testid="clinic-all">Show all {c.rows.length}</button></p>}
+        {open && c.rows.length > 0 && <ul ref={list} tabIndex={-1} data-testid="clinic-rows">{(whole ? c.rows : c.rows.slice(0, FIRST)).map((r) => <Line key={r.key} r={r} />)}</ul>}
+        {open && !whole && c.rows.length > FIRST && <p><button className="mini" onClick={() => show(() => setAll(true))} data-testid="clinic-all">Show all {c.rows.length}</button></p>}
         <p className="acts">{c.go && <button className="primary" onClick={() => leaveTo(c.go!)} data-testid="clinic-go">{GO[c.go] ?? "Open the next patient"}</button>}
           {c.to && c.to[1] !== c.go && !(c.to[1] === "/patients" && !own) && <button className="mini" onClick={() => leaveTo(c.to![1])} data-testid="clinic-to">{c.to[0]}</button>}
           {own && <button className="mini" onClick={own.ask} data-testid="clinic-own">Search {own.name}’s record instead</button>}</p></>}
     </section>);
 }
 const Line = ({ r }: { r: Row }) => <li><button className={r.urgent ? "urgent" : undefined} onClick={() => leaveTo(r.href)} data-testid="clinic-row" data-key={r.key}>
-  {r.when && <span className="when">{r.when}</span>}<span>{r.name && <b>{r.name}</b>}{r.name && " "}{r.text}{r.tag && <span className="muted"> · {r.tag}</span>}</span></button></li>;
+  {r.when && <span className="when">{r.when}</span>}<span>{r.name && <b>{r.name}</b>}{r.name && " "}{r.text}{r.tag && <span className="muted"> · {r.tag}</span>}{r.parts && <GetReady parts={r.parts} />}</span></button></li>;
 
 export type ClinicState = { n: number; words: string; ask: ClinicAsk; c?: Clinic; err?: string } | null;
 /** One question at a time; an answer that comes after the next question was asked is thrown away. */

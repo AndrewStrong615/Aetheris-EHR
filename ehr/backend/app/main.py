@@ -2780,6 +2780,7 @@ from . import ask_chart  # noqa: E402,F401   # The visit assistant where no visi
 from . import reader as reader_mod  # noqa: E402,F401   # Free wording read by a model on a server of the clinic, off by default: POST /assistant/read
 from . import ask_all as ask_all_mod  # noqa: E402,F401   # The visit assistant asked about all patients: GET /ask-all
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
+from . import get_ready  # noqa: E402,F401   # The visit assistant before the clinic day: one line per booked patient: GET /get-ready
 from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans (migration 060): /own-plans, POST .../keep-plan, .../use-plan
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes

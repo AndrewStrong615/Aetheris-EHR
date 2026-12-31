@@ -133,6 +133,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     {waits && <p className="muted small" aria-hidden="true">Looking for it…</p>}
     {err && <p className="bad small" role="alert" data-testid="bar-error">{err}{q.trim() && err.includes(`“${q.trim()}”`) && " The question stands in the box."}</p>}
     {note && <p className="warn small" role="status" data-testid="bar-note">{note}</p>}
+    {doctor && today && !some && !hears && <p className="readybtn"><button className="mini" onClick={() => run("Get me ready for today", "typed")} data-testid="bar-ready">Get me ready for today</button></p>}
     <Talk hide={some} here={here?.patient_id} ask={(t) => run(t, "typed")} />
     <ReaderLine again={(t) => run(t, "typed")} />
     <Cards c={cmd} examples={(e) => { setQ(e); cmd.close(); box.current?.focus(); }} />

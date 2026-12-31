@@ -7,12 +7,13 @@
 import { allAsk, type AllAsk } from "./allPatients.ts";
 import { closedDay, GONE, notFilled, places, plusDays, taken, visitMinutes, type Hours } from "../hours.ts";
 import { byPatient } from "../late.ts";
+import { readyAnswer, readyAsk, type Part, type Ready } from "./ready.ts";
 import { clock, dateWords, span } from "../time.ts";
 import { nextUrgent, say, waitsFirst } from "../urgent.ts";
 
-export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "all" | "none";
-export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; all?: AllAsk };
-export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean };
+export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "all" | "ready" | "none";
+export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; half?: true; all?: AllAsk };
+export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean; /** "Get me ready": what stands below the name */ parts?: Part[] };
 /** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. other: about another day than today. */
 export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string]; other?: boolean };
 /** here: the visit on the screen, which is no answer to "who is next". page: asked on Today itself. demo: the public demo keeps no phone calls. */
@@ -124,6 +125,7 @@ export const flat = (words: string) => {
 /** Null: about one patient. alone: no patient's record is open (the Today page). */
 export function clinicAsk(words: string, alone = false): ClinicAsk | null {
   const s = flat(words); if (!s || s.length > 160) return null;
+  const ready = readyAsk(s, D, alone); if (ready) return ready;      // "Get me ready for today" (ready.ts)
   if (!alone && HERS.some((x) => x.test(s) || x.test(flat(words.replace(/\bshow me\b/i, "show"))))) return null;
   const whole = flat(words.replace(/\bshow me\b/i, "show")), all = alone ? [...FORMS, ...ALONE] : FORMS;
   for (const t of whole === s ? [s] : [s, whole]) for (const [form, is] of all) {
@@ -160,7 +162,7 @@ export function daysOf(said: string, today: string): string[] {
   return [];
 }
 
-export const CAN = "who is next, waiting or dilated, how many are left, what is not signed, not read or overdue, who called, missed injections, free times, the list of another day, or about all your patients: who is above target, on a drug, not booked, not seen or tested for a year";
+export const CAN = "to get you ready for the day, who is next, waiting or dilated, how many are left, what is not signed, not read or overdue, who called, missed injections, free times, the list of another day, or about all your patients: who is above target, on a drug, not booked, not seen or tested for a year";
 const NAME = (x: any) => `${x.last_name}, ${x.first_name}`;
 const signed = (e: any) => e.status === "signed" || e.status === "billed", open = (e: any) => !signed(e) && !e.left_unseen;
 /** Next as the page beside it says: on Today by how long they are ready, everywhere else by check-in, as the sidebar and the button after signing do. */
@@ -208,6 +210,11 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   if (kind === "all") {      // counted by the server over every chart (backend/app/ask_all.py): the page adds nothing of its own
     const a: { line: string; how: string[]; notes: string[]; rows: { patient_id: string; name: string; text: string; tag: string | null }[] } = await get(`/ask-all?${new URLSearchParams(Object.entries(ask.all!).map(([k, v]) => [k, String(v)]))}`);
     return out(a.line, a.rows.map((r): Row => ({ key: r.patient_id, name: r.name, text: r.text, tag: r.tag ?? undefined, href: `/patient?id=${r.patient_id}` })), [`Counted: ${a.how.join("; and ")}.`, ...a.notes, ask.all!.count ? null : "Yours are patients with a visit that you have signed."], { other: true });
+  }
+  if (kind === "ready") {      // found by the server in every chart of the day (backend/app/get_ready.py)
+    const days = daysOf(ask.day!, today), day = days[0]; if (days.length > 2) return out("One day at a time, please. For example: \u201cGet me ready for Monday\u201d.");
+    if (!day || day > plusDays(today, 31)) return out("I can look from today to a month ahead, and that day is not in there.");
+    const a = readyAnswer(await get(`/get-ready?day=${day}`) as Ready, day === today ? null : longDay(day), ask.half); return out(a.line, a.rows, a.notes, { other: day !== today, to: day === today ? ["Open the patient list", "/patients"] : ["Open the schedule", "/patients?show=day"] });
   }
   if (kind === "page") return out(`${{ "/patients?show=day": "The schedule", "/patients": "The patient list" }[ask.page!]} is a page of its own.`, [], [], { go: ask.page, by: true });
 

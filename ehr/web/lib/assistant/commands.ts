@@ -177,6 +177,7 @@ const THEN = /(?:[.?!;]\s+|,?\s+(?:and|then)(?:\s+then)?\s+)(?=(?:what|when|whic
  *  goes the way of facts.ts, where it counts in every drug check at once, also before anybody has pressed. */
 export function command(words: string, o: { today: string; visit?: boolean }): Cmd[] | null {
   const s = plainWords(words); if (!s || s.length > 400) return null;
+  if (/^(?:(?:i (?:want|need|have) to|let us|let'?s) )?get (?:(?:me|my|the|everything|everybody|all) (?:(?:clinic|patients?) )?(?:all )?)?(?:ready|redy|read(?= for\b)|set(?: up)?|prepared|prepped)\b/i.test(s)) return null;      // "Get me ready for today" (ready.ts): "get" opens charts, but nobody is called "ready for today"
   const asks = /\?\s*$/.test(words) && !/^\s*(?:please |ok(?:ay)?,? |hey,? )*(?:can|could|would|will) (?:you|i|we)\b/i.test(words), said = s.replace(/\?+$/, "").trim(), other = o.visit ? null : reword(said, o.today), all = read(said, asks, o) ?? (other && !more(said) ? read(other, false, o) : null);      // "Can Nora come in on Friday?" is "book Nora on Friday"
   if (!all) return null;
   const c0 = all[0]; if (c0.do === "open" && c0.then && /\?\s*$/.test(words)) c0.then += "?";      // it is still a question on the page it is asked on
