@@ -1,0 +1,252 @@
+{
+ "asked": [
+  [
+   "What does the insurer need for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "What does her insurance need for Eylea, left eye?",
+   "Eylea",
+   "OS"
+  ],
+  [
+   "What does the insurance company want to see for Vabysmo?",
+   "Vabysmo",
+   null
+  ],
+  [
+   "What do we need for the prior auth for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "What do we need to get Vabysmo approved?",
+   "Vabysmo",
+   null
+  ],
+  [
+   "What is missing for the Eylea prior auth?",
+   "Eylea",
+   null
+  ],
+  [
+   "What's missing for the prior authorization for Eylea in the left eye?",
+   "Eylea",
+   "OS"
+  ],
+  [
+   "Does she meet step therapy for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Has she failed step therapy for Eylea HD?",
+   "Eylea HD",
+   null
+  ],
+  [
+   "Does he meet the criteria for Syfovre?",
+   "Syfovre",
+   null
+  ],
+  [
+   "Does she qualify for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "What has she tried and failed before Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "What has she tried before Vabysmo in the right eye?",
+   "Vabysmo",
+   "OD"
+  ],
+  [
+   "What drops has she tried before Rhopressa?",
+   "Rhopressa",
+   null
+  ],
+  [
+   "Is my documentation enough for the injection today?",
+   null,
+   null
+  ],
+  [
+   "Is my documentation enough for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is my note good enough for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is my documentation enough for a prior auth?",
+   null,
+   null
+  ],
+  [
+   "Is Eylea covered by her insurance?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is Eylea covered?",
+   "Eylea",
+   null
+  ],
+  [
+   "Will insurance cover Rhopressa?",
+   "Rhopressa",
+   null
+  ],
+  [
+   "Will Medicare pay for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is Eylea approved for the left eye?",
+   "Eylea",
+   "OS"
+  ],
+  [
+   "Do we have an approval for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Do we have a prior auth for Eylea on file?",
+   "Eylea",
+   null
+  ],
+  [
+   "When does the approval for Eylea run out?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is the prior auth for Eylea still valid?",
+   "Eylea",
+   null
+  ],
+  [
+   "Does Eylea need a prior auth?",
+   "Eylea",
+   null
+  ],
+  [
+   "Do we need a PA for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Step therapy for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Prior auth for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Why would the insurance deny Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "What does the insurer need for SLT, both eyes?",
+   "SLT",
+   "OU"
+  ],
+  [
+   "What does the insurer need?",
+   null,
+   null
+  ],
+  [
+   "What do I need to document for Eylea?",
+   "Eylea",
+   null
+  ],
+  [
+   "Did she complete step therapy?",
+   null,
+   null
+  ],
+  [
+   "Does insurance cover this injection?",
+   null,
+   null
+  ],
+  [
+   "Is medical necessity documented for cataract surgery?",
+   "Cataract surgery",
+   null
+  ],
+  [
+   "What does the insurer need for Eylea in both eyes?",
+   "Eylea",
+   "OU"
+  ],
+  [
+   "Is Eylea approved, right?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is Eylea approved for the right eye?",
+   "Eylea",
+   "OD"
+  ],
+  [
+   "What does the insurer need for Eylea HD, left eye?",
+   "Eylea HD",
+   "OS"
+  ]
+ ],
+ "none": [
+  "Is it covered?",
+  "Is the left eye covered?",
+  "Is the retina covered?",
+  "Is Avastin approved for macular degeneration?",
+  "What does the insurer need for Eylea or Vabysmo?",
+  "Is the optic nerve ok?",
+  "Is the wound covered by the bandage lens?",
+  "Has she done the visual field?",
+  "What is needed for surgery?",
+  "Does she need drops?",
+  "Are the notes complete?",
+  "Is the implant covered by the capsule?",
+  "Does she need approval?",
+  "What does the insurer need for her new job?",
+  "What has she tried?",
+  "What drops has she failed?",
+  "Is she insured?",
+  "What insurance does she have?",
+  "Which pressure drops are left?",
+  "Can she take Eylea?",
+  "Why was timolol stopped?",
+  "What does she need for Eylea?",
+  "When was the last Eylea?",
+  "Is the capsule covered?",
+  "Will she need glasses?",
+  "Did she pass the driving test?",
+  "Did she fail Eylea?",
+  "What does the technician need for Eylea?",
+  "What did the insurer pay for Eylea?",
+  "What does the insurer need for Eylea and the laser?",
+  "Is my note enough?",
+  "What do we still need to do for cataract surgery?",
+  "What do I have to do for SLT?",
+  "Do we have enough for Eylea today?",
+  "What do we have for Eylea?",
+  "What does the insurer need for timolol tablets?"
+ ]
+}

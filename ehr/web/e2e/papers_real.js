@@ -121,7 +121,7 @@ async function confirmAll(p) {
   const two = await tasks(E2); check(two.map((t) => t.title).sort().join('|') === 'Facts for the insurer: Eylea, right eye|Note for school', 'both are ready to print');
   await f.goto(`${WEB}/paper?id=${two.find((t) => /insurer/.test(t.title)).paper_id}`); await paper.waitFor();
   check(/Facts from the record about Eylea, right eye/.test(await paper.innerText()) && /member number M9/.test(await paper.innerText()), 'the sheet for the insurer');
-  check(/No treatment is on file, right eye/.test(await f.getByTestId('missing').innerText()) && !/No treatment is on file/.test(await paper.innerText()), 'what the record lacks is named for the staff, beside the paper');
+  check(/No injection, laser or operation is on file, right eye/.test(await f.getByTestId('missing').innerText()) && !/No injection, laser or operation is on file/.test(await paper.innerText()), 'what the record lacks is named for the staff, beside the paper');
   await shot(f, 'papers_insurer_thin');
 
   // ---- something said later may change it: the words stand beside it and nothing is chosen

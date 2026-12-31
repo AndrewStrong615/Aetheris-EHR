@@ -14,6 +14,7 @@ import { fromNote, ofNote, todayHolds } from '../lib/assistant/note.ts';
 import { answered } from '../lib/encounter/answered.ts';
 import { reminder } from '../lib/assistant/remind.ts';
 import { wrongChart } from '../lib/assistant/wrongChart.ts';
+import { clinicAsk } from '../lib/assistant/clinic.ts';
 import { aboutIt, alsoFiles, beside, fact, facts, stillSaid, takesBack } from '../lib/assistant/facts.ts';
 const CLIPS = JSON.parse(readFileSync(new URL('../lib/assistant/clips.json', import.meta.url)));
 let n = 0, bad = 0; const eq = (a, b, msg) => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.error(`FAILED ${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); } };
@@ -468,6 +469,13 @@ for (const [t, q, rest] of [['Can she take timolol, allergic to sulfa.', 'Can sh
   const lv = (...parts) => parts.flatMap(([secs, x]) => Array(Math.round(secs * 50)).fill(x)), Q = 0.001, V = 0.1, L = 0.01;
   for (const [p, want, why] of [[[[3, Q]], false, 'nobody has spoken yet'], [[[7.1, Q]], true, 'nobody speaks'], [[[1, Q], [1.5, V], [0.5, Q]], false, 'a breath'], [[[1, Q], [1.5, V], [0.95, Q]], false, 'thinking'], [[[1, Q], [1.5, V], [1.25, Q]], true, 'asked'], [[[1, Q], [0.4, V], [1, Q]], false, 'one word, and thinking'],
     [[[1, Q], [0.4, V], [1.85, Q]], true, 'one word was the question'], [[[1, Q], [0.4, V], [1, Q], [1, V], [0.3, Q]], false, 'and goes on'], [[[1, Q], [1.5, V], [0.5, Q], [0.02, V], [0.75, Q]], true, 'a click is no voice'], [[[25.1, V]], true, 'it never gets quiet']]) eq(ended(lv(...p), L), want, 'is the question over: ' + why); }
+// ---- what an insurer asks about a drug (the server's own wordings, backend/tests/insurer_wordings.json): one question, no instruction, nothing for the clinic's lists, and a finding behind it stays in the text
+{ const W = JSON.parse(readFileSync(new URL('../../backend/tests/insurer_wordings.json', import.meta.url)));
+  for (const [q] of W.asked) { const typed = heard(q, false), live = heard(`${q} Cornea clear left eye.`, true);
+    eq([typed.asks.map((x) => [x.what, x.ask ?? null]), typed.rest], [[['free', null]], ''], 'for the insurer: ' + q); eq([live.asks.length, live.rest], [1, 'Cornea clear left eye.'], 'and a finding behind it: ' + q);
+    eq([instructions(q).does.length, clinicAsk(q)], [0, null], 'a question about this patient: ' + q); }
+  for (const q of ['Chart, what does the insurer need for Eylea?', 'Lens clear both eyes. Chart, what does her insurance need for Eylea, left eye?', 'Chart, does she meet step therapy for Eylea?', 'Chart, what does the insurer need for Eylea HD, left eye?']) eq(!!freely(q), true, 'said while dictating: ' + q);
+  for (const q of ['Chart, what does the insurer need for surgery?', 'Chart, what does the insurer need for Eylea.', 'What does the insurer need for Eylea?', 'Chart, is Eylea covered?']) eq([freely(q), questions(q).length], [null, 0], 'stays in the text: ' + q); }
 // ---- small questions about the person (backend/app/who.py), and two scans side by side
 for (const q of ['How old is she?', 'When was she first seen?', 'Who saw her last?', 'Who is her primary care doctor?', 'Who referred her?', 'Does she need an interpreter?', 'What insurance does she have?', 'Is she a new patient?']) {
   const said = `Lens clear both eyes. Chart, ${q[0].toLowerCase()}${q.slice(1)}`, f = freely(said); eq([!!f, f && without(said, [f])], [true, 'Lens clear both eyes.'], `asked in the dictation: ${q}`);

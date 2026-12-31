@@ -129,7 +129,7 @@ function addPatient(db: Db, p: Pt) {
       chief_complaint: h.reason, created_at: at, signed_at: at, intake_done_at: at, physician_seconds: h.secs ?? 55, edits: 1, uncertain_count: 0 };
     db.encounters.push(e);
     db.findings[e.encounter_id] = h.findings;
-    db.notes.push({ note_id: uid(), encounter_id: e.encounter_id, version: 1, kind: "signed", content: { findings: h.findings }, created_at: at, transcript: null });
+    db.notes.push({ note_id: uid(), encounter_id: e.encounter_id, version: 1, kind: "signed", content: { findings: h.findings, billing: { icd10_codes: (h.codes ?? []).map(([code, description, eye]) => ({ code, description, eye })) } }, created_at: at, transcript: null });
   }
   if (p.id === "p0") db.recalls.push({ recall_id: uid(), patient_id: "p0", due_on: ymd(addDays(-1)), reason: "POAG OU, stable", status: "due", created_at: old(91) });
 }

@@ -31,7 +31,7 @@ export function ReadyDictations({ onPick, patient }: { onPick: (text: string) =>
 }
 
 // The visit assistant without a microphone: the same questions as spoken ones. Which patient it knows most about stands in lib/demo.ts (ASSISTANT_PATIENT).
-const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?", "why was timolol stopped?", "can she take Diamox?", "which pressure drops are left?", "show the patient the pressure"];
+const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?", "why was timolol stopped?", "can she take Diamox?", "which pressure drops are left?", "what does the insurer need for Rhopressa?", "show the patient the pressure"];
 /** Where to try it. */
 export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
   ? <p className="muted sm" data-testid="assistant-hint">The assistant is on every page. Try “Open Nora Examplewood”, “Book Nora tomorrow at 3 for a pressure check” or “Add an allergy to sulfa for Nora” in the line above, answer it (“yes, add it”, “no, Friday”, “undo that”), or say where to go (“go to her insurance”). Say it in your own words, too: then it offers to load its own small AI model, which runs on your device.</p> : null;

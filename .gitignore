@@ -13,3 +13,6 @@ __pycache__/
 venv/
 
 # Each folder of ehr/ has its own .gitignore for what it builds.
+
+# What `npx wrangler` (Cloudflare) keeps while it works
+.wrangler/

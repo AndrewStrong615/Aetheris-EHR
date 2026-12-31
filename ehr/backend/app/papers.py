@@ -20,7 +20,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, told, told_meds
+from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, spelling, told, told_meds
 from .main import FRONT, _task, app, conn_for
 
 log = logging.getLogger("ehr.papers")
@@ -405,10 +405,38 @@ def _members(name: str) -> frozenset:
     return frozenset(i for i in cds.read(name).ingredients if (i not in _ONLY or re.search(rf"\b(?:{_ONLY[i]})", name, re.I)) and not (i in _NOT and re.search(_NOT[i], name, re.I)))
 
 
+ANSWER = "Insurer's answer: "      # the front desk's task once a sheet has gone
+# One product by its other names: a substance with a single brand, an implant, and the four letters behind the name of a biosimilar
+_ONE_BRAND = {"bevacizumab": "avastin", "faricimab": "vabysmo", "faricimab-svoa": "vabysmo", "brolucizumab": "beovu", "brolucizumab-dbll": "beovu", "pegcetacoplan": "syfovre", "avacincaptad pegol": "izervay",
+              "dexamethasone implant": "ozurdex", "ranibizumab implant": "susvimo", "bimatoprost implant": "durysta", "ranibizumab-nuna": "byooviz", "ranibizumab-eqrn": "cimerli",
+              "aflibercept-jbvf": "yesafili", "aflibercept-yszy": "opuviz", "aflibercept-mrbb": "ahzantive", "aflibercept-abzv": "enzeevu", "aflibercept-ayyh": "pavblu"}
+
+
 def _product(name: str | None) -> str:
-    """The product without its strength: "Eylea 2 mg" is "eylea", "Eylea HD" and "Eylea 8 mg" are "eylea hd"."""
-    s = " ".join(re.sub(r"\d+(?:\.\d+)? ?(?:mg|mcg|ml|%)(?:/[\d.]+ ?ml)?", " ", (name or "").lower()).split())
-    return s + " hd" if re.search(r"\b8 ?mg\b", name or "", re.I) and "hd" not in s.split() else s
+    """The product without its strength, billing code and eye: "Eylea 2 mg" and "aflibercept 2 mg (Eylea)" are "eylea", "Eylea HD" and "aflibercept 8 mg" are "eylea hd". A substance sold under several names stays the substance."""
+    said = " ".join((name or "").lower().split())
+    named = [x.strip() for x in (*re.findall(r"\(([^()]+)\)", said), re.sub(r"\([^()]*\)", " ", said)) if cds.read(x).ingredients]      # "faricimab (Vabysmo)", "Triesence (triamcinolone)"
+    brand = next((x for x in named if not _generic(x)), None)
+    s = re.sub(r"\d+(?:\.\d+)? ?(?:mg|mcg|ml|%)(?:/[\d.]* ?ml)?|\([^()]*\)|\bj\d{4}\b|\b(?:injections?|intravitreal|both eyes|(?:right|left) eye)\b|[,;:]", " ", brand or said)
+    s = " ".join(s.split())
+    if s.endswith(" implant") and not _generic(s.removesuffix(" implant")):
+        s = s.removesuffix(" implant")
+    s = spelling.RIGHT.get(s, _ONE_BRAND.get(s, s))
+    if re.search(r"\b8 ?mg\b", said) and s in ("eylea", "aflibercept"):
+        return "eylea hd"
+    return s
+
+
+def _generic(product: str) -> bool:
+    """Only the substances are named, no brand: "aflibercept", "dorzolamide-timolol"."""
+    made = cds.read(product).ingredients
+    return product in made or set(re.split(r" ?[-/+] ?| and | ", product)) - {"implant", "acetonide", "acetate", "hcl", "maleate"} <= made
+
+
+def another(a: str | None, b: str | None) -> bool:
+    """Are these surely two products? "aflibercept" on file may have been Eylea or Pavblu: nobody wrote the brand, so nothing is said about a change from one to the other."""
+    x, y = _product(a), _product(b)
+    return x != y and not (cds.read(x).ingredients and cds.read(x).ingredients == cds.read(y).ingredients and (_generic(x) or _generic(y)))
 
 
 def _purpose(drug: str) -> tuple[str, frozenset] | None:
@@ -423,28 +451,39 @@ def facts(conn, p) -> dict:
     e = _head(conn, p["encounter_id"])
     pid, as_of = e["patient_id"], e["as_of"]
     visits = conn.execute("SELECT encounter_id, date_of_service AS day FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') AND date_of_service <= %s ORDER BY date_of_service, created_at", (pid, e["date_of_service"])).fetchall()
-    notes = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, version, kind, content, created_at::date AS written FROM notes WHERE encounter_id = ANY(%s) AND (kind = 'signed' OR kind = 'amendment' AND NOT content ?| ARRAY['billing_codes', 'glasses']) "
-                                                   "ORDER BY version", ([v["encounter_id"] for v in visits],)).fetchall(), "note_id")
-    billed = {n["encounter_id"]: n["codes"] for n in conn.execute("SELECT encounter_id, content -> 'billing_codes' AS codes FROM notes WHERE encounter_id = ANY(%s) AND kind = 'amendment' AND content ? 'billing_codes' ORDER BY version",
-                                                                  ([v["encounter_id"] for v in visits],))}      # the physician changed the codes with the biller: these are ALL codes of the visit since then
-    signed = {n["encounter_id"]: n["content"] for n in notes if n["kind"] == "signed"}
-    amended = [(v["day"], n) for v in visits for n in notes if n["encounter_id"] == v["encounter_id"] and n["kind"] == "amendment"]
-    corrected = {n["encounter_id"] for _, n in amended}
-    given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, eye, drug, done_on FROM treatments WHERE patient_id = %s AND removed_at IS NULL AND done_on <= %s ORDER BY done_on, name, eye", (pid, as_of)).fetchall(), "treatment_id")
-    listed = audit.read(conn, "medications", conn.execute("SELECT med_id, name, eye, sig, source, recorded_at::date AS since, stopped_at::date AS until, stopped_reason, use_kind, use_words, use_on FROM medications WHERE patient_id = %s AND NOT coalesce(mistake, false) AND recorded_at::date <= %s "
-                                                          "ORDER BY recorded_at, name, eye", (pid, as_of)).fetchall(), "med_id")
-    scans = imaging.studies(conn, "s.patient_id = %s AND s.kind <> 'outside_report' AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed') AND e.date_of_service <= %s)", (pid, e["date_of_service"]))
-    purpose, codes = _purpose(p["drug"]), coding.resource(e["date_of_service"])
-    asked = cds.read(p["drug"]).ingredients
-    # taken off the problem list as a mistake: a diagnosis signed again since then counts
-    mistakes = audit.read(conn, "problems", conn.execute("SELECT problem_id, code, description, eye, ended_at::date AS ended FROM problems WHERE patient_id = %s AND status = 'mistake' AND code IS NOT NULL ORDER BY ended_at", (pid,)).fetchall(), "problem_id")
+    out = sheet(p["drug"], p["eye"], as_of, e["date_of_service"], {
+        "visits": visits,
+        "notes": audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, version, kind, content, created_at::date AS written FROM notes WHERE encounter_id = ANY(%s) AND kind IN ('signed', 'amendment') ORDER BY version", ([v["encounter_id"] for v in visits],)).fetchall(), "note_id"),
+        "given": audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, eye, drug, done_on FROM treatments WHERE patient_id = %s AND removed_at IS NULL AND done_on <= %s ORDER BY done_on, name, eye", (pid, as_of)).fetchall(), "treatment_id"),
+        "listed": audit.read(conn, "medications", conn.execute("SELECT med_id, name, eye, sig, source, recorded_at::date AS since, stopped_at::date AS until, stopped_reason, use_kind, use_words, use_on FROM medications WHERE patient_id = %s AND NOT coalesce(mistake, false) AND recorded_at::date <= %s "
+                    "ORDER BY recorded_at, name, eye", (pid, as_of)).fetchall(), "med_id"),
+        "scans": imaging.studies(conn, "s.patient_id = %s AND s.kind <> 'outside_report' AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed') AND e.date_of_service <= %s)", (pid, e["date_of_service"])),
+        # taken off the problem list as a mistake: a diagnosis signed again since then counts
+        "mistakes": audit.read(conn, "problems", conn.execute("SELECT problem_id, code, description, eye, ended_at::date AS ended FROM problems WHERE patient_id = %s AND status = 'mistake' AND code IS NOT NULL ORDER BY ended_at", (pid,)).fetchall(), "problem_id")})
     missing = [] if e["insurance_payer_id"] else ["No insurer is on file."]
     if e["insurance_payer_id"] and not e["insurance_member_id"]:
         missing.append("No member number is on file.")
     if not e["npi"]:
         missing.append(f"No NPI is on file for {e['physician']}.")
+    return {"kind": "insurer", "clinic": e["clinic"], "clinic_address": e["clinic_address"], "date": str(db.today(conn)), "as_of": str(as_of), "patient": f"{e['first_name']} {e['last_name']}", "dob": str(e["dob"]),
+            "insurer": e["insurance_payer_id"], "member": e["insurance_member_id"], "physician": e["physician"], "npi": e["npi"], "visit": str(e["date_of_service"]), "drug": p["drug"], "eye": EYES.get(p["eye"]),
+            **out, "missing": list(dict.fromkeys(missing + out["missing"]))}
+
+
+def sheet(drug: str, eye: str | None, as_of: dt.date, visit: dt.date, rows: dict) -> dict:
+    """What these rows of the chart hold about one drug or treatment, eye by eye, and what is not among them. Pure: the assistant answers with it before anything is signed (insurer_check.py).
+    `rows`: visits (signed, oldest first), notes (signed ones and amendments, by version), given, listed, scans, mistakes."""
+    visits, notes = rows["visits"], rows["notes"]
+    billed = {n["encounter_id"]: n["content"]["billing_codes"] for n in notes if n["kind"] == "amendment" and "billing_codes" in n["content"]}      # the physician changed the codes with the biller: these are ALL codes of the visit since then
+    notes = [n for n in notes if n["kind"] == "signed" or not n["content"].keys() & {"billing_codes", "glasses"}]
+    signed = {n["encounter_id"]: n["content"] for n in notes if n["kind"] == "signed"}
+    amended = [(v["day"], n) for v in visits for n in notes if n["encounter_id"] == v["encounter_id"] and n["kind"] == "amendment"]
+    corrected = {n["encounter_id"] for _, n in amended}
+    purpose, codes = _purpose(drug), coding.resource(visit)
+    asked = cds.read(drug).ingredients
+    given, listed, scans, mistakes, missing = rows["given"], rows["listed"], rows["scans"], rows["mistakes"], []
     eyes = []
-    for eye in [p["eye"]] if p["eye"] in ("OD", "OS") else ["OD", "OS"]:
+    for eye in [eye] if eye in ("OD", "OS") else ["OD", "OS"]:
         name, x = EYES[eye], eye.lower()
         mine = lambda r: r["eye"] in (eye, "OU", "NA", None)         # noqa: E731, B023
         which = lambda r: "" if r["eye"] == eye else ", both eyes" if r["eye"] == "OU" else ", eye not recorded"      # noqa: E731, B023
@@ -468,6 +507,7 @@ def facts(conn, p) -> dict:
             if any(z not in (None, "") for z in row.values()):
                 measured.append({"day": str(v["day"]), **{k: None if z in (None, "") else str(z) for k, z in row.items()}, "corrected": v["encounter_id"] in corrected})
         treated = [{"day": str(t["done_on"]), "text": t["name"] + (f": {t['drug']}" if t["drug"] else ", drug not recorded" if t["name"].lower().startswith("intravitreal injection") else "") + which(t)} for t in given if mine(t)]
+        missing += [f"Which drug was injected on {_short(t['done_on'])}, {name}, is not recorded." for t in given if mine(t) and not t["drug"] and t["name"].lower().startswith("intravitreal injection")]
         medicines = [m for m in listed if mine(m) and (_members(m["name"]) & purpose[1] if purpose else cds.read(m["name"]).ingredients & asked)]
         tried = [{"text": m["name"] + (f": {letters._words(m['sig'])}" if m["sig"] else "") + (which(m) if m["eye"] != "NA" else ""), "first": str(m["since"]), "first_known": m["source"] != "old system",
                   "last": str(m["until"]) if m["until"] and m["until"] <= as_of else None, "why": letters._words(m["stopped_reason"]) or None if m["until"] and m["until"] <= as_of else told_meds.used(m) if m["use_kind"] and m["use_on"] <= as_of else None} for m in medicines]
@@ -477,13 +517,16 @@ def facts(conn, p) -> dict:
         for t in given:
             for i in sorted(_members(f"{t['name']} {t['drug'] or ''}") & (purpose[1] if purpose else frozenset())) if mine(t) else []:
                 before.setdefault((i, _product(t["drug"])), []).append(t)
-        said = []
+        said, unsure = [], []
         add = lambda quotes: said.extend(q for q in quotes if q not in said)      # noqa: E731, B023
         for i in sorted(asked):
             add(_quotes(visits, signed, amended, i, eye))
         for (i, product), ts in before.items():
             brand = ts[-1]["drug"]
-            if product == _product(p["drug"]):
+            if not another(brand, drug):
+                if product != _product(drug):
+                    unsure.append(brand)
+                    missing.append(f"“{brand}”, {name}, was written down without a brand: whether it was {drug} is not known.")
                 continue
             quotes = _quotes(visits, signed, amended, i, eye)
             tried.append({"text": f"{brand}: {len(ts)} time{'s' if len(ts) > 1 else ''}", "first": str(ts[0]["done_on"]), "first_known": True, "last": str(ts[-1]["done_on"]), "why": None})
@@ -508,16 +551,14 @@ def facts(conn, p) -> dict:
             elif s["read_status"] != "resolved_no_images" and s["instances"]:
                 missing.append(f"{what} of {_short(taken)}, {name}: no read that counts.")
         reads.sort(key=lambda r: r["day"])
-        for rows, none in ((diagnoses, "No signed diagnosis names this eye"), (measured, "No vision or pressure was measured at a signed visit"), (treated, "No treatment is on file"),
-                           (tried or not purpose, f"None of the {purpose and purpose[0]} is on file"), (reads, "No read of a scan is on file")):
+        for rows, none in ((diagnoses, "No signed diagnosis names this eye"), (measured, "No vision or pressure was measured at a signed visit"), (treated, "No injection, laser or operation is on file"),
+                           (tried or unsure or not purpose, f"None of the other {purpose and purpose[0]} is on file"), (reads, "No read of a scan is on file")):
             if not rows:
                 missing.append(f"{none}, {name}.")
         eyes.append({"eye": name, "diagnoses": diagnoses, "measured": measured, "treatments": treated, "tried": tried, "said": sorted(said, key=lambda r: r["day"]), "reads": reads})
     if not purpose:
-        missing.append(f"What else is used instead of {p['drug']} is not known to this app: other medicines and treatments that were tried are not listed as such.")
-    return {"kind": "insurer", "clinic": e["clinic"], "clinic_address": e["clinic_address"], "date": str(db.today(conn)), "as_of": str(as_of), "patient": f"{e['first_name']} {e['last_name']}", "dob": str(e["dob"]),
-            "insurer": e["insurance_payer_id"], "member": e["insurance_member_id"], "physician": e["physician"], "npi": e["npi"], "visit": str(e["date_of_service"]), "drug": p["drug"], "eye": EYES.get(p["eye"]),
-            "purpose": purpose and purpose[0], "eyes": eyes, "corrections": [{"day": str(day), "written": str(n["written"]), "text": letters._words(n["content"].get("text"))} for day, n in amended],
+        missing.append(f"What else is used instead of {drug} is not known to this app: other medicines and treatments that were tried are not listed as such.")
+    return {"purpose": purpose and purpose[0], "eyes": eyes, "corrections": [{"day": str(day), "written": str(n["written"]), "text": letters._words(n["content"].get("text"))} for day, n in amended],
             "missing": list(dict.fromkeys(missing))}
 
 
@@ -646,7 +687,7 @@ def paper_given(paper_id: UUID, body: Given, user=Depends(auth.require_role(*FRO
         raise HTTPException(409, "this paper was closed as not given")
     conn.execute("UPDATE papers SET given_at = now(), given_by = %s, how = %s, content = %s WHERE paper_id = %s", (user["sub"], body.how, Jsonb(content), paper_id))
     if p["kind"] == "insurer" and not p["corrects"]:
-        _task(conn, p["patient_id"], p["encounter_id"], "clinical", f"Insurer's answer: {p['drug']}" + (f", {EYES[p['eye']]}" if p["eye"] in EYES else ""), p["eye"] if p["eye"] in EYES else None, "frontdesk",
+        _task(conn, p["patient_id"], p["encounter_id"], "clinical", f"{ANSWER}{p['drug']}" + (f", {EYES[p['eye']]}" if p["eye"] in EYES else ""), p["eye"] if p["eye"] in EYES else None, "frontdesk",
               due=db.today(conn) + dt.timedelta(days=ANSWER_DAYS), detail="The facts have gone to the insurer. When the answer is there, write it under prior authorizations on the patient's page and close this with it.")
     return {"status": "given"}
 
