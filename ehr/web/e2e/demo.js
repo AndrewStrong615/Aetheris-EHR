@@ -27,7 +27,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   // front desk: register + book + check in
   await login('frontdesk');
   await page.waitForSelector('text=Synthetic'); await shot('1_schedule');
-  await page.click('text=Book appointment');
+  await page.click('button:has-text("+ Book")');
   for (const q of ['Synthetic', 'ada synth', '3/14/1957']) {   // any part of a name, a birthday
     await page.fill('input[aria-label="Search patients"]', 'zz'); await page.waitForSelector('text=No match');
     await page.fill('input[aria-label="Search patients"]', q); await page.waitForSelector('.picker .li:has-text("Synthetic")'); }
@@ -39,11 +39,12 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForSelector('text=Is it one of these'); await shot('2_duplicate');
   await page.click('button:has-text("Use this chart")');
   await page.click('.card button.primary:has-text("Book")');
-  await page.waitForSelector('text=Booked');
-  // check in Ben
-  const ben = page.locator('tr', { hasText: 'Placeholder' }).first();
+  await page.waitForSelector('text=Booked Synthetic');
+  // check in Ben (the list shows the day of the booking just made: back to today)
+  const back = page.getByRole('button', { name: 'Today', exact: true }); if (await back.count()) await back.click();
+  const ben = page.locator('.one .li', { hasText: 'Placeholder' }).first();
   await ben.locator('button:has-text("Check in")').click();
-  await page.waitForSelector('text=checked in'); await shot('3_checked_in');
+  await ben.getByText('with technician').first().waitFor(); await shot('3_checked_in');
   // technician
   await login('technician');
   await page.waitForSelector('text=Placeholder'); await shot('4_intake_queue');

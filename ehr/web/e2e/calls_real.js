@@ -533,7 +533,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // "I will call" keeps the keyboard; many answered lines fold; a list that cannot be read is no failure of the answer
   for (const n of ['Moss', 'Nye', 'Orr']) await call(await patient('Lee', n), 'flashes since noon');
   await P.goto(`${WEB}/patients`);
-  await see('Orr');
+  await see('Moss');
   await settle();
   await P.getByRole('button', { name: `I will call: Lee Moss${tag}` }).focus();
   await P.keyboard.press('Enter');

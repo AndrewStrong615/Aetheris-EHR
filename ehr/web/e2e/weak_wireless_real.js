@@ -68,7 +68,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const differs = (a, b) => { const part = (x) => x.split(/(?<=[.:·])\s/); const A = part(a), B = part(b); return `gone: ${A.filter((x) => !B.includes(x)).join(' | ').slice(0, 500)}\nnew: ${B.filter((x) => !A.includes(x)).join(' | ').slice(0, 500)}`; };
   const becomes = async (page, want, ms) => { const end = Date.now() + ms; let got; do { got = await words(page); if (got === want) return ''; await sleep(200); } while (Date.now() < end); return differs(want, got); };
   const plan = {
-    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, '/sessions'],
+    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`],
     technician: ['/patients', `/intake?id=${open}`, `/patient?id=${anna}`],
     frontdesk: ['/patients', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/patients'],
@@ -109,6 +109,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     await page.context().close();
   };
   await Promise.all(Object.keys(plan).flatMap((role) => { const all = plan[role], half = all.length > 6 ? Math.ceil(all.length / 2) : all.length; return [all.slice(0, half), all.slice(half)].filter((p) => p.length).map((p) => tour(role, p)); }));
+  await tour('provider', ['/sessions']);      // by itself: the list stands by who was active last, and the tours above are active side by side
   if (wrong.length) throw new Error(`FAILED:\n${wrong.join('\n\n')}`);
 
   // ---------- what is asked again and what is not ----------
@@ -153,7 +154,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     check(/The chart could not be loaded\. The server did not answer\. Check the wireless connection\. Try again/.test(await page.getByTestId('try-again').first().innerText()), 'plain words: what is missing, why, and "Try again"');
     act = (r) => r.fallback(); await page.getByTestId('try-again').first().getByRole('button').click(); await page.getByTestId('take-call').waitFor();
     // "Try again" while a form is open: what is being typed stays, and the newer list waits for "Show"
-    await at('/patients'); for (const b of await page.locator('[data-testid=row-show][aria-expanded=false]').all()) await b.click(); const wait = { click: async () => { for (const b of await page.getByTestId('pl-task').getByTestId('row-menu').all()) { await b.click(); const i = page.getByRole('menuitem', { name: /^(Waiting|Try again later)…/ }); if (await i.count()) return i.click(); await page.keyboard.press('Escape'); } throw new Error('no task that can wait'); } }, what = page.locator('form input[maxlength="500"]'); await wait.click();
+    await at('/patients'); await page.getByTestId('pl-row').or(page.getByTestId('pl-task')).first().waitFor(); for (const b = page.locator('[data-testid=row-show][aria-expanded=false]'); await b.count();) await b.first().click(); const wait = { click: async () => { for (const b of await page.getByTestId('pl-task').getByTestId('row-menu').all()) { await b.click(); const i = page.getByRole('menuitem', { name: /^(Waiting|Try again later)…/ }); if (await i.count()) return i.click(); await page.keyboard.press('Escape'); } throw new Error('no task that can wait'); } }, what = page.locator('form input[maxlength="500"]'); await wait.click();
     act = (r, q) => (/^GET \/tasks$/.test(where(q)) ? r.abort() : r.fallback());
     await what.fill('left a message'); await page.getByRole('button', { name: /^Keep/ }).click(); const stale = page.getByTestId('try-again').filter({ hasText: 'Could not refresh the tasks' }); await stale.waitFor();
     await wait.click(); await what.fill('macular hole, surgery next week');

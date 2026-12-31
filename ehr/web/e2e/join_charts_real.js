@@ -79,7 +79,7 @@ async function confirmAll(p) {
 
   // ---------- side by side ----------
   await front.goto(WEB + '/patients');
-  const pair = front.locator('[data-testid=doubles] .row', { hasText: last });
+  const pair = front.locator('[data-testid=doubles]', { hasText: last });
   await pair.waitFor(); await shot(front, 'patients');
   await pair.locator('text=Compare').click(); await front.waitForURL(/join\?a=/);
   const table = front.locator('[data-testid=side-by-side]'), joinB = front.locator('button:has-text("Join the two charts")');

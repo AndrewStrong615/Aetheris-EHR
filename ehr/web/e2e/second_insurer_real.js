@@ -57,7 +57,7 @@ async function apiLogin(email) {
   let page;
   try {
     // ---- the front desk registers
-    page = await signedIn('frontdesk@demo.example', '/schedule');
+    page = await signedIn('frontdesk@demo.example', '/patients');
     const last = 'Synthtwo' + Date.now().toString(36);
     await page.goto(WEB + '/patients?show=find');
     await page.click('button:has-text("New patient")');
@@ -121,8 +121,7 @@ async function apiLogin(email) {
     check(await page.getByTestId('balance').innerText() === 'nothing owed', 'the front desk sees that it waits, not that the patient owes');
     await account.scrollIntoViewIfNeeded(); await shot(page, '4_account');
     await page.goto(WEB + '/patients');
-    await page.locator('tr', { hasText: last }).waitFor();
-    const today = page.locator('tr', { hasText: last });
+    const today = page.locator('.one .li', { hasText: last }); await today.waitFor();
     check(await today.locator('text=owes').count() === 0 && await today.locator('text=copay').count() === 0 && await today.locator('text=then DEMO2').count() === 1, 'the schedule does not ask for money either: it names who is asked next');
 
     // ---- the second one denies: asked before it is sent again; then the patient owes the rest

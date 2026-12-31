@@ -60,7 +60,7 @@ async function menuItems(page, name) { await page.getByTestId(name).click(); con
 // The one patient list (app/patients, components/list/Rows.tsx). A row is a patient; several things about one of them stand folded in it.
 // One entry of a patient: the row itself when it is the only or the first thing, else unfolded in the row. `who`: words of the row (its name), `kind`: the entry's data-testid.
 async function entry(page, kind, who, words) {
-  const row = page.locator('.qlist.one .li').filter({ hasText: who }).first(); await row.waitFor();
+  let all = page.locator(`.qlist.one .li[data-testid="${kind}"], .qlist.one .li:has([data-testid="${kind}"])`).filter({ hasText: who }); if (words) all = all.filter({ hasText: words }); const row = all.first(); await row.waitFor();
   const main = row.and(page.getByTestId(kind)); if (await main.count() && (!words || await main.filter({ hasText: words }).count() && !await row.locator('.thing').filter({ hasText: words }).count())) return main;
   const at = words ? row.getByTestId(kind).filter({ hasText: words }) : row.getByTestId(kind); await at.first().waitFor({ state: 'attached' });
   if (!await at.first().isVisible()) await row.getByTestId('row-show').click(); await at.first().waitFor(); return at.first();

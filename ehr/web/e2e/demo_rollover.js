@@ -3,7 +3,7 @@
 // worklist. Now lib/demo.ts adds a clinic day once per local date, keeps everything made earlier, never duplicates.
 // Uses Playwright's clock to move the browser's date. Run: node e2e/demo_rollover.js
 const { chromium } = require('playwright');
-const { noteSaved, pressSign } = require('./visit');
+const { noteSaved, over, pressSign } = require('./visit');
 const B = process.env.E2E_BASE || 'http://localhost:8765/Aetheris-EHR';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -17,7 +17,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   const errs = []; page.on('pageerror', e => errs.push(e.message));
   page.on('dialog', d => d.accept());
   const db = () => page.evaluate(() => JSON.parse(localStorage.getItem('aetheris-demo-v3')));
-  const rows = async () => { await page.goto(B + '/patients/'); await page.waitForSelector('[data-testid=patient-list]'); return page.locator('[data-testid=wl-row]').count(); };
+  const rows = async () => { await page.goto(B + '/patients/'); await page.waitForSelector('[data-testid=wl-row]'); await over(page); return page.locator('[data-testid=wl-row]').count(); };
   await page.goto(B + '/'); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await page.goto(B + '/');
   await page.fill('input[autocomplete=username]', 'provider@demo.example'); await page.fill('input[type=password]', 'x');
   await page.click('text=Continue'); await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")');
@@ -27,7 +27,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   ok(n1 >= 8, `day 1: a full clinic (${n1} visits)`);
   const t = await page.innerText('.qlist');
   for (const r of ['glaucoma', 'wet AMD', 'diabetic', 'cataract evaluation', 'post-op', 'dry eye']) ok(t.toLowerCase().includes(r.toLowerCase()), `day 1 includes a ${r} visit`);
-  ok(/waiting for intake/.test(t) && /signed/.test(t), 'day 1 has a visit waiting for intake and a signed one');
+  ok(/with technician/.test(t) && /Signed today/.test(t) && /\bsigned\b/.test(t), 'day 1 has a visit waiting for intake and a signed one');
   const d1 = await db();
   ok(new Set(d1.patients.map(p => p.patient_id)).size === d1.patients.length && d1.patients.length >= 10, `${d1.patients.length} fictional patients, no duplicates`);
 

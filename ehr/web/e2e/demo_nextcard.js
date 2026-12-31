@@ -27,7 +27,7 @@ const KEY = 'aetheris-demo-v3';
   await a.evaluate(() => {
     window.__cardStates = [];
     const snap = () => { const c = document.querySelector('.li.next'); if (!c) return;
-      const name = c.querySelector('h2 button')?.textContent?.trim(); const al = [...c.querySelectorAll('.fact')].map((x) => x.textContent.trim()).find((t) => /^Allergy|No allergies/.test(t)) ?? null;
+      const name = c.querySelector('.n button')?.textContent?.trim(); const al = [...c.querySelectorAll('.fact')].map((x) => x.textContent.trim()).find((t) => /^Allergy|No allergies/.test(t)) ?? null;
       const last = window.__cardStates[window.__cardStates.length - 1]; if (!last || last.name !== name || last.al !== al) window.__cardStates.push({ name, al, t: Date.now() }); };
     snap(); new MutationObserver(snap).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
@@ -52,7 +52,7 @@ const KEY = 'aetheris-demo-v3';
   // every recorded state: the allergy text belongs to the patient named in that state
   const d1 = await db(a);
   const allergyText = (name) => { const p = d1.patients.find((x) => `${x.last_name}, ${x.first_name}` === name); const l = d1.allergies.filter((x) => x.patient_id === p.patient_id).map((x) => x.substance);
-    return l.length ? 'Allergy · ' + l.join(', ') : 'No allergies recorded'; };
+    return l.length ? 'Allergy: ' + l.join(', ') : 'No allergies recorded'; };
   const states = await a.evaluate(() => window.__cardStates);
   const bad = states.filter((s) => s.al != null && s.al !== allergyText(s.name));
   ok(bad.length === 0, `no render paired a name with another patient's allergies (${states.length} states seen${bad.length ? ': ' + JSON.stringify(bad) : ''})`);
@@ -84,7 +84,7 @@ const KEY = 'aetheris-demo-v3';
     const moved = await a.waitForFunction((n) => { const x = document.querySelector('.li.next .n button'); return !x || x.textContent.trim() !== n; }, nm, { timeout: 15000 }).then(() => true, () => false);
     await sleep(800);
     const dd = await db(a);
-    const alOf = (name) => { const p = dd.patients.find((x) => `${x.last_name}, ${x.first_name}` === name); const l = dd.allergies.filter((x) => x.patient_id === p.patient_id).map((x) => x.substance); return l.length ? 'Allergy · ' + l.join(', ') : 'No allergies recorded'; };
+    const alOf = (name) => { const p = dd.patients.find((x) => `${x.last_name}, ${x.first_name}` === name); const l = dd.allergies.filter((x) => x.patient_id === p.patient_id).map((x) => x.substance); return l.length ? 'Allergy: ' + l.join(', ') : 'No allergies recorded'; };
     const badk = (await a.evaluate(() => window.__cardStates)).filter((s) => s.t >= tk && s.name && s.al != null && s.al !== alOf(s.name));
     ok(moved && badk.length === 0, `round ${k} (signed ${wait} ms into the cycle): next moved on from ${nm}, no mismatched render${badk.length ? ' ' + JSON.stringify(badk) : ''}`);
   }

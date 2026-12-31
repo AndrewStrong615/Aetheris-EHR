@@ -214,6 +214,6 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
     {Err}
     <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} stale={notCurrent(w, ready, werr, null, false, "")} />
     {other.map((s: any) => <p key={s.study_id} data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
-    {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a className="btn" href={link("/patients")}>Back to Tasks</a></p>}
+    {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a className="btn" href={link("/patients")}>Back to Patients</a></p>}
   </>;
 }

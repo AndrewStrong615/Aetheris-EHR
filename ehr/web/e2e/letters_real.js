@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { entry } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -94,7 +95,7 @@ async function confirmAll(p) {
   // ---- the front desk: who it goes to, print, how it went
   const f = await signIn(browser, 'frontdesk@demo.example');
   await f.addInitScript(() => { window.printed = 0; window.print = () => { window.printed++; }; });
-  await f.goto(`${WEB}/patients`); const row = f.locator('.li', { hasText: 'Letter to primary care' }).filter({ hasText: 'Lena' }).first(); await row.waitFor();
+  await f.goto(`${WEB}/patients`); const row = await entry(f, 'pl-task', 'Lena', 'Letter to primary care');
   check(await row.getByRole('button', { name: /^Done/ }).count() === 0, 'a letter is not closed with a plain Done');
   await shot(f, 'letter_task');
   await row.getByRole('button', { name: /Open the letter/ }).click(); const paper = f.getByTestId('letter'); await paper.waitFor();
@@ -110,7 +111,7 @@ async function confirmAll(p) {
   if (process.env.E2E_SHOTS) await f.pdf({ path: `${process.env.E2E_SHOTS}/letter.pdf`, format: 'Letter' });
   await f.emulateMedia({ media: 'screen' }); await shot(f, 'letter_page');
   let asked = ''; f.once('dialog', (d) => { asked = d.message(); void d.dismiss(); });
-  await f.locator('.side a', { hasText: 'Schedule' }).click(); await sleep(300);
+  await f.locator('.side a', { hasText: 'Patients' }).click(); await sleep(300);
   check(/how this letter went/.test(asked) && /\/letter/.test(f.url()), 'leaving a printed letter asks how it went');
 
   // ---- the physician corrects the note between the printing and the mailing

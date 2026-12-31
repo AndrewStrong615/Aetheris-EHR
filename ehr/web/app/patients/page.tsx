@@ -55,7 +55,7 @@ function List() {
   // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
   const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || book.isToday && !book.rows.some((a) => `visit ${a.encounter_id}` === x.key));
   const sources = [visits, tasks, book, ups, toMove, doubles], all = [...seen, ...phone, ...book.items, ...toMove.items, ...tasks.items, ...ups.items, ...doubles.items];
-  const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, [late, setLate] = useState(false);
+  const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
 
@@ -69,12 +69,22 @@ function List() {
   const hot = fresh.find((x) => x.group === "first" && x.p?.last_name);
 
   // ---------- a press right after something moved was meant for what stood there before
+  const at = useRef("");   // the patient in whose row the cursor stands
   const box = useRef<HTMLDivElement>(null), stood = useRef(""), timer = useRef<ReturnType<typeof setTimeout>>(undefined), look = come.current ? shape(rows) : "";
   useLayoutEffect(() => {
     const el = box.current, now = `${look}\n${el?.offsetTop}`;
     if (el && stood.current && stood.current !== now) { el.dataset.moved = ""; clearTimeout(timer.current); timer.current = setTimeout(() => { delete el.dataset.moved; }, 700); }
     if (look) stood.current = now;
+    // the row somebody was working in has moved to another group and was drawn anew: the keyboard goes on from there
+    if (el && at.current && document.activeElement === document.body) {
+      const li = el.querySelector<HTMLElement>(`.li[data-patient="${at.current}"]`), card = [...(li?.querySelectorAll<HTMLElement>("[data-testid=call]") ?? [])].find((x) => x.offsetParent);
+      if (li) { if (!card) li.tabIndex = -1; (card ?? li).focus({ preventScroll: true }); }
+    }
   });
+  useEffect(() => {
+    const f = (e: Event) => { at.current = box.current?.contains(e.target as Node) ? (e.target as Element).closest<HTMLElement>(".li")?.dataset.patient ?? "" : ""; };
+    document.addEventListener("focusin", f); document.addEventListener("pointerdown", f); return () => { document.removeEventListener("focusin", f); document.removeEventListener("pointerdown", f); };
+  }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const next = rows.flatMap((r) => (r.items[0].next && r.items[0].visit ? [r.items[0]] : []))[0];
@@ -96,7 +106,7 @@ function List() {
   const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} />;
   return <>
     <div className="ph"><div><h1>Patients</h1>
-      <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && <> · {sub.join(" · ")}</>}</div></div>
+      <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && ["", ...(lost ? ["not everything could be loaded"] : sub)].join(" · ")}</div></div>
       <div className="r row">{day && book.tools}{doctor && <button onClick={() => setPick(pick === "walk-in" ? "" : "walk-in")} aria-expanded={pick === "walk-in"}>{pick === "walk-in" ? "Close" : "+ Walk-in"}</button>}{day && book.add}</div></div>
     {pick === "walk-in" && <div className="card"><PatientPicker key="walk-in" action="Start visit" onPick={(p) => walkIn(p.patient_id)} /></div>}
     {pick === "find" && <div className="card"><PatientPicker key="find" action="Open chart" onPick={(p) => go(`/patient?id=${p.patient_id}`)} /><button className="mini" onClick={() => setPick("")}>Close</button></div>}
@@ -109,8 +119,8 @@ function List() {
     {calls.anything && <section ref={calls.all} tabIndex={-1} aria-label="Answered calls" data-testid="calls-above">{calls.above}</section>}
     {!come.current ? <div className="nextcard skel" aria-busy="true"><span /><span /><span /></div> : (
       <div className="qlist one" ref={box} aria-label="Patients" role="region" data-testid="patient-list">
-        {rows.length === 0 && !day && <div className="empty big" data-testid="empty-day"><b>{settled ? me === "biller" ? "No tasks waiting." : "Nobody is here, and nobody needs you." : "Loading…"}</b>
-          <span>{clinical ? "Patients appear here as soon as the front desk checks them in." : "New ones appear here by themselves."}</span>
+        {rows.length === 0 && !day && <div className="empty big" data-testid="empty-day"><b>{lost ? "Not everything could be loaded." : settled ? me === "biller" ? "No tasks waiting." : "Nobody is here, and nobody needs you." : "Loading…"}</b>
+          <span>{lost ? "So somebody may be waiting. Press Try again above." : clinical ? "Patients appear here as soon as the front desk checks them in." : "New ones appear here by themselves."}</span>
           <span className="row">{doctor && <button className="primary" onClick={() => setPick("walk-in")}>Start a walk-in</button>}{DEMO && <DemoReset className="" />}</span></div>}
         {GROUPS.filter((g) => g !== "done").map((g) => { const some = inGroup(g); return (some.length > 0 || g === "day" && day) && <section key={g} aria-labelledby={`g-${g}`} data-group={g}>
           <h2 className={"grp" + (g === "first" ? " urg" : "")} id={`g-${g}`}>{g === "first" && <i className="sdot urg" aria-hidden="true" />}<span>{TITLE[g]}</span>{some.length > 0 && <em>{some.length}</em>}</h2>

@@ -89,14 +89,18 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
 
     // ---- 3. a bad access token: many requests, one refresh ----
     refreshes.length = 0;
-    // the worklist page fires several requests at once on load (the list and the sidebar counts): all get 401
-    // (a token with a broken signature: it still names the role, so the page fires all its requests)
+    // (a token with a broken signature: it still names the role). The patient list asks for nothing before the server has said who is signed in, so its load is one refused request;
+    // coming back to an open list asks for the visits, the calls, the tasks and the counts at once: all get 401
     const r401 = [];
     const on = (r) => { if (r.status() === 401 && r.url().includes('/api/')) r401.push(r.url()); };
     page.on('response', on);
     await spoil(page);
     await page.waitForSelector('nav.side a:has-text("Patients")');
     await page.waitForSelector('main h1');
+    check(r401.length >= 1 && refreshes.length === 1, `the page load: ${r401.length} refused, ${refreshes.length} refresh`);
+    await page.waitForLoadState('networkidle'); r401.length = 0; refreshes.length = 0;
+    await page.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); dispatchEvent(new Event('focus')); });
+    await page.waitForTimeout(2500);
     page.off('response', on);
     check(r401.length >= 2, `several requests were refused at once (${r401.length})`);
     await page.waitForTimeout(500);
@@ -114,7 +118,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
       await new Promise((r) => setTimeout(r, 2500));
       await route.fulfill({ response });
     });
-    await spoil(page);
+    await page.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); dispatchEvent(new Event('focus')); });
     await page.waitForSelector('nav.side a:has-text("Patients")');
     await page.waitForTimeout(3500);
     await page.unroute(slow);

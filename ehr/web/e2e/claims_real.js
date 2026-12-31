@@ -6,6 +6,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { freshCode } = require('./totp');
+const { entry } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -120,7 +121,7 @@ async function apiLogin(email) {
     await doc.click('button:has-text("Continue")');
     await doc.fill('input[autocomplete=one-time-code]', await freshCode(secrets['provider@demo.example']));
     await doc.click('button:has-text("Sign in")'); await doc.waitForURL('**/patients'); await doc.goto(WEB + '/patients');
-    await doc.locator('.li', { hasText: last }).locator('button:has-text("Answer")').click(); await doc.waitForURL('**/claims');
+    await (await entry(doc, 'pl-task', last)).locator('button:has-text("Answer")').click(); await doc.waitForURL('**/claims');
     const drow = doc.locator('tr', { hasText: last });
     await drow.locator('button:has-text("Answer")').click();
     check(await drow.locator('button:has-text("Correct"), button:has-text("Approve")').count() === 0, 'the physician sees no billing buttons');

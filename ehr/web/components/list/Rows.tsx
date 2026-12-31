@@ -22,9 +22,9 @@ export type Item = Entry & {
   body?: ReactNode; open?: boolean;      // the same, but it stays in the page while closed: what is typed in it is not lost
   visit?: () => void;                    // the whole row opens the visit
   next?: boolean; facts?: () => ReactNode; testid?: string };   // facts: more about the next one
-/** What a source hands over. busy(): a form of it is open, nothing may move. ready: it has answered once, or failed (then `head` says so). */
-export type Source = { items: Item[]; head?: ReactNode; news?: ReactNode; busy: boolean; ready: boolean };
-export const NOTHING: Source = { items: [], busy: false, ready: true };
+/** What a source hands over. busy(): a form of it is open, nothing may move. ready: it has answered once, or failed (then `head` says so). lost: the last reading failed, so an empty list does not mean that there is nothing. */
+export type Source = { items: Item[]; head?: ReactNode; news?: ReactNode; busy: boolean; ready: boolean; lost: boolean };
+export const NOTHING: Source = { items: [], busy: false, ready: true, lost: false };
 
 export const nameOf = (p: Person) => `${p.last_name}, ${p.first_name}`;
 /** The day of an entry, short: "Today", "Nov 26". */

@@ -98,12 +98,12 @@ function filesWith(dir, text) {
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secret));
     await page.click('button:has-text("Sign in")');
     await page.waitForURL(/patients/);
-    await page.goto(WEB + '/patients');
+    await page.goto(WEB + '/patients?show=find');
     await page.fill('.picker input', last);
     await page.locator('.picker', { hasText: 'Test' }).getByText(last).first().waitFor();
     await hold();
-    await page.click('nav a:has-text("Balances")');
-    await page.waitForURL(/balances/);
+    await page.click('.side a:has-text("Sessions")');
+    await page.waitForURL(/sessions/);
     await page.goBack({ waitUntil: 'commit' });
     check(await ask(() => window.__same === true), 'Back while signed in: the browser put the old page back from memory');
     await page.keyboard.press('Control+k');   // shortcuts must not work on a page nobody can see yet

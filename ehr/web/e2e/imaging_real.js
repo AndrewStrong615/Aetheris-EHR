@@ -31,6 +31,7 @@ function sql(q) {   // read-only checks as the owner
 }
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const { freshCode } = require('./totp');
+const { entry } = require('./visit');
 const { visitScreen } = require('./visit');
 const secrets = {};
 // Each run gets its own users (copies of the seeded accounts, own TOTP secret): earlier suites on the same database
@@ -328,13 +329,13 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       const st = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind: 'fundus_photo', eye: 'OD' } });
       await api(`/imaging/${st.study_id}/instances?eye=OD`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'gone.png')), type: 'image/png' });
       await page.goto(`${WEB}/patients`);   // nobody opened a visit for it: the physician's task list brings it up
-      const row = page.getByTestId('unread-images').filter({ hasText: `${last}, Iris` });
-      check(await row.first().waitFor().then(() => row.count()) === 1, `${mode}: an unread image outside a visit is on the physician's list, a read one is not`);
+      const row = await entry(page, 'unread-images', `${last}, Iris`);   // a visit is open for her, so the scan is one more thing of her row
+      check(await page.locator('.one .li', { hasText: `${last}, Iris` }).getByTestId('unread-images').count() === 1, `${mode}: an unread image outside a visit is on the physician's list, a read one is not`);
       await page.locator('nav a[href*="/patients"]', { hasText: /[1-9]/ }).first().waitFor();   // counted in the sidebar
       await page.screenshot({ path: `${SHOTS}/imaging_unread.png` });
       const tab = await page.context().newPage();   // a new tab starts without a token: the list must still come
       await tab.goto(`${WEB}/patients`);
-      await tab.getByTestId('unread-images').filter({ hasText: `${last}, Iris` }).waitFor();
+      await entry(tab, 'unread-images', `${last}, Iris`);
       await tab.close();
       await row.getByRole('button', { name: /^Read/ }).click();
       await page.waitForURL(new RegExp(`imaging.*${st.study_id}`));
@@ -370,7 +371,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       `UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = provider_id WHERE encounter_id = ${lit(v2.encounter_id)}`]);
     await page.goto(`${WEB}/patients`);
     const left = page.getByTestId('unread-images').filter({ hasText: 'signed without a read' });
-    await left.waitFor();
+    await entry(page, 'unread-images', `${last}, Iris`, 'signed without a read');
     await page.screenshot({ path: `${SHOTS}/imaging_unread_signed.png` });
     await left.getByRole('button', { name: /^Read/ }).click();
     await page.waitForSelector('text=does not change the signed note');

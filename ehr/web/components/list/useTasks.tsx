@@ -165,7 +165,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   const w = open && fresh?.find((t) => t.task_id === open.id)?.wait, isNew = w && w !== rows.find((t) => t.task_id === open!.id)?.wait;   // the open form is about a drug that the chart has just ruled out
   return {
     items: [...rows.map(task), ...(doctor ? [...visits(unread.filter((s) => s.urgent)), ...visits(unread.filter((s) => !s.urgent))].map(scan) : []), ...(doctor ? byPatient(late).flatMap(sameWords).map(behind) : [])],
-    busy: !!open || busy, turn, load, ready: (known || !!stale) && looked,
+    busy: !!open || busy, turn, load, ready: (known || !!stale) && looked, lost: !!(stale || unreadErr || lateErr),
     news: fresh && open && <NewsBar hot={!!isNew} onShow={show}>{isNew ? <b>WAIT, ask the doctor before it is called in. {w}</b> : "The tasks have changed"}</NewsBar>,
     head: <><Msg m={msg} />
       <TryAgain what={known ? "Could not refresh the tasks." : "The tasks could not be loaded."} err={stale} again={again} />

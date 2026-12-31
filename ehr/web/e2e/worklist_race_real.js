@@ -12,6 +12,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { over } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -98,7 +99,7 @@ async function apiLogin(seeded) {
   await page.waitForFunction((n) => document.querySelector('.li.next .n button')?.textContent.trim() === n, B.name);
   await releaseAll(); await sleep(1500);
   check(await cardName() === B.name, `W1: the older answer, released last, did not bring ${A.name} back (card shows ${await cardName()})`);
-  const rowA = await page.locator('[data-testid=wl-row]', { hasText: A.name }).innerText();
+  await over(page); const rowA = await page.locator('[data-testid=wl-row]', { hasText: A.name }).innerText();
   check(/signed/.test(rowA), 'W1: the list still shows A as signed');
   await page.locator('h1, .pane').first().click({ position: { x: 3, y: 3 } }).catch(() => {});
   await page.keyboard.press('n'); await page.waitForURL(/visit\?id=/);

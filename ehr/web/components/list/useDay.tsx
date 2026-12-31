@@ -161,7 +161,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const title = <span data-testid="day-title">{isToday ? "Today" : dayName}{got.day === date ? !shown.length && <span className="m"> · No appointments on this day{rows.length > 0 && " with this doctor"}</span> : !lost && <span className="m"> · Loading…</span>}
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
-    items: on ? shown.map(item) : [], rows, isToday, got, adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy, ready: !on || got.day === date || !!lost, title, tools,
+    items: on ? shown.map(item) : [], rows, isToday, got, adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
     add: <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,
     head: on && <>
       <Msg m={msg} />

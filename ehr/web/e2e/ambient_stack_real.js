@@ -160,7 +160,7 @@ const FAKE_EARS = () => {
     await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
     await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
     const answer = new Promise((ok) => { onDialog = (d) => { ok(d.type() + ': ' + d.message()); void d.dismiss(); }; });
-    await page.locator('a:visible', { hasText: /^Today$/ }).last().click();
+    await page.locator('a:visible', { hasText: /^Patients/ }).last().click();
     check(/conversation is being recorded/.test(await answer) && page.url().includes(H) && await page.locator('[data-testid=amb-stop]').count() === 1, 'leaving during a recording asks, and a no keeps it running');
     onDialog = (d) => d.accept();
     await page.click('[data-testid=amb-stop]');

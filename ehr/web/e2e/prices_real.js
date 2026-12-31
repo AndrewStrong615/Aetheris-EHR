@@ -81,7 +81,7 @@ async function apiLogin(email) {
     await page.locator('td:has-text("92083")').first().waitFor();
     check(await page.locator('button:has-text("Enter price")').count() === 0, 'the biller reads the price list, the administrator changes it');
 
-    const boss = await signIn('admin@demo.example', '/schedule'); other = boss;
+    const boss = await signIn('admin@demo.example', '/patients'); other = boss;
     await boss.goto(WEB + '/claims/prices');
     await boss.locator('.callout button:has-text("92083")').click();
     const form = boss.getByTestId('price-form');

@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { inMenu } = require('./visit');
+const { entry, inMenu } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -488,8 +488,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const body = { draft_version: d.draft_version, findings: d.findings, billing: d.billing, orders: d.orders, medications: d.medications, follow_up: d.follow_up };
   await api(`/encounters/${E4}/sign`, { token: prov, body }).catch((x) => api(`/encounters/${E4}/sign`, { token: prov, body: { ...body, acknowledgements: x.detail.review.items.filter((i) => i.actions.includes('confirm')).map((i) => ({ item_id: i.item_id, fingerprint: i.fingerprint })) } }));
   await page.goto(`${WEB}/patients`);
-  const row = page.getByTestId('unread-images').filter({ hasText: last }).filter({ hasText: 'signed without a read' });
-  await row.waitFor();
+  const row = page.locator('.one .li', { hasText: last }).locator('xpath=self::*[@data-testid="unread-images"] | .//*[@data-testid="unread-images"]').filter({ hasText: 'signed without a read' });
+  await entry(page, 'unread-images', last, 'signed without a read');
   check(await row.count() === 1 && /2 scans to read/.test(await row.innerText()), 'two scans of one signed visit are one row');
   await shot(page, 'scans_2_tasks');
   await row.getByRole('button', { name: /^Read/ }).click();

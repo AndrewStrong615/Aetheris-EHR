@@ -84,7 +84,7 @@ async function apiLogin(seeded) {
   await box('Pupils OD').fill('PERRL'); await box('IOP (mmHg) OS').fill('19');
   await allergy.locator('button.primary').click(); await page.waitForSelector('.chip:has-text("sulfa")'); await sleep(500);
   check(await box('Pupils OD').inputValue() === 'PERRL' && await box('IOP (mmHg) OS').inputValue() === '19', 'adding an allergy keeps the measurements typed and not saved yet');
-  await page.evaluate(() => { location.href = '/worklist'; }); await sleep(700);
+  await page.evaluate(() => { location.href = '/patients'; }); await sleep(700);
   check(asked === 1 && page.url().includes('/intake'), 'leaving with unsaved measurements asks first');
 
   await save(); await shown('Different from what is already on file');

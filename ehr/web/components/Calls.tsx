@@ -153,7 +153,7 @@ function useCalls(path: string, busy = () => false, on = true) {
 export function useWaitingCalls(on: boolean) {
   const own = useRef(new Set<string>()), [held, setHeld] = useState(false), { rows, err, load } = useCalls("/calls?brief=true", () => own.current.size > 0, on);
   const [said, say] = useState("");
-  return { rows: rows ?? [], ready: !on || rows !== null || !!err, busy: held,
+  return { rows: rows ?? [], ready: !on || rows !== null || !!err, lost: !!err, busy: held,
     head: on && <><TryAgain what="Could not check for calls that wait for a doctor." err={err} again={() => load()} />{said && <p className="bad" role="alert">{said}</p>}</>,
     line: (c: Call) => <Waiting key={c.call_id} c={c} say={say} hold={(yes) => { if (yes) own.current.add(c.call_id); else own.current.delete(c.call_id); setHeld(own.current.size > 0); }} done={() => load(false, c.call_id)} /> };
 }
@@ -243,7 +243,7 @@ export function useDoctorCalls({ patient, answered, hold, again, on = true }: { 
     {changing.map((x) => card({ ...x.c, first: false, state: "answered" }, x.now))}
     {told.slice(0, 2).map(line)}
     {told.length > 2 && <details><summary>{told.length - 2} more answered just now</summary>{told.slice(2).map(line)}</details>}</>;
-  return { all, open, card, bar, above, anything: open.length + gone.length > 0 || !!lost, ready: !on || rows !== null || !!err, busy, turn,
+  return { all, open, card, bar, above, anything: open.length + gone.length > 0 || !!lost, ready: !on || rows !== null || !!err, lost: !!err, busy, turn,
     failed: on && <TryAgain what="Could not check for patients' calls." err={rows ? "" : err} again={() => load()} />,
     // a card that is closed again although something was begun in it: the row says so
     begun: (id: string) => !!text.current[id]?.trim() || !!at.current[id] };

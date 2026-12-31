@@ -79,7 +79,7 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
     line: <>{e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} /><Reason e={e} none="no reason given" /><Told e={e} /></>,
     pill: [e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet", "warn"], act: { label: e.physician_gone ? "Open visit" : "Finish note", run: () => open(e) },
   }));
-  return { items: [...today, ...old], rows, busy: false, ready: !on || (rows !== null || !!lost) && (!doctor || late !== null || lateErr), head: on && <>
+  return { items: [...today, ...old], rows, busy: false, ready: !on || (rows !== null || !!lost) && (!doctor || late !== null || lateErr), lost: !!lost || !!lateErr, head: on && <>
     <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />
     <TryAgain what="Could not check for unsigned visits from earlier days." err={lateErr ? "Trying again." : ""} again={() => now.current()} /></> };
 }

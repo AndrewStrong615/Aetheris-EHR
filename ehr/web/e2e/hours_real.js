@@ -59,7 +59,7 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
   };
   try {
     // ---------- the front desk before anything is entered ----------
-    const fd = await open(deskMail, '/schedule'), when = fd.locator('input[type=datetime-local]'), hint = fd.getByTestId('booked-then'), box = fd.locator('[aria-label="Search patients"]');
+    const fd = await open(deskMail, '/patients'), when = fd.locator('input[type=datetime-local]'), hint = fd.getByTestId('booked-then'), box = fd.locator('[aria-label="Search patients"]');
     const pick = async (p, day, doctor) => { await fd.fill('input[aria-label=Day]', day); if (!(await box.count())) await fd.click('button:has-text("+ Book")'); await box.fill(p.last_name); await fd.locator('.picker .li', { hasText: p.last_name }).click(); await fd.getByLabel('Provider').selectOption(doctor); };
     const value = (v) => fd.waitForFunction((x) => document.querySelector('input[type=datetime-local]')?.value === x && !document.body.innerText.includes('Looking for the first'), v);
     const settled = async (v, msg) => { await value(v).catch(async () => { throw new Error(`FAILED: ${msg}: ${await when.inputValue()}, ${await hint.innerText()}`); }); check(true, msg); };

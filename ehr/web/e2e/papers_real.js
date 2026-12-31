@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { entry } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -95,7 +96,7 @@ async function confirmAll(p) {
   // ---- the front desk prints it
   const f = await signIn(browser, 'frontdesk@demo.example');
   await f.addInitScript(() => { window.printed = 0; window.print = () => { window.printed++; }; });
-  await f.goto(`${WEB}/patients`); const row = f.locator('.li', { hasText: 'Note for work' }).filter({ hasText: 'Paula' }).first(); await row.waitFor();
+  await f.goto(`${WEB}/patients`); const row = await entry(f, 'pl-task', 'Paula', 'Note for work');
   check(await row.getByRole('button', { name: /^Done/ }).count() === 0, 'it is not closed with a plain Done');
   await row.getByRole('button', { name: /Open the paper/ }).click(); const paper = f.getByTestId('paper'); await paper.waitFor();
   const text = await paper.innerText();

@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { more } = require('./visit');
+const { entry, more } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -161,11 +161,11 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.click('.card button.primary:text-is("Book")'); const said = page.locator('.msg', { hasText: 'That time is shared' }); await said.waitFor();
   check((await said.innerText()).includes('Ottokar') && (await said.innerText()).includes(adams), 'and it is booked all the same, said once more'); await shot(page, 'schedule');
   // moving her: her own appointment is not in her way; another doctor is free
-  await more(page, page.locator('.one .li', { hasText: married }), 'Move'); await hint.waitFor();
+  await more(page, await entry(page, 'booking', married), 'Move'); await hint.waitFor();
   check((await when.inputValue()) === `${day}T09:10` && !(await hint.innerText()).includes(first), 'moving keeps the time until another is chosen, and she is not in her own way');
   await page.getByLabel('Provider').selectOption(B); check(!(await hint.innerText()).includes('Ottokar'), 'the other doctor is free then');
   await page.getByLabel('Doctor', { exact: true }).selectOption(A); await page.click('.card button.primary:text-is("Move")'); await page.locator('.msg.ok', { hasText: 'Moved' }).waitFor();
-  check((await page.locator('.one .li', { hasText: married }).innerText()).includes(baker), 'the row just moved is never hidden by the filter');
+  check((await (await entry(page, 'booking', married)).innerText()).includes(baker), 'the row just moved is never hidden by the filter');
   // a full day goes on to the next one with a free time
   for (let i = 0; i < 24; i++) await api('/appointments?confirm_second=true', { token: desk, body: { patient_id: other.patient_id, provider_id: B, starts_at: `${day}T${String(9 + Math.floor(i / 3)).padStart(2, '0')}:${String((i % 3) * 20).padStart(2, '0')}:00Z` } });
   await page.click('button:has-text("+ Book")'); await box.fill(married); await page.locator('.picker .li', { hasText: married }).click(); await page.getByLabel('Provider').selectOption(B);

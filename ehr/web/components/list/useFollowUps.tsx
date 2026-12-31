@@ -77,7 +77,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
       <button type="button" className="mini" disabled={busy} onClick={() => setOpen(null)}>Back</button>
     </form>,
   }));
-  return { items: [...missed, ...due], load, busy: !!open || busy, ready: !on || rows !== null || !!lost, head: on && <><Msg m={msg} />
+  return { items: [...missed, ...due], load, busy: !!open || busy, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Msg m={msg} />
     <TryAgain what={rows ? "The follow-ups to book may be out of date." : "The follow-ups to book could not be loaded."} err={lost} again={() => load()} />
     <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} /></> };
 }
