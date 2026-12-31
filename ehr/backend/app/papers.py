@@ -537,7 +537,7 @@ def sheet(drug: str, eye: str | None, as_of: dt.date, visit: dt.date, rows: dict
             elif s["read_status"] != "resolved_no_images" and s["instances"]:
                 missing.append(f"{what} of {_short(taken)}, {name}: no read that counts.")
         reads.sort(key=lambda r: r["day"])
-        for rows, none in ((diagnoses, "No signed diagnosis names this eye"), (measured, "No vision or pressure was measured at a signed visit"), (treated, "No treatment is on file"),
+        for rows, none in ((diagnoses, "No signed diagnosis names this eye"), (measured, "No vision or pressure was measured at a signed visit"), (treated, "No injection, laser or operation is on file"),
                            (tried or not purpose, f"None of the {purpose and purpose[0]} is on file"), (reads, "No read of a scan is on file")):
             if not rows:
                 missing.append(f"{none}, {name}.")

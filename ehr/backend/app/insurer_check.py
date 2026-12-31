@@ -164,6 +164,10 @@ def _eye(e: dict, today: dt.date, purpose: str | None, drug: str, empty: bool) -
         if rows:
             parts.append({"title": title, "rows": [{"on": r.get("day"), "text": tell(r)} for r in shown], "more": more})
     part("Diagnoses in signed notes", None, e["diagnoses"], lambda d: f"{d['name']} ({d['code']}), {_span(d['first'], d['last'])}" + (f", {d['visits']} visits" if d["visits"] > 1 else ""))
+    # what was tried comes right behind the disease: it is what is asked for most
+    part(f"Other {purpose}, and those of the same kind on the medication list" if purpose else f"{drug} on the medication list", "tried", sorted(e["tried"], key=lambda t: (t["first"], t["text"])),
+         lambda t: f"{t['text']}, {'' if t['first_known'] else 'before '}{_span(t['first'], t['last'])}" + (f": “{t['why']}”" if t["why"] else ""))
+    part("What the signed notes say about how it went", "said", e["said"], lambda s: f"“{s['text']}”" + (" (names no eye)" if s["no_eye"] else ""))
     if e["measured"]:
         part(f"Vision and pressure, last measured at a signed visit {_ago(e['measured'][-1]['day'], today)}", "measured", e["measured"],
              lambda m: ", ".join(x for x in (m["cc"] and f"{m['cc']} with correction", m["sc"] and f"{m['sc']} without correction", m["iop"] and f"pressure {m['iop']}") if x) + ("*" if m["corrected"] else ""))
@@ -171,9 +175,6 @@ def _eye(e: dict, today: dt.date, purpose: str | None, drug: str, empty: bool) -
     for t in e["treatments"]:
         folded.setdefault(t["text"], []).append(t["day"])
     part("Treatments given", "treatments", sorted(({"text": k, "days": v} for k, v in folded.items()), key=lambda r: r["days"][-1]), lambda t: f"{t['text']}, {_span(t['days'][0], t['days'][-1])}" + (f", {len(t['days'])} times" if len(t["days"]) > 1 else ""))
-    part(f"Other {purpose}, and those of the same kind on the medication list" if purpose else f"{drug} on the medication list", "tried", sorted(e["tried"], key=lambda t: (t["first"], t["text"])),
-         lambda t: f"{t['text']}, {'' if t['first_known'] else 'before '}{_span(t['first'], t['last'])}" + (f": “{t['why']}”" if t["why"] else ""))
-    part("What the signed notes say about how it went", "said", e["said"], lambda s: f"“{s['text']}”" + (" (names no eye)" if s["no_eye"] else ""))
     part("Reads of scans", "reads", e["reads"], lambda r: f"{r['what']}: “{r['text']}”")
     return {"eye": "OD" if e["eye"] == papers.EYES["OD"] else "OS", "parts": parts, "empty": empty}
 
@@ -197,6 +198,9 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
     if p.get("insurance_payer_id") and not p.get("insurance_member_id"):
         missing.append("No member number is on file.")
     missing += [m for m in s["missing"] if not any(m.endswith(q) for q in quiet)]
+    right, left = (f", {papers.EYES[e]}." for e in ("OD", "OS"))
+    both = {m.removesuffix(left) for m in missing if m.endswith(left)} & {m.removesuffix(right) for m in missing if m.endswith(right)}      # the same is missing for either eye: one line
+    missing = [m.replace(right, ", right and left eye.") if m.removesuffix(right) in both else m for m in missing if not (m.endswith(left) and m.removesuffix(left) in both)]
     if approvals := _approvals(drug, eye, chart, today):
         out["approvals"] = approvals
     fixes, more = _cut("corrections", sorted(s["corrections"], key=lambda c: (c["day"], c["written"])))

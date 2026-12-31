@@ -322,7 +322,7 @@ def test_the_sheet_from_the_words_to_the_insurers_answer(env, h):
     assert [w["label"] for w in seen] == ["Facts for the insurer: Eylea, right eye"] and not seen[0]["need"]
     (t,) = desk(c, h, eid)
     x = page(c, h, t)["content"]
-    assert [e["eye"] for e in x["eyes"]] == ["right eye"] and x["purpose"] == "injections and implants for the retina" and any("No NPI" in m or "No treatment is on file" in m for m in x["missing"])
+    assert [e["eye"] for e in x["eyes"]] == ["right eye"] and x["purpose"] == "injections and implants for the retina" and any("No NPI" in m or "No injection, laser or operation is on file" in m for m in x["missing"])
     assert not re.search(r"medically necessary|necess", json.dumps(x), re.I)
     assert give(c, h, t, x["version"], "faxed").status_code == 200
     (a,) = [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["encounter_id"] == eid and t["title"].startswith("Insurer's answer")]

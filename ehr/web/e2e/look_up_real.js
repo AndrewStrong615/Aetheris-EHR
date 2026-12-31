@@ -168,6 +168,14 @@ async function apiLogin(seeded) {
     await page.setViewportSize({ width: 1440, height: 1000 }); await box.fill('vision history left eye'); await box.press('Enter'); await page.getByTestId('over-OS').waitFor(); check(!(await page.getByTestId('over-OD').count()) && /Vision/.test(await page.getByTestId('over-OS').innerText()), 'one eye when one was asked for'); await page.keyboard.press('Escape');
 
     // spoken, in the middle of a dictation
+    // what an insurer asks about a drug: what is missing first, then the rows, never a verdict; the sheet itself is one press away, by the words that ask for it
+    t = await ask('Does she meet step therapy for Rhopressa?'); await shot('insurer');
+    check(/Not in the record:.*No insurer is on file.*No read of a scan is on file, right and left eye/s.test(t) && /No approval for Rhopressa is written down here/.test(t), 'for an insurer: what the record lacks stands first');
+    check(/timolol 0\.5%: 1 drop twice daily.*burning/s.test(t) && /pressure 18/.test(t) && /Today, not signed yet: pressure 17/.test(t) && /Timolol burned in the LEFT eye only/.test(t), 'what was tried with the reason, the numbers with their days, and the correction');
+    check(!/\b(meets|qualif|enough|eligible|covered)\b/i.test(t.split('Not in the record')[1]) && /What this insurer asks for is not known here/.test(t), 'and it does not say that this is enough');
+    await page.getByTestId('insurer-write').click(); await page.getByTestId('ready').waitFor(); check(/prior authorization.*Rhopressa/i.test(await page.getByTestId('ready').innerText()) && !/Rhopressa/.test(await page.locator('#tx').inputValue()), 'the sheet is one ready line, and nothing is written before it is pressed');
+    await page.getByTestId('ready-away').click(); await page.getByTestId('ready').waitFor({ state: 'detached' });
+    t = await ask('what does the insurer need'); check(/For which drug or treatment\?/.test(t), 'no drug was named: the page asks for it');
     const mic = page.getByTestId('dict-toggle'); await mic.click(); await page.waitForFunction(() => document.querySelector('[data-testid=dictation]').dataset.phase === 'recording', null, { timeout: 90000 }); await page.waitForTimeout(1200);
     await page.evaluate(() => window.__say('why')); await page.waitForFunction(() => /Stopped on/.test(document.querySelector('[data-testid=found]')?.textContent) || document.querySelector('[data-testid=meant] button'), null, { timeout: 40000 }).catch(() => {});
     if (await page.getByTestId('meant').count()) { console.log('    misheard: ' + (await page.getByTestId('meant').innerText())); await page.getByTestId('meant').getByRole('button', { name: 'timolol' }).click(); }

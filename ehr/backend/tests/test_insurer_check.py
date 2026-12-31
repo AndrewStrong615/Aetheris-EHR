@@ -81,7 +81,7 @@ def test_what_was_tried_before_with_the_reason_written_then():
 
 def test_what_is_missing_stands_first_and_the_other_eye_is_one_line():
     n = need("What does the insurer need for Eylea?", patient={**PATIENT, "insurance_payer_id": None, "insurance_member_id": None}, notes=[], encounters=[], medications=[], imaging=[])
-    assert n["missing"][0] == "No insurer is on file." and "No vision or pressure was measured at a signed visit, right eye." in n["missing"]
+    assert n["missing"][0] == "No insurer is on file." and "No vision or pressure was measured at a signed visit, right and left eye." in n["missing"] and len(n["missing"]) == len(set(n["missing"]))
     assert need(patient={**PATIENT, "insurance_member_id": None})["missing"][0] == "No member number is on file."
     one = [dict(name="Intravitreal injection", drug=None, note=None, done_on=D(2026, 7, 5), eye="OS", removed_at=None)]
     n = need("What does the insurer need for Eylea?", treatments=one, notes=[note(V1, {"iop_od": "21"})], medications=[])
