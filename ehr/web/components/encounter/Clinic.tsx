@@ -2,7 +2,7 @@
 // The answer to a question about the doctor's own day (lib/assistant/clinic.ts). In a visit, on a chart and beside a call only the count
 // stands there (`hide`): the patient in the chair can see the screen, so other patients' names need one more press, for every answer anew. Nothing here is ever read aloud, and the
 // page for the patient (ForPatient.tsx) refuses it.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { errText, leaveTo } from "@/lib/api";
 import { type Clinic, type ClinicAsk, type Row } from "@/lib/assistant/clinic";
 import { goesBy, lookAtClinic, untouched } from "@/lib/assistant/useAssistant";
@@ -16,8 +16,8 @@ import "./encounter.css";
 const FIRST = 12, GO: Record<string, string> = { "/patients?show=day": "Open the schedule", "/patients": "Open the patient list" };
 /** own: the same words, looked for in the record of the patient this stands beside. */
 export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: Clinic; err?: string; hide?: boolean; again: () => void; own?: { id: string; name: string; ask: () => void }; close: () => void }) {
-  // "Get me ready" is read through from top to bottom, so it is never cut
-  const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, whole = all || c?.kind === "ready", title = c?.other ? "The clinic" : "The clinic, today";
+  // "Get me ready" and "What is left" are read through from top to bottom, so they are never cut
+  const [names, setNames] = useState(!hide), [all, setAll] = useState(false), list = useRef<HTMLUListElement>(null), named = !!c?.rows.some((r) => r.name), open = names || !named, whole = all || c?.kind === "ready" || c?.kind === "left", title = c?.other ? "The clinic" : "The clinic, today";
   const show = (f: () => void) => { f(); requestAnimationFrame(() => { if (document.activeElement === document.body) list.current?.focus({ preventScroll: true }); }); };      // the pressed button is gone. Whoever is typing the next question already keeps the cursor
   return (
     <section className="asheet clinic" role="region" aria-label={title} onKeyDown={(e) => { if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault(); }} data-testid="clinic-sheet" data-kind={c?.kind}>
@@ -27,7 +27,7 @@ export function ClinicSheet({ c, err, hide = false, again, own, close }: { c?: C
       {c && <>{c.notes.map((x) => <p key={x} className="muted small" data-testid="clinic-note">{x}</p>)}
         {own && c.kind === "all" && c.rows.some((r) => r.key === own.id) && <p className="muted small" data-testid="clinic-this">{own.name}, whose record this is, stands in this list, too.</p>}
         {named && !open && <p><button onClick={() => show(() => setNames(true))} data-testid="clinic-names">Show who ({c.rows.length})</button> <span className="muted small">Other patients’ names, on this screen.</span></p>}
-        {open && c.rows.length > 0 && <ul ref={list} tabIndex={-1} data-testid="clinic-rows">{(whole ? c.rows : c.rows.slice(0, FIRST)).map((r) => <Line key={r.key} r={r} />)}</ul>}
+        {open && c.rows.length > 0 && <ul ref={list} tabIndex={-1} data-testid="clinic-rows">{(whole ? c.rows : c.rows.slice(0, FIRST)).map((r, k, l) => <Fragment key={r.key}>{r.group && r.group !== l[k - 1]?.group && <li className="grp" data-testid="clinic-group"><h3>{r.group}</h3></li>}<Line r={r} /></Fragment>)}</ul>}
         {open && !whole && c.rows.length > FIRST && <p><button className="mini" onClick={() => show(() => setAll(true))} data-testid="clinic-all">Show all {c.rows.length}</button></p>}
         <p className="acts">{c.go && <button className="primary" onClick={() => leaveTo(c.go!)} data-testid="clinic-go">{GO[c.go] ?? "Open the next patient"}</button>}
           {c.to && c.to[1] !== c.go && !(c.to[1] === "/patients" && !own) && <button className="mini" onClick={() => leaveTo(c.to![1])} data-testid="clinic-to">{c.to[0]}</button>}

@@ -461,6 +461,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // what the assistant keeps with an open visit, for a day
   const held = (eid: string, kind: "reminder" | "seen") => (db.kept?.[eid] ?? []).filter((x) => x.kind === kind && !x.done && Date.parse(x.saved_at) > Date.now() - 864e5);
   const remindersOf = (e: Row) => (e.provider_id === me.sub ? held(e.encounter_id, "reminder").length : 0);
+  const wordsKept = (e: Row) => e.provider_id === me.sub && !!kept(e.encounter_id).words;
   const noted = (eid: string, transcript: string) => { if (kept(eid).words && isIn(kept(eid).words, transcript)) { keep(eid, ""); save(db); } };
 
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
@@ -700,7 +701,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
   const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id] && !db.words?.[e.encounter_id]?.words && !held(e.encounter_id, "reminder").length;   // as the API: measured, a physician still has to look
-  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === (q.get("day") ?? today()) && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
+  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === (q.get("day") ?? today()) && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), words_kept: wordsKept(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
   if (p[0] === "ask-all") { need(role, "provider"); return ask("ask-all", Object.fromEntries(q), undefined, { all: allRows(db, (e) => e.status !== "cancelled" && !(gone(e) && !e.signed_at), leftUnseen) }); }      // a question about all patients (the visit assistant)
   if (p[0] === "get-ready") {      // "Get me ready for today" (backend/app/get_ready.py): the doctor's visits and bookings of one day, each patient with the whole chart
@@ -720,7 +721,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))
-    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
+    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), words_kept: wordsKept(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   const contextOf = (e: Row, none?: Row): Row => {      // main.context
     const pid = e.patient_id, l = lists(pid, true);
     const earlier = earlierVisits(db, e)

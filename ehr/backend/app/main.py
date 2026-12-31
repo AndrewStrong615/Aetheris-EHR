@@ -916,19 +916,21 @@ PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SE
 
 # %s = the reader: what the doctor asked the assistant to remind them of, on their own visits
 REMINDERS = "(SELECT count(*) FROM assistant_kept k WHERE k.encounter_id = e.encounter_id AND e.provider_id = %s AND k.words IS NOT NULL AND k.saved_at > clock_timestamp() - interval '24 hours')::int AS reminders"
+# %s = the reader: dictated words of their own visit that no note holds yet. They are erased a day after they were said (spoken_words.py), so such a visit must not look like one that can wait
+WORDS_KEPT = "(e.provider_id = %s AND EXISTS (SELECT 1 FROM spoken_words w WHERE w.encounter_id = e.encounter_id AND w.words IS NOT NULL AND w.saved_at > clock_timestamp() - interval '24 hours')) AS words_kept"
 
 
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def list_encounters(day: dt.date | None = None, user=Depends(auth.current_user), conn=conn_for):
     """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
-    patients who left unseen, are in the chart only. `reminders`: how many the reader's own visits still hold (assistant_kept.py); of others' visits always 0."""
-    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen, {REMINDERS}, "
+    patients who left unseen, are in the chart only. `reminders`: how many the reader's own visits still hold (assistant_kept.py); of others' visits always 0. `words_kept`: dictated words of the reader's own visit that stand in no note yet."""
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen, {REMINDERS}, {WORDS_KEPT}, "
                         "(SELECT f.dilation_time FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) AS dilation_time, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved') AS note_started FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
                         f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
-                        (user["sub"], day)).fetchall()
+                        (user["sub"], user["sub"], day)).fetchall()
     rows = urgent.mark(conn, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -944,11 +946,11 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
     (account closed, or another role now) are shown to every physician, with that name (`physician_gone`)."""
     rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, {LEFT_UNSEEN} AS left_unseen, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved') AS note_started, "
-                        f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone, {REMINDERS} "
+                        f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone, {REMINDERS}, {WORDS_KEPT} "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         f"WHERE (e.provider_id = %s OR {GONE}) AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
                         f"AND NOT {PATIENT_LEFT}"
-                        "ORDER BY e.date_of_service, e.created_at", (user["sub"], user["sub"])).fetchall()
+                        "ORDER BY e.date_of_service, e.created_at", (user["sub"], user["sub"], user["sub"])).fetchall()
     rows = urgent.mark(conn, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")

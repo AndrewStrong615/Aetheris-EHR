@@ -10,19 +10,10 @@ import { leaveWith } from "@/lib/assistant/handover";
 import { KINDS } from "@/components/Imaging";
 import { TryAgain } from "@/components/TryAgain";
 import { byPatient, sameWords } from "@/lib/late";
+import { pressing, scanEntries, toClaims } from "@/lib/unfinished";
 import { useLists } from "@/lib/useLists";
 import { nameOf, Say, type Act, type Item, type Source } from "./Rows";
 
-// Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
-const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
-// The scans left unread by one signed visit are one entry: they are read together (/imaging?visit=...). A read that went out of date, and
-// whatever was filed outside a visit, is opened on its own.
-const visits = (some: any[]) => some.reduce((out: any[], s) => {
-  if (!s.signed_visit || !s.encounter_id || s.read_outdated_at) return [...out, { ...s, scans: [] }];
-  const same = out.find((x) => x.scans.length && x.encounter_id === s.encounter_id);
-  if (same) { same.scans.push(s); return out; }
-  return [...out, { ...s, scans: [s] }];
-}, []);
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const ASKED = ["order", "referral", "rx", "clinical", "letter", "call"];   // a physician must hear if it was not done
@@ -132,7 +123,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
     ];
     return {
       key: `task ${t.task_id}`, pid: t.patient_id, p: t.patient_id ? t : null, name: "System", testid: "pl-task",
-      group: t.urgent && !(t.due_on > today) ? "first" : t.patient_id ? "away" : "none", rank: t.urgent ? 0 : 1, at: t.due_on ?? t.created_at, what: `${t.wait ? "WAIT, ask the doctor: " : ""}${t.title}${t.urgent ? " (urgent)" : over ? " (late)" : ""}`, hot: !!t.wait,
+      group: pressing(t, today) ? "first" : t.patient_id ? "away" : "none", rank: t.urgent ? 0 : 1, at: t.due_on ?? t.created_at, what: `${t.wait ? "WAIT, ask the doctor: " : ""}${t.title}${t.urgent ? " (urgent)" : over ? " (late)" : ""}`, hot: !!t.wait,
       line: <><span className="what"><b>{t.title}</b> {EYE(t.eye, t.title)}</span>
         {(t.due_on || t.detail) && <span className="sub2" style={{ whiteSpace: "pre-line" }}>{[t.due_on && `${over ? "overdue since" : "due"} ${t.due_on}`, t.detail].filter(Boolean).join(" · ")}</span>}
         {t.wait && <span className="bad sub3" role="alert" data-testid="wait"><b>WAIT, ask the doctor before it is called in.</b> New on the chart since it was ordered: {t.wait}</span>}</>,
@@ -165,7 +156,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
     pill: t.urgent ? ["urgent, late with staff", "bad"] : ["late with staff", "warn"], act: { label: "Open chart", aria: `Open the chart of ${nameOf(t)}`, run: () => go(`/patient?id=${t.patient_id}`) } });
   const w = open && fresh?.find((t) => t.task_id === open.id)?.wait, isNew = w && w !== rows.find((t) => t.task_id === open!.id)?.wait;   // the open form is about a drug that the chart has just ruled out
   return {
-    items: [...rows.map(task), ...(doctor ? [...visits(unread.filter((s) => s.urgent)), ...visits(unread.filter((s) => !s.urgent))].map(scan) : []), ...(doctor ? byPatient(late).flatMap(sameWords).map(behind) : [])],
+    items: [...rows.map(task), ...(doctor ? scanEntries(unread).map(scan) : []), ...(doctor ? byPatient(late).flatMap(sameWords).map(behind) : [])],
     busy: !!open || busy, turn, load, ready: (known || !!stale) && looked, lost: !!(stale || unreadErr || lateErr),
     news: fresh && open && <NewsBar hot={!!isNew} onShow={show}>{isNew ? <b>WAIT, ask the doctor before it is called in. {w}</b> : "The tasks have changed"}</NewsBar>,
     head: <><Say m={msg} />

@@ -42,7 +42,8 @@ function List() {
   const book = useDay(day, desk, () => { void ups.load(); });
   const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), doubles = useDoubles(mayJoin());
   const waiting = useWaitingCalls(!DEMO && (desk || tech)), calls = useDoctorCalls({ on: !DEMO && doctor, answered: tasks.load });
-  const [answering, setAnswering] = useState<Record<string, boolean>>({});   // the call cards that stand open
+  const [came] = useState(() => qs("at"));   // "/patients?at=call <id>": one entry, from "What is left before I go home?" (lib/assistant/leftToday.ts). Its row is brought into sight, unfolded, a call with its answer open
+  const [answering, setAnswering] = useState<Record<string, boolean>>(came.startsWith("call ") ? { [came.slice(5)]: true } : {});   // the call cards that stand open
 
   const phone: Item[] = [...calls.open.map((c): Item => {
     const open = !!answering[c.call_id], who = `${c.first_name} ${c.last_name}`;
@@ -59,6 +60,9 @@ function List() {
   const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
+
+  const met = useRef(false); met.current ||= !!came && all.some((x) => x.key === came); const over1 = !!came && settled && !lost && !met.current, reached = useRef(false);
+  useEffect(() => { reached.current = met.current; });      // brought into sight once, never again when a list is read anew
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
   const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${day}`, [shown, show] = useState(0);
@@ -104,7 +108,7 @@ function List() {
   const TITLE: Record<Group, ReactNode> = { first: "First", here: "Here now", day: book.title, away: AWAY[me] ?? "Not here, needs you", none: "Tasks about nobody in particular",
     done: tech ? "Sent to the doctor today" : doctor ? "Signed today" : book.isToday ? "Checked out, missed or cancelled today" : "Over that day" };
   const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(errText(x)));
-  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} />;
+  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} at={reached.current ? "" : came} />;
   return <>
     <div className="ph"><div><h1>Patients</h1>
       <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && ["", ...(lost ? ["not everything could be loaded"] : sub)].join(" · ")}</div></div>
@@ -114,6 +118,7 @@ function List() {
     {DEMO && doctor && <AssistantHint />}
     <div className="listhead">
       {err && <p className="bad" role="alert">{err}</p>}
+      {over1 && <p className="warn" role="status" data-testid="at-gone">What you came for does not stand on this list now: it is finished, or it stands elsewhere, on the patient’s visit for example.</p>}
       {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{doubles.head}
     </div>
     {book.head}
