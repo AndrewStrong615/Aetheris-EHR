@@ -1,23 +1,126 @@
 "use client";
-// Find or register a patient, then open the chart.
-import { useEffect, useState } from "react";
-import { api, errText, go, link } from "@/lib/api";
+// The one patient list (andrew, 2026-12-31: "too many lists of people, make it simple, one organized list"). It took the place of Today, Schedule, Tasks and Patients.
+// One row per patient, whatever is open for them, from top to bottom: First (must not wait) · Here now · the bookings of the day (front desk) · Not here, needs you (the oldest first) ·
+// tasks about nobody · what is over for today, folded. Each kind of work is a source of its own (components/list/use*.tsx) and keeps its own rules; lib/patientList.ts puts them
+// together, and its test proves that nobody gets lost there. Anybody else is found with the search in the menu (Ctrl K).
+// NOTHING MOVES while a form is open or an answer is begun: what is new is announced at the bottom of the window. After the list has changed, a press within 0.7 seconds does nothing: it was
+// meant for what stood there before.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { api, DEMO, errText, go, qs, role, type Role } from "@/lib/api";
+import { awaits, HANDED } from "@/lib/assistant/handover";
+import { startVisit } from "@/lib/assistant/useCommands";
+import { shortcutBlocked } from "@/lib/keys";
+import { arrange, GROUPS, hold, shape, type Group, type Row } from "@/lib/patientList";
 import { mayJoin } from "@/components/JoinCharts";
-import { Shell } from "@/components/Shell";
-import { PatientPicker, Who, type Patient } from "@/components/PatientPicker";
-import { TryAgain } from "@/components/TryAgain";
+import { AssistantHint, LEFT_OUT } from "@/components/Demo";
+import { DemoReset, Shell } from "@/components/Shell";
+import { CallWords, NewsBar, useDoctorCalls, useWaitingCalls } from "@/components/Calls";
+import { PatientPicker } from "@/components/PatientPicker";
+import { nameOf, PatientRow, type Item } from "@/components/list/Rows";
+import { useDay } from "@/components/list/useDay";
+import { useDoubles } from "@/components/list/useDoubles";
+import { useFollowUps } from "@/components/list/useFollowUps";
+import { useTasks } from "@/components/list/useTasks";
+import { useToMove } from "@/components/list/useToMove";
+import { useVisits } from "@/components/list/useVisits";
+import { minsSince, span } from "@/lib/time";
 
-export default function Patients() {
-  const [doubles, setDoubles] = useState<[Patient, Patient][]>([]), [lost, setLost] = useState("");   // lost: why they could not be loaded
-  const load = () => api("/auth/me").then(() => (mayJoin() ? api("/chart-doubles").then((x) => { setDoubles(x); setLost(""); }) : undefined)).catch((x) => { if (mayJoin()) setLost(errText(x)); });
-  useEffect(() => void load(), []);   // a new tab knows the role only after an answer
-  return (
-    <Shell crumb={<b>Patients</b>}>
-      <div className="ph"><div><h1>Patients</h1><div className="sub">Find a chart by any part of the name, the phone number or the birthday. Ctrl K finds patients from any page.</div></div></div>
-      <PatientPicker action="Open chart" onPick={(p) => go(`/patient?id=${p.patient_id}`)} />
-      <TryAgain what="Could not check for patients with two charts." err={lost} again={load} />
-      {doubles.length > 0 && <div className="box" style={{ marginTop: 24 }} data-testid="doubles"><h3>Two charts, one person? <span className="r">allergies on one are not seen on the other</span></h3>
-        {doubles.map(([a, b]) => <div key={a.patient_id + b.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><span style={{ display: "block" }}><Who p={a} /></span><Who p={b} /></span><a className="btn" href={link(`/join?a=${a.patient_id}&b=${b.patient_id}`)}>Compare</a></div>)}</div>}
-    </Shell>
-  );
+const AWAY: Partial<Record<Role, string>> = { biller: "To do" };
+const WAIT_FOR_ALL = 1500;   // ms: a list that answers later than this comes in by itself; until then one line says "Loading"
+
+// Shell shows its content only once the server has said who is signed in, so everything below knows the role from the beginning.
+export default function Patients() { return <Shell crumb={<b>Patients</b>}><List /></Shell>; }
+
+function List() {
+  const me = role() ?? "biller", tech = me === "technician", doctor = me === "provider", desk = me === "frontdesk" || me === "admin", clinical = doctor || tech || me === "admin";
+  const [day, setDay] = useState(desk || !!qs("call") || qs("show") === "day" || awaits("book", "move", "day"));   // the bookings: the desk's work; anybody else sees them when they ask
+  const [pick, setPick] = useState<"" | "walk-in" | "find">(qs("show") === "find" || awaits("register") ? "find" : "");
+  const [err, setErr] = useState(""), [folded, setFolded] = useState(true);
+  useEffect(() => { const f = () => { if (awaits("book", "move", "day")) setDay(true); }; addEventListener(HANDED, f, true); return () => removeEventListener(HANDED, f, true); }, []);   // told to the assistant while the page is open
+
+  const ups = useFollowUps(desk), tasks = useTasks(me), visits = useVisits(clinical, me);
+  const book = useDay(day, desk, () => { void ups.load(); });
+  const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), doubles = useDoubles(mayJoin());
+  const waiting = useWaitingCalls(!DEMO && (desk || tech)), calls = useDoctorCalls({ on: !DEMO && doctor, answered: tasks.load });
+  const [answering, setAnswering] = useState<Record<string, boolean>>({});   // the call cards that stand open
+
+  const phone: Item[] = [...calls.open.map((c): Item => {
+    const open = !!answering[c.call_id], who = `${c.first_name} ${c.last_name}`;
+    return { key: `call ${c.call_id}`, pid: c.patient_id, p: c, testid: "call-row", group: c.first ? "first" : "away", rank: 0, at: c.taken_at, time: span(minsSince(c.taken_at)), what: `called: “${c.said}”`,
+      line: <><CallWords c={c} />{!open && calls.begun(c.call_id) && <span className="warn">You have begun an answer: it is not sent yet.</span>}</>,
+      pill: c.state === "told" ? ["not told yet", "bad"] : c.state === "callback" ? ["to call back", c.first ? "bad" : "warn"] : c.first ? ["on the phone", "bad"] : ["called"], body: calls.card(c), open,
+      act: { label: open ? "Close" : "Answer", aria: `${open ? "Close the call" : "Answer the call"} of ${who}`, open, run: () => setAnswering((x) => ({ ...x, [c.call_id]: !open })) } };
+  }), ...waiting.rows.map((c): Item => ({ key: `call ${c.call_id}`, pid: c.patient_id, p: c, testid: "waits-row", group: c.first ? "first" : "away", rank: 0, at: c.taken_at, time: span(minsSince(c.taken_at)), what: `called: “${c.said}”`, line: waiting.line(c), pill: ["with the doctor", c.first ? "bad" : ""] }))];
+
+  // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
+  const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || book.isToday && !book.rows.some((a) => `visit ${a.encounter_id}` === x.key));
+  const sources = [visits, tasks, book, ups, toMove, doubles], all = [...seen, ...phone, ...book.items, ...toMove.items, ...tasks.items, ...ups.items, ...doubles.items];
+  const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, [late, setLate] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
+  const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
+
+  // ---------- one row per patient; nothing moves while somebody is in the middle of something
+  const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${day}`, [shown, show] = useState(0);
+  const last = useRef<{ view: string; rows: Row<Item>[] } | null>(null), was = last.current, here = `${view} ${shown}`;
+  let rows: Row<Item>[], fresh: Item[] = [];
+  if (busy && come.current && was?.view === here) ({ rows, fresh } = hold(was.rows, all, (a, b) => ({ ...b, next: a.next })));
+  else rows = arrange(all);
+  if (come.current) last.current = { view: here, rows };
+  const hot = fresh.find((x) => x.group === "first" && x.p?.last_name);
+
+  // ---------- a press right after something moved was meant for what stood there before
+  const box = useRef<HTMLDivElement>(null), stood = useRef(""), timer = useRef<ReturnType<typeof setTimeout>>(undefined), look = come.current ? shape(rows) : "";
+  useLayoutEffect(() => {
+    const el = box.current, now = `${look}\n${el?.offsetTop}`;
+    if (el && stood.current && stood.current !== now) { el.dataset.moved = ""; clearTimeout(timer.current); timer.current = setTimeout(() => { delete el.dataset.moved; }, 700); }
+    if (look) stood.current = now;
+  });
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const next = rows.flatMap((r) => (r.items[0].next && r.items[0].visit ? [r.items[0]] : []))[0];
+  useEffect(() => {
+    const key = (ev: KeyboardEvent) => { if (ev.key === "n" && next && !shortcutBlocked(ev)) { ev.preventDefault(); next.visit!(); } };
+    addEventListener("keydown", key); return () => removeEventListener("keydown", key);
+  });
+
+  const inGroup = (g: Group) => rows.filter((r) => r.group === g), over = inGroup("done");
+  const day1 = (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status) && !e.left_unseen), signed = (visits.rows ?? []).length - (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status)).length;
+  const isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r)).length;
+  const sub = doctor ? [`${day1.length} here`, `${needs} not here need${needs === 1 ? "s" : ""} you`, `${signed} signed`]
+    : tech ? [`${day1.filter((e) => !e.intake_done_at).length} wait for you`, `${needs} not here need${needs === 1 ? "s" : ""} you`, `${(visits.rows ?? []).filter((e) => e.intake_done_at).length} sent to the doctor`]
+    : desk ? [...(book.isToday ? [`${book.rows.filter((a) => a.status === "scheduled").length} still to come`] : []), `${needs} to call, book or print`] : [`${needs} to do`];
+  const TITLE: Record<Group, ReactNode> = { first: "First", here: "Here now", day: book.title, away: AWAY[me] ?? "Not here, needs you", none: "Tasks about nobody in particular",
+    done: tech ? "Sent to the doctor today" : doctor ? "Signed today" : book.isToday ? "Checked out, missed or cancelled today" : "Over that day" };
+  const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(errText(x)));
+  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} />;
+  return <>
+    <div className="ph"><div><h1>Patients</h1>
+      <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && <> · {sub.join(" · ")}</>}</div></div>
+      <div className="r row">{day && book.tools}{doctor && <button onClick={() => setPick(pick === "walk-in" ? "" : "walk-in")} aria-expanded={pick === "walk-in"}>{pick === "walk-in" ? "Close" : "+ Walk-in"}</button>}{day && book.add}</div></div>
+    {pick === "walk-in" && <div className="card"><PatientPicker key="walk-in" action="Start visit" onPick={(p) => walkIn(p.patient_id)} /></div>}
+    {pick === "find" && <div className="card"><PatientPicker key="find" action="Open chart" onPick={(p) => go(`/patient?id=${p.patient_id}`)} /><button className="mini" onClick={() => setPick("")}>Close</button></div>}
+    {DEMO && doctor && <AssistantHint />}
+    <div className="listhead">
+      {err && <p className="bad" role="alert">{err}</p>}
+      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{doubles.head}
+    </div>
+    {book.head}
+    {calls.anything && <section ref={calls.all} tabIndex={-1} aria-label="Answered calls" data-testid="calls-above">{calls.above}</section>}
+    {!come.current ? <div className="nextcard skel" aria-busy="true"><span /><span /><span /></div> : (
+      <div className="qlist one" ref={box} aria-label="Patients" role="region" data-testid="patient-list">
+        {rows.length === 0 && !day && <div className="empty big" data-testid="empty-day"><b>{settled ? me === "biller" ? "No tasks waiting." : "Nobody is here, and nobody needs you." : "Loading…"}</b>
+          <span>{clinical ? "Patients appear here as soon as the front desk checks them in." : "New ones appear here by themselves."}</span>
+          <span className="row">{doctor && <button className="primary" onClick={() => setPick("walk-in")}>Start a walk-in</button>}{DEMO && <DemoReset className="" />}</span></div>}
+        {GROUPS.filter((g) => g !== "done").map((g) => { const some = inGroup(g); return (some.length > 0 || g === "day" && day) && <section key={g} aria-labelledby={`g-${g}`} data-group={g}>
+          <h2 className={"grp" + (g === "first" ? " urg" : "")} id={`g-${g}`}>{g === "first" && <i className="sdot urg" aria-hidden="true" />}<span>{TITLE[g]}</span>{some.length > 0 && <em>{some.length}</em>}</h2>
+          {some.map(row)}</section>; })}
+        {over.length > 0 && <section data-group="done"><button className="fold1" aria-expanded={!folded} onClick={() => setFolded(!folded)}><span aria-hidden="true">{folded ? "▸" : "▾"}</span> {TITLE.done} <em>{over.length}</em></button>
+          {!folded && over.map(row)}</section>}
+      </div>)}
+    {come.current && !settled && <p className="muted sm" role="status">Still loading a part of the list…</p>}
+    <p className="wlfoot">{next && <span className="kh"><kbd>N</kbd> opens the next patient</span>}
+      {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><button className="link" onClick={() => alert(LEFT_OUT)}>What the demo leaves out…</button><DemoReset className="link" /></>}</p>
+    <div className="newsbars">{calls.bar}{tasks.news}
+      {fresh.length > 0 && <NewsBar hot={!!hot} onShow={() => show((n) => n + 1)}>{hot ? <b>First: {nameOf(hot.p!)}</b> : "The list has changed"}</NewsBar>}</div>
+  </>;
 }

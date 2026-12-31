@@ -508,7 +508,7 @@ export default function Visit() {
   const signedNote = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
 
   return (
-    <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}
+    <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}
       right={WORKSPACE_ENABLED ? <a className="btn" href={link(`/visit?id=${id}`)} data-testid="to-workspace">Use the new visit screen</a> : undefined}>
       {/* A. Patient header: identity, status, allergies, alerts, technician measurements */}
       <div className="card banner">

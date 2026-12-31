@@ -40,7 +40,7 @@ export function AssistantBar({ me, page }: { me: Role; page: string }) {
 const UNREAD = /^\s*(?:please\s+|(?:can|could) you\s+)*(?:add|put|enter|record|write down|book|schedule|reschedule|cancel|move|register|make (?:an?|the) app)\b|\b(?:is|was) (?:also )?(?:not )?allergic to\b/i;
 type Choice = { words: string; said?: string; /** the same in our own wording */ say?: string; rows: Patient[]; none: string } | null;
 function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
-  const here = useHere(), doctor = me === "provider", today = page === "/worklist";
+  const here = useHere(), doctor = me === "provider", today = page === "/patients";
   const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [help, setHelp] = useState<"" | "asked" | "lists" | "unread" | "wanted">("");
   const page0 = useRef(""); page0.current = here?.patient_id ?? "";
   const n = useRef(0), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), shown = useRef("");
@@ -109,7 +109,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   // what came of the words, for the conversation: the answer itself, and never of whom it does not say so
   useEffect(() => { if (read) thread.came(read, [asked?.enc]); }, [read]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (clinic.x?.c?.line) thread.came(clinic.x.c.line); }, [clinic.x?.c?.line, clinic.x?.n]);
-  useEffect(() => { const say = err || choice?.none || (help === "unread" ? "Not understood, nothing was done." : help === "asked" ? "Not understood." : help === "lists" ? "The lists on Today and Schedule show that." : ""); if (say) thread.came(say); }, [err, choice, help]);
+  useEffect(() => { const say = err || choice?.none || (help === "unread" ? "Not understood, nothing was done." : help === "asked" ? "Not understood." : help === "lists" ? "The patient list shows that." : ""); if (say) thread.came(say); }, [err, choice, help]);
   // "Go to her insurance", said on another page; and which pages were seen, for "go back"
   useEffect(() => { thread.step(); const x = handed("part"), p = x && PARTS.find((y) => y.key === x.part); 
     // somebody who has just typed here and was taken to this page goes on typing; not on a tablet (its keyboard would cover the page), and not when the page put the cursor into a form
@@ -136,7 +136,7 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     <Talk hide={some} here={here?.patient_id} ask={(t) => run(t, "typed")} />
     <ReaderLine again={(t) => run(t, "typed")} />
     <Cards c={cmd} examples={(e) => { setQ(e); cmd.close(); box.current?.focus(); }} />
-    {help && !cmd.card && <section className="cmd">{help !== "wanted" && <p className="ans warn" role="status" data-testid="bar-not">{help === "unread" ? "Nothing was done: I could not read all of that. Please say one thing at a time, in simple words." : help === "lists" ? "The lists on Today and Schedule show that." : "I did not understand that as something to do. Questions about a patient’s record are answered for doctors only."}</p>}{help === "lists" && <p className="acts">{[["/worklist", "Open Today"], ["/schedule", "Open the schedule"]].filter(([h]) => NAV[me].some(([x]) => x === h)).map(([h, l]) => <button key={h} onClick={() => leaveTo(h)} data-testid="bar-list">{l}</button>)}</p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
+    {help && !cmd.card && <section className="cmd">{help !== "wanted" && <p className="ans warn" role="status" data-testid="bar-not">{help === "unread" ? "Nothing was done: I could not read all of that. Please say one thing at a time, in simple words." : help === "lists" ? "The patient list shows that." : "I did not understand that as something to do. Questions about a patient’s record are answered for doctors only."}</p>}{help === "lists" && <p className="acts"><button onClick={() => leaveTo("/patients")} data-testid="bar-list">Open the patient list</button></p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
     {choice && <section className="cmd" data-testid="bar-choose"><p className="ans" role="status">{choice.none}</p>{choice.rows.length > 0 ? <ul className="people">{choice.rows.map((p) => <li key={p.patient_id}><button onClick={() => void askOf(p, choice.words, false, choice.said, choice.say)} data-testid="bar-pick" data-patient={p.patient_id}><Who p={p} /></button></li>)}</ul> : <PatientPicker find action="Ask about" onPick={(p) => askOf(p, choice.words)} />}<p className="q small muted">You asked: “{choice.said ?? choice.words}”</p></section>}
     <ClinicAnswer a={clinic} hide={!!here} {...(here && { own: { id: here.patient_id, name: here.first_name, ask: () => clinic.x && void askOf(here, clinic.x.words, true) } })} close={() => close(true)} />
     {asked && <Answer key="answer" x={asked} open={open} ask={(t) => void askOf(asked.enc as Here, t)} close={(back) => close(back)} read={setRead} />}

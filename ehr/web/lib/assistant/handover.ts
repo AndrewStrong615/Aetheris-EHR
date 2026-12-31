@@ -36,3 +36,5 @@ export function handed<K extends Handover["to"]>(to: K, mine: (x: Extract<Handov
     sessionStorage.removeItem(KEY); if (good) filled = whose(x) || filled; return good ? x : null;
   } catch { return null; }
 }
+/** Is something of this kind waiting to be read? It stays where it is. */
+export function awaits(...to: Handover["to"][]) { try { const { x, by, at } = JSON.parse(sessionStorage.getItem(KEY) ?? "null") ?? {}; return !!x && to.includes(x.to) && by === claim("sub") && Date.now() - at < GOOD; } catch { return false; } }

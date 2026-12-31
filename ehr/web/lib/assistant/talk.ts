@@ -21,7 +21,7 @@ export type Talk =
   | { do: "part"; part: Part; who: string; /** "go to ...": only that. "show ..." may be a question about the record */ go: boolean };
 
 // ---------- the parts of a page that can be asked for ----------
-/** at: the page it stands on; "chart" = the page of the patient. find: its heading there, as it is written. */
+/** at: the page it stands on; "chart" = the page of the patient. find: its heading there, as it is written; on the patient list, what a row says it is (components/list/Rows.tsx `data-what`). */
 export type Part = { key: string; label: string; say: RegExp; at: string; find: RegExp };
 const part = (key: string, label: string, say: string, at: string, find: RegExp): Part => ({ key, label, say: new RegExp(`^(?:${say})(?: (?:section|part|box|list|area|page))?$`, "i"), at, find });
 export const PARTS: Part[] = [
@@ -33,8 +33,8 @@ export const PARTS: Part[] = [
   part("followups", "Follow-ups", "follow[- ]?ups?|recalls?|return visits?", "chart", /^(?:Follow-ups|Recalls)/), part("open", "Still open", "open (?:items|tasks|orders|work)|(?:her|his|their) tasks|orders?", "chart", /^(?:Still open|Open items)/),
   part("calls", "Phone calls", "(?:phone )?calls|call history", "chart", /^(?:Phone calls|The patient called|Patient called)/), part("access", "Who opened this chart", "access log|who opened (?:this|the|her|his) chart|audit log", "chart", /^Who opened this chart/),
   part("lastvisit", "Last visit", "last visit(?: note)?|last plan", "chart", /^Last visit/),
-  part("phones", "Patients’ calls", "(?:phone|patient|patients'|waiting|open) calls|calls that wait(?: for a doctor)?|phone list|callbacks?", "/tasks", /^(?:Patients['’] calls|Calls that wait)/), part("tobook", "Follow-ups to book", "follow[- ]?ups to book|(?:the )?recall list|recalls to book|return visits to book", "/tasks", /^Follow-ups to book/),
-  part("unread", "Unread scans", "unread (?:scans?|images?|imaging|octs?|results?)|(?:scans?|images?) to read", "/tasks", /unread|to read|^Read /i),
+  part("phones", "Patients’ calls", "(?:phone|patient|patients'|waiting|open) calls|calls that wait(?: for a doctor)?|phone list|callbacks?", "/patients", /called: “/), part("tobook", "Follow-ups to book", "follow[- ]?ups to book|(?:the )?recall list|recalls to book|return visits to book", "/patients", /return visit to book/),
+  part("unread", "Unread scans", "unread (?:scans?|images?|imaging|octs?|results?)|(?:scans?|images?) to read", "/patients", /scans? to read/),
   part("hours", "Opening hours", "opening hours|clinic hours|office hours|working hours|hours", "/balances", /^Opening hours/), part("closed", "Closed days", "closed days|closing days|holidays|days? (?:off|away)|vacations?", "/balances", /^Closed days/),
   part("clinic", "Your clinic", "clinic (?:details|address|settings|name)|our address", "/balances", /^Your clinic/), part("rules", "Billing rules", "billing rules|write[- ]?off (?:limit|rules)|self[- ]pay discount", "/balances", /^Billing rules/),
   part("password", "Change your password", "(?:change )?(?:my |your )?password|(?:my )?(?:settings|profile|preferences)", "/sessions", /^(?:Change your password|Where you)/), part("newstaff", "Add a person", "(?:add|invite|create) (?:an? )?(?:new )?(?:staff member|person|doctor|physician|technician|biller|colleague|user|employee|account)|new (?:staff member|doctor|physician|technician|biller|colleague|user|employee|account)|(?:staff members?|staff accounts?|employees?|user accounts?)", "/staff", /^Add a person/),
@@ -52,11 +52,11 @@ export type How = { key: string; say: RegExp; lines: string[]; /** words that ca
 const how = (key: string, say: string, lines: string[], more: Partial<How> = {}): How => ({ key, say: new RegExp(say, "i"), lines, ...more });
 export const HOWS: How[] = [
   how("move", "\\b(?:move|change|reschedule|cancel)\\b.*\\b(?:appointment|booking|visit|time)|\\breschedule\\b", ["Say whose booking and the new day. I list the bookings, you press the right one."], { example: "Move Nora’s appointment to Friday" }),
-  how("checkin", "\\bcheck(?:ing)?\\b.*\\bin\\b|\\barriv", ["Say who is here, or press Check in on their row of the schedule."], { example: "Check in Nora", path: "/schedule", label: "Open the schedule" }),
-  how("book", "\\b(?:book|schedule|make)\\b.*\\b(?:patient|appointment|visit|somebody|someone|follow)|\\bappointments?\\b|^book", ["Say who and when. I fill the form in, you press Book."], { example: "Book Nora next Tuesday at 10:30 for a pressure check", path: "/schedule", label: "Open the schedule" }),
+  how("checkin", "\\bcheck(?:ing)?\\b.*\\bin\\b|\\barriv", ["Say who is here, or press Check in on their row of the list."], { example: "Check in Nora", path: "/patients?show=day", label: "Open the schedule" }),
+  how("book", "\\b(?:book|schedule|make)\\b.*\\b(?:patient|appointment|visit|somebody|someone|follow)|\\bappointments?\\b|^book", ["Say who and when. I fill the form in, you press Book."], { example: "Book Nora next Tuesday at 10:30 for a pressure check", path: "/patients?show=day", label: "Open the schedule" }),
   how("register", "\\b(?:register|add|create|enter|new)\\b.*\\b(?:new )?(?:patient|chart)\\b", ["Say the name and birthday. The form opens filled in, and it asks if that patient is here already."], { example: "Register Maria Garcia 3/14/1950", path: "/patients", label: "Open Patients" }),
   how("allergy", "\\ballerg", ["Say what and for whom. You see the entry first, then press Add."], { example: "Add an allergy to sulfa (hives) for Nora" }),
-  how("rx", "\\bprescri|\\brefill|\\border\\b", ["That happens in the visit: dictate it, or type it to me there. It becomes a line of the note, and signing sends it on."], { path: "/worklist", label: "Open Today" }),
+  how("rx", "\\bprescri|\\brefill|\\border\\b", ["That happens in the visit: dictate it, or type it to me there. It becomes a line of the note, and signing sends it on."], { path: "/patients", label: "Open the patient list" }),
   how("medicine", "\\b(?:medication|medicine|drug|drop)s?\\b", ["Say what the patient takes. You see the entry first, then press Add. In a visit, a new prescription goes into the note instead."], { example: "Nora takes latanoprost at bedtime, both eyes" }),
   how("problem", "\\b(?:problem|diagnosis)\\b", ["Say what and for whom. You see the entry first, then press Add."], { example: "Add glaucoma, both eyes, to Nora’s problems" }),
   how("scan", "\\b(?:scan|image|photo|picture|oct)s?\\b", ["A technician adds them on the intake page of the visit. On the chart they stand behind Images."]),

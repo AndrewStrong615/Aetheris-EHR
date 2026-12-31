@@ -129,7 +129,7 @@ export default function Intake() {
     if (await save(next)) setMsg({ text: "Saved", cls: "ok" });
   }
   async function done() {
-    try { await api(`/encounters/${id}/intake-done`, { method: "POST" }); go("/worklist"); }
+    try { await api(`/encounters/${id}/intake-done`, { method: "POST" }); go("/patients"); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
 
@@ -194,7 +194,7 @@ export default function Intake() {
       {orders.length > 0 && (
         <div className="callout" style={{ marginBottom: 14 }}><b>Orders still open from earlier visits. Check them while the patient is here.</b>
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}
-          <a className="btn" style={{ marginTop: 8 }} href={link("/tasks")}>Mark it done on the Tasks page</a>
+          <a className="btn" style={{ marginTop: 8 }} href={link("/patients")}>Mark it done on the patient list</a>
         </div>)}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       {!locked && words.length > 0 && <div className="urgline" style={{ margin: "0 0 14px" }} data-testid="urgent-words"><b>Urgent: {say({ reasons: words })}</b><span>{enc.urgent.noted_by ? `${enc.urgent.noted_by} has seen this.` : "On top of the doctor's list until they begin."}</span></div>}

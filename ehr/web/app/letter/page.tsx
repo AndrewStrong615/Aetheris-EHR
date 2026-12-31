@@ -28,7 +28,7 @@ export default function LetterPage() {
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
   const open = l && !l.sent_at && l.task_status === "open";
   usePatientHere(l);
-  useEffect(() => askBeforeLeaving(() => open && (printed || typed.current) ? "Nobody has written down yet how this letter went out, so it stays on the task list. Leave anyway?" : ""), [open, printed]);
+  useEffect(() => askBeforeLeaving(() => open && (printed || typed.current) ? "Nobody has written down yet how this letter went out, so it stays on the patient list. Leave anyway?" : ""), [open, printed]);
   const changed = () => { typed.current = true; if (printed) { setPrinted(false); setStale(true); } };      // the paper names somebody else now
   const sent = async (how: string) => {
     if (busy) return;
@@ -41,9 +41,9 @@ export default function LetterPage() {
   };
   const again = <TryAgain what={l ? "This page could not be refreshed." : "The letter could not be loaded."} err={lost} again={() => load(id)} />;
   if (!l) return <Shell crumb={<b>Letter</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
-  const c = l.content, back = role() === "provider" ? `/visit?id=${l.encounter_id}` : "/tasks";
+  const c = l.content, back = role() === "provider" ? `/visit?id=${l.encounter_id}` : "/patients";
   return (
-    <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Tasks"}</a><span aria-hidden="true">›</span><b>Letter to {l.label}</b></>}>
+    <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Patients"}</a><span aria-hidden="true">›</span><b>Letter to {l.label}</b></>}>
       <div className="noprint">
         <h1>{l.corrects ? "Corrected letter" : "Letter"} to {l.label}</h1>
         <Msg m={msg} />{again}
@@ -61,7 +61,7 @@ export default function LetterPage() {
             <span className="muted">{stale ? "print it again, then say how it went out:" : "then say how it went out:"}</span>
             {Object.entries(HOW).map(([k, t]) => <button key={k} disabled={busy || stale || name.trim().length < 2} onClick={() => void sent(k)}>{t}</button>)}
           </div>
-          <p className="muted small">Nothing is sent from here. Cannot be sent? Close it on the <a href={link("/tasks")}>Tasks page</a> with the reason.</p></>}
+          <p className="muted small">Nothing is sent from here. Cannot be sent? Close it on the <a href={link("/patients")}>patient list</a> with the reason.</p></>}
       </div>
       <article className="letter" aria-label="The letter" data-testid="letter">
         <header><b>{c.clinic}</b>{c.clinic_address && <div>{c.clinic_address}</div>}</header>

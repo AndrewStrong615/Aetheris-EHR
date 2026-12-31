@@ -18,7 +18,7 @@ import * as thread from "./thread";
 
 export type How = "typed" | "said";
 /** Pages by the names people give them, for a name that is nearly one of these. */
-export const PAGES: Record<string, string> = { schedule: "/schedule", calendar: "/schedule", patients: "/patients", tasks: "/tasks", claims: "/claims", balances: "/balances", reports: "/reports", staff: "/staff", sessions: "/sessions", today: "/worklist", worklist: "/worklist" };
+export const PAGES: Record<string, string> = { schedule: "/patients?show=day", calendar: "/patients?show=day", patients: "/patients", tasks: "/patients", claims: "/claims", balances: "/balances", reports: "/reports", staff: "/staff", sessions: "/sessions", today: "/patients", worklist: "/patients" };
 type Of<K extends Cmd["do"]> = Extract<Cmd, { do: K }>;
 export type Entry = Of<"allergy"> | Of<"medicine"> | Of<"problem">;
 type Act = { label: string; go: () => unknown; main?: boolean; /** the press stores something: a "yes" that was only heard is not enough */ stores?: boolean };
@@ -34,8 +34,8 @@ export const ROLES: Record<Of<"task">["role"], string> = { frontdesk: "the front
 export const nameOf = (p: { first_name: string; last_name: string }) => `${p.first_name} ${p.last_name}`;
 const local = (d = new Date()) => d.toLocaleDateString("en-CA"), over = (e: any) => ["signed", "billed", "cancelled"].includes(e.status);
 /** Which pages a role may open beside its own menu. */
-const MORE: Record<string, Role[]> = { "/schedule": ["provider", "technician"], "/claims/prices": ["admin"], "/sessions": ["provider", "technician", "frontdesk", "biller", "admin"], ...(!DEMO && { "/bring": ["admin"] }) };
-export const mayOpen = (me: Role, path: string) => NAV[me].some(([h]) => h === path) || !!MORE[path]?.includes(me);
+const MORE: Record<string, Role[]> = { "/claims/prices": ["admin"], "/sessions": ["provider", "technician", "frontdesk", "biller", "admin"], ...(!DEMO && { "/bring": ["admin"] }) };
+export const mayOpen = (me: Role, path: string) => NAV[me].some(([h]) => h === path.split("?")[0]) || !!MORE[path]?.includes(me);
 const ROLE = (me: Role) => ({ clinical: ["provider", "technician", "admin"].includes(me), front: me !== "biller", money: ["frontdesk", "biller", "admin"].includes(me) });
 const NOT_HERE = "Not in this demo.";
 
@@ -152,7 +152,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
       void (async () => {      // booked already, on whatever day the form had in the end: then that very booking is moved, and no second one is made beside it
         const old = l.booked ? ((await api<any>(`/patients/${who.patient_id}`)).appointments ?? []).find((a: any) => a.status === "scheduled" && a.appointment_id === l.booked) : null; if (m !== n.current) return;
         if (!old || !ROLE(me!).front) return act(m, words, [{ ...c, ...(l.booked && { do: "book" }), day, time } as Cmd], who, () => true);
-        thread.about({ p: who, cmd: { do: "move", who: "", day, time } }); close(); thread.came(goneTo("/schedule", nameOf(who), { to: "move" }), [who]); leaveWith("/schedule", { to: "move", a: { ...who, ...old, first_name: who.first_name, last_name: who.last_name }, day, time });
+        thread.about({ p: who, cmd: { do: "move", who: "", day, time } }); close(); thread.came(goneTo("/patients", nameOf(who), { to: "move" }), [who]); leaveWith("/patients", { to: "move", a: { ...who, ...old, first_name: who.first_name, last_name: who.last_name }, day, time });
       })().catch((x) => put(m, { is: "say", words, lines: [errText(x)], bad: true })); return true;
     }
     if (t.do === "other" && (l?.q || l?.cmd)) {
@@ -165,7 +165,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
 
   const undo = (d: thread.Did[], words: string): boolean => {
     const { me } = now.current, m = ++n.current, say = (lines: string[], acts?: Act[]) => { whom.current = { n: m, p: d[0].p as Patient | null }; put(m, { is: "say", words, lines, acts }); return true; };
-    const gone = d[0]; if (gone.what === "cancelled") return say([`A cancelled booking cannot be taken back. Book ${gone.p.first_name} again for the same time?`], [{ label: "Open the form, filled in", main: true, go: () => { close(); leaveWith("/schedule", { to: "book", p: gone.p as Patient, ...gone.slot }); } }]);
+    const gone = d[0]; if (gone.what === "cancelled") return say([`A cancelled booking cannot be taken back. Book ${gone.p.first_name} again for the same time?`], [{ label: "Open the form, filled in", main: true, go: () => { close(); leaveWith("/patients", { to: "book", p: gone.p as Patient, ...gone.slot }); } }]);
     // a task belongs to whoever has it on the list: the others can only be told
     if (gone.what === "tasks" && gone.role !== me && me !== "admin") return say([`That stands on the list of ${ROLES[gone.role as "biller"]} already. Only they can take it off.`], [{ label: `Tell ${ROLES[gone.role as "biller"]} that it is not needed`, main: true, go: () => { const k = ++n.current; put(k, { is: "task", words, p: gone.p as Patient | null, role: gone.role, title: `Not needed any more, sent by mistake: ${gone.title}`.slice(0, 300) }); } }]);
     if (!ROLE(me!).clinical && gone.what !== "tasks") return say(["A technician or a doctor takes that off the chart again."], [{ label: "Tell the technician", main: true, go: () => { const k = ++n.current; put(k, { is: "task", words, p: gone.p as Patient | null, role: "technician", title: `Please take off again, entered by mistake: ${d.map((x) => x.label).join(", ")}` }); } }]);
@@ -239,21 +239,21 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
     // a slow answer never takes the page away under somebody who has gone on typing or pressing: then it is a button
     if (c.do === "open") return open(mine, words, c, p, (path, x) => (mine !== n.current ? undefined : still() ? away(path, x) : say([`${name} is found.`], [{ label: `Open ${name}`, main: true, go: () => away(path, x) }])), away, say);
     if (c.do === "phone") return say([`${name}: ${[p.phone ? `phone ${p.phone}` : "no phone number on file", p.dob && `born ${p.dob.slice(5, 7)}/${p.dob.slice(8, 10)}/${p.dob.slice(0, 4)}`].filter(Boolean).join(", ")}.`]);
-    if (c.do === "book") return may.front ? away("/schedule", { to: "book", p, day: c.day, time: c.time, reason: c.reason, doctor: c.doctor }) : say(["The front desk books visits."]);
+    if (c.do === "book") return may.front ? away("/patients", { to: "book", p, day: c.day, time: c.time, reason: c.reason, doctor: c.doctor }) : say(["The front desk books visits."]);
     if (c.do === "call") return me === "provider" ? say([`Calls are written down on ${name}’s page by whoever is on the phone. To ask them: “Tell the front desk to call ${name}”.`]) : DEMO ? say([`${NOT_HERE} In the EHR this opens ${name}’s page with the words filled in, and one press sends them to the doctors.`]) : may.front ? away(`/patient?id=${p.patient_id}`, { to: "call", patient_id: p.patient_id, said: c.said }) : say(["The front desk writes calls down."]);
     if (c.do === "walkin") return !may.clinical || me === "admin" ? say(["A doctor or a technician starts a visit. The front desk books the patient and checks them in."]) : say([`Start a visit for ${name} today?`, about(p)], [{ label: `Start a visit for ${name}`, main: true, stores: true, go: () => startVisit(p.patient_id, me).then((path) => away(path)).catch((x) => put(mine, { is: "say", words, lines: [errText(x)], bad: true })) }]);
     if (c.do === "move" || c.do === "cancel" || c.do === "checkin") {
       if (!may.front) return say(["The front desk does that."]);
       const today = local(), rows: any[] = c.do === "checkin" ? (await api<any[]>(`/appointments?day=${today}`)).filter((a) => a.patient_id === p.patient_id && a.status === "scheduled") : ((await api<any>(`/patients/${p.patient_id}`)).appointments ?? []).filter((a: any) => a.status === "scheduled" && local(new Date(a.starts_at)) >= today).sort((a: any, b: any) => String(a.starts_at).localeCompare(String(b.starts_at))), on = c.do === "cancel" && c.day ? rows.filter((a) => local(new Date(a.starts_at)) === c.day) : [];      // "on Friday": that one, if there is one
-      if (!rows.length) return say([c.do === "checkin" ? `${name} has no booking today that is waiting for a check-in.` : `${name} has no booking ahead.`], [{ label: `Book ${name}`, go: () => away("/schedule", { to: "book", p }) }]);
+      if (!rows.length) return say([c.do === "checkin" ? `${name} has no booking today that is waiting for a check-in.` : `${name} has no booking ahead.`], [{ label: `Book ${name}`, go: () => away("/patients", { to: "book", p }) }]);
       const row = (a: any) => ({ ...p, ...a, first_name: p.first_name, last_name: p.last_name });
       return put(mine, { is: "booked", words, p, what: c.do, rows: on.length ? on : rows, pick: async (a: any) => {
-        if (c.do === "move") return away("/schedule", { to: "move", a: row(a), day: c.day, time: c.time });
+        if (c.do === "move") return away("/patients", { to: "move", a: row(a), day: c.day, time: c.time });
         try {
           const r: any = c.do === "cancel" ? await api(`/appointments/${a.appointment_id}/status`, { body: { status: "cancelled" } }) : await api(`/appointments/${a.appointment_id}/check-in`, { method: "POST" });
           if (c.do === "cancel") thread.did([{ what: "cancelled", label: "the booking", p, slot: { day: local(new Date(a.starts_at)), time: new Date(a.starts_at).toTimeString().slice(0, 5), reason: a.reason ?? "" } }]);
-          say(c.do === "cancel" ? [`Cancelled. ${name} is on the list of follow-ups to book.`] : [`${name} is checked in.`, ...(!r.eligibility ? ["The insurance could not be checked: it is on the task list."] : r.eligibility.active ? [] : ["The insurance is NOT active. Please collect payment details."])], [{ label: "Open the schedule", go: () => leaveTo("/schedule") }]);
-        } catch (x: any) { put(mine, { is: "say", words, bad: true, lines: [x?.detail?.seen_by ? "The doctor has seen this patient today already. Please check in on the schedule, where you can say which visit it is." : errText(x)], acts: [{ label: "Open the schedule", go: () => leaveTo("/schedule") }] }); }
+          say(c.do === "cancel" ? [`Cancelled. ${name} is on the list of follow-ups to book.`] : [`${name} is checked in.`, ...(!r.eligibility ? ["The insurance could not be checked: a task for it is on the list."] : r.eligibility.active ? [] : ["The insurance is NOT active. Please collect payment details."])], [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }]);
+        } catch (x: any) { put(mine, { is: "say", words, bad: true, lines: [x?.detail?.seen_by ? "The doctor has seen this patient today already. Please check in on the schedule, where you can say which visit it is." : errText(x)], acts: [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }] }); }
       } });
     }
     // what stands on the lists of the chart
@@ -328,7 +328,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
   return { card, tell, offer, elsewhere, close, drop, edit, /** words that wait until the entry on the card is decided */ held, /** what an answer in words still lacks */ hint, press: () => setHeld(" "), add, send, waits, about: (p: Patient | null) => { const c = shown.current; if (c?.is === "task") put(c.n, { ...c, p, not: "" }); } };
 }
 const on = (path: string) => location.pathname.replace(/\/$/, "").endsWith(path);
-const pageName = (me: Role, path: string) => NAV[me].find(([h]) => h === path)?.[1] ?? { "/schedule": "Schedule", "/claims/prices": "Prices", "/sessions": "Sessions", "/bring": "Bring patients over" }[path] ?? path.slice(1);
+const pageName = (me: Role, path: string) => NAV[me].find(([h]) => h === path)?.[1] ?? { "/patients?show=day": "Schedule", "/claims/prices": "Prices", "/sessions": "Sessions", "/bring": "Bring patients over" }[path] ?? path.slice(1);
 const dayWords = (d: string) => new Date(`${d}T12:00`).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
 /** What stands in the conversation when a page is left for another one. */
 const goneTo = (path: string, name: string, x?: { to: string; day?: string; time?: string }) => x?.to === "book" ? `Opened the booking form for ${name}${x.day ? `, ${dayWords(x.day)}` : ""}${x.time ? ` at ${new Date(`2000-01-01T${x.time}`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}. Nothing is booked before you press Book.` : x?.to === "move" ? `Opened the booking of ${name} to move it.` : `Opened: ${name}${/^\/visit|^\/intake/.test(path) ? ", the visit" : /^\/(statement|record|summary)/.test(path) ? `, ${path.slice(1).split("?")[0]}` : ", the chart"}.`;
