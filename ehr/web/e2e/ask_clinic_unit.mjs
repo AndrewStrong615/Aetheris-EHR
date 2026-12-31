@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { bare } from "../lib/assistant/ask.ts";
 import { askClinic, clinicAsk, daysOf, namesShot, nextOf } from "../lib/assistant/clinic.ts";
+import { command } from "../lib/assistant/commands.ts";
 import { cannot, instructions } from "../lib/assistant/doing.ts";
 import { heard } from "../lib/assistant/press.ts";
 
@@ -47,6 +48,20 @@ for (const q of SAID.hers) ok(!asked(q), `“${q}” stays with the patient`, JS
 for (const q of Object.keys(ALL.asked)) for (const more of ["or not", "except mine", "in the left eye only", "but not booked with Dr. Kim"]) { const a = asked(`${q} ${more}`); ok(a?.kind !== "all", `“${q} ${more}” is not understood`, JSON.stringify(a)); }
 { const got = []; const c = await askClinic({ kind: "all", all: { problem: "glaucoma", target: true } }, async (path) => (got.push(path), { line: "1 patient of yours.", how: ["a", "b"], notes: ["n"], rows: [{ patient_id: "p1", name: "Gray, Ann", text: "right eye 30, target 18", tag: null }] }), { me: "me" });
   ok(got.join() === "/ask-all?problem=glaucoma&target=true" && c.line === "1 patient of yours." && c.other && c.notes[0] === "Counted: a; and b." && c.rows[0].href === "/patient?id=p1" && !/Gray/.test(c.line + c.notes), "the server's count, the names in the rows alone", JSON.stringify(c)); }
+
+// ---------- "Get me ready for today" (ready.ts) ----------
+const READY = JSON.parse(fs.readFileSync(new URL("../../backend/tests/get_ready_wordings.json", import.meta.url), "utf8")), told = (q, visit) => command(q, { today: "2026-12-30", visit });
+for (const [q, day] of Object.entries(READY.asked)) for (const w of [q, q.replace(/[?]$/, ""), `Please ${q[0].toLowerCase()}${q.slice(1)}`]) { const a = asked(w); ok(a?.kind === "ready" && a.day === day && clinicAsk(w, true)?.kind === "ready", `“${w}” gets the doctor ready for ${day}`, JSON.stringify(a)); ok(!told(w) && !told(w, true), `“${w}” opens nobody's chart`, JSON.stringify(told(w))); }
+for (const q of READY.on_today) ok(clinicAsk(q, true)?.kind === "ready" && asked(q)?.kind !== "ready" && !told(q), `“${q}” means the day only where no record is open`);
+for (const q of READY.other) ok(asked(q)?.kind !== "ready", `“${q}” is something else`, JSON.stringify(asked(q)));
+{ const row = (k, parts, more) => ({ patient_id: `p${k}`, encounter_id: null, times: ["2026-12-30T15:00:00Z"], came: false, name: `Name${k}, Ann`, reason: "check", note_started: false, last: { on: "2026-10-01", by: null }, parts, ...more }), part = (label, ...items) => ({ label, items, more: 0 });
+  const say = async (words, answer) => { const got = [], c = await askClinic(clinicAsk(words, true), async (path) => (got.push(path), path === "/clinic/hours" ? { time_zone: "UTC" } : { day: "2026-12-30", signed: 0, ...answer }), { me: "me", now: new Date("2026-12-30T12:00:00Z").getTime() }); return { ...c, got: got.filter((x) => x !== "/clinic/hours").join() }; };
+  let c = await say("Get me ready for today", { rows: [row(1, [part("New", "Called today")]), row(2, []), row(3, [part("Please look", "x")], { encounter_id: "e3", last: null })] });
+  ok(c.got === "/get-ready?day=2026-12-30" && c.line === "3 patients of yours today, 2 with something new or open." && !c.other && c.rows.map((r) => r.href).join() === "/patient?id=p1,/patient?id=p2,/visit?id=e3" && !/Name/.test(c.line + c.notes), "the count names nobody, the rows lead to chart or visit", JSON.stringify(c));
+  ok(c.rows[0].tag.startsWith("last visit Oct 1") && !/no signed visit/.test(c.rows[2].tag ?? "") && c.rows[1].parts.length === 0, "a chart that cannot be shown is not called new", JSON.stringify(c.rows));
+  c = await say("Get me ready for next Tuesday", { rows: [] }); ok(c.got === "/get-ready?day=2027-01-05" && /^Nobody is booked with you on Tue, Jan 5(, 2027)?\.$/.test(c.line) && c.other && c.to[1] === "/schedule", "another day is named", JSON.stringify(c));
+  c = await say("get me ready for next week"); ok(!c.got && /^One day at a time/.test(c.line), "one day at a time"); c = await say("get me ready for march 20"); ok(!c.got && /too far ahead/.test(c.line), "not months ahead", JSON.stringify(c));
+  c = await say("Get me ready for today", { rows: [], signed: 4 }); ok(c.line === "Everybody booked with you today has a signed visit.", "the end of the day is not an empty day"); c = await say("Get me ready for today", { rows: [row(1, [])], signed: 2 }); ok(/^1 patient of yours still to see today, nothing found to list for them\.$/.test(c.line) && c.notes.some((x) => /2 visits are signed already/.test(x)), "who is gone is said", JSON.stringify(c)); }
 
 // ---------- days ----------
 const T = "2026-12-30";      // a Wednesday

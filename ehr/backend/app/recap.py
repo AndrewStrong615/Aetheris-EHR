@@ -69,19 +69,12 @@ def _calls(conn, e, last, top, shown, today):
         yield _line("call", f"and {len(rows) - CALLS} more on the chart")
 
 
-@app.get("/encounters/{encounter_id}/recap")
-def recap(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
-    e = _own_open_encounter(conn, encounter_id, user, lock=False)
-    last = conn.execute("SELECT encounter_id, date_of_service, created_at, signed_at FROM encounters WHERE patient_id = %s AND encounter_id <> %s AND status IN ('signed', 'billed') "
-                        "AND date_of_service <= %s ORDER BY date_of_service DESC, signed_at DESC LIMIT 1", (e["patient_id"], encounter_id, e["date_of_service"])).fetchone()
-    # charts two people shared: of whom the old visits and entries are, nobody has sorted out yet. The page says so itself
-    if not last or join_charts.mixed_up(conn, e["patient_id"], "provider"):
-        return {"since": None, "lines": []}
-    today = db.today(conn)
-    f = conn.execute("SELECT iop_od, iop_os FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+def since(conn, e, last, f, today, page=True) -> list[dict]:
+    """The lines for visit e since the visit `last`; f: today's pressures. page=False: not on the visit's own page, whose top already holds the strongest words and calls (get_ready.py: a list, also
+    of patients who are only booked; e is then a visit of that day that nobody has opened yet)."""
     eyes = pressure_change.since(conn, e, f)
     lines, named = [*_pressure(eyes, today)], set().union(*(x["meds"] for x in eyes))
-    first, worry = urgent._words(conn, [encounter_id]).get(encounter_id, ([], []))
+    first, worry = urgent._words(conn, [e["encounter_id"]]).get(e["encounter_id"], ([], [])) if page else ([], [])
     # word for word at the top of the page already. The reason of today counts only if it says exactly that: "no eye pain" is not "eye pain"
     top = {r["field"].removeprefix("call ") for r in first}
     quotes = [r["text"].lower() for r in first if r["field"] != "said"] + [w.lower() for w in worry if w != e["chief_complaint"]]
@@ -99,6 +92,20 @@ def recap(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=
         if rows:
             said = list(dict.fromkeys(f"{r['name']}{', ' + _EYES[r['eye']] if r['eye'] in _EYES else ''} ({_on(r['day'], today)})" for r in rows))
             lines.append(_line("added", f"Added to the {name}: {'; '.join(said[:NAMES])}" + (f"; and {len(said) - NAMES} more" if len(said) > NAMES else "")))
+    return lines
+
+
+@app.get("/encounters/{encounter_id}/recap")
+def recap(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
+    e = _own_open_encounter(conn, encounter_id, user, lock=False)
+    last = conn.execute("SELECT encounter_id, date_of_service, created_at, signed_at FROM encounters WHERE patient_id = %s AND encounter_id <> %s AND status IN ('signed', 'billed') "
+                        "AND date_of_service <= %s ORDER BY date_of_service DESC, signed_at DESC LIMIT 1", (e["patient_id"], encounter_id, e["date_of_service"])).fetchone()
+    # charts two people shared: of whom the old visits and entries are, nobody has sorted out yet. The page says so itself
+    if not last or join_charts.mixed_up(conn, e["patient_id"], "provider"):
+        return {"since": None, "lines": []}
+    f = conn.execute("SELECT iop_od, iop_os FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    today = db.today(conn)
+    lines = since(conn, e, last, f, today)
     # a possible second chart may hold the test
     try:
         with audit.apart(conn):

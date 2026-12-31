@@ -285,7 +285,7 @@ function chartOf(db: Db, e: Row, asked: Row) {
   const encounters = mine(db.encounters, ["signed_at", "chief_complaint"]), ids = new Set(encounters.map((x) => x.encounter_id));
   return { encounters, findings: Object.fromEntries([...ids].map((id) => [id, db.findings[id] ?? null])), notes: mine(db.notes.filter((n) => ids.has(n.encounter_id)).map((n) => ({ ...n, patient_id: e.patient_id })), ["transcript"]).sort((a, b) => a.version - b.version),
     claims: db.claims.filter((c) => ids.has(c.encounter_id)), treatments: mine(db.treatments, ["removed_at", "note", "drug", "code", "encounter_id"]), allergies: mine(db.allergies), allergies_off: mine(db.allergies_off), medications: mine(db.medications, ["encounter_id", "stopped_at", "stopped_reason", "stopped_encounter", "replaced_by", "mistake", ...USE]),
-    problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at"]),
+    problems: mine(db.problems, ["encounter_id", "replaced_by", "code"]), recalls: mine(db.recalls), appointments: mine(db.appointments, ["encounter_id", "reason"]), tasks: mine(db.tasks, ["detail", "resolution", "done_at", "eye", "encounter_id"]),
     next_time: nextRows(db, e.patient_id), asked, born: db.patients.find((p) => p.patient_id === e.patient_id)?.dob ?? null,
     patient: { language: null, needs_interpreter: null, primary_care_name: null, referring_name: null, insurance_payer_id: null, insurance_member_id: null, second_payer_id: null, ...db.patients.find((p) => p.patient_id === e.patient_id) },
     eligibility: db.eligibility.filter((x) => x.patient_id === e.patient_id).map((x) => ({ ...x, checked_day: ymd(new Date(x.checked_at)) })), doctors: Object.fromEntries(USERS.map((u) => [u.user_id, u.full_name])) };
@@ -368,7 +368,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|said-meds|told|correct|own-plans|keep-plan|use-plan|recap|look-up|over-time|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|said-meds|told|correct|own-plans|keep-plan|use-plan|recap|look-up|over-time|get-ready|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -703,6 +703,20 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === (q.get("day") ?? today()) && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), reminders: remindersOf(e), dilation_time: db.findings[e.encounter_id]?.dilation_time ?? null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (path === "/diagnosis-codes") return ask("diagnosis-codes", body);
   if (p[0] === "ask-all") { need(role, "provider"); return ask("ask-all", Object.fromEntries(q), undefined, { all: allRows(db, (e) => e.status !== "cancelled" && !(gone(e) && !e.signed_at), leftUnseen) }); }      // a question about all patients (the visit assistant)
+  if (p[0] === "get-ready") {      // "Get me ready for today" (backend/app/get_ready.py): the doctor's visits and bookings of one day, each patient with the whole chart
+    need(role, "provider"); const day = q.get("day") ?? today(), until = new Date(); until.setDate(until.getDate() + 31);
+    if (day < today() || day > ymd(until)) fail("day must be from today to 31 days ahead", 422);
+    const signed = (e: Row) => ["signed", "billed"].includes(e.status), seen = db.encounters.filter((e) => e.provider_id === me.sub && e.date_of_service === day && e.status !== "cancelled" && !gone(e)), visits = seen.filter((e) => !signed(e));
+    const begun = (a: Row) => db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === day && e.status !== "cancelled" && (!e.signed_at || e.signed_at > a.created_at) && !db.appointments.some((x) => x.encounter_id === e.encounter_id));
+    const booked = db.appointments.filter((a) => (a.provider_id ?? PROVIDER) === me.sub && a.status === "scheduled" && ymd(new Date(a.starts_at)) === day && !begun(a)), named = (pid: string) => (({ patient_id, first_name, last_name, dob }) => ({ patient_id, first_name, last_name, dob }))(pat(pid) as any);
+    const people = [...new Set([...visits, ...booked].map((x) => x.patient_id as string))].map((pid) => {
+      const e: Row = visits.find((x) => x.patient_id === pid) ?? { encounter_id: "00000000-0000-0000-0000-000000000000", patient_id: pid, provider_id: me.sub, date_of_service: day, status: "queued", chief_complaint: null, created_at: now() };
+      const v = visitOf(db, e, me.sub); return { ...v, patient_id: pid, encounter: { signed_at: null, ...v.encounter }, next_shown: nextShown(db, e), gone: db.encounters.filter((x) => x.patient_id === pid && gone(x)).map((x) => x.encounter_id), chart: chartOf(db, e, lists(pid).asked) };
+    });
+    const rows = await ask("get-ready", {}, undefined, { for_day: day, people, booked: booked.map((a) => ({ appointment_id: a.appointment_id, starts_at: localIso(a.starts_at), reason: a.reason ?? null, ...named(a.patient_id) })),
+      day_visits: visits.map((e) => { const a = db.appointments.filter((x) => x.encounter_id === e.encounter_id && x.status === "checked-in").sort((x, y) => x.starts_at.localeCompare(y.starts_at))[0]; return { urgent_noted: null, urgent_noted_at: null, signed_at: null, chief_complaint: null, ...e, ...named(e.patient_id), created_at: localIso(e.created_at), starts_at: a ? localIso(a.starts_at) : null, note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }; }) });
+    return { day, signed: seen.length - visits.length, rows };
+  }
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))

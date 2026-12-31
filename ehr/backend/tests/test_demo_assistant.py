@@ -82,6 +82,15 @@ class Charts:
         return real[1]
 
 
+    def same_day(self, name, day=0):
+        """"Get me ready": the server's own demo clinic has other patients on that day, so those both have are compared, in their order."""
+        path = f"/get-ready?day={dt.date.today() + dt.timedelta(days=day)}"
+        real, demo = (ok(a("provider", "GET", path)) for a in (self.real, self.demo))
+        real, demo = ([r for r in x["rows"] if r["patient_id"] in self.ids] for x in (real, demo))
+        found = differences(*(plain(json.loads(json.dumps(x).replace("Dr. Demo Provider", "Demo Provider"))) for x in (real, demo)))
+        assert not found, "\n".join([name, path, *found])
+        return real
+
     def same_people(self, name, q):
         """A question about all patients: each side has others as well, so the patients both have are compared, and how it was counted."""
         real, demo = (ok(a("provider", "GET", f"/ask-all?{q}")) for a in (self.real, self.demo))
@@ -129,6 +138,8 @@ def test_the_demos_own_patients(charts):
             story = found["catch me up"]["story"]
             assert any("timolol" in e["text"] and "burning" in e["text"] for e in story["eyes"][0]["events"]) and any("missed" in x for x in story["visits"]) and story["eyes"][0]["measured"], story
         told[who] = [x["text"] for x in lines], [[f["about"] for f in x] for x in facts]
+    # "Get me ready for today": the demo's own day
+    assert len([x for x in charts.same_day("the demo's day") if x["parts"]]) >= 2
     # a question about all patients: the whole clinic of the demo, row by row
     named = {q: len(charts.same_people("all", q)) for q in ASK_ALL}
     assert named["problem=glaucoma"] > 1 and named["drug=latanoprost"] > 1 and named["seen=true&when=this year"] + named["away=true&when=8 weeks"] > 1, named
@@ -320,6 +331,38 @@ def test_the_random_charts_held_every_kind_of_line():
         pytest.skip("only after all parts of test_random_charts")
     kinds = KINDS
     assert {"watch", "added", "pressure", "missed", "Allergies", "Drug check", " lens", " last pressure", "Last injection", "note: leaving"} <= kinds, kinds
+
+
+@pytest.mark.parametrize("first", range(0, CHARTS, 20))
+def test_get_ready_on_random_days(charts, first):
+    """Booked or already here, with every kind of open work: the demo finds the same lines as the server."""
+    labels = set()
+    for n in range(first, min(first + 20, CHARTS)):
+        r = random.Random(5000 + n + int(os.environ.get("SEED", 0)))
+        db, more = random_chart(r), random_chart(r)
+        for k in ("patients", "encounters", "notes", "claims", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
+            db[k] += [x for x in more[k] if x.get("patient_id") != "p10"]
+        db["findings"].update(more["findings"])
+        for p in [p["patient_id"] for p in db["patients"] if p["patient_id"] != "p10"]:
+            mine = [e for e in db["encounters"] if e["patient_id"] == p]
+            if r.random() < .5:      # nobody has opened a visit yet
+                now = mine[-1]["encounter_id"]
+                db["encounters"].remove(mine[-1])
+                db["findings"].pop(now, None)
+                for t in ("medications", "problems", "treatments", "appointments", "tasks", "recalls"):
+                    db[t] = [x for x in db[t] if now not in (x.get("encounter_id"), x.get("stopped_encounter"))]
+                db["recalls"] = [x for x in db["recalls"] if x["patient_id"] != p]
+                db["appointments"] = [{**x, "recall_id": None} if x["patient_id"] == p else x for x in db["appointments"]]
+            for i, day in enumerate(r.sample([0, 0, 1, 1], 2)):
+                at = dt.datetime.combine(T + dt.timedelta(days=day), dt.time(9 + 4 * i, r.randint(0, 59)), dt.UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                db["appointments"].append({"appointment_id": str(uuid.UUID(int=r.getrandbits(128), version=4)), "patient_id": p, "provider_id": "u-provider", "starts_at": at, "reason": r.choice([None, "check", "Eylea OD"]), "status": "scheduled", "encounter_id": None, "created_at": f"{T - dt.timedelta(days=30)}T09:00:00.000Z"})
+            for i in range(r.randint(0, 6)):
+                db["tasks"].append({"task_id": str(uuid.UUID(int=r.getrandbits(128), version=4)), "patient_id": p, "encounter_id": None, "kind": r.choice(["order", "referral", "rx", "clinical", "letter"]), "title": f"Work {i}", "eye": r.choice([None, "OD", "OU"]), "detail": None, "urgent": r.random() < .3,
+                                    "status": r.choice(["open", "open", "done"]), "role": r.choice(["technician", "provider", "frontdesk"]), "created_at": f"{T - dt.timedelta(days=r.randint(1, 90))}T09:{i:02d}:00.000Z"})
+        db = charts.load(db)
+        for day in (0, 1):
+            labels |= {p["label"] for x in charts.same_day(f"day {n}", day) for p in x["parts"]}
+    assert {"New", "Still open", "Ordered, still open"} <= labels and "Please look" not in labels, labels
 
 
 def test_a_newer_signed_visit_is_known(charts):
