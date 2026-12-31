@@ -118,6 +118,7 @@ jobs:
       - run: node --experimental-transform-types e2e/answers_unit.mjs    # the open questions of a note answered in words
       - run: node --experimental-transform-types e2e/ask_clinic_unit.mjs   # questions about the doctor's day: which they are, 400 made-up days against a second count
       - run: node --experimental-transform-types e2e/speech_unit.mjs       # dictated speech: where it is cut, lost passages, drug names
+      - run: node e2e/cloudflare_unit.mjs                                   # the demo on Cloudflare: big files cut and joined again
       - run: node e2e/save_unit.mjs                                         # saves on a lossy line: thousands of random sequences of presses
       - uses: actions/cache@v4      # the speech model, for the demo too (speech_files.mjs checks every file's fingerprint)
         with: { path: ehr/web/public/speech, key: "speech-${{ hashFiles('ehr/web/speech_files.mjs') }}" }
