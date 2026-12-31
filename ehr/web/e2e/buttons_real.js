@@ -2,7 +2,8 @@
 // text: every <button> has a border or a fill, and a link that DOES something ("Open viewer", "Add scans") is drawn like a button (a.btn). Left as they are:
 // the menu, tabs, rows of a list and names that open a chart. On a tablet a small button is at least 40 px high.
 // And none is faint: its edge or its face stands out at least 3 : 1 from what lies around it (WCAG 1.4.11), its words 4.5 : 1 from its face. A button that cannot be pressed just now is
-// meant to be pale.
+// meant to be pale. The same for every word in it, for the edge of a box to type in, and once more as if the mouse stood on it; no button has the colour of an eye or of urgency, and the chosen one
+// of several is told from the others.
 // Then the visit with a drafted note, its questions and the signing window. Synthetic patients only.
 // Run: E2E_REBUILD=1 E2E_SCRIPTS=buttons_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
@@ -44,6 +45,14 @@ const plain = (touch) => {
   const faint = (e, s) => { if (e.matches(':disabled, [aria-disabled=true]')) return '';
     const around = face(e.parentElement), mine = face(e), edge = parseFloat(s.borderBottomWidth) && s.borderBottomStyle !== 'none' ? ratio(over(rgba(s.borderBottomColor), around), around) : 1, stands = Math.max(edge, ratio(mine, around)), words = ratio(over(rgba(s.color), mine), mine);
     return !e.matches(FLAT) && stands < 3 ? `too faint, ${stands.toFixed(2)} : 1` : e.innerText.trim() && words < 4.5 ? `its words are too faint, ${words.toFixed(2)} : 1` : ''; };
+  // every word in it, also the small ones (a key, a count): each against what lies directly behind it
+  const pale = (e) => { for (const x of [e, ...e.querySelectorAll('*')]) { const said = [...x.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data.trim()).join(' ').trim(); if (!said || !seen(x)) continue;
+    const under = face(x), n = ratio(over(rgba(getComputedStyle(x).color), under), under); if (n < 4.5) return `"${said.slice(0, 30)}" is too pale, ${n.toFixed(2)} : 1`; } return ''; };
+  // blue, violet and teal are the eyes, red, amber and green how urgent something is: a button's face is black, white or grey (the microphone, recording and "ok" have a colour of their own)
+  const coloured = (e) => { const c = face(e); return !e.matches('.mic, .rec, .ok') && Math.max(...c) - Math.min(...c) > 40 ? `its face has a colour, rgb(${c.map(Math.round)})` : ''; };
+  // the chosen one of several must be told from the others
+  const lost = (e) => { const on = (x) => x.matches('[aria-pressed=true], .on'), other = e.matches('button') && !e.matches('.dxrow') && on(e) && [...e.parentElement.children].find((x) => x !== e && x.matches('button:not(:disabled)') && !on(x) && !x.matches('.primary') && (x.hasAttribute('aria-pressed') || x.closest('.tabs')));
+    return other && ratio(face(e), face(other)) < 3 ? `chosen, but looks like "${other.innerText.trim().slice(0, 30)}"` : ''; };
   const DOES = /^(open|add|edit|show|hide|read|use|mark|print|download|remove|withdraw|correct|book|cancel|close|change|go to|back to|try|save|check|start|stop|note|prices|chart|full chart|look)\b/i;
   return [...document.querySelectorAll('button, a')].filter(seen).filter((e) => !e.closest(NAV) && !e.matches(ROW)).map((e) => {
     const s = getComputedStyle(e), text = (e.innerText.trim() || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 60), acts = e.tagName === 'BUTTON' || e.classList.contains('btn');
@@ -51,7 +60,14 @@ const plain = (touch) => {
       : touch && e.matches('button.link, a.btn, .mini, .acts button') && e.getBoundingClientRect().height < 39.5 ? `only ${Math.round(e.getBoundingClientRect().height)} px high` : acts ? faint(e, s) : '';
     const next = acts && e.nextElementSibling?.matches('button, a.btn') && seen(e.nextElementSibling) && e.nextElementSibling, a = e.getBoundingClientRect(), b = next && next.getBoundingClientRect();
     const glued = b && b.top < a.bottom && b.bottom > a.top && b.left - a.right < 3 && b.left >= a.left || b && b.top >= a.bottom && b.top - a.bottom < 2;
-    return (why || glued) && `"${text}" (${e.tagName.toLowerCase()}.${e.className}): ${why || 'it touches the next button'}`; }).filter(Boolean);
+    return (why || glued) && `"${text}" (${e.tagName.toLowerCase()}.${e.className}): ${why || 'it touches the next button'}`; }).filter(Boolean)
+    .concat([...document.querySelectorAll('input:not([type=checkbox], [type=radio], [type=file]), select, textarea, a.pill')].filter(seen).filter((e) => !e.matches(':disabled, [readonly]') && !e.closest('.askbar, .askbox, .palette, table.exam, .ap')).map((e) => { const s = getComputedStyle(e), n = parseFloat(s.borderBottomWidth) ? ratio(over(rgba(s.borderBottomColor), face(e.parentElement)), face(e.parentElement)) : 1;
+      return n < 3 && `${e.tagName.toLowerCase()} "${e.getAttribute('aria-label') || e.placeholder || e.name || e.innerText || ''}": its edge is too faint, ${n.toFixed(2)} : 1`; }).filter(Boolean))
+    .concat(['', 'under the mouse: '].flatMap((when) => { if (when) under(); const all = [...document.querySelectorAll('button:not(:disabled, [aria-disabled=true]), a.btn')].filter(seen); if (when) all.forEach((e) => e.classList.add('e2e-hover'));
+      const l = all.map((e) => { const why = pale(e) || coloured(e) || lost(e); return why && `"${e.innerText.trim().replace(/\s+/g, ' ').slice(0, 40)}" (${e.className.replace(' e2e-hover', '')}): ${when}${why}`; }).filter(Boolean); all.forEach((e) => e.classList.remove('e2e-hover')); return l; }));
+  // every rule for :hover once more for a class, right behind it: so all buttons can be looked at as if the mouse stood on them
+  function under() { if (document.getElementById('e2e-still')) return; const twice = (list) => { for (let i = list.cssRules.length - 1; i >= 0; i--) { const r = list.cssRules[i]; if (r.selectorText?.includes(':hover')) list.insertRule(r.cssText.replaceAll(':hover', '.e2e-hover'), i + 1); else if (r.cssRules?.length && !r.selectorText) twice(r); } };
+    for (const sheet of document.styleSheets) twice(sheet); const still = document.createElement('style'); still.id = 'e2e-still'; still.textContent = '*, *::before, *::after { transition: none !important; }'; document.head.append(still); }
 };
 
 (async () => {
@@ -84,7 +100,7 @@ const plain = (touch) => {
           for (const id of ['add-dictated', 'confirm-item', 'dx-offer']) for (let n = 0; n < 6; n++) { const all = page.locator('[data-testid=review-item][data-open=true], .dxpick').getByTestId(id), done = all.filter({ hasText: 'done today' }), b = await done.count() ? done : all; if (!await b.count() || (id === 'dx-offer' && n)) break; await b.first().click(); await page.waitForTimeout(150); }
           await page.getByText('Named in the dictation:').waitFor(); await at('the drugs that were named');
           await page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; }); await page.getByTestId('review-sign').click(); await page.getByTestId('sign-dialog').waitFor(); await page.waitForTimeout(1200);
-          await page.screenshot({ path: `${SHOTS}/buttons_signing_${size}.png` }); await at('the signing window');
+          await page.screenshot({ path: `${SHOTS}/buttons_signing_${size}.png` }); await at('the signing window'); const drug = page.getByTestId('sign-dialog').getByRole('button', { name: /Eylea/ }).first(); await drug.click(); await page.waitForFunction((b) => b.getAttribute('aria-pressed') === 'true', await drug.elementHandle()); await at('a drug chosen there');
         }
       }
       check(!errs.length, `${role}, ${size}: no page error ${errs.join('; ')}`); await ctx.close();
