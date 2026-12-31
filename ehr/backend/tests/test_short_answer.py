@@ -78,7 +78,7 @@ AUDIT = {
     "Which lens was put in?": "Lens, Nov 7, 2026: right eye “2+ nuclear sclerosis”; left eye “PCIOL centered”.", "Is he pseudophakic?": "Lens, Nov 7, 2026: right eye “2+ nuclear sclerosis”; left eye “PCIOL centered”.",
     "Compare the OCTs": "OCT of the macula, right eye: Jul 29 and Sep 12, 2026, not read yet.", "Is he diabetic?": "Problem list: Type 2 diabetes (E11.9). On the list since Nov 7, 2026.",
     "Last A1c?": "No entry holds “A1c”.", "Does he smoke?": "No entry holds “smoke”.", "Does he drive?": "No entry holds “drive”.", "What are his glasses?": "No entry holds “glasses”.", "Is he a steroid responder?": "No entry holds “steroid” or “responder”.",
-    "Does he have diabetic retinopathy?": "No entry holds “diabetic retinopathy”.", "Any eye pain since the last visit?": "No entry of the time asked about (since Nov 7, 2026) holds “pain”.", "Did the insurance approve Eylea?": "No entry holds “insurance” or “approve”.", "Any family history of glaucoma?": "No entry holds “family history”.",
+    "Does he have diabetic retinopathy?": "No entry holds “diabetic retinopathy”.", "Any eye pain since the last visit?": "No entry of the time asked about (since Nov 7, 2026) holds “pain”.", "Any family history of glaucoma?": "No entry holds “family history”.",
     "What did he call about?": "Phone call, Dec 26, 2026: eye scratchy since the last shot (not answered yet).",
     "What did I say last time?": NOTE, "Show me the last note": NOTE, "What was my plan?": NOTE.split(" // ")[1], "Is the left eye still good?": "Left eye, Nov 7, 2026: vision 20/20 with correction, pressure 15, macula “drusen”, lens “PCIOL centered”.",
     "Is anything overdue?": "4 open: 1 call, 1 return visit not booked, 2 scans or reports.",

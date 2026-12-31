@@ -10,7 +10,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from app import letters, paper_words, papers, plan_lines, returns, scribe, told
+from app import insurer_check, letters, paper_words, papers, plan_lines, returns, scribe, told
 from tests.review_util import sign_confirming
 from tests.test_imaging import png, store, study, up  # noqa: F401
 from tests.test_integrity import h, new_visit  # noqa: F401
@@ -388,6 +388,17 @@ def test_the_sheet_equals_a_second_count_on_random_charts(env, h):
                 if not gone:
                     want[eye]["treatments"].append((str(day), drug))
         drug = r.choice(DRUGS)
+        # the assistant's answer before anything is signed (insurer_check.py) is the same count
+        told = c.post(f"/patients/{pid}/look-up", headers=h["provider"], json={"question": f"What does the insurer need for {drug}, both eyes?"}).json()["insurer"]
+        for got in told["eyes"]:
+            w, part = want[got["eye"]], {p["title"].split(",")[0]: p for p in got["parts"]}
+            assert [(p["on"], p["text"]) for p in part["Vision and pressure"]["rows"]] == [(d, ", ".join([*([f"{va} with correction"] if va else []), *([f"pressure {iop}"] if iop is not None else [])])) for d, va, iop in reversed(w["measured"][-insurer_check.MOST["measured"]:])] if w["measured"] else "Vision and pressure" not in part
+            shots = " | ".join(p["text"] for p in part["Treatments given"]["rows"]) if w["treatments"] else ""
+            for d in DRUGS:
+                n = sum(1 for _, x_ in w["treatments"] if x_ == d)
+                assert (f"Intravitreal injection: {d}," in shots) == bool(n) and (n < 2 or f"{n} times" in shots), (d, n, shots)
+        for e in ("OD", "OS"):
+            assert next(g for g in told["eyes"] if g["eye"] == e)["empty"] or any("Which drug" not in m for m in told["missing"]) or not want[e]["treatments"]
         body["findings"]["plan_text"] = f"Tears. Do the prior authorization for {drug}, both eyes."
         sign(c, h, eid, body)
         (t,) = desk(c, h, eid)

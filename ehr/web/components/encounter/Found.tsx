@@ -1,6 +1,7 @@
 // The answer to a question in the doctor's own words: the entries of this record that hold those words, each with its day and its place (backend/app/look_up.py).
 // It shows what is written and concludes nothing. A box of a note is shown whole, and a corrected note with its corrections.
-import type { Entry, Kind, Look, May, Short, Since as Changed, Story as Told, StoryPart } from "@/lib/encounter/adapter";
+import type { Entry, Kind, Look, May, Need, Short, Since as Changed, Story as Told, StoryPart } from "@/lib/encounter/adapter";
+import { DEMO } from "@/lib/api";
 import { EyeTag } from "@/components/Imaging";
 import type { Then } from "@/lib/encounter/examBeside";
 import type { ReactNode } from "react";
@@ -37,6 +38,21 @@ const MayHave = ({ m, ask }: { m: May; ask: (q: string) => void }) => {
     {m.unread.problems.length > 0 && <p className="small" data-testid="may-unused">Not used by the check: {m.unread.problems.join("; ")}.</p>}
     <p className="muted small" data-testid="may-limits">The same check as when you prescribe: the drug labels against this chart. Not checked: doses, kidney values, pregnancy and breast feeding, how soon after the last one, most effects of two drugs on each other, reasons why a drug was stopped, and what was said today in other words than these.{m.kinds && " The rows always stand in this order; it is no advice. No warning means only that the check found none."} On the list says nothing about use, and no entry says nothing about elsewhere.</p></section>;
 };
+const EYE = { OD: ", right eye", OS: ", left eye", OU: ", both eyes" };
+/** What an insurer asks about one drug: first what is not in the record, then what is. It never says that anything is enough: the insurer's rules are not known here. write: today's note can still ask for the sheet. */
+const Insurer = ({ n, ask, now, write }: { n: Need; ask: (q: string) => void; now: Now; write: boolean }) => <section className="worked" data-testid="insurer">
+  {!n.drug ? <p data-testid="insurer-which">For which drug or treatment? {n.which.length ? <>Injected here before: {n.which.map((d) => <button key={d} type="button" className="mini" onClick={() => ask(`What does the insurer need for ${d}${n.eye ? EYE[n.eye] : ""}?`)}>{d}</button>)}</> : "Please ask again with its name."}</p>
+  : n.mixed ? <p className="warn" data-testid="insurer-mixed">This chart may hold two people: its lists have not been gone through since two charts were separated. Nothing is shown for an insurer until that task is closed.</p> : <>
+    <h3>For the insurer{n.insurer ? ` (${n.insurer})` : ""}: {n.title}</h3>
+    {n.missing.length > 0 && <div className="warn" data-testid="insurer-missing"><b>Not in the record:</b><ul>{n.missing.map((x) => <li key={x}>{x}</li>)}</ul></div>}
+    {n.approvals.length > 0 ? <Lines title="Asked of an insurer before" of={n.approvals} id="insurer-approvals" /> : <p className="small" data-testid="insurer-approvals">No approval for {n.drug} is written down here.</p>}
+    <div className="sides">{n.eyes.map((e) => { const today = (["iop", "va"] as const).map((k) => now(e.eye, k)).filter(Boolean); return <div key={e.eye} data-testid={`insurer-${e.eye}`}><p><EyeTag eye={e.eye} big /></p>
+      {e.empty && <p className="muted">No signed diagnosis, no treatment and no medicine of this kind for this eye.</p>}
+      {today.length > 0 && <p className="small" data-testid="insurer-today">Today, not signed yet: {today.join(", ")}</p>}
+      {e.parts.map((p) => <div key={p.title}><h3>{p.title}</h3><ul>{p.rows.map((r, i) => <li key={i}>{r.on && <span className="day">{dateWords(r.on)}</span>} {r.text}</li>)}</ul>{p.more > 0 && <p className="muted small">and {p.more} earlier</p>}</div>)}</div>; })}</div>
+    {n.corrections.length > 0 && <div data-testid="insurer-corrections"><h3>Corrections written to signed notes</h3><ul>{n.corrections.map((c, i) => <li key={i}><span className="day">{dateWords(c.on)}</span> {c.text}</li>)}</ul>{!!n.more_corrections && <p className="warn">and {n.more_corrections} more, not shown</p>}</div>}
+    {write && <p><button type="button" className="mini" data-testid="insurer-write" onClick={() => ask(`Write a prior authorization for ${n.drug}${n.eye ? EYE[n.eye] : ""}`)}>Write the sheet for the insurer</button></p>}
+    <p className="muted small" data-testid="insurer-limits">Counted from the signed visits and the lists of this record. {n.star && "* the note of that day was corrected later. "}What this insurer asks for is not known here: which medicine comes first, for how long, and how new the numbers must be. On the list says nothing about use. Treatments elsewhere count only when somebody typed them in.</p></>}</section>;
 const Lines = ({ title, of, id }: { title: string; of: string[]; id?: string }) => of.length > 0 && <div data-testid={id}><h3>{title}</h3><ul>{of.map((x, i) => <li key={i}>{x}</li>)}</ul></div>;
 const Part = ({ p, eye }: { p: StoryPart; eye?: boolean }) => <>
   <Lines title="On the problem list" of={p.problems} />
@@ -90,7 +106,7 @@ const list = (xs: string[]) => xs.map((x) => `“${x}”`).join(", ");
 export function Found({ asked, look: l, now, ask, chart, above, outside, beside }: { asked: string; beside?: (then: Then, more: boolean) => ReactNode; above?: boolean; outside?: boolean; look?: Look; chart: string[]; ask: (q: string) => void; now: Now }) {
   if (!l) return <p className="muted">Looking for: {asked}</p>;
   const short = l.short, nothing = !l.chart.length && !l.visits.length, s = l.searched, [from, to] = l.period ?? [null, null];
-  const own = !!(l.beside || l.story || l.who || l.since || l.last || l.kind), meant = own ? [] : findNames(asked, chart).filter((p) => !/^(?:summary|carriers?|compliance|compliant)$/i.test(p.heard) && !l.read_as.some((r) => p.heard.includes(r.said)));      // a drug the engine misheard: its name is offered, and only a press asks with it
+  const own = !!(l.insurer || l.beside || l.story || l.who || l.since || l.last || l.kind), meant = own ? [] : findNames(asked, chart).filter((p) => !/^(?:summary|carriers?|compliance|compliant)$/i.test(p.heard) && !l.read_as.some((r) => p.heard.includes(r.said)));      // a drug the engine misheard: its name is offered, and only a press asks with it
   /** The entries themselves: below the short answer they wait for a press. */
   const more = () => <>
       {l.story && <Story s={l.story} ask={ask} />}
@@ -120,6 +136,7 @@ export function Found({ asked, look: l, now, ask, chart, above, outside, beside 
       {!above && <>{short?.lines.map((x, i) => <p key={i} className="ans">{x}</p>)}<p>You asked: “{asked}”</p></>}
       {meant.map((p) => <p key={p.start} className="warn" data-testid="meant">“{p.heard}” may be a misheard drug. Ask with {p.options.map((o) => <button key={o} type="button" className="mini" onClick={() => ask(asked.slice(0, p.start) + o + asked.slice(p.end))}>{o}</button>)}</p>)}
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
+      {l.insurer && <Insurer n={l.insurer} ask={ask} now={now} write={!outside && !DEMO} />}
       {l.may && <MayHave m={l.may} ask={ask} />}
       {l.beside && beside?.(l.beside, !!l.since)}
       {short?.over && <Boxes o={short.over} />}
