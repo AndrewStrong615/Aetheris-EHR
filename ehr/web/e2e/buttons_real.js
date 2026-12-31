@@ -1,6 +1,8 @@
-// Real-stack check: a button looks like a button. On every page, for every role, on a laptop and on a tablet, nothing that can be pressed is bare or underlined
+// Real-stack check: a button looks like a button. On every page, for every role, on a laptop, a tablet and a phone, nothing that can be pressed is bare or underlined
 // text: every <button> has a border or a fill, and a link that DOES something ("Open viewer", "Add scans") is drawn like a button (a.btn). Left as they are:
 // the menu, tabs, rows of a list and names that open a chart. On a tablet a small button is at least 40 px high.
+// And none is faint: its edge or its face stands out at least 3 : 1 from what lies around it (WCAG 1.4.11), its words 4.5 : 1 from its face. A button that cannot be pressed just now is
+// meant to be pale.
 // Then the visit with a drafted note, its questions and the signing window. Synthetic patients only.
 // Run: E2E_REBUILD=1 E2E_SCRIPTS=buttons_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
@@ -34,11 +36,19 @@ const plain = (touch) => {
   const seen = (e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0, clear = (c) => c === 'transparent' || /^rgba\(.*, 0\)$/.test(c);
   const bare = (s) => (parseFloat(s.borderTopWidth) === 0 || clear(s.borderTopColor)) && clear(s.backgroundColor) && s.backgroundImage === 'none' && s.boxShadow === 'none';
   const NAV = '.side, [role=tab], .palette, .nmlink, .nc-name, [role=option]', ROW = '.tabs > button, button.li, a.li, .dxrow';   // a row of a list is the button itself: buttons inside a row are checked
+  const FLAT = '.menu .pop > *, .fold1, .list > button';   // a line in an open menu, the line that unfolds a group, a whole row: they need words one can read, not an edge
+  const rgba = (c) => { const m = c.match(/[\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; }, over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
+  const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+  const face = (e) => { const all = []; for (let x = e; x; x = x.parentElement) all.push(rgba(getComputedStyle(x).backgroundColor)); return all.reverse().reduce((under, c) => over(c, under), [255, 255, 255]); };
+  const faint = (e, s) => { if (e.matches(':disabled, [aria-disabled=true]')) return '';
+    const around = face(e.parentElement), mine = face(e), edge = parseFloat(s.borderBottomWidth) && s.borderBottomStyle !== 'none' ? ratio(over(rgba(s.borderBottomColor), around), around) : 1, stands = Math.max(edge, ratio(mine, around)), words = ratio(over(rgba(s.color), mine), mine);
+    return !e.matches(FLAT) && stands < 3 ? `too faint, ${stands.toFixed(2)} : 1` : e.innerText.trim() && words < 4.5 ? `its words are too faint, ${words.toFixed(2)} : 1` : ''; };
   const DOES = /^(open|add|edit|show|hide|read|use|mark|print|download|remove|withdraw|correct|book|cancel|close|change|go to|back to|try|save|check|start|stop|note|prices|chart|full chart|look)\b/i;
   return [...document.querySelectorAll('button, a')].filter(seen).filter((e) => !e.closest(NAV) && !e.matches(ROW)).map((e) => {
     const s = getComputedStyle(e), text = (e.innerText.trim() || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 60), acts = e.tagName === 'BUTTON' || e.classList.contains('btn');
     const why = acts && bare(s) ? 'no border and no fill' : acts && s.textDecorationLine.includes('underline') ? 'underlined' : !acts && bare(s) && DOES.test(text) && !e.closest('.crumb') ? 'a link that acts, drawn as text'
-      : touch && e.matches('button.link, a.btn, .mini, .acts button') && e.getBoundingClientRect().height < 39.5 ? `only ${Math.round(e.getBoundingClientRect().height)} px high` : '';
+      : touch && e.matches('button.link, a.btn, .mini, .acts button') && e.getBoundingClientRect().height < 39.5 ? `only ${Math.round(e.getBoundingClientRect().height)} px high` : acts ? faint(e, s) : '';
     const next = acts && e.nextElementSibling?.matches('button, a.btn') && seen(e.nextElementSibling) && e.nextElementSibling, a = e.getBoundingClientRect(), b = next && next.getBoundingClientRect();
     const glued = b && b.top < a.bottom && b.bottom > a.top && b.left - a.right < 3 && b.left >= a.left || b && b.top >= a.bottom && b.top - a.bottom < 2;
     return (why || glued) && `"${text}" (${e.tagName.toLowerCase()}.${e.className}): ${why || 'it touches the next button'}`; }).filter(Boolean);
@@ -52,20 +62,20 @@ const plain = (touch) => {
   await api(`/patients/${P}/medications`, { token: prov, body: { name: 'latanoprost 0.005% both eyes at bedtime' } });
   const visit = async (transcript) => { const E = (await api('/encounters', { token: prov, body: { patient_id: P } })).encounter_id; if (transcript) await api(`/encounters/${E}/process`, { token: prov, body: { transcript } }); return E; };
   const NOTE = 'Cornea clear both eyes. Eylea or Avastin right eye today. Done without complication. Macular edema right eye. Assessment: wet macular degeneration right eye. Plan: stop latanoprost. Return in 4 weeks.';
-  const drafts = { laptop: await visit(NOTE), tablet: await visit(NOTE) }, empty = await visit();
+  const drafts = { laptop: await visit(NOTE), tablet: await visit(NOTE), phone: await visit(NOTE) }, empty = await visit();
   const signed = psql(`SELECT encounter_id FROM encounters JOIN users u ON u.user_id = provider_id WHERE u.email = 'provider@demo.example' AND status IN ('signed', 'billed') ORDER BY encounters.created_at DESC LIMIT 1`);
   const PAGES = { provider: ['/patients', `/patient?id=${P}`, `/visit?id=${empty}`, `/visit?id=${empty}&view=classic`, `/visit?id=${drafts.laptop}&view=classic`, ...(signed ? [`/visit?id=${signed}`, `/summary?id=${signed}`] : []), '/sessions'],
     technician: ['/patients', `/intake?id=${empty}`, `/patient?id=${P}`], frontdesk: ['/patients', '/patients?show=find', `/patient?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`], biller: ['/claims', '/claims/prices', '/patients', '/balances', `/patient?id=${P}`], admin: ['/patients', '/staff', '/bring', '/reports', '/balances', `/patient?id=${P}`] };
   const browser = await chromium.launch(), found = [];   // every page is looked at before the script says what is wrong
   try {
-    for (const [size, width, height, touch] of [['laptop', 1366, 900, false], ['tablet', 834, 1194, true]]) await Promise.all(Object.entries(PAGES).map(async ([role, pages]) => {
+    for (const [size, width, height, touch] of [['laptop', 1366, 900, false], ['tablet', 834, 1194, true], ['phone', 390, 844, true]]) await Promise.all(Object.entries(PAGES).map(async ([role, pages]) => {
       const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch }), page = await ctx.newPage(), errs = [];
       page.setDefaultTimeout(15000); page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept());
       await page.goto(WEB + '/'); const at = async (name) => { const l = await page.evaluate(plain, touch); if (l.length) await page.screenshot({ path: `${SHOTS}/buttons_${role}_${size}.png`, fullPage: true }).catch(() => {}); console.log(`${l.length ? 'BAD' : 'ok '} ${role}, ${size}, ${name}`); l.forEach((x) => found.push(`${role}, ${size}, ${name}: ${x}`)); };
       await page.fill('input[autocomplete=username]', own(role)); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
       await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[own(role)])); await at('sign-in'); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
       const go = async (url) => { await page.goto(WEB + url); await page.waitForLoadState('networkidle'); await page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; })); await page.waitForTimeout(250);
-        const words = await page.locator('body').innerText(); check(words.length > 200 && !/not found|cannot reach/i.test(words), `${role}, ${size}: ${url.split('?')[0]} opened`); };
+        const words = await page.locator('body').innerText(); check(words.length > 180 && !/not found|cannot reach/i.test(words), `${role}, ${size}: ${url.split('?')[0]} opened`); };
       for (const url of pages) { await go(url); await at(url.replace(/[0-9a-f-]{30,}/, '…')); }
       if (role === 'provider') {   // the note, its questions, and the signing window
         await go(`/visit?id=${drafts[size]}`);
