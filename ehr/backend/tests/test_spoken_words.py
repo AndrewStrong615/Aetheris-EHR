@@ -55,6 +55,24 @@ def test_kept_while_spoken_and_there_again(env, h):
     assert cleared.status_code == 200 and cleared.json()["saved_at"] is None and get(c, h, eid)["words"] == "" and row(env, eid)["words"] is None
 
 
+def test_the_doctors_lists_say_that_words_wait(env, h):
+    """"What is left before I go home?": words that no note holds are erased a day after they were said, so their visit says so, to its own doctor alone."""
+    c = env["client"]
+    eid, _ = empty_visit(c, h)
+
+    def says(path, who):
+        return next(e["words_kept"] for e in c.get(path, headers=h[who]).json() if e["encounter_id"] == eid)
+
+    assert says("/encounters", "provider") is False
+    rev = put(c, h, eid, SAID).json()["revision"]
+    assert says("/encounters", "provider") is True and says("/encounters", "technician") is False
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("UPDATE encounters SET date_of_service = date_of_service - 1 WHERE encounter_id = %s", (eid,))
+    assert says("/encounters/unsigned", "provider") is True
+    put(c, h, eid, "", rev)
+    assert says("/encounters/unsigned", "provider") is False
+
+
 def test_stored_encrypted_without_a_patient_and_never_logged(env, h):
     c = env["client"]
     eid, pid = empty_visit(c, h)

@@ -55,8 +55,10 @@ function Acts({ x, strong, kbd }: { x: Item; strong?: boolean; kbd?: boolean }) 
 const Below = ({ x }: { x: Item }) => x.gone ? null : <>{x.form && <div className="more">{x.form}</div>}{x.body && <div className="more" hidden={!x.open}>{x.body}</div>}</>;
 const Pill = ({ x }: { x: Item }) => <span className="s">{x.gone ? <span className="pill">done meanwhile</span> : x.pill && <span className={"pill " + (x.pill[1] ?? "")}>{x.pill[0]}</span>}</span>;
 
-export function PatientRow({ row, n }: { row: Row<Item>; /** N opens this one */ n: boolean }) {
-  const [shown, show] = useState(false), [main, ...rest] = row.items;
+export function PatientRow({ row, n, at }: { row: Row<Item>; /** N opens this one */ n: boolean; /** the entry somebody came here for */ at?: string }) {
+  const [main, ...rest] = row.items, [shown, show] = useState(false), box = useRef<HTMLDivElement>(null);
+  const it = !!at && row.items.some((x) => x.key === at);      // it may come later than the row: every list answers in its own time
+  useEffect(() => { if (!it) return; show(true); const e = box.current!; e.scrollIntoView({ block: "center" }); e.classList.add("hereitis"); setTimeout(() => e.classList.remove("hereitis"), 2600); }, [it]);
   // here, first or booked: the row says that, the rest is "Also". Somebody who is not here has just "2 things"
   const together = rest.length > 0 && !["first", "here", "day"].includes(row.group), others = together ? row.items : rest, open = shown || others.some((x) => x.form || x.open);
   useEffect(() => { if (!rest.length) show(false); }, [rest.length]);
@@ -65,7 +67,7 @@ export function PatientRow({ row, n }: { row: Row<Item>; /** N opens this one */
   const words = others.filter((x, k) => others.findIndex((y) => y.what === x.what) === k).map((x, k) => <span key={x.key}>{k > 0 && ", "}{!x.gone && (x.hot || x.group === "first") ? <b className="bad">{x.what}</b> : x.what}</span>);
   const toggle = <button type="button" className="mini" aria-expanded={open} aria-label={`${open ? "Close" : "Show"} ${p ? nameOf(p) : ""}: ${said}`} data-testid="row-show" disabled={open && !shown /* a form is open in it */} onClick={(e) => { e.stopPropagation(); show(!open); }}>{open ? "Close" : together ? others.length === 2 ? "Show both" : `Show all ${others.length}` : "Show"}</button>;
   return (
-    <div className={"li" + (main.next && !together ? " next" : "") + (row.group === "first" ? " first" : "") + (row.group === "done" ? " dim" : "") + (main.visit && !together && !main.gone ? " goes" : "")} data-testid={(!together && main.testid) || "pl-row"} data-patient={p?.patient_id ?? undefined} data-what={row.items.map((x) => x.what).join(" · ")}
+    <div ref={box} className={"li" + (main.next && !together ? " next" : "") + (row.group === "first" ? " first" : "") + (row.group === "done" ? " dim" : "") + (main.visit && !together && !main.gone ? " goes" : "")} data-testid={(!together && main.testid) || "pl-row"} data-patient={p?.patient_id ?? undefined} data-what={row.items.map((x) => x.what).join(" · ")}
       onClick={main.visit && !together ? (e) => { if (!(e.target as Element).closest("a, button, input, .more") && !String(getSelection())) main.visit!(); } : undefined}>
       <span className={"t" + (main.long ? " long" : "")}>{main.time ?? dayOf(main.at)}</span>
       <span className="n">{!p?.last_name ? <b>{main.name ?? "Nobody in particular"}</b> : main.visit && !together ? <button type="button" className="nc-name" onClick={main.visit}><b>{nameOf(p)}</b></button>

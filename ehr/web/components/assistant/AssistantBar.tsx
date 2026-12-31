@@ -11,6 +11,7 @@ import { heard } from "@/lib/assistant/press";
 import { handed } from "@/lib/assistant/handover";
 import { useHere, type Here } from "@/lib/assistant/here";
 import { nameOf, named, useCommands, type Commands, type How } from "@/lib/assistant/useCommands";
+import { ofTheHour, READY } from "@/lib/assistant/leftToday";
 import { forClinic, modeOf, saveMode, type Assist, type Mode } from "@/lib/assistant/useAssistant";
 import { askChart } from "@/lib/encounter/adapter";
 import { dialogOpen, shortcutBlocked } from "@/lib/keys";
@@ -41,6 +42,8 @@ const UNREAD = /^\s*(?:please\s+|(?:can|could) you\s+)*(?:add|put|enter|record|w
 type Choice = { words: string; said?: string; /** the same in our own wording */ say?: string; rows: Patient[]; none: string } | null;
 function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   const here = useHere(), doctor = me === "provider", today = page === "/patients";
+  // a page of one patient, also while it is still loading and `here` is not known: nothing of the clinic is named there without a press, and "what is still open?" means that patient
+  const hers = !!here || !["/patients", "/claims", "/sessions", "/staff", "/reports", "/balances", "/bring"].includes(page);
   const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [help, setHelp] = useState<"" | "asked" | "lists" | "unread" | "wanted">("");
   const page0 = useRef(""); page0.current = here?.patient_id ?? "";
   const n = useRef(0), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), shown = useRef("");
@@ -55,13 +58,13 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     if (n.current === mine) setWaits(false);
   };
   const question = async (words: string, here: Here | null, how: How = "typed") => {
-    clear(); const mine = n.current; let day = here ? forClinic(words) : clinicAsk(words, true), say: string | undefined;
+    clear(); const mine = n.current; let day = hers ? forClinic(words) : clinicAsk(words, true), say: string | undefined;
     // Words that no rule here knows: the reading model may know them in our own wording (reader.ts). A command goes the way of every command; a question is asked as it was said, and in that wording only if the record does not understand it
     if ((!day || day.kind === "none") && !(doctor && heard(words, false).asks.some((q) => q.what !== "free"))) { if (!reads()) missed(words); else {
       setWaits(true); const r = await reading(words, { today: new Date().toLocaleDateString("en-CA") }); if (n.current !== mine) return; setWaits(false);
       if (r && !r.ask && !r.sure) return offer(words, r.say, () => { if (cmdNow.current.tell(r.say, "typed")) clear(); });      // it was read on the screen, so it counts as typed
       if (r && !r.ask && cmdNow.current.tell(r.say, how)) return readAs({ said: words, say: r.say });
-      if (r?.ask) { say = r.say; const other = here ? forClinic(say) : clinicAsk(say, true); if (doctor && other && other.kind !== "none") { day = other; readAs({ said: words, say }); return void clinic.ask(say, day); } }
+      if (r?.ask) { say = r.say; const other = hers ? forClinic(say) : clinicAsk(say, true); if (doctor && other && other.kind !== "none") { day = other; readAs({ said: words, say }); return void clinic.ask(say, day); } }
     } }
     // told to be entered and not understood: never a search, which would look as if something had been done
     if (UNREAD.test(words) && !/\?\s*$/.test(words)) { setHelp("unread"); setQ((old) => (old.trim() ? old : words)); return; }
@@ -133,13 +136,13 @@ function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
     {waits && <p className="muted small" aria-hidden="true">Looking for it…</p>}
     {err && <p className="bad small" role="alert" data-testid="bar-error">{err}{q.trim() && err.includes(`“${q.trim()}”`) && " The question stands in the box."}</p>}
     {note && <p className="warn small" role="status" data-testid="bar-note">{note}</p>}
-    {doctor && today && !some && !hears && <p className="readybtn"><button className="mini" onClick={() => run("Get me ready for today", "typed")} data-testid="bar-ready">Get me ready for today</button></p>}
+    {doctor && today && !some && !hears && <p className="readybtn"><button className="mini" onClick={() => run(ofTheHour(), "typed")} data-testid={ofTheHour() === READY ? "bar-ready" : "bar-left"}>{ofTheHour()}</button></p>}
     <Talk hide={some} here={here?.patient_id} ask={(t) => run(t, "typed")} />
     <ReaderLine again={(t) => run(t, "typed")} />
     <Cards c={cmd} examples={(e) => { setQ(e); cmd.close(); box.current?.focus(); }} />
     {help && !cmd.card && <section className="cmd">{help !== "wanted" && <p className="ans warn" role="status" data-testid="bar-not">{help === "unread" ? "Nothing was done: I could not read all of that. Please say one thing at a time, in simple words." : help === "lists" ? "The patient list shows that." : "I did not understand that as something to do. Questions about a patient’s record are answered for doctors only."}</p>}{help === "lists" && <p className="acts"><button onClick={() => leaveTo("/patients")} data-testid="bar-list">Open the patient list</button></p>}<Help examples={(e) => { setQ(e); setHelp(""); box.current?.focus(); }} /></section>}
     {choice && <section className="cmd" data-testid="bar-choose"><p className="ans" role="status">{choice.none}</p>{choice.rows.length > 0 ? <ul className="people">{choice.rows.map((p) => <li key={p.patient_id}><button onClick={() => void askOf(p, choice.words, false, choice.said, choice.say)} data-testid="bar-pick" data-patient={p.patient_id}><Who p={p} /></button></li>)}</ul> : <PatientPicker find action="Ask about" onPick={(p) => askOf(p, choice.words)} />}<p className="q small muted">You asked: “{choice.said ?? choice.words}”</p></section>}
-    <ClinicAnswer a={clinic} hide={!!here} {...(here && { own: { id: here.patient_id, name: here.first_name, ask: () => clinic.x && void askOf(here, clinic.x.words, true) } })} close={() => close(true)} />
+    <ClinicAnswer a={clinic} hide={hers || !today} {...(here && { own: { id: here.patient_id, name: here.first_name, ask: () => clinic.x && void askOf(here, clinic.x.words, true) } })} close={() => close(true)} />
     {asked && <Answer key="answer" x={asked} open={open} ask={(t) => void askOf(asked.enc as Here, t)} close={(back) => close(back)} read={setRead} />}
   </div>;
 }
