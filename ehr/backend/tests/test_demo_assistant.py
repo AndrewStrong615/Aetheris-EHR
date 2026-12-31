@@ -113,12 +113,13 @@ def notes_of(a, eid, say):
 def test_the_demos_own_patients(charts):
     ok(charts.demo("provider", "GET", "/encounters"))      # the first visit fills it
     db = charts.load(ok(charts.demo("store", "GET", "")))
-    told = {}
+    told, missing = {}, {}
     for e in db["encounters"]:
         if e["status"] not in ("queued", "in-progress"):
             continue
         who, at = next(p["first_name"] for p in db["patients"] if p["patient_id"] == e["patient_id"]), f"/encounters/{e['encounter_id']}"
         lines = charts.same(who, "GET", f"{at}/recap")["lines"]
+        missing[who] = [t["text"] for t in charts.same(f"{who}: for the technician", "GET", f"{at}/missing-tests")["tests"]]
         facts = [charts.same(f"{who}: {say[:30]}", "POST", f"{at}/listen", {"transcript": say})["facts"] for say in SAYS]
         body = notes_of(charts.real, e["encounter_id"], SAYS[1])
         assert plain(body) == plain(notes_of(charts.demo, e["encounter_id"], SAYS[1])), who
@@ -143,6 +144,10 @@ def test_the_demos_own_patients(charts):
     # a question about all patients: the whole clinic of the demo, row by row
     named = {q: len(charts.same_people("all", q)) for q in ASK_ALL}
     assert named["problem=glaucoma"] > 1 and named["drug=latanoprost"] > 1 and named["seen=true&when=this year"] + named["away=true&when=8 weeks"] > 1, named
+    # the tests missing for long, as the technician reads them: on the intake page, and on their list for everybody who still waits for them
+    assert missing["Nora"][0] == "OCT of the macula or visual field: none stored or billed here" and missing["Ada"] == ["Visual field: none stored or billed here"] and missing["Omar"] == [], missing
+    real, demo = (plain([x for x in ok(a("technician", "GET", "/missing-tests")) if x["patient_id"] in charts.ids]) for a in (charts.real, charts.demo))
+    assert real == demo and [[t["text"] for t in x["tests"]] for x in real] == [["Exam or photo of the retina: none stored or billed here"]], real      # Dev, who waits for the technician: what a visitor of the demo sees
     lines, facts = told["Nora"]      # the patient made for it: what a visitor is told to try has to work
     assert lines[0].startswith("Pressure 28, was 16 on ") and "prednisolone acetate 1% (steroid) added to the list" in lines[0] and lines[1].startswith("Appointment missed")
     assert any("hydroxychloroquine 200 mg on the medication list at least since" in x and "no OCT of the macula or visual field" in x for x in lines), lines
@@ -313,6 +318,7 @@ def test_random_charts(charts, first):
         charts.load(db)
         e, name = db["encounters"][-1]["encounter_id"], f"chart {n + int(os.environ.get('SEED', 0))}"
         kinds |= {x["kind"] for x in charts.same(name, "GET", f"/encounters/{e}/recap")["lines"]}
+        charts.same(name, "GET", f"/encounters/{e}/missing-tests")
         for say in SAYS:
             kinds |= {f["about"].split(",")[-1] for f in charts.same(f"{name}: {say[:30]}", "POST", f"/encounters/{e}/listen", {"transcript": say})["facts"]}
         charts.same(f"{name}: over time", "GET", f"/encounters/{e}/over-time")

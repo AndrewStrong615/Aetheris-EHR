@@ -48,6 +48,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   // technician
   await login('technician');
   await page.waitForSelector('text=Placeholder'); await shot('4_intake_queue');
+  await page.locator('.one .li', { hasText: 'Fakeworth' }).getByTestId('wl-tests').getByText('Exam or photo of the retina: none stored or billed here').waitFor();      // a test nobody has done for long, said before the doctor comes in
   await page.click('button:has-text("Placeholder")');
   await page.fill('input[aria-label="VA uncorrected OD"]', '20/30');
   await page.fill('input[aria-label="VA uncorrected OS"]', '20/80');

@@ -58,7 +58,7 @@ const PATIENTS: Pt[] = [
     history: [{ days: 364, reason: "diabetic eye exam", secs: 61, codes: [["E11.9", "Type 2 diabetes without complications", "NA"]],
       findings: { va_sc_od: "20/20", va_sc_os: "20/25", iop_od: 16, iop_os: 16, macula_od: "flat, no edema", macula_os: "flat, no edema", periphery_od: "few dot hemorrhages", periphery_os: "flat, no hemorrhages",
         assessment_text: "Mild nonproliferative diabetic retinopathy OD, no macular edema OU; last A1c 7.8%", plan_text: "dilated exam yearly, return 12 months" } }] },
-  { id: "p3", first: "Dev", last: "Fakeworth", dob: "1975-01-30", sex: "M", problems: [["H52.13", "Myopia, high (-6.00 OU)", "OU"]] },
+  { id: "p3", first: "Dev", last: "Fakeworth", dob: "1975-01-30", sex: "M", problems: [["H52.13", "Myopia, high (-6.00 OU)", "OU"], ["E11.9", "Type 2 diabetes mellitus without complications", "NA"]] },
   { id: "p4", first: "Eve", last: "Testova", dob: "1983-09-09", sex: "F", insured: false, meds: [["preservative-free artificial tears", "OU", "4 times daily"]],
     problems: [["H04.123", "Dry eye syndrome", "OU"]],
     history: [{ days: 196, reason: "dry eye", secs: 44, codes: [["H04.123", "Dry eye syndrome", "OU"]],
@@ -368,7 +368,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|said-meds|told|correct|own-plans|keep-plan|use-plan|recap|look-up|over-time|get-ready|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|said-meds|told|correct|own-plans|keep-plan|use-plan|recap|look-up|over-time|get-ready|missing-tests|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -411,7 +411,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // `none`: a question about a patient with no visit open (backend/app/ask_chart.py): asked as a visit of today would, which is in no list.
   const ask = async (name: string, data: unknown, eid?: string, about: Row = {}, none?: Row) => {
     const at = none ?? (eid ? enc(eid) : null), visit = at ? visitOf(db, at, me.sub) : null;
-    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, at!, lists(at!.patient_id).asked) }), ...about } : { today: today(), user: me.sub, ...about }, data);
+    const r = await engine(name, visit ? { ...visit, ...(["listen", "recap", "look-up", "over-time", "missing-tests"].includes(name) && { encounter: { signed_at: null, ...visit.encounter }, chart: chartOf(db, at!, lists(at!.patient_id).asked) }), ...about } : { today: today(), user: me.sub, ...about }, data);
     db = load();
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
@@ -718,6 +718,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       day_visits: visits.map((e) => { const a = db.appointments.filter((x) => x.encounter_id === e.encounter_id && ["checked-in", "left"].includes(x.status)).sort((x, y) => x.starts_at.localeCompare(y.starts_at))[0]; return { urgent_noted: null, urgent_noted_at: null, signed_at: null, chief_complaint: null, ...e, ...named(e.patient_id), created_at: localIso(e.created_at), starts_at: a ? localIso(a.starts_at) : null, left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }; }) });
     return { day, signed: seen.length - visits.length, rows };
   }
+  if (path === "/missing-tests") {      // tests nobody has done for long, for the technician (backend/app/missing_tests.py)
+    need(role, "technician"); const out: Row[] = [];
+    for (const e of db.encounters.filter((x) => x.date_of_service === today() && ["queued", "in-progress"].includes(x.status) && !x.intake_done_at && !leftUnseen(x)).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.encounter_id.localeCompare(b.encounter_id))) {
+      const { tests } = await ask("missing-tests", {}, e.encounter_id);
+      if (tests.length) out.push({ encounter_id: e.encounter_id, patient_id: e.patient_id, tests, failed: false });
+    }
+    return out;
+  }
+  if (p[0] === "encounters" && p[2] === "missing-tests") { need(role, "provider", "technician", "admin"); return ["queued", "in-progress"].includes(enc(p[1]).status) ? ask("missing-tests", {}, p[1]) : { tests: [] }; }
   if (path === "/billing-codes") return ask("billing-codes", {});
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))

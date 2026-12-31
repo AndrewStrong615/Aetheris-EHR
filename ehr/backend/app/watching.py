@@ -1,5 +1,5 @@
 """The visit assistant and what nobody notices from one visit to the next (plan item 7): a drug or a disease that needs a test every year or so, and no such test on file for a long time.
-Part of GET /encounters/{id}/recap, before there is a note. Three things: hydroxychloroquine, chloroquine, pentosan or vigabatrin on the list; glaucoma; diabetes.
+Part of GET /encounters/{id}/recap, before there is a note, of "Get me ready for today" (get_ready.py), and of what the technician sees before the doctor comes in (missing_tests.py): one rule for all. Three things: hydroxychloroquine, chloroquine, pentosan or vigabatrin on the list; glaucoma; diabetes.
 
 The rule of the assistant: a line says what THE RECORD holds, with its day: since when the drug or the disease stands on the list, and the newest test on file here. Never that something is due.
 So a line speaks only of what can be counted: scans that were stored, boxes of the retina in signed exams, billed tests. That stays true whatever a note says in words. The words (notes, dictation, reasons,
@@ -46,12 +46,42 @@ _BACK = (r"\bdilat\w*|\bdfe\b|\bfund(?:us|ii?|osc\w*|uscop\w*|al)\b|\bret(?:in|n
          r"|\b(?:the|flat|clear|normal|retinal) periphery|\bvascular arcades?|\bdiscs? and vessels?|\bvenous beading|\bmicroaneurysm\w*|\bmas\b|\bh[ae]?emes?\b|\bh[ae]?emorr?hages?\b|\bexud\w*|\bcotton|\bneovascular\w*|\bfluorescein angio\w*|\biv?fa\b|(?-i:\bFA\b)|\beylea|\bvabysmo|\bavastin|\blucentis|\bfaricimab|\baflibercept"
          r"|\b(?:diab\w*|dm ?2?|iddm|niddm|t2dm)\b[^.;\n]{0,40}\b(?:last seen|seen (?:at|by|in)|exam\w*|check\w*|neg\w*|eyes?|ocular|at dr)\b|\b(?:last seen|seen (?:at|by|in)|sees|exam\w*|check\w*|eyes?|signs of|neg for)\b[^.;\n]{0,40}\bdiab\w*|\beyes? (?:exam|check)\w*|" + _OCT)
 
+# Words that name the machine's test itself: only these, in what the patient comes for today or is booked for, keep a line away. "Plaquenil check" says why they come, and that is the very day on which the
+# missing test should be seen; "hx GPA", "last seen 10-2", "works in the field" name no test. A diabetic who comes for an eye exam gets the exam that is missing, so for diabetes the words are the usual ones (_BACK).
+_THE_FIELD = r"\bvisual fields?\b|\bh?v[./ ]{0,2}f'?s?\b|\bhvfas?\b|\bperimet\w*|\bhumphrey\b|\bgoldmann (?:field|kinetic)|\bfield (?:tests?\b|testing|today|o[dsu]\b)|\bfields\b|^\W*field\W*$|(?<!seen )(?<!on )(?<!since )\b(?:10|24|30)-2\b|\besterman\b"
+_THE_OCT = r"(?-i:\bO\.?C\.?T\.?A?\b(?! \d))|\bsd-?oct\b|\boct\b(?= (?:mac|of|rnfl|nerve|optic|disc|o[dsu]\b|scan|test|today|and|both|right|left)|\W*$)|\boptical coherence|\bmac(?:ula\w*)? (?:scan|imaging)|\bretinal? (?:scan|imaging)"
+_THE_PHOTO = r"\bfundus\b|\bphotos?\b|\boptos\b|\bfaf\b|\bauto-? ?fluor\w*"
+# A test that was refused, missed or impossible, and one that was only planned, was not done: such words are named ("an entry of ... may speak of one"), but they keep no line away.
+_NEXT = r"(?:next|following|upcoming) (?:visit|time|appointment|appt|exam|year|month|week)|(?:at|on) (?:return|follow[- ]?up)"
+_UNDONE = (r"missed|no[- ]show\w*|declin\w+|refus\w+|defer\w*|postpon\w+|cancel\w*|could(?: not|n'?t)|unable|did(?: not|n'?t)|does(?: not|n'?t)|not (?:done|dilated|performed|obtained|want|yet)|never|overdue|left before"
+           r"|no (?:vf|hvf|octa?|visual fields?|fields?|photos?)(?= (?:today|done|yet|last|this|on file|taken)|\W*$)")
+_PLANNED = rf"return\w*|rtc|rto|(?:re-?)?schedul\w+|orders?|ordering|needs?|needed|due (?:for|now|today)|will|plan(?:ned|s)? (?:to|for)|to (?:get|do|have|obtain|be)|{_NEXT}|repeat\w*(?=[^.;,]*\b(?:next|in \d|\d+ ?(?:m|mos?|mths?|months?|y|yrs?|years?|wks?|weeks?)\b))"
+_WAS = r"(?:is |are |was |were |now )?"
+_NOT = re.compile(rf"\b{_WAS}(?:not (?:done|performed|obtained|completed|yet)|(?:could|can)(?: ?not|n'?t) be (?:done|performed|obtained|completed)|declined|refused|deferred|cancell?ed|postponed|missed|overdue)\b", I), re.compile(rf"\b(?:{_UNDONE})\b", I)      # (said of what stands before it, of what stands behind it)
+_LATER = re.compile(rf"{_NOT[0].pattern}|\b(?:{_NEXT}|{_WAS}due(?! to)|{_WAS}(?:scheduled|ordered|needed|planned))\b", I), re.compile(rf"\b(?:{_UNDONE}|{_PLANNED})\b", I)
+
+
+def _done(words: str, not_done=_LATER) -> str:
+    """The words without what was not done or lies ahead. Each sentence is read part by part: "HVF full, return in 6 months with OCT" keeps its first part, "Patient declined the visual field" and "DFE next visit" keep nothing."""
+    before, behind, out = *not_done, []
+    for sentence in re.split(r"(?<!\bret\.)(?<=[.;!?])\s+|\n", words):
+        for part in sentence.split(","):
+            if before.search(part):
+                break
+            m = behind.search(part)
+            out.append(part[:m.start()] if m else part)
+            if m:
+                break
+        out.append("\n")
+    return ",".join(out)
+
+
 _QUINE = re.compile(r"\bh[iy]dr\w*[- ]?c\w*q\w*|\bchlor?o?quin(?:e|in)?\b|\bplaq\w*n[aei]l+\b|\bsovuna\b|\bhcqs?\b|\baralen\b|\bquensyl\b|\bquineprox\b", I)
 _W = lambda *x: re.compile("|".join(x), I)      # noqa: E731
-# drug: (its name on the list, how the tests are called, their kinds, words that may speak of one)
-DRUGS = [(_QUINE, "OCT of the macula or visual field", {"oct_macula", "visual_field"}, _W(_FIELD, _OCT + _TOXIC)),
-         (re.compile(r"\bpentosan\b|\belm[ie]ron\b", I), "OCT of the macula or photo of the retina", {"oct_macula", "fundus_photo"}, _W(_BACK + _TOXIC)),
-         (re.compile(r"\bvigabat\w*|\bsabril\b|\bvigadrone\b|\bvigafyde\b|\bvigpoder\b", I), "visual field", {"visual_field"}, _W(_FIELD, _OCT + _TOXIC))]
+# drug: (its name on the list, how the tests are called, their kinds, words that may speak of one, words of a reason for the visit that name the test itself)
+DRUGS = [(_QUINE, "OCT of the macula or visual field", {"oct_macula", "visual_field"}, _W(_FIELD, _OCT + _TOXIC), _W(_THE_FIELD, _THE_OCT)),
+         (re.compile(r"\bpentosan\b|\belm[ie]ron\b", I), "OCT of the macula or photo of the retina", {"oct_macula", "fundus_photo"}, _W(_BACK + _TOXIC), _W(_THE_OCT, _THE_PHOTO)),
+         (re.compile(r"\bvigabat\w*|\bsabril\b|\bvigadrone\b|\bvigafyde\b|\bvigpoder\b", I), "visual field", {"visual_field"}, _W(_FIELD, _OCT + _TOXIC), _W(_THE_FIELD))]
 _GLAUCOMA = re.compile(r"H40\.[1-689]|H42\.")
 _DIABETES = re.compile(r"E(?:08|09|10|11|13)\.")
 _PAST = re.compile(r"\bnever\b|\bstopped\b|\bdiscontinued\b|\ballerg|\bformer|\bpast\b|\bh/?o\b|\bno longer\b", I)      # "Plaquenil (stopped 2021)" typed as a line of the list
@@ -85,9 +115,10 @@ def _values(x) -> list[str]:
     return [v for y in x for v in _values(y)] if isinstance(x, list) else [x] if isinstance(x, str) else []
 
 
-def entry(on: dt.date, words: str = "", kinds=(), anything: bool = False, dated: bool = True) -> dict:
-    """Something on file: its day (of a scan without one: the day it was filed), the tests that it surely is, its words, and whether it may be any test (another doctor's report)."""
-    return {"on": on, "words": _NOTHING.sub(" ", words), "kinds": set(kinds), "anything": anything, "dated": dated}
+def entry(on: dt.date, words: str = "", kinds=(), anything: bool = False, dated: bool = True, reason: bool = False, sure: bool = False) -> dict:
+    """Something on file: its day (of a scan without one: the day it was filed), the tests that it surely is, its words, and whether it may be any test (another doctor's report).
+    reason: what the patient comes for today, or is booked for. sure: words of what is ordered or was carried out: none of them is only a wish."""
+    return {"on": on, "words": _NOTHING.sub(" ", words), "done": _NOTHING.sub(" ", words if sure else _done(words, _NOT if reason else _LATER)), "kinds": set(kinds), "anything": anything, "dated": dated, "reason": reason}
 
 
 def _line(what: str, test: str, last: dict | None, said: dt.date | None) -> dict:
@@ -95,34 +126,34 @@ def _line(what: str, test: str, last: dict | None, said: dt.date | None) -> dict
     return {"kind": "watch", "eye": None, "quote": None, "text": f"{what}. {held}" + (f"; an entry of {_on(said)} may speak of one" if said and (not last or said > last["on"]) else "")}
 
 
-def lines(today: dt.date, meds, problems, entries, blind: bool = False) -> list[dict]:
-    """meds: {"name", "since"}, active; problems: {"code", "description", "since"}, active; entries: see entry(), what is open or being done counts as today's."""
-    def on_file(kinds, near, words):
-        return max((x for x in entries if x["kinds"] & kinds), key=lambda x: x["on"], default=None), max((x["on"] for x in entries if x["anything"] or x["kinds"] & near or words.search(x["words"])), default=None)
-
-    def late(last, said):
-        newest = max(filter(None, (last and last["on"], said)), default=None)
-        return not newest or (today - newest).days > LATE
+def lines(today: dt.date, meds, problems, entries, blind: bool = False, say=_line) -> list[dict]:
+    """meds: {"name", "since"}, active; problems: {"code", "description", "since"}, active; entries: see entry(), what is open or being done counts as today's. say: how a line is written."""
+    def on_file(kinds, near, words, named):
+        """The newest test that counts, the newest entry that may speak of one (it is named), and whether anything keeps the line away."""
+        last = max((x for x in entries if x["kinds"] & kinds), key=lambda x: x["on"], default=None)
+        some = [x for x in entries if x["anything"] or x["kinds"] & near or (named if x["reason"] else words).search(x["done"])]
+        said = max((x["on"] for x in entries if x in some or not x["reason"] and words.search(x["words"])), default=None)
+        return last, said, not any((today - x["on"]).days <= LATE for x in [*some, *([last] if last else [])])
 
     out = []
-    for rx, test, kinds, words in DRUGS:
+    for rx, test, kinds, words, named in DRUGS:
         m = min((m for m in meds if rx.search(m["name"]) and not _PAST.search(m["name"])), key=lambda m: m["since"], default=None)
         if not m:
             continue
-        last, said = on_file(kinds, {"treated"} if "fundus_photo" in kinds else set(), words)
+        last, said, late = on_file(kinds, {"treated"} if "fundus_photo" in kinds else set(), words, named)
         report = any(x["anything"] for x in entries)      # a first examination that is only planned or spoken of is none
         too = next((n for n, yes in (("kidney disease", any((p["code"] or "").startswith(("N18", "Z99.2")) or not p["code"] and _KIDNEY.fullmatch((p["description"] or "").strip()) for p in problems)),
                                      ("tamoxifen", any(_SOONER.search(x["name"]) for x in meds))) if yes), None) if rx is _QUINE else None
         days = (today - m["since"]).days
-        if days >= (FIVE if rx is _QUINE and (last or report) and not too else FIRST) and late(last, said):
-            out.append(_line(f"{m['name']} on the medication list at least since {_on(m['since'])}" + (f", {too} on file too" if too else ""), test, last, said))
-    for name, test, kinds, near, words in (("Glaucoma", "visual field", {"visual_field"}, set(), _W(_FIELD)), ("Diabetes", "exam or photo of the retina", {"fundus_photo", "retina"}, {"oct_macula", "treated"}, _W(_BACK))):
+        if days >= (FIVE if rx is _QUINE and (last or report) and not too else FIRST) and late:
+            out.append(say(f"{m['name']} on the medication list at least since {_on(m['since'])}" + (f", {too} on file too" if too else ""), test, last, said))
+    for name, test, kinds, near, words, named in (("Glaucoma", "visual field", {"visual_field"}, set(), _W(_FIELD), _W(_THE_FIELD)), ("Diabetes", "exam or photo of the retina", {"fundus_photo", "retina"}, {"oct_macula", "treated"}, _W(_BACK), _W(_BACK))):
         since = min((p["since"] for p in problems if is_a(name.lower(), p)), default=None)
         if not since or name == "Glaucoma" and blind:
             continue
-        last, said = on_file(kinds, near, words)
-        if (today - since).days >= FIRST and late(last, said):
-            out.append(_line(f"{name} on the problem list at least since {_on(since)}", test, last, said))
+        last, said, late = on_file(kinds, near, words, named)
+        if (today - since).days >= FIRST and late:
+            out.append(say(f"{name} on the problem list at least since {_on(since)}", test, last, said))
     return out
 
 
@@ -135,18 +166,22 @@ def _of_a_visit(on: dt.date, findings: dict, reason: str | None, origin: dict | 
     return entry(on, "\n".join([reason or "", *fields, *(["dilated"] if behind else [])]), ["retina"] if any(set(re.findall(r"[a-z0-9]+", v.lower())) - _UNSEEN for v in boxes) else [])
 
 
-def of(conn, e, today: dt.date) -> list[dict]:
+def of(conn, e, today: dt.date, say=_line) -> list[dict]:
     p = {"p": e["patient_id"], "e": e["encounter_id"]}
     # since when: a line that replaced another one (new frequency, new stage) goes on from it; one that was stopped and begun again does not
     chain = ("WITH RECURSIVE c AS (SELECT x.{key} AS id, x.{key} AS head, x.recorded_at FROM {t} x WHERE x.patient_id = %(p)s AND x.status = 'active' UNION SELECT y.{key}, c.head, y.recorded_at FROM {t} y JOIN c ON y.replaced_by = c.id WHERE y.patient_id = %(p)s) "
              "SELECT x.*, (SELECT min(recorded_at)::date FROM c WHERE c.head = x.{key}) AS since FROM {t} x WHERE x.patient_id = %(p)s AND x.status = 'active'")
     meds, problems = (audit.read(conn, t, conn.execute(chain.format(key=k, t=t), p).fetchall(), k) for t, k in (("medications", "med_id"), ("problems", "problem_id")))
-    if not any(d[0].search(m["name"]) for d in DRUGS for m in meds) and not any(is_a(d, x) for d in _NAMES for x in problems):
+    if not any(d[0].search(m["name"]) for d in DRUGS for m in meds) and not any(is_a(d, x) for d in _NAMES for x in problems) or not lines(today, meds, problems, []):      # nothing that needs a test, or not on the list for long enough yet
         return []
     entries = []
     for s in audit.read(conn, "imaging_studies", conn.execute(
             "SELECT s.study_id, s.kind, s.description, s.interpretation, coalesce(s.study_local::date, s.study_at::date) AS on, coalesce(v.date_of_service, s.created_at::date) AS filed, "
-            "EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') AS stored FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id WHERE s.patient_id = %(p)s", p).fetchall(), "study_id"):
+            "EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') AS stored, "
+            "EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id) AS had, EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'uploading') AS coming FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id WHERE s.patient_id = %(p)s", p).fetchall(), "study_id"):
+        # its pictures were taken off, or never arrived (one on its way today counts); a study that never had one may still speak of a test
+        if s["had"] and not s["stored"] and not (s["coming"] and s["filed"] == today):
+            continue
         sure = s["stored"] and s["kind"] != "outside_report"
         entries.append(entry(s["on"] or s["filed"], f"{s['description'] or ''}\n{s['interpretation'] or ''}" + ("" if sure else f"\n{s['kind'].replace('_', ' ')}"), [s["kind"]] if sure else [], s["kind"] == "outside_report", bool(s["on"])))
     notes = audit.read(conn, "notes", conn.execute("SELECT n.note_id, n.encounter_id, n.kind, n.content, n.transcript, n.created_at::date AS written, v.date_of_service AS on FROM notes n JOIN encounters v ON v.encounter_id = n.encounter_id WHERE v.patient_id = %(p)s "
@@ -163,23 +198,34 @@ def of(conn, e, today: dt.date) -> list[dict]:
         entries.append(entry(n["written"] if n["kind"] == "amendment" else n["on"], "\n".join([n["transcript"] or "", *_values({k: v for k, v in c.items() if k not in ("findings", "provenance")}), *_values(rest)])))
         if n["kind"] == "signed":
             entries.append(_of_a_visit(n["on"], found, None, c.get("provenance")))
-    # a code that was taken off the bill later is no billed test any more
-    live = {c["encounter_id"]: {x["code"][:5] for x in c["cpt_codes"]} for c in audit.read(conn, "billing_claims", conn.execute(
-        "SELECT c.claim_id, c.encounter_id, c.cpt_codes FROM billing_claims c JOIN encounters v ON v.encounter_id = c.encounter_id WHERE v.patient_id = %(p)s AND c.superseded_at IS NULL", p).fetchall(), "claim_id")}
+    # a code that was taken off the bill later, or the whole claim taken back, is no billed test any more
+    live = {c["encounter_id"]: {x["code"][:5] for x in c["cpt_codes"]} if not (c.get("frequency_code") == "8" and c["clearinghouse_status"] == "paid") else set() for c in audit.read(conn, "billing_claims", conn.execute(
+        "SELECT c.claim_id, c.encounter_id, c.cpt_codes, c.frequency_code, c.clearinghouse_status FROM billing_claims c JOIN encounters v ON v.encounter_id = c.encounter_id WHERE v.patient_id = %(p)s AND c.superseded_at IS NULL", p).fetchall(), "claim_id")}
     for eid, (on, codes) in billed.items():
         for x in filter(CODES.get, codes):
             entries.append(entry(on, kinds=[CODES[x]]) if x in live.get(eid, codes) else entry(on, CODES[x].replace("_", " ")))
     for t in audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, note, coalesce(done_on, recorded_at::date) AS on FROM treatments WHERE patient_id = %(p)s AND removed_at IS NULL", p).fetchall(), "treatment_id"):
         entries.append(entry(t["on"], f"{t['name']}\n{t['note'] or ''}"))
     for t in audit.read(conn, "appointments", conn.execute("SELECT appointment_id, reason, starts_at::date AS on FROM appointments WHERE patient_id = %(p)s AND reason IS NOT NULL AND status IN ('scheduled', 'checked-in')", p).fetchall(), "appointment_id"):
-        entries.append(entry(t["on"], t["reason"]))
+        if t["on"] >= today:      # one that is over and was never checked in says nothing: nobody knows whether they came
+            entries.append(entry(t["on"], t["reason"], reason=True))
     seen = None
-    for v in audit.read(conn, "encounters", conn.execute("SELECT f.*, v.encounter_id, v.date_of_service AS on, v.chief_complaint, v.status, n.words FROM encounters v LEFT JOIN clinical_findings f ON f.encounter_id = v.encounter_id "
+    for v in audit.read(conn, "encounters", conn.execute("SELECT f.*, v.encounter_id, v.date_of_service AS on, v.chief_complaint, v.status, n.words, "
+                                                         "v.status NOT IN ('signed', 'billed') AND v.encounter_id <> %(e)s AND EXISTS (SELECT 1 FROM physician_drafts d WHERE d.encounter_id = v.encounter_id) AS kept FROM encounters v LEFT JOIN clinical_findings f ON f.encounter_id = v.encounter_id "
                                                          "LEFT JOIN LATERAL (SELECT string_agg(transcript, E'\\n') AS words FROM notes n WHERE n.encounter_id = v.encounter_id AND n.kind = 'ai_draft' AND v.status NOT IN ('signed', 'billed')) n ON true "
                                                          "WHERE v.patient_id = %(p)s AND v.status <> 'cancelled' ORDER BY v.date_of_service DESC", p).fetchall(), "encounter_id"):
-        entries.append(_of_a_visit(v["on"], {k: x for k, x in v.items() if k == "dilation_time" or v["status"] not in ("signed", "billed")}, f"{v['chief_complaint'] or ''}\n{v['words'] or ''}"))
+        entries.append(_of_a_visit(v["on"], {k: x for k, x in v.items() if k == "dilation_time" or v["status"] not in ("signed", "billed")}, v["words"]))
+        entries.append(entry(v["on"], v["chief_complaint"] or "", reason=v["on"] >= today or v["encounter_id"] == e["encounter_id"]))
+        if v.get("kept"):      # a visit never signed whose note the physician has begun: it may hold the exam
+            entries.append(entry(v["on"], anything=True))
         eyes = [[x for x in (v[f"va_sc_{s}"], v[f"va_cc_{s}"]) if x] for s in ("od", "os")]
         seen = seen or (eyes if any(eyes) else None)
-    for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, title, detail, resolution, status, done_at::date AS done, created_at::date AS made FROM tasks WHERE patient_id = %(p)s", p).fetchall(), "task_id"):
-        entries.append(entry(today if t["status"] == "open" else t["done"] or t["made"], "\n".join(filter(None, (t["title"], t["detail"], t["resolution"])))))
-    return lines(today, meds, problems, entries, blind=bool(seen) and all(x and all(_HARDLY.match(v) for v in x) for x in seen))
+    for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, kind, title, detail, resolution, status, done_at::date AS done, created_at::date AS made FROM tasks WHERE patient_id = %(p)s", p).fetchall(), "task_id"):
+        said = "\n".join(filter(None, (t["title"], t["detail"], t["resolution"])))
+        if t["status"] == "cancelled":      # it was not done: only the reason counts ("had her field at Dr. Kim's in May"), not the title
+            entries.append(entry(t["done"] or t["made"], t["resolution"] or ""))
+        elif t["kind"] in ("order", "referral"):
+            entries.append(entry(today if t["status"] == "open" else t["done"] or t["made"], said, sure=True))
+        elif t["kind"] == "clinical":      # "Read the result: visual field": it was done. Its details, and what the office does (letters, claims, calls), name tests for other reasons.
+            entries.append(entry(t["done"] or t["made"], f"{t['title']}\n{t['resolution'] or ''}"))
+    return lines(today, meds, problems, entries, blind=bool(seen) and all(x and all(_HARDLY.match(v) for v in x) for x in seen), say=say)
