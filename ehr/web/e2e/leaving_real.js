@@ -57,7 +57,8 @@ async function apiLogin(seeded) {
     check(!(await line.count()), 'before there is a note: nothing'); await page.getByTestId('structure').click(); await page.locator('[data-stage=note]').waitFor();
     await until(3, 'with a note: what is still open'); const l = await texts(); console.log('    ' + l.join('\n    '));
     check(/new floaters for two days.*vitreous, macula, vessels and periphery are empty/.test(l[0]) && /^Letter from the neurologist: not read by a doctor yet/.test(l[1]) && /^Return visit: none can be booked/.test(l[2]), 'the floaters, the unread letter, the return visit'); await line.first().scrollIntoViewIfNeeded(); await shot('leaving');
-    for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await line.first().scrollIntoViewIfNeeded(); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot('leaving-' + w); }
+    for (const [w, h] of [[834, 1112], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300);      // under 1100 px the dictation moves to another column: first let it arrive
+      await line.first().scrollIntoViewIfNeeded(); check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `fits a screen ${w} wide`); await shot('leaving-' + w); }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await line.nth(2).getByTestId('fact-seen').dblclick(); await until(2, '"Seen" pressed twice puts one away, not two');
 
