@@ -181,3 +181,23 @@ def test_language_and_interpreter_reach_everyone_who_meets_the_patient(env, h):
     assert "Spanish" in [d["language"] for d in dup]
     gone = c.patch(f"/patients/{p['patient_id']}", headers=h["technician"], json={"language": None, "needs_interpreter": None}).json()
     assert gone["language"] is None and gone["needs_interpreter"] is None              # back to "not asked"
+
+
+def test_the_list_says_how_far_an_arrival_is(env, h, pid):
+    """The front desk's row of the one patient list: with the technician, ready for the doctor, seen, and gone with the page for home."""
+    from tests.review_util import sign_confirming
+    c = env["client"]
+    a = book(c, h, pid)["appointment_id"]
+    row = lambda: {k: v for r in c.get("/appointments", headers=h["frontdesk"]).json() if r["appointment_id"] == a for k, v in r.items()}   # noqa: E731
+    assert not row()["intake_done"] and not row()["checked_out"]
+    eid = c.post(f"/appointments/{a}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
+    assert not row()["intake_done"]
+    assert c.post(f"/encounters/{eid}/intake-done", headers=h["technician"]).status_code == 200
+    assert row()["intake_done"] and not row()["checked_out"]
+    n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 6 months."}).json()
+    body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    assert row()["visit_status"] in ("signed", "billed") and not row()["checked_out"]   # seen, and nobody has given them the page yet
+    s = c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
+    assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": s["content"]["version"]}).status_code == 200
+    assert row()["checked_out"]

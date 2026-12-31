@@ -1,0 +1,113 @@
+// The one patient list on the REAL stack (andrew, 2026-12-31: "one simple organized list"): NOBODY IS LOST IN IT. The lists of the four pages it replaced are asked of the server again,
+// as each role (that is the second account), and every patient, task, call, scan and booking in them must stand on the page, on exactly one row per patient. Compared after every step of a small
+// clinic day, on pages that stay open and refresh by themselves, together with whatever the scripts before this one have left in the database.
+//  L1 what must not be forgotten: a visit unsigned since yesterday, an unread scan, a call, overdue work, a return visit, a booking nobody resolved, one on a closed day, two charts of one person, a task about nobody
+//  L2 one patient with several things is one row; urgent ones stand on top; each step moves the patient, and never out of the list
+//  L3 the old addresses still lead here, for every role; the menu's number is the number of people
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+const { entry } = require('./visit');
+
+const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', PASSWORD = 'demo-password-1234', SHOTS = process.env.E2E_SHOTS;
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`, sql = (q) => execFileSync('psql', [OWNER, '-qtA', '-v', 'ON_ERROR_STOP=1', '-c', q]).toString().trim();
+const secrets = {};
+function person(role, name) {   // a fresh account of the demo clinic with a known second factor
+  const email = `pl-${crypto.randomBytes(3).toString('hex')}@demo.example`; secrets[email] = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+  sql(`INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled) SELECT clinic_id, ${lit(email)}, ${lit(name)}, role, password_hash, ${lit(secrets[email])}, true FROM users WHERE email = ${lit(role + '@demo.example')}`);
+  return email;
+}
+async function api(p, { method, body, token, raw } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body || raw ? 'POST' : 'GET'), headers: { 'content-type': raw ? 'image/png' : 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: raw ?? (body ? JSON.stringify(body) : undefined) });
+  const text = await r.text(); if (!r.ok) throw new Error(`${p} -> ${r.status} ${text}`); return text ? JSON.parse(text) : null;
+}
+const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.insert(0,'.'); from tests.test_imaging import png; sys.stdout.buffer.write(png(${seed}, 320))`], { cwd: require('path').join(__dirname, '..', '..', 'backend') });
+const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+(async () => {
+  const ROLES = ['provider', 'technician', 'frontdesk', 'biller', 'admin'], mail = Object.fromEntries(ROLES.map((r) => [r, person(r, `List ${r}`)])), T = {};
+  for (const r of ROLES) { const a = await api('/auth/login', { body: { email: mail[r], password: PASSWORD } }); T[r] = (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[mail[r]]) }, token: a.pending_token })).access_token; }
+  const doc = sql(`SELECT user_id FROM users WHERE email = ${lit(mail.provider)}`), tag = Array.from(crypto.randomBytes(5), (b) => 'abcdefghijklmnopqrstuvwxyz'[b % 26]).join('');
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const someone = async (first, x = {}) => (await api('/patients?confirm_new=true', { token: T.frontdesk, body: { first_name: first, last_name: first[0] + 'list' + tag, dob: '1950-01-02', phone: '214-555-0100', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1', ...x } })).patient_id;
+  const visit = async (pid, why) => (await api('/encounters', { token: T.provider, body: { patient_id: pid, chief_complaint: why } })).encounter_id;
+  const book = async (pid, at, why) => (await api('/appointments?confirm_second=true', { token: T.frontdesk, body: { patient_id: pid, provider_id: doc, starts_at: at, reason: why } })).appointment_id;
+  const sign = async (E, words) => { const n = await api(`/encounters/${E}/process`, { token: T.provider, body: { transcript: words } }); return api(`/encounters/${E}/sign`, { token: T.provider, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) }); };
+
+  // ---- what the four old pages showed to each role, asked of the server: [whose row, words that must stand on it, what it is]
+  const wants = async (role) => {
+    const g = (p) => api(p, { token: T[role] }), out = [], add = (rows, what, words) => { for (const x of rows) out.push([x.patient_id ?? null, words(x).filter(Boolean).map(flat), what]); }, clinical = ['provider', 'technician'].includes(role), staff = ['technician', 'frontdesk'].includes(role);
+    add(await g('/tasks'), 'a task', (x) => [x.title]);
+    if (clinical || role === 'admin') add(await g('/encounters'), 'a visit of today', () => []);
+    if (role === 'provider') { add(await g('/encounters/unsigned'), 'a visit not signed', () => ['not signed']); add(await g('/imaging/unread'), 'an unread scan', () => []); add(await g('/tasks/overlooked'), 'work past its time', (x) => [x.title]); add(await g('/calls'), 'a call', (x) => [x.said]); }
+    if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
+    if (role === 'frontdesk') {
+      add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
+      add(await g('/appointments/to-move'), 'booked on a closed day', () => ['call and move']); add(await g('/recalls'), 'a return visit to book', (x) => [x.due_on]);
+      for (const [a, b] of await g('/chart-doubles')) out.push([`${a.patient_id}+${b.patient_id}`, [a.last_name], 'two charts']);
+    }
+    return out;
+  };
+  const browser = await chromium.launch(), errs = [], pages = {};
+  // ---- what the page shows: every row with its patient and all its words, folded ones too
+  const shows = async (p) => { const over = p.locator('.one .fold1'); if (await over.count() && await over.getAttribute('aria-expanded') === 'false') await over.click();
+    return p.locator('.one .li').evaluateAll((all) => all.map((e) => ({ pid: e.dataset.patient ?? null, words: e.textContent.replace(/\s+/g, ' '), group: e.closest('[data-group]')?.dataset.group }))); };
+  const missing = async (role) => {
+    const rows = await shows(pages[role]), all = await wants(role), bad = [], twice = rows.map((r) => r.pid).filter((x, i, a) => x && a.indexOf(x) !== i);
+    for (const [pid, words, what] of all) {
+      const mine = pid?.includes('+') ? rows.filter((r) => !r.pid) : rows.filter((r) => r.pid === pid);
+      if (!mine.some((r) => words.every((w) => r.words.toLowerCase().includes(w.toLowerCase())))) bad.push(`${what} ${JSON.stringify(words)} of ${pid}: ${mine.map((r) => r.words.slice(0, 160)).slice(0, 3).join(' | ') || 'no row'}`);
+    }
+    return { bad: [...bad, ...twice.map((x) => `two rows for ${x}`)], n: all.length, rows };
+  };
+  const nobodyLost = async (when) => { const said = [];
+    await Promise.all(ROLES.map(async (role) => { await pages[role].evaluate(() => dispatchEvent(new Event('focus'))); let got; const end = Date.now() + 25000;      // the page hears of it by itself
+      do { got = await missing(role); if (!got.bad.length) break; await pages[role].waitForTimeout(400); } while (Date.now() < end);
+      if (got.bad.length) throw new Error(`FAILED: ${when}, ${role}: ${got.bad.length} of ${got.n} are not on the list:\n      ${got.bad.slice(0, 6).join('\n      ')}`); said.push(`${role} ${got.n} on ${got.rows.length} rows`); }));
+    check(true, `${when}: nobody is missing (${said.sort().join(', ')})`); };
+  const open = async (role, at = '/patients') => { const p = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'UTC' })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errs.push(`${role}: ${e.message}`)); p.on('dialog', (d) => d.accept());
+    await p.goto(WEB + '/'); await p.fill('input[autocomplete=username]', mail[role]); await p.fill('input[type=password]', PASSWORD); await p.click('button:has-text("Continue")'); await p.fill('input[autocomplete=one-time-code]', await freshCode(secrets[mail[role]])); await p.click('button:has-text("Sign in")');
+    await p.waitForURL((u) => !u.pathname.match(/^\/?$/)); await p.goto(WEB + at); await p.getByTestId('patient-list').waitFor(); return p; };
+  const group = async (role, pid) => (await shows(pages[role])).find((r) => r.pid === pid)?.group;
+  let shut;
+  try {
+    // ---- L1
+    const [una, sam, cal, lea, rita, per, clo, mia, bo] = await Promise.all(['Una', 'Sam', 'Cal', 'Lea', 'Rita', 'Per', 'Clo', 'Mia', 'Bo'].map((n, i) => someone(n, { dob: `19${50 + i}-0${i + 1}-1${i}` })));
+    const U = await visit(una, 'red eye'); await api(`/encounters/${U}/process`, { token: T.provider, body: { transcript: 'Lens OS 2+ NS. Assessment: cataract OS. Plan: observe.' } }); sql(`UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = ${lit(U)}`);
+    const s = await api(`/patients/${sam}/imaging`, { token: T.technician, body: { kind: 'oct_macula', eye: 'OD', study_at: new Date().toISOString() } }); await api(`/imaging/${s.study_id}/instances?eye=OD`, { token: T.technician, raw: picture(7) });
+    await api(`/patients/${cal}/calls`, { token: T.frontdesk, body: { call_id: crypto.randomUUID(), said: 'sudden loss of vision in the right eye', phone: null, can_wait: false } });
+    const L = await visit(lea, 'pressure'); await sign(L, 'Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 4 weeks.');
+    sql(`INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role) SELECT clinic_id, patient_id, encounter_id, 'referral', 'Refer to retina', 'OU', 'frontdesk' FROM encounters WHERE encounter_id = ${lit(L)}`);
+    sql(`UPDATE tasks SET due_on = current_date - 40, created_at = now() - interval '45 days' WHERE patient_id = ${lit(lea)}; UPDATE recalls SET due_on = current_date - 3 WHERE patient_id = ${lit(lea)}`);
+    const past = await book(per, `${day(1)}T15:00:00Z`, 'glasses'); sql(`UPDATE appointments SET starts_at = now() - interval '2 days' WHERE appointment_id = ${lit(past)}`);
+    await book(clo, `${day(9)}T15:00:00Z`, 'check'); shut = (await api('/clinic/closures', { token: T.admin, body: [{ from_day: day(9), to_day: day(9), label: 'Painting' }] })).closures.find((c) => c.from_day === day(9)).closure_id;
+    await someone('Mia', { dob: '1957-08-17', phone: '214-555-0177' });
+    await api('/tasks', { token: T.provider, body: { title: `Order more plugs ${tag}`, role: 'frontdesk' } }).catch((e) => { if (!/404|405|422/.test(e.message)) throw e; sql(`INSERT INTO tasks (clinic_id, kind, title, role) SELECT clinic_id, 'admin', ${lit(`Order more plugs ${tag}`)}, 'frontdesk' FROM users WHERE email = ${lit(mail.admin)}`); });
+    for (const r of ROLES) pages[r] = await open(r);
+    await nobodyLost('L1 before the day begins');
+    check(await group('provider', cal) === 'first' && await group('frontdesk', cal) === 'first', 'who has called about a sudden loss of vision stands on top, for the doctor and for the front desk');
+    for (const [role, kind, who, words] of [['provider', 'unsigned-row', 'Una'], ['provider', 'unread-images', 'Sam'], ['provider', 'call-row', 'Cal'], ['provider', 'overlooked', 'Lea', 'Refer to retina'], ['frontdesk', 'follow-up', 'Lea'], ['frontdesk', 'unresolved', 'Per'], ['frontdesk', 'to-move', 'Clo'], ['frontdesk', 'doubles', 'Mia']]) await entry(pages[role], kind, `${who[0]}list${tag}`, words);
+    check(await pages.frontdesk.locator('[data-group=none] .li', { hasText: `Order more plugs ${tag}` }).count() === 1, 'each of them can be opened, and the task about nobody stands at the end');
+    if (SHOTS) for (const r of ROLES) await pages[r].screenshot({ path: `${SHOTS}/list_${r}.png`, fullPage: true });
+
+    // ---- L2: a day, step by step; Lea (four things already) is booked for today, too
+    const late = `${day(0)}T23:45:00Z`, A = await book(rita, late, 'pressure check'), B = await book(lea, late, 'follow-up'), C = await book(bo, late, 'dry eye'); await nobodyLost('L2 three bookings');
+    check(await group('frontdesk', rita) === 'day', 'booked: among the bookings of today');
+    const R = (await api(`/appointments/${A}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter; await nobodyLost('one is checked in'); check(await group('provider', rita) === 'here' && await group('technician', rita) === 'here', 'here now, for the doctor and the technician');
+    await api(`/encounters/${R.encounter_id}/findings`, { method: 'PUT', token: T.technician, body: { iop_od: 44, iop_os: 16 } }); await nobodyLost('a pressure of 44'); check(await group('provider', rita) === 'first', 'measured and urgent: on top');
+    await api(`/encounters/${R.encounter_id}/intake-done`, { token: T.technician, method: 'POST' }).catch(() => sql(`UPDATE encounters SET intake_done_at = now() WHERE encounter_id = ${lit(R.encounter_id)}`)); await nobodyLost('sent to the doctor');
+    await api(`/appointments/${C}/status`, { token: T.frontdesk, body: { status: 'no-show' } }); await nobodyLost('one did not come'); check(await group('frontdesk', bo) !== 'done', 'who did not come has a return visit to book: not folded away with what is over');
+    const B1 = (await api(`/appointments/${B}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter; await api(`/appointments/${B}/status`, { token: T.frontdesk, body: { status: 'left' } }); await nobodyLost('one left without being seen'); check((await group('provider', lea)) && B1.encounter_id, 'and still stands on the doctor’s list');
+    await sign(R.encounter_id, 'Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 2 weeks.'); await nobodyLost('one visit is signed'); check(await group('frontdesk', rita) === 'day', 'signed: the front desk still has them, for the check-out');
+    const C2 = await visit(bo, 'walk-in'); await nobodyLost('a walk-in'); await api(`/encounters/${C2}/cancel`, { token: T.provider, body: { reason: 'Opened by mistake', seen: [] } }); await nobodyLost('opened by mistake, cancelled');
+    sql(`UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = ${lit(B1.encounter_id)}; UPDATE appointments SET starts_at = starts_at - interval '1 day' WHERE patient_id IN (${lit(rita)}, ${lit(lea)}, ${lit(bo)})`); await nobodyLost('the next morning');
+
+    // ---- L3
+    for (const role of ROLES) for (const [from, to] of [['/worklist', /\/patients\/?$/], ['/tasks', /\/patients\/?$/], ['/schedule', /\/patients\/?\?show=day$/]]) { await pages[role].goto(WEB + from); await pages[role].waitForURL(to); await pages[role].getByTestId('patient-list').waitFor(); }
+    check(true, 'the old addresses of Today, Tasks and Schedule lead to the list, for every role');
+    for (const role of ROLES) { const links = await pages[role].locator('nav a').allInnerTexts(); if (links.filter((x) => /^(Today|Schedule|Tasks)\b/.test(x)).length || !links.some((x) => /^Patients/.test(x))) throw new Error(`FAILED: ${role}: the menu reads ${links.join(', ')}`); }
+    check(true, 'and the menu has one entry for patients'); check(!errs.length, 'no page error ' + errs.join('; ')); console.log('ALL PASSED');
+  } catch (e) { for (const r of ROLES) if (SHOTS && pages[r]) await pages[r].screenshot({ path: `${SHOTS}/list_failed_${r}.png`, fullPage: true }).catch(() => {}); throw e; } finally { if (shut) await api(`/clinic/closures/${shut}/remove`, { token: T.admin, method: 'POST' }).catch(() => {}); await browser.close(); }
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -61,7 +61,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForURL(/patients/);
   // provider: Ada (prepared)
   await login('provider');
-  await page.waitForSelector('text=ready for doctor'); await shot('6_worklist');
+  await page.waitForSelector('[data-testid=wl-row]:has-text("Synthetic") >> text=/^ready$/'); await shot('6_worklist');
   await page.click('button:has-text("Synthetic")');
   await page.waitForSelector('text=Previous visits'); await shot('7_visit_prepared');
   await page.fill('textarea[aria-label="Dictation"]', 'Lids OU normal. Cornea OU clear. Lens OS possibly early cataract. Macula OU flat. Nerve OD 0.6 cup. Nerve OS 0.7 cup. IOP OS 24. Assessment: primary open angle glaucoma OU. Plan: start dorzolamide 2% OU tid. Order visual field OU. Return 6 weeks.');

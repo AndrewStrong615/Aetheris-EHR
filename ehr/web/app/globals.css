@@ -388,7 +388,7 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 .one .li.goes { cursor: pointer; } .one .li.goes:hover { background: #f9fafb; } .one .li.goes > .more { cursor: auto; }
 .one .li.next { background: #f7f8fb; box-shadow: inset 3px 0 var(--ink); padding-block: 15px; } .one .li.next .n b { font-size: 16px; }
 .one .li.first { background: #fffafa; } .one .li.first > .w { color: var(--bad); font-weight: 600; } .one .li.first > .w :is(.sub2, .also, .nc-facts) { font-weight: 400; } .one .li.first > .w .sub2 { color: var(--muted); } .one .li.first > .w .nc-facts { color: var(--ink); }
-.one .li.dim { color: var(--muted); }
+.one .li.dim { color: var(--muted); } .one .waitcall { border: 0; padding: 0; }
 .one .more { grid-column: 2 / -1; border-top: 1px solid var(--line2); padding-top: 12px; margin-top: 2px; min-width: 0; font-weight: 400; } .one .more.things { padding-top: 4px; }
 .one .thing { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 14px; align-items: center; padding: 7px 0; } .one .thing + .thing { border-top: 1px solid var(--line2); } .one .thing > .more { grid-column: 1 / -1; }
 .one .fold1 { width: 100%; border: 0; border-top: 1px solid #eceef1; border-radius: 0; text-align: left; justify-content: flex-start; background: #f8f9fb; font-size: 13px; font-weight: 600; color: #4b5160; padding: 11px 16px; min-height: 44px; } .one .fold1 em { font-style: normal; color: #9aa0ab; font-weight: 500; }

@@ -95,7 +95,7 @@ function List() {
 
   const inGroup = (g: Group) => rows.filter((r) => r.group === g), over = inGroup("done");
   const day1 = (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status) && !e.left_unseen), signed = (visits.rows ?? []).length - (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status)).length;
-  const sent = (visits.rows ?? []).filter((e) => e.intake_done_at).length, isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r)).length;
+  const sent = (visits.rows ?? []).filter((e) => e.intake_done_at).length, isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r) && r.items.some((x) => x.testid !== "waits-row" /* waits for a doctor, not for them */)).length;
   const absent = needs > 0 && `${needs} not here need${needs === 1 ? "s" : ""} you`, coming = book.rows.filter((a) => a.status === "scheduled").length;
   const sub = (doctor ? [`${day1.length} here`, absent, signed > 0 && `${signed} signed`]
     : tech ? [`${day1.filter((e) => !e.intake_done_at).length} wait for you`, absent, sent > 0 && `${sent} sent to the doctor`]
