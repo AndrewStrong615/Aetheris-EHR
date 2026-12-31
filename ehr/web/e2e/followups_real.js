@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
+const { more } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
 const SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
@@ -48,9 +49,9 @@ async function login(email) {   // secret read from the test database: another s
     await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secret));
     await page.click('button:has-text("Sign in")');
-    await page.waitForURL(/schedule/);
-    await page.goto(WEB + '/tasks');
-    const list = page.getByTestId('follow-ups'), row = list.locator('.qlist').last().locator('.li', { hasText: last });
+    await page.waitForURL(/patients/);
+    await page.goto(WEB + '/patients');
+    const row = page.getByTestId('follow-up').filter({ hasText: last });
     await row.waitFor();
     check((await row.innerText()).includes('214-555-0142'), 'the signed plan is on the follow-up list, with the phone number');
     check(await page.locator('.li', { hasText: last }).count() === 1, 'it is listed once');
@@ -59,7 +60,7 @@ async function login(email) {   // secret read from the test database: another s
     check(n0 >= 1, 'the sidebar counts it');
     await page.screenshot({ path: `${SHOTS}/followups_1_list.png` });
 
-    await row.getByRole('button', { name: 'Book', exact: true }).click();
+    await row.getByRole('button', { name: /^Book / }).click();
     await page.screenshot({ path: `${SHOTS}/followups_2_book.png` });
     await row.getByRole('button', { name: 'Book it' }).click();
     await row.waitFor({ state: 'detached' });
@@ -68,16 +69,16 @@ async function login(email) {   // secret read from the test database: another s
     // the day passes and nobody checks the patient in or marks the appointment
     execFileSync('psql', [OWNER, '-q', '-c', `UPDATE appointments SET starts_at = now() - interval '2 days' WHERE patient_id = '${p.patient_id}'`]);
     await page.reload();
-    const past = page.getByTestId('unresolved').locator('.li', { hasText: last });
+    const past = page.getByTestId('unresolved').filter({ hasText: last });
     await past.waitFor();
     check(true, 'a forgotten past appointment is asked about');
     await page.screenshot({ path: `${SHOTS}/followups_3_forgotten.png` });
-    await past.getByRole('button', { name: 'No-show' }).click();
+    await more(page, past, 'No-show');
     await row.waitFor();
     check((await row.innerText()).includes('Missed') && state()[0].status === 'due', 'marked no-show: back on the list, saying it was missed');
 
     // booked later than the plan can wait: said before saving, and the physicians get a task
-    await row.getByRole('button', { name: 'Book' }).click();
+    await row.getByRole('button', { name: /^Book / }).click();
     const far = new Date(Date.now() + 60 * 864e5).toLocaleDateString('en-CA');
     check(await row.getByText('The doctor wanted this visit by').count() === 0, 'a day in time needs no warning');
     await row.getByLabel('When').fill(`${far}T09:00`);
@@ -94,11 +95,11 @@ async function login(email) {   // secret read from the test database: another s
     await api(`/appointments/${b.appointment_id}/check-in`, desk, {});
     execFileSync('psql', [OWNER, '-q', '-c', `UPDATE appointments SET starts_at = now() - interval '1 day' WHERE appointment_id = '${b.appointment_id}'`]);
     await page.reload();
-    await past.getByRole('button', { name: 'Left without being seen' }).click();
+    await more(page, past, 'Left without being seen');
     await row.waitFor();
     check((await row.innerText()).includes('Left without being seen') && state()[0].status === 'due', 'left without being seen: back on the list');
 
-    // the patient phoned and was booked from the Schedule page, without naming the follow-up
+    // the patient phoned and was booked with + Book, without naming the follow-up
     const provider = (await api('/providers', desk))[0].user_id;
     const a = await api('/appointments', desk, { patient_id: p.patient_id, provider_id: provider, starts_at: new Date(Date.now() + 5 * 864e5).toISOString(), reason: 'phoned in' });
     await page.reload();
@@ -110,7 +111,7 @@ async function login(email) {   // secret read from the test database: another s
     await row.waitFor();
     check((await row.innerText()).includes('Cancelled'), 'cancelled: back on the list');
 
-    await row.getByRole('button', { name: 'Close…' }).click();
+    await more(page, row, 'Close…');
     await row.getByRole('button', { name: 'Close follow-up' }).click();
     check(state()[0].status === 'due', 'closing without a reason is refused');
     await row.getByLabel('Why is no visit needed?').fill('moved away');

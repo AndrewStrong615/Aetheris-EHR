@@ -51,7 +51,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
   };
   try {
     // ---- T1: pages
-    const WHERE = [['schedule', '/schedule'], ['tasks', '/tasks'], ['today', '/worklist'], ['patients', '/patients'], ['claims', '/claims'], ['balances', '/balances'], ['reports', '/reports'], ['staff', '/staff'], ['prices', '/claims/prices'], ['my sessions', '/sessions'], ['import', '/bring']];
+    const WHERE = [['schedule', '/patients'], ['tasks', '/patients'], ['today', '/patients'], ['patients', '/patients'], ['claims', '/claims'], ['balances', '/balances'], ['reports', '/reports'], ['staff', '/staff'], ['prices', '/claims/prices'], ['my sessions', '/sessions'], ['import', '/bring']];
     const pages = {}; for (const [role, email] of [['provider', DOC], ['technician', TECH], ['frontdesk', DESK], ['biller', BILL], ['admin', ADMIN]]) {
       const p = pages[role] = await open(email), links = await p.locator('nav a').evaluateAll((a) => a.map((x) => new URL(x.href).pathname.replace(/\/$/, ''))); let k = 0, no = 0;
       for (const [w, path] of WHERE) {
@@ -70,7 +70,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
     }
     await pages.provider.goto(`${WEB}/patient?id=${P}`); await tell(pages.provider, 'go to her last visit'); await pages.provider.waitForURL((u) => u.pathname.startsWith('/visit') && u.search.includes(OLD)); await pages.frontdesk.goto(`${WEB}/patient?id=${P}`); await tell(pages.frontdesk, 'go to her last visit'); await pages.frontdesk.getByText(/for the doctors and technicians/).first().waitFor(); check(true, 'the last visit is opened for the doctor, and the front desk hears that it is not for them');
     // from another page, by name: opens the chart and goes there
-    for (const role of ['provider', 'frontdesk']) { const p = pages[role]; await p.goto(WEB + '/tasks'); const got = await went(p, `go to Nora ${fam}'s insurance`); if (!/insur|Edit details/i.test(got.text ?? '') || !/patient/.test(got.path)) missed.push(`${role}, from Tasks, insurance: ${JSON.stringify(got)}`); }
+    for (const role of ['provider', 'frontdesk']) { const p = pages[role]; await p.goto(WEB + '/patients'); const got = await went(p, `go to Nora ${fam}'s insurance`); if (!/insur|Edit details/i.test(got.text ?? '') || !/patient/.test(got.path)) missed.push(`${role}, from the list, insurance: ${JSON.stringify(got)}`); }
     for (const [role, w, rx] of [['admin', 'opening hours', /^Opening hours/], ['admin', 'closed days', /^Closed days/], ['admin', 'clinic address', /^Your clinic/], ['admin', 'billing rules', /^Billing rules/], ['provider', 'my password', /password|Where you/i], ['frontdesk', 'follow-ups to book', /^Follow-ups to book/]]) {
       const p = pages[role]; await p.goto(WEB + '/patients'); const got = await went(p, `go to ${w}`); if (!rx.test(got.text ?? '') && !(w === 'follow-ups to book' && got.no)) missed.push(`${role}, ${w}: ${JSON.stringify(got)}`);
     }
@@ -78,9 +78,9 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
 
     // ---- T2
     const d = pages.provider, off = () => sql(`SELECT concat_ws('|', (SELECT count(*) FROM allergies WHERE patient_id = '${P}' AND removed_at IS NULL), (SELECT count(*) FROM allergies WHERE patient_id = '${P}'))`), until = async (fn, msg) => { for (let i = 0; i < 100; i++) { if (await fn()) return check(true, msg); await d.waitForTimeout(100); } check(false, msg + ' ' + await said(d)); };
-    await d.goto(WEB + '/worklist'); await tell(d, `open the chart of Nora ${fam}`); await d.waitForURL(/\/patient/); await tell(d, 'add an allergy to latex, rash'); await d.getByTestId('cmd-add').waitFor(); await d.waitForTimeout(800);
+    await d.goto(WEB + '/patients'); await tell(d, `open the chart of Nora ${fam}`); await d.waitForURL(/\/patient/); await tell(d, 'add an allergy to latex, rash'); await d.getByTestId('cmd-add').waitFor(); await d.waitForTimeout(800);
     await tell(d, 'yes'); await d.waitForTimeout(900); const one = off(); if (one !== '1|1') await tell(d, 'yes, add it'); await until(() => off() === '1|1', `"yes, add it" stores it once (after "yes": ${one})`);
-    await d.goto(WEB + '/schedule'); await box(d).waitFor(); check(new RegExp(`latex`, 'i').test(await said(d)), 'the next page still shows what was done'); await tell(d, 'undo that');
+    await d.goto(WEB + '/patients'); await box(d).waitFor(); check(new RegExp(`latex`, 'i').test(await said(d)), 'the next page still shows what was done'); await tell(d, 'undo that');
     if (await d.getByTestId('cmd-add').count().catch(() => 0) || await d.getByTestId('cmd').isVisible().catch(() => false)) { await d.waitForTimeout(900); if (off() === '1|1') await tell(d, 'yes, do it'); }
     await until(() => off() === '0|1', '"undo that" on another page takes exactly that entry off, and it stays on file'); check(sql(`SELECT count(*) FROM allergies WHERE patient_id = '${P}' AND removed_reason <> ''`) === '1', 'with a reason');
 

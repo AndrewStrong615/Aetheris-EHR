@@ -83,19 +83,19 @@ async function apiLogin(seeded) {
     held.push(async () => failHeld ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"old request failed"}' }) : route.fulfill({ response: answer }));
   });
   const releaseAll = async () => { const h = held.splice(0); for (const f of h) await f(); };
-  const cardName = () => page.locator('[data-testid=next-card] h2 button').innerText().then((s) => s.trim()).catch(() => '');
+  const cardName = () => page.locator('.li.next .n button').innerText().then((s) => s.trim()).catch(() => '');
   const sideNext = () => page.locator('[data-testid=side-next]').innerText().catch(() => '');
   const focus = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
 
   // ---- W1 + W2: focus refresh race
   const A = await mk('Ahead'); await sleep(1100); const B = await mk('Behind');
-  await page.goto(WEB + '/worklist'); await page.waitForFunction((n) => document.querySelector('[data-testid=next-card] h2 button')?.textContent.trim() === n, A.name);
+  await page.goto(WEB + '/patients'); await page.waitForFunction((n) => document.querySelector('.li.next .n button')?.textContent.trim() === n, A.name);
   check(true, `W1 setup: ${A.name} is next`);
   holding = true; await focus(); await sleep(1200);
   check(held.length >= 1, `W1: an older list request is held (${held.length})`);
   holding = false; await signIt(A.id);
   await focus();
-  await page.waitForFunction((n) => document.querySelector('[data-testid=next-card] h2 button')?.textContent.trim() === n, B.name);
+  await page.waitForFunction((n) => document.querySelector('.li.next .n button')?.textContent.trim() === n, B.name);
   await releaseAll(); await sleep(1500);
   check(await cardName() === B.name, `W1: the older answer, released last, did not bring ${A.name} back (card shows ${await cardName()})`);
   const rowA = await page.locator('[data-testid=wl-row]', { hasText: A.name }).innerText();
@@ -105,13 +105,13 @@ async function apiLogin(seeded) {
   check(page.url().includes(B.id), `W2: N opens ${B.name}, not ${A.name}'s signed visit`);
 
   // ---- W3: a 10 s poll overlapping a focus refresh
-  await page.goto(WEB + '/worklist'); await page.waitForFunction((n) => document.querySelector('[data-testid=next-card] h2 button')?.textContent.trim() === n, B.name);
+  await page.goto(WEB + '/patients'); await page.waitForFunction((n) => document.querySelector('.li.next .n button')?.textContent.trim() === n, B.name);
   const C = await mk('Coming');
   holding = true; const t0 = Date.now();
   while (!held.length && Date.now() - t0 < 25000) await sleep(200);   // the poll (10 s worklist, 20 s sidebar) gets held
   check(held.length >= 1, `W3: a polling request is held after ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   holding = false; await signIt(B.id); await focus();
-  await page.waitForFunction((n) => document.querySelector('[data-testid=next-card] h2 button')?.textContent.trim() === n, C.name);
+  await page.waitForFunction((n) => document.querySelector('.li.next .n button')?.textContent.trim() === n, C.name);
   await releaseAll(); await sleep(1500);
   check(await cardName() === C.name, `W3: the held poll answer did not bring ${B.name} back`);
 
@@ -123,7 +123,7 @@ async function apiLogin(seeded) {
 
   // ---- W5: the sidebar (its own list requests: 20 s timer and focus) under the same race
   const D = await mk('Dawn');   // D is checked in now; C stays next
-  await page.goto(WEB + '/tasks');   // "Up next" is on every page but the worklist (which has the Next card)
+  await page.goto(WEB + '/sessions');   // "Up next" is on every page but the list, where that patient stands first
   await page.waitForFunction((n) => document.querySelector('[data-testid=side-next]')?.textContent.includes(n), C.name.split(',')[0]);
   holding = true; await focus(); await sleep(1500);   // the sidebar's request held (C not yet signed: old answer)
   check(held.length >= 1, `W5: the sidebar's list request is held (${held.length})`);
@@ -131,21 +131,16 @@ async function apiLogin(seeded) {
   await page.waitForFunction((n) => document.querySelector('[data-testid=side-next]')?.textContent.includes(n), D.name.split(',')[0]);
   await releaseAll(); await sleep(1500);
   check((await sideNext()).includes(D.name.split(',')[0]), `W5: sidebar "Up next" stays ${D.name} after the older answer arrives`);
-  // J / K walk the sidebar's CURRENT list: from D's visit, K goes to C (checked in before D), shown signed (read-only)
-  await page.goto(WEB + '/visit?id=' + D.id); await page.waitForSelector('.side .slot, [data-testid=side-next], .side');
-  await sleep(1500);
-  const slotC = await page.locator('.side .slot', { hasText: C.name.split(',')[0] }).innerHTML().catch(() => '');
-  check(/done/.test(slotC), 'W5: the sidebar day list shows C as signed');
-  // a failed sidebar refresh keeps the day list (it used to empty it and zero the counts)
+  // the sidebar's list is not drawn any more, but J / K walk it and its number stands beside "Patients". A failed refresh keeps both (it once emptied the list and zeroed the counts)
+  await page.goto(WEB + '/visit?id=' + D.id); const beside = page.locator('.side a[href*="/patients"]'); await beside.filter({ hasText: /[1-9]/ }).first().waitFor();
+  await sleep(1500); const n0 = await beside.first().innerText();
   await page.route(isList, (route) => route.request().method() === 'GET' ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"down"}' }) : route.continue());
-  await page.waitForSelector('.side .slot'); await sleep(500);
-  const slots0 = await page.locator('.side .slot').count();
   await focus(); await sleep(1500);
-  check(slots0 > 0 && await page.locator('.side .slot').count() === slots0, `W5: a failed sidebar refresh keeps the day list (${slots0} visits)`);
+  check(await beside.first().innerText() === n0, `W5: a failed sidebar refresh keeps the number (${n0.replace(/\s+/g, ' ')})`);
   await page.unroute(isList);
   await page.locator('h1').first().click({ position: { x: 2, y: 2 } }).catch(() => {});
   await page.keyboard.press('k'); await page.waitForURL((u) => !u.href.includes(D.id));
-  check(page.url().includes(C.id), 'W5: K from D opens C, the visit before it in the sidebar list');
+  check(page.url().includes(C.id), 'W5: K from D opens C, the visit before it in the day');
   check(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
   await browser.close();
   console.log(`worklist race real-stack e2e: all ${count} checks passed`);

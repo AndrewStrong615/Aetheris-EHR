@@ -22,16 +22,16 @@ const KEY = 'aetheris-demo-v3';
   await a.goto(B + '/'); await a.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await a.goto(B + '/');
   await a.fill('input[autocomplete=username]', 'provider@demo.example'); await a.fill('input[type=password]', 'x');
   await a.click('text=Continue'); await a.fill('input[autocomplete=one-time-code]', '123456'); await a.click('button:has-text("Sign in")');
-  await a.waitForSelector('[data-testid=next-card] .nc-facts .fact');
+  await a.waitForSelector('.li.next .nc-facts .fact');
   // record every state the card shows: the name and the allergy text, as committed to the page
   await a.evaluate(() => {
     window.__cardStates = [];
-    const snap = () => { const c = document.querySelector('[data-testid=next-card]'); if (!c) return;
+    const snap = () => { const c = document.querySelector('.li.next'); if (!c) return;
       const name = c.querySelector('h2 button')?.textContent?.trim(); const al = [...c.querySelectorAll('.fact')].map((x) => x.textContent.trim()).find((t) => /^Allergy|No allergies/.test(t)) ?? null;
       const last = window.__cardStates[window.__cardStates.length - 1]; if (!last || last.name !== name || last.al !== al) window.__cardStates.push({ name, al, t: Date.now() }); };
     snap(); new MutationObserver(snap).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  const name0 = (await a.locator('[data-testid=next-card] h2 button').innerText()).trim();
+  const name0 = (await a.locator('.li.next .n button').innerText()).trim();
 
   // a second tab (same browser, same data) signs the visit that is next on tab A
   const b = await ctx.newPage();
@@ -43,10 +43,10 @@ const KEY = 'aetheris-demo-v3';
   const enc0 = d0.encounters.find((e) => e.patient_id === pid0 && e.status !== 'signed' && e.status !== 'billed');
   await write(b, `(d) => Object.assign(d.encounters.find((e) => e.encounter_id === ${JSON.stringify(enc0.encounter_id)}), { status: 'signed', signed_at: new Date().toISOString() })`);
   await a.bringToFront();
-  await a.waitForFunction((n) => { const x = document.querySelector('[data-testid=next-card] h2 button'); return x && x.textContent.trim() !== n; }, name0, { timeout: 15000 });
-  await a.waitForSelector('[data-testid=next-card] .nc-facts .fact');
+  await a.waitForFunction((n) => { const x = document.querySelector('.li.next .n button'); return x && x.textContent.trim() !== n; }, name0, { timeout: 15000 });
+  await a.waitForSelector('.li.next .nc-facts .fact');
   await sleep(500);
-  const name1 = (await a.locator('[data-testid=next-card] h2 button').innerText()).trim();
+  const name1 = (await a.locator('.li.next .n button').innerText()).trim();
   ok(name1 !== name0, `the next patient changed after tab B signed ${name0} (now ${name1})`);
 
   // every recorded state: the allergy text belongs to the patient named in that state
@@ -63,25 +63,25 @@ const KEY = 'aetheris-demo-v3';
   await write(b, `(d) => d.allergies.push({ allergy_id: 'al-test-1', patient_id: ${JSON.stringify(pid1)}, substance: 'latex', reaction: 'hives', severity: 'moderate', source: 'test', recorded_at: new Date().toISOString() })`);
   const t0 = Date.now();
   await a.evaluate(() => window.dispatchEvent(new Event('blur')));   // tab A is in the background; only its timer can refresh it
-  const seen = await a.waitForFunction(() => /latex/.test(document.querySelector('[data-testid=next-card] .nc-facts')?.textContent ?? ''), null, { timeout: 12500 }).then(() => true, () => false);
+  const seen = await a.waitForFunction(() => /latex/.test(document.querySelector('.li.next .nc-facts')?.textContent ?? ''), null, { timeout: 12500 }).then(() => true, () => false);
   ok(seen, `allergy added in tab B shows on tab A's Next card without a reload (${((Date.now() - t0) / 1000).toFixed(1)} s, limit 12.5 s)`);
   // focus brings it at once: tab B adds another, tab A regains focus
   await write(b, `(d) => d.allergies.push({ allergy_id: 'al-test-2', patient_id: ${JSON.stringify(pid1)}, substance: 'iodine contrast', reaction: 'rash', severity: 'mild', source: 'test', recorded_at: new Date().toISOString() })`);
   const t1 = Date.now();
   await a.bringToFront(); await a.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const seen2 = await a.waitForFunction(() => /iodine contrast/.test(document.querySelector('[data-testid=next-card] .nc-facts')?.textContent ?? ''), null, { timeout: 3000 }).then(() => true, () => false);
+  const seen2 = await a.waitForFunction(() => /iodine contrast/.test(document.querySelector('.li.next .nc-facts')?.textContent ?? ''), null, { timeout: 3000 }).then(() => true, () => false);
   ok(seen2, `returning to tab A shows the newer allergy at once (${((Date.now() - t1) / 1000).toFixed(1)} s)`);
   const states2 = (await a.evaluate(() => window.__cardStates)).filter((s) => s.al != null && s.name !== name1 && s.name !== name0);
   ok(states2.length === 0, 'the card never showed a third patient before round 2');
   // timing variations: tab B signs the next visit at different points of tab A's 10 s refresh cycle, three more times
   for (const [k, wait] of [[2, 0], [3, 3300], [4, 7100]].map((x) => x)) {
-    const nm = (await a.locator('[data-testid=next-card] h2 button').innerText()).trim();
+    const nm = (await a.locator('.li.next .n button').innerText()).trim();
     await sleep(wait);
     const tk = await a.evaluate(() => Date.now());
     const dk = await db(b); const pk = dk.patients.find((p) => `${p.last_name}, ${p.first_name}` === nm).patient_id;
     const ek = dk.encounters.find((e) => e.patient_id === pk && e.status !== 'signed' && e.status !== 'billed');
     await write(b, `(d) => Object.assign(d.encounters.find((e) => e.encounter_id === ${JSON.stringify(ek.encounter_id)}), { status: 'signed', signed_at: new Date().toISOString() })`);
-    const moved = await a.waitForFunction((n) => { const x = document.querySelector('[data-testid=next-card] h2 button'); return !x || x.textContent.trim() !== n; }, nm, { timeout: 15000 }).then(() => true, () => false);
+    const moved = await a.waitForFunction((n) => { const x = document.querySelector('.li.next .n button'); return !x || x.textContent.trim() !== n; }, nm, { timeout: 15000 }).then(() => true, () => false);
     await sleep(800);
     const dd = await db(a);
     const alOf = (name) => { const p = dd.patients.find((x) => `${x.last_name}, ${x.first_name}` === name); const l = dd.allergies.filter((x) => x.patient_id === p.patient_id).map((x) => x.substance); return l.length ? 'Allergy · ' + l.join(', ') : 'No allergies recorded'; };

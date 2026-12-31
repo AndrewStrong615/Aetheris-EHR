@@ -59,7 +59,7 @@ async function apiLogin(email) {
     // ---- the front desk registers
     page = await signedIn('frontdesk@demo.example', '/schedule');
     const last = 'Synthtwo' + Date.now().toString(36);
-    await page.goto(WEB + '/patients');
+    await page.goto(WEB + '/patients?show=find');
     await page.click('button:has-text("New patient")');
     const box = page.getByTestId('more-insurance');
     check(await box.count() === 0 && await page.locator('select').count() === 2, 'nobody with one insurer sees more boxes');
@@ -120,7 +120,7 @@ async function apiLogin(email) {
     await account.locator('text=waiting for DEMO2, $40.00').waitFor();
     check(await page.getByTestId('balance').innerText() === 'nothing owed', 'the front desk sees that it waits, not that the patient owes');
     await account.scrollIntoViewIfNeeded(); await shot(page, '4_account');
-    await page.goto(WEB + '/schedule');
+    await page.goto(WEB + '/patients');
     await page.locator('tr', { hasText: last }).waitFor();
     const today = page.locator('tr', { hasText: last });
     check(await today.locator('text=owes').count() === 0 && await today.locator('text=copay').count() === 0 && await today.locator('text=then DEMO2').count() === 1, 'the schedule does not ask for money either: it names who is asked next');

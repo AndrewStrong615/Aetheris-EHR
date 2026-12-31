@@ -149,7 +149,7 @@ async function apiLogin(seeded) {
   const [st] = (await api(`/patients/${P.patient_id}/imaging`, { token: doc })).studies;
   check(st.encounter_id === E && Date.now() - new Date(st.study_at) < 120000, 'the image belongs to this visit and carries its date');
   asked = 0;
-  await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/worklist/);
+  await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/patients/);
   check(asked === 0 && (await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'handed over without a needless question');
   await browser.close();
   console.log(`PASS intake_real (${count} checks)`);

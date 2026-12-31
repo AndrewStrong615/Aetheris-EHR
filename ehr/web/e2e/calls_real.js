@@ -17,6 +17,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { entry, more } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -92,7 +93,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await shot(D, '2_desk_sent');
 
   // P2
-  await P.goto(`${WEB}/patients`);
+  await P.goto(`${WEB}/sessions`);
   const side = P.getByTestId('side-call');
   await side.waitFor();
   check((await side.innerText()).includes('Winters' + tag) && (await side.innerText()).toLowerCase().includes('patient called'), 'P2 the sidebar says it on any page');
@@ -102,8 +103,18 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.setViewportSize({ width: 1440, height: 900 });
   await side.click();
   const card = (name) => P.getByTestId('call').filter({ hasText: name + tag });
-  await card('Winters').waitFor();
-  const t = await card('Winters').innerText();
+  // on the list a call is a row; "Answer" opens its card below the row. Everything open of one patient is one row, so the call may have to be unfolded first
+  const see = async (name) => {
+    const row = P.locator('.one .li').filter({ hasText: name + tag }), press = P.getByRole('button', { name: new RegExp(`^Answer the call of .*${name}${tag}$`) });
+    await Promise.race([card(name).first().waitFor(), row.first().waitFor()]);
+    if (await card(name).first().isVisible()) return;
+    const fold = row.locator('[data-testid=row-show][aria-expanded=false]'); if (await fold.count()) await fold.click();
+    while (await press.count()) await press.first().click();
+    await card(name).first().waitFor();
+  };
+  await see('Winters');
+  const wholeRow = (name) => P.locator('.one .li').filter({ hasText: name + tag }).innerText();   // their words stand in the row, the card below adds the number and the chart
+  const t = await wholeRow('Winters');
   for (const x of ['555-0142', '2 days ago: Intravitreal injection, aflibercept (Eylea) OD', 'latanoprost 0.005% OU at bedtime', 'sulfa', 'pain', 'treated 2 days ago', 'none signed here']) check(t.includes(x), `P2 beside the call: ${x}`);
   await shot(P, '4_doctor_tasks');
 
@@ -112,23 +123,23 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.getByRole('button', { name: `Come today: Ada Winters${tag}` }).click();
   await P.getByTestId('answered-call').waitFor();
   check((await P.getByTestId('answered-call').innerText()).includes('come today'), 'P3 one press answers, and it can be changed');
-  await D.goto(`${WEB}/patients`);
+  await D.goto(`${WEB}/sessions`);
   await D.getByTestId('side-call').waitFor();
   check((await D.getByTestId('side-call').innerText()).includes('come today'), 'P3 the desk hears whom to call');
   await D.getByTestId('side-call').click();
-  await D.getByRole('button', { name: 'Patient told… Call the patient: come today' }).first().click();
+  await more(D, await entry(D, 'pl-task', 'Winters' + tag, 'come today'), /^Patient told… Call the patient: come today/);
   await shot(D, '5_desk_task');
   check(await D.getByLabel('What did you tell them?').inputValue() === 'Patient told', 'P3 the usual answer stands there already');
   await D.locator('form').getByRole('button', { name: 'Patient told' }).click();
   await D.getByText('the patient has no appointment ahead').waitFor();
   check(true, 'P3 without a booking it cannot be closed as done');
-  await D.getByRole('button', { name: 'Try again later… Call the patient: come today' }).first().click();
+  await more(D, await entry(D, 'pl-task', 'Winters' + tag, 'come today'), /^Try again later… Call the patient: come today/);
   const again = D.getByLabel(/^Check again on/);
   check(await again.inputValue() === await again.getAttribute('max'), 'P3 "come today" can be put off to later today only');
   await D.getByRole('button', { name: 'Back', exact: true }).click();
   // change: a slip of the finger
   await P.getByRole('button', { name: /Change the answer for Ada/ }).click();
-  await card('Winters').waitFor();
+  await see('Winters');
   check((await card('Winters').innerText()).includes('Your answer until now: come today') && await P.getByRole('button', { name: /^Leave the answer as it is/ }).isVisible(), 'P3 changing shows the old answer and can be left');
   await card('Winters').getByLabel('A line for the patient, if you like').fill('Bring your drops.');
   await P.waitForTimeout(800);   // a press right after the list has changed is refused, with a word
@@ -181,8 +192,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
 
   // P5
   const ben = await patient('Ben', 'Olsen'), b = await call(ben, 'new floaters today');
-  await P.goto(`${WEB}/tasks`);
-  await card('Olsen').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Olsen');
   await P.waitForTimeout(800);
   await api(`/calls/${b}/answer`, { token: T.doc2, body: { answer: 'week' } });
   await P.getByRole('button', { name: `Come today: Ben Olsen${tag}` }).click();
@@ -190,8 +201,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await card('Olsen').waitFor({ state: 'detached' });
   check(await P.getByText('has answered this call meanwhile').isVisible(), 'P5 another doctor was faster: said, and nothing sent twice');
   const cy = await patient('Cy', 'Marsh'), k = await call(cy, 'flashes since noon');
-  await P.goto(`${WEB}/tasks`);
-  await card('Marsh').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Marsh');
   await P.waitForTimeout(800);
   await P.getByRole('button', { name: `I will call: Cy Marsh${tag}` }).click();
   await P.getByRole('button', { name: `I have spoken with them: Cy Marsh${tag}` }).waitFor();
@@ -205,17 +216,17 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // P6
   const dee = await patient('Dee', 'Novak'), provider = (await api('/providers', { token: T.desk })).find((x) => x.full_name === 'Dr. Lena Hart').user_id;
   await api('/appointments', { token: T.desk, body: { patient_id: dee, provider_id: provider, starts_at: new Date(Date.now() + 3 * 864e5).toISOString(), reason: 'sudden loss of vision left eye' } });
-  await P.goto(`${WEB}/tasks`);
-  await card('Novak').waitFor();
-  check((await card('Novak').innerText()).includes('booked for') && await P.getByRole('button', { name: `The booking is fine: Dee Novak${tag}` }).isVisible(), 'P6 the reason of a booking reaches the doctor');
+  await P.goto(`${WEB}/patients`);
+  await see('Novak');
+  check((await wholeRow('Novak')).includes('booked for') && await P.getByRole('button', { name: `The booking is fine: Dee Novak${tag}` }).isVisible(), 'P6 the reason of a booking reaches the doctor');
   await P.setViewportSize({ width: 820, height: 1180 });
   await shot(P, '8_ipad_tasks');
   check(await P.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'P6 nothing sticks out on an iPad');
   await P.setViewportSize({ width: 1440, height: 900 });
 
   // P8
-  await P.goto(`${WEB}/tasks`);
-  await card('Novak').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Novak');
   await P.waitForTimeout(800);
   await card('Novak').getByLabel('A line for the patient, if you like').fill('Come at two');
   const top = (await card('Novak').boundingBox()).y;
@@ -227,7 +238,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check((await bar.innerText()).includes('New urgent call: Abbott' + tag) && await card('Abbott').count() === 0, 'P8 a new urgent call is said, and nothing moves under the doctor');
   await shot(P, '9_new_call_while_typing');
   await bar.getByRole('button', { name: 'Show' }).click();
-  await card('Abbott').waitFor();
+  await see('Abbott');
   check(await card('Novak').getByLabel('A line for the patient, if you like').inputValue() === 'Come at two' && top > 0, 'P8 the typed words are still there');
   await P.waitForTimeout(800);
 
@@ -244,8 +255,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.unroute('**/api/calls/*/answer');
   // the same, and then the doctor corrects it instead: the first one had arrived
   const gil = await patient('Gil', 'Sorel'), g1 = await call(gil, 'sudden loss of vision');
-  await P.goto(`${WEB}/tasks`);
-  await card('Sorel').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Sorel');
   await P.waitForTimeout(800);
   await P.route('**/api/calls/*/answer', async (r) => { await r.fetch(); await r.abort(); });
   await P.getByRole('button', { name: `Come this week: Gil Sorel${tag}` }).click();
@@ -299,8 +310,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await D.unroute('**/api/patients/*/calls');
 
   // P11: the desk's open form keeps its place and its words
-  await D.goto(`${WEB}/tasks`);
-  await D.getByRole('button', { name: `Patient told… Call the patient: come today, Gil Sorel${tag}` }).click();
+  await D.goto(`${WEB}/patients`);
+  await more(D, await entry(D, 'pl-task', 'Sorel' + tag, 'come today'), `Patient told… Call the patient: come today, Gil Sorel${tag}`);
   const form = D.locator('form').filter({ hasText: `Gil Sorel${tag}` });
   check(await form.isVisible(), 'P11 the form names the patient');
   await form.getByLabel(/What did you tell them/).fill('told the son, two o clock');
@@ -378,8 +389,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // the green line follows what becomes of its call
   const lia = await patient('Lia', 'Marek'); await api(`/patients/${lia}/medications`, { token: T.desk, body: { name: 'timolol 0.5%', eye: 'OU', sig: 'daily' } });
   const l1 = await call(lia, 'drops are empty');
-  await P.goto(`${WEB}/tasks`);
-  await card('Marek').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Marek');
   await settle();
   await P.route('**/api/calls/*/answer', async (r) => { await r.fetch(); await r.abort(); });
   await P.getByRole('button', { name: `Refill timolol 0.5% OU daily: Lia Marek${tag}` }).click();
@@ -389,14 +400,14 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await answered.filter({ hasText: 'come this week, refill ordered: timolol 0.5% OU daily' }).waitFor();
   check(true, 'P12 corrected after a lost reply: the line names the refill that goes out all the same');
   const H = await open(tec);   // another technician is on the phone with the pharmacy: the form is open when the asthma is written down
-  await H.goto(`${WEB}/tasks`);
-  await H.locator('.qlist .li').filter({ hasText: `Marek${tag}` }).getByRole('button', { name: /^Done… Refill not sent electronically/ }).first().click();
+  await H.goto(`${WEB}/patients`);
+  await (await entry(H, 'pl-task', 'Marek' + tag, 'Refill not sent')).getByRole('button', { name: /^Done… Refill not sent electronically/ }).click();
   await H.locator('form input').first().fill('called in, CVS');
   await api(`/patients/${lia}/problems`, { token: T.tec, body: { description: 'Asthma', code: 'J45.909' } });
   await P.getByRole('button', { name: `Change the answer for Lia Marek${tag}` }).click();
   await P.getByTestId('ordered').filter({ hasText: 'bronchospasm' }).waitFor();
   const X = await open(tec);
-  await X.goto(`${WEB}/tasks`);
+  await X.goto(`${WEB}/patients`);
   const warned = X.getByTestId('wait').filter({ hasText: 'bronchospasm' });
   await warned.waitFor();
   check((await warned.innerText()).startsWith('WAIT, ask the doctor before it is called in.'), 'P12 asthma written down after the order: said beside the refill, and to the technician who is to call it in');
@@ -414,8 +425,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // one refill, two calls: called in, the line of the second still says that it goes out
   const mia = await patient('Mia', 'Ostberg'); await api(`/patients/${mia}/medications`, { token: T.desk, body: { name: 'timolol 0.5%', eye: 'OU', sig: 'daily' } });
   const m1 = await call(mia, 'drops are empty'); await call(mia, 'when can I fetch my drops');
-  await P.goto(`${WEB}/tasks`);
-  await card('Ostberg').first().waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Ostberg');
   const mm = (await api(`/calls?call_id=${m1}`, { token: T.doc2 }))[0].beside.medicines[0];
   await api(`/calls/${m1}/answer`, { token: T.doc2, body: { answer: 'refill', refills: [{ med_id: mm.med_id, line: mm.line }] } });
   await settle();
@@ -432,8 +443,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   const n1 = await call(ned, 'drops are empty'), nm = (await api(`/calls?call_id=${n1}`, { token: T.doc2 }))[0].beside.medicines[0];
   await api(`/calls/${n1}/answer`, { token: T.doc2, body: { answer: 'refill', refills: [{ med_id: nm.med_id, line: nm.line }] } });
   await call(ned, 'and the glasses');
-  await P.goto(`${WEB}/tasks`);
-  await card('Palm').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Palm');
   await settle();
   await P.route('**/take-back', async (r) => { await r.fetch(); await r.abort(); });
   await card('Palm').getByRole('button', { name: /^Take it back/ }).click();
@@ -443,11 +454,12 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check(await card('Palm').getByRole('button', { name: /^Take it back/ }).count() === 0, 'P12 taken back, the reply was lost: the card shows what the server knows');
   await call(await patient('Ole', 'Quade'), 'flashes since noon');
   await P.evaluate(() => dispatchEvent(new Event('focus')));
-  await card('Quade').waitFor();
+  await see('Quade');
   check(true, 'P12 and new calls come onto the list');
   // the answer arrived, the reply did not, and the desk could not reach the patient: the card starts anew, the words stay and are asked about
   const ray = await patient('Ray', 'Sund'), r1 = await call(ray, 'flashes since noon');
-  await P.goto(`${WEB}/tasks`);
+  await P.goto(`${WEB}/patients`);
+  await see('Sund');
   await line('Sund').fill('Bring the papers.');
   await settle();
   await P.route('**/api/calls/*/answer', async (r) => { await r.fetch(); await r.abort(); });
@@ -463,8 +475,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check(P.asked.length === 1 && /not sent yet/.test(P.asked[0]), 'P12 and they are asked about before leaving');
   // a slow look at the green lines does not take away a newer one
   const sam = await patient('Sam', 'Tveit'); await call(sam, 'flashes since noon');
-  await P.goto(`${WEB}/tasks`);
-  await card('Tveit').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Tveit');
   await settle();
   await P.getByRole('button', { name: `Come this week: Sam Tveit${tag}` }).click();
   await answered.filter({ hasText: 'Tveit' }).waitFor();
@@ -473,7 +485,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await P.evaluate(() => dispatchEvent(new Event('focus')));
   await held;
   await P.getByRole('button', { name: `Change the answer for Sam Tveit${tag}` }).click();
-  await card('Tveit').waitFor(); await settle();
+  await see('Tveit'); await settle();
   await P.getByRole('button', { name: `Come today: Sam Tveit${tag}` }).click();
   await answered.filter({ hasText: 'come today' }).filter({ hasText: 'Tveit' }).waitFor();
   await P.waitForTimeout(4000);
@@ -482,7 +494,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // the booking is fine, with a line
   const ivy = await patient('Ivy', 'Jarl');
   await api('/appointments', { token: T.desk, body: { patient_id: ivy, provider_id: provider, starts_at: new Date(Date.now() + 2 * 864e5).toISOString(), reason: 'sudden loss of vision right eye' } });
-  await P.goto(`${WEB}/tasks`);
+  await P.goto(`${WEB}/patients`);
+  await see('Jarl');
   await line('Jarl').fill('Stop the drops until then.');
   await settle();
   await P.getByRole('button', { name: `The booking is fine: Ivy Jarl${tag}` }).click();
@@ -490,7 +503,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check((await deskCalls(ivy))[0].detail.includes('Stop the drops until then.') && (await answered.filter({ hasText: 'Jarl' }).innerText()).includes('The front desk tells the patient'), 'P12 words with "The booking is fine" reach the desk');
   // every reply lost: the page finds out by itself, and is not frozen
   const jo = await patient('Jo', 'Kettle'); await call(jo, 'flashes since noon');
-  await P.goto(`${WEB}/tasks`);
+  await P.goto(`${WEB}/patients`);
+  await see('Kettle');
   await line('Kettle').fill('Bring somebody who drives.');
   await settle();
   await P.route('**/api/calls/*/answer', async (r) => { await r.fetch(); await r.abort(); });
@@ -504,7 +518,8 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check(P.asked.length === 0, 'P12 and nothing asks about it when leaving');
   // the same, but it never arrived and somebody else answers
   const kay = await patient('Kay', 'Lund'), k1 = await call(kay, 'flashes since noon');
-  await P.goto(`${WEB}/tasks`);
+  await P.goto(`${WEB}/patients`);
+  await see('Lund');
   await line('Lund').fill('My words');
   await settle();
   await P.route('**/api/calls/*/answer', (r) => r.abort());
@@ -517,18 +532,18 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check(await card('Lund').count() === 0, 'P12 it had not arrived: said with the words, and the card goes');
   // "I will call" keeps the keyboard; many answered lines fold; a list that cannot be read is no failure of the answer
   for (const n of ['Moss', 'Nye', 'Orr']) await call(await patient('Lee', n), 'flashes since noon');
-  await P.goto(`${WEB}/tasks`);
-  await card('Orr').waitFor();
+  await P.goto(`${WEB}/patients`);
+  await see('Orr');
   await settle();
   await P.getByRole('button', { name: `I will call: Lee Moss${tag}` }).focus();
   await P.keyboard.press('Enter');
   await P.getByRole('button', { name: `I have spoken with them: Lee Moss${tag}` }).waitFor();
-  check(await keyboard('[data-testid=calls]'), 'P12 after "I will call" the keyboard is still in the calls');
+  check(await keyboard('[data-testid=calls-above], [data-testid=patient-list]'), 'P12 after "I will call" the keyboard is still in the calls');
   await P.route('**/api/tasks', (r) => r.fulfill({ status: 500, body: '{}' }));
   for (const [n, b] of [['Moss', 'I have spoken with them'], ['Nye', 'Come today'], ['Orr', 'Come today']]) {
     // a list that arrives late (a slow machine) makes the page refuse the press, on purpose; then it asks for another one, and so does this
     const refused = card(n).getByText('so nothing was sent. Check the name and press again.');
-    const press = async () => { await settle(); await P.getByRole('button', { name: `${b}: Lee ${n}${tag}` }).click(); };
+    const press = async () => { await see(n); await settle(); await P.getByRole('button', { name: `${b}: Lee ${n}${tag}` }).click(); };
     await press();
     const said = await Promise.race([refused.waitFor().then(() => true, () => false), card(n).waitFor({ state: 'detached' }).then(() => false, () => false)]);
     if (said) await press();
@@ -538,9 +553,9 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   check(await P.getByText('1 more answered just now').isVisible() && await answered.filter({ hasText: 'Orr' }).isVisible(), 'P12 older answered lines fold away; a list that cannot be read again is said by itself');
   await P.unroute('**/api/tasks');
   await P.setViewportSize({ width: 820, height: 1180 });
-  await P.goto(`${WEB}/tasks`);
+  await P.goto(`${WEB}/patients`);
   await call(kay, 'pain now');
-  await card('Lund').waitFor({ timeout: 25000 });
+  await P.locator('.one .li').filter({ hasText: 'Lund' + tag }).waitFor({ timeout: 25000 }); await see('Lund');
   await line('Lund').fill('x');
   await call(jo, 'pain now');
   await P.evaluate(() => dispatchEvent(new Event('focus')));
@@ -566,9 +581,9 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await D.getByText('this call was not taken off. a doctor has answered this call already').waitFor();
   check(true, 'P12 taking off a call a doctor has just answered is refused out loud');
   await call(pia, 'pain again');
-  await D.goto(`${WEB}/tasks`);
-  await D.getByRole('heading', { name: 'Calls that wait for a doctor' }).waitFor();
-  check((await D.getByRole('button', { name: `Patient told… Call the patient: come today, Pia Quist${tag}` }).boundingBox()).y < (await D.getByRole('heading', { name: 'Calls that wait for a doctor' }).boundingBox()).y, "P12 the desk's own urgent tasks stand above the calls that wait for a doctor");
+  await D.goto(`${WEB}/patients`);
+  const both = await entry(D, 'pl-task', 'Quist' + tag, 'come today'), told = await both.locator('> .w').innerText();
+  check(await D.locator('[data-group=first] .li', { hasText: 'Quist' + tag }).count() === 1 && told.startsWith('Call the patient: come today') && told.includes('pain again'), "P12 one row among the first: the desk's own urgent task, and the call that waits for a doctor named in it");
   await shot(D, '13_desk_tasks');
 
   // P13
@@ -587,13 +602,13 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
 
   const rosa = await patient('Rosa', 'Vega'), c13 = await call(rosa, 'eye pain since this morning');
   await api(`/calls/${c13}/answer`, { token: T.doc2, body: { answer: 'today' } });
-  await D.goto(`${WEB}/tasks`);
+  await D.goto(`${WEB}/patients`);
   const toBook = D.getByRole('button', { name: `Book Vega${tag}, Rosa` });
   await toBook.click();
   const why = D.getByLabel('Reason', { exact: true }), bookIt = D.locator('.card button.primary:text-is("Book")');
   await why.waitFor();
   await D.waitForFunction(() => { const b = [...document.querySelectorAll('.card button.primary')].find((x) => x.textContent === 'Book'); return b && !b.disabled; });
-  check(D.url() === `${WEB}/schedule` && await D.getByRole('heading', { name: `Vega${tag}, Rosa` }).isVisible() && await why.inputValue() === 'eye pain since this morning'
+  check(D.url() === `${WEB}/patients` && await D.getByRole('heading', { name: `Vega${tag}, Rosa` }).isVisible() && await why.inputValue() === 'eye pain since this morning'
     && (await D.getByLabel('Provider').locator('option:checked').innerText()).includes('Omar Kim') && (await D.locator('input[type=datetime-local]').inputValue()).slice(0, 10) === ago(0),
     'P13 "Book" on a "come today" call: patient, doctor, today and their words stand there; no number stays in the address');
   await shot(D, '14_book_from_call');
@@ -601,14 +616,14 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   await bookIt.click();
   await D.locator('.msg', { hasText: 'The task to call them is closed.' }).waitFor();
   check((await api('/calls', { token: T.doc })).every((c) => c.call_id !== c13 || c.state !== 'waiting'), 'P13 one press books; the call is answered');
-  await D.goto(`${WEB}/tasks`);
-  await D.getByRole('heading', { name: 'Tasks' }).first().waitFor(); await D.waitForTimeout(600);
+  await D.goto(`${WEB}/patients`);
+  await D.getByTestId('patient-list').waitFor(); await D.waitForTimeout(600);
   check(await toBook.count() === 0, 'P13 the task to call them is gone with the booking');
 
   const sol = await patient('Sol', 'Hale'), who13 = async () => (await api('/calls', { token: T.doc })).find((c) => c.patient_id === sol);
   const openForm = async (pid, name) => {
-    await D.goto(`${WEB}/schedule`);
-    await D.click('button:has-text("+ Book appointment")');
+    await D.goto(`${WEB}/patients`);
+    await D.click('button:has-text("+ Book")');
     await D.locator('.picker input').first().fill(name);
     await D.locator('.picker .li', { hasText: name }).click();
     await why.waitFor();
@@ -649,17 +664,17 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   // a call that opens slowly does not take the place of what the desk has begun
   const cal = await patient('Cal', 'Drew'), c14 = await call(cal, 'eye pain');
   await api(`/calls/${c14}/answer`, { token: T.doc2, body: { answer: 'today' } });
-  await D.goto(`${WEB}/tasks`);
+  await D.goto(`${WEB}/patients`);
   await D.route('**/api/calls?brief=true&call_id=*', async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue(); });
   await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click();
-  await D.click('button:has-text("+ Book appointment")');
+  await D.click('button:has-text("+ Book")');
   await D.locator('.picker input').first().fill('Hale' + tag); await D.locator('.picker .li', { hasText: 'Hale' + tag }).click();
   await why.fill('glaucoma follow-up');
   await D.getByText('was slow to open, and you have started something else').waitFor();
   check(await D.getByRole('heading', { name: `Hale${tag}, Sol` }).isVisible() && await why.inputValue() === 'glaucoma follow-up', 'P13 a slow call leaves the form that is open alone');
   await D.unroute('**/api/calls?brief=true&call_id=*');
   // worse news typed into the form of a call: the page says what the server did
-  await D.goto(`${WEB}/tasks`);
+  await D.goto(`${WEB}/patients`);
   await D.getByRole('button', { name: `Book Drew${tag}, Cal` }).click(); await why.waitFor();
   await today();
   await why.fill('half of it is gone now'); await odd.click();
@@ -671,7 +686,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
   let l13 = (await api('/calls', { token: T.doc })).map((c) => c.patient_id);
   check(l13.indexOf(nell) < l13.indexOf(sol), 'P13 who is on the phone stands above who is booked for today');
   await api(`/appointments/${(await ofSol()).find((a) => !calm.includes(a))}/check-in`, { token: T.desk, body: {} });
-  await P.goto(`${WEB}/tasks`); await card('Nash').waitFor();
+  await P.goto(`${WEB}/patients`); await see('Nash');
   check(await card('Hale').count() === 0, 'P13 checked in: off the list of calls');
   await shot(P, '16_doctor_list');
   }

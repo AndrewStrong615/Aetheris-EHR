@@ -5,6 +5,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
+const { entry, offers, more } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -54,10 +55,10 @@ async function apiLogin(seeded) {
     return page;
   };
   const fd = await signIn('frontdesk@demo.example'), doc = await signIn('provider@demo.example');
-  const row = fd.locator('tr', { hasText: last + ',' }), ymd = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const row = fd.locator('.one .li', { hasText: last + ',' }), ymd = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   const provider = (await api('/providers', { token: desk }))[0].user_id;
   const start = async (at, reason) => {
-    await fd.goto(WEB + '/schedule'); await fd.click('button:has-text("+ Book appointment")');
+    await fd.goto(WEB + '/patients'); await fd.click('button:has-text("+ Book")');
     await fd.fill('[aria-label="Search patients"]', last); await fd.click(`.picker .li:has-text("${last},")`);
     await fd.getByLabel('Provider').selectOption(provider);   // several doctors here and none has seen this patient: the page asks which one
     await fd.fill('input[type=datetime-local]', at); await fd.fill('label:has-text("Reason") input', reason);
@@ -69,8 +70,8 @@ async function apiLogin(seeded) {
   check((await fd.locator('.callout').innerText()).includes('AMD follow-up'), 'a second booking on one day is asked about, naming the first');
   await fd.click('button:text-is("Back")');
   await fd.fill('input[aria-label=Day]', ymd(2)); await row.waitFor();
-  check(await row.count() === 1 && !(await row.locator('button:has-text("Check in")').count()) && !(await row.locator('button:has-text("No-show")').count()), 'another day offers no check-in and no no-show');
-  await row.locator('button:has-text("Move")').click(); await fd.fill('input[type=datetime-local]', ymd(0) + 'T23:30');
+  check(await row.count() === 1 && !(await row.locator('button:has-text("Check in")').count()) && !(await offers(fd, row)).includes('No-show'), 'another day offers no check-in and no no-show');
+  await more(fd, row, 'Move'); await fd.fill('input[type=datetime-local]', ymd(0) + 'T23:30');
   await fd.click('.card button.primary:text-is("Move")'); await fd.waitForSelector('text=Moved');
   await row.locator('button:has-text("Check in")').waitFor();
   check((await row.innerText()).includes('AMD follow-up') && !(await api('/recalls', { token: desk })).some((r) => r.patient_id === P.patient_id), 'moved in one step: reason kept, nothing left on the to-book list');
@@ -89,32 +90,32 @@ async function apiLogin(seeded) {
   const qe = (await api('/encounters', { token: docT, body: { patient_id: Q.patient_id } })).encounter_id;
   const n = await api(`/encounters/${qe}/process`, { token: docT, body: { transcript: 'Lens OS 2+ NS. Assessment: cataract OS. Plan: observe.' } });
   await api(`/encounters/${qe}/sign`, { token: docT, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
-  await fd.reload(); const qr = fd.locator('tr', { hasText: last + 'q' }); await qr.locator('button:has-text("Check in")').click();
+  await fd.reload(); const qr = fd.locator('.one .li', { hasText: last + 'q' }); await qr.locator('> .a button:text-is("Check in")').click();   // the reason also stands as a call for the doctor: one row, and still one press
   await fd.click('button:has-text("Yes, already seen")'); await fd.waitForSelector('text=seen and signed; this appointment');
-  await qr.locator('text=seen, ready for checkout').waitFor();
+  await (await entry(fd, 'booking', last + 'q')).locator('text=seen, ready for checkout').waitFor();
   check((await api('/encounters', { token: tech })).filter((x) => x.patient_id === Q.patient_id).length === 1, 'a patient seen before check-in gets no second chart');
 
   // an interpreter asked for at registration is named wherever someone meets or books the patient
   const chip = (pg, at) => pg.locator(at).locator('[data-testid=language]:has-text("Interpreter needed: Spanish")').first().waitFor();
-  await fd.click('button:has-text("+ Book appointment")'); await fd.click('button:has-text("New patient")');
+  await fd.click('button:has-text("+ Book")'); await fd.click('button:has-text("New patient")');
   await fd.getByLabel('Last name').fill(last + 'z'); await fd.getByLabel('Date of birth').fill('1960-01-01');
   await fd.getByLabel('Preferred language').fill('Spanish'); await fd.getByLabel('Interpreter').selectOption('true');
   await fd.getByLabel('First name').fill('Luz');
   await fd.click('button:text-is("Register")'); await chip(fd, '.card h2');
   await fd.getByLabel('Provider').selectOption(provider); await fd.fill('input[type=datetime-local]', ymd(0) + 'T23:25'); await fd.click('.card button.primary:text-is("Book")');
   // registered a second time by mistake: the chart on file is offered with its interpreter
-  await fd.click('button:has-text("+ Book appointment")'); await fd.click('button:has-text("New patient")');
+  await fd.click('button:has-text("+ Book")'); await fd.click('button:has-text("New patient")');
   await fd.getByLabel('First name').fill('Luz'); await fd.getByLabel('Last name').fill(last + 'z'); await fd.getByLabel('Date of birth').fill('1960-01-01');
   await fd.click('button:text-is("Register")'); await chip(fd, '.alert.warn'); await fd.click('button:text-is("Use this chart")'); await chip(fd, '.card h2'); await fd.click('.ph button:text-is("Close")');
-  const zr = fd.locator('tr', { hasText: last + 'z' }); await chip(fd, `tr:has-text("${last}z")`);
+  const zr = fd.locator('.one .li', { hasText: last + 'z' }); await chip(fd, `.one .li:has-text("${last}z")`);
   await zr.locator('button:has-text("Check in")').click(); await fd.waitForSelector('text=Sent to the technician');
   const z = (await api('/encounters', { token: tech })).find((x) => x.last_name === last + 'z');
-  await doc.goto(WEB + '/worklist'); await chip(doc, `[data-testid=wl-row]:has-text("${last}z")`);
+  await doc.goto(WEB + '/patients'); await chip(doc, `[data-testid=wl-row]:has-text("${last}z")`);
   await doc.goto(WEB + '/visit?id=' + z.encounter_id); await chip(doc, 'body');
   const tp = await signIn('technician@demo.example'); await tp.goto(WEB + '/intake?id=' + z.encounter_id); await chip(tp, '.who2p');
   if (process.env.E2E_SHOTS) for (const [k, pg] of [['schedule', fd], ['intake', tp], ['visit', doc]]) await pg.screenshot({ path: `${process.env.E2E_SHOTS}/language-${k}.png` });
   await tp.goto(WEB + '/patient?id=' + z.patient_id); await chip(tp, '.tags'); await tp.click('button:has-text("Edit details")');
-  check(await tp.getByLabel('Preferred language').inputValue() === 'Spanish', 'the interpreter is named on the schedule, worklist, visit, intake and chart');
+  check(await tp.getByLabel('Preferred language').inputValue() === 'Spanish', 'the interpreter is named on the list of the front desk and the doctor, visit, intake and chart');
   await tp.getByLabel('Interpreter').selectOption('false'); await tp.click('.box button.primary:text-is("Save")'); await tp.waitForSelector('text=Language: Spanish, no interpreter needed');
   check((await api(`/patients/${z.patient_id}`, { token: desk })).needs_interpreter === false, 'the technician can correct it on the chart');
 
@@ -122,15 +123,15 @@ async function apiLogin(seeded) {
   const me = await doc.evaluate(async () => (await (await fetch('/api/auth/me', { headers: { authorization: 'Bearer ' + sessionStorage.getItem('token') } })).json()).user_id);
   const b = await api('/appointments?confirm_second=true', { token: desk, body: { patient_id: P.patient_id, provider_id: me, starts_at: ymd(0) + 'T23:40:00Z', reason: 'second doctor' } });
   const e = (await api(`/appointments/${b.appointment_id}/check-in`, { method: 'POST', token: desk })).encounter.encounter_id;
-  await doc.goto(WEB + '/worklist'); await doc.waitForSelector(`[data-testid=wl-row]:has-text("${last},")`);
+  await doc.goto(WEB + '/patients'); await doc.waitForSelector(`[data-testid=wl-row]:has-text("${last},")`);
   await doc.click('button:has-text("+ Walk-in")'); await doc.fill('[aria-label="Search patients"]', last); await doc.click(`.picker .li:has-text("${last},")`);
   await doc.waitForURL(/visit/); v = await visits();
   check(doc.url().includes(e) && v.length === 2, 'Walk-in opens the visit the patient was checked in to, no third one');
 
   // walks out before being seen: off everyone's list at once, and on the list of follow-ups to book
   fd.once('dialog', (d) => d.accept()); await fd.reload();
-  await fd.locator('tr', { hasText: 'second doctor' }).locator('button:text-is("Left")').click();
-  await fd.locator('tr', { hasText: 'second doctor' }).locator('.pill:text-is("left")').waitFor(); v = await visits();
+  await more(fd, await entry(fd, 'booking', last + ',', 'second doctor'), 'Left');
+  await fd.waitForTimeout(800); await (await entry(fd, 'booking', last + ',', 'second doctor')).locator('.pill:text-is("left")').waitFor(); v = await visits();
   check(v.length === 1 && v[0].encounter_id !== e && (await api('/recalls', { token: desk })).some((r) => r.patient_id === P.patient_id), 'a patient who leaves unseen is off the list the same day and has to be booked again');
   await browser.close();
   console.log(`PASS arrivals_real (${count} checks)`);

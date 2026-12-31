@@ -94,7 +94,7 @@ async function confirmAll(p) {
   // ---- the front desk: who it goes to, print, how it went
   const f = await signIn(browser, 'frontdesk@demo.example');
   await f.addInitScript(() => { window.printed = 0; window.print = () => { window.printed++; }; });
-  await f.goto(`${WEB}/tasks`); const row = f.locator('.li', { hasText: 'Letter to primary care' }).filter({ hasText: 'Lena' }).first(); await row.waitFor();
+  await f.goto(`${WEB}/patients`); const row = f.locator('.li', { hasText: 'Letter to primary care' }).filter({ hasText: 'Lena' }).first(); await row.waitFor();
   check(await row.getByRole('button', { name: /^Done/ }).count() === 0, 'a letter is not closed with a plain Done');
   await shot(f, 'letter_task');
   await row.getByRole('button', { name: /Open the letter/ }).click(); const paper = f.getByTestId('letter'); await paper.waitFor();

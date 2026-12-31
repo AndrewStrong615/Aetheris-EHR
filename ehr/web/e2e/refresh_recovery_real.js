@@ -63,7 +63,7 @@ async function signIn(page, u) {
   await page.click('button:has-text("Continue")');
   await page.fill('input[autocomplete=one-time-code]', await freshCode(u.secret));
   await page.click('button:has-text("Sign in")');
-  await page.waitForURL(/\/worklist/);
+  await page.waitForURL(/\/patients/);
   await page.waitForSelector(READY);
 }
 async function context(browser, { locks = true } = {}) {
@@ -81,7 +81,7 @@ async function setup(browser, tag, { locks = true, tabs = 1 } = {}) {
   const pages = [];
   for (let i = 0; i < tabs; i++) pages.push(await c.newPage());
   await signIn(pages[0], u);
-  for (const p of pages.slice(1)) { await p.goto(WEB + '/worklist'); await p.waitForSelector(READY); }
+  for (const p of pages.slice(1)) { await p.goto(WEB + '/patients'); await p.waitForSelector(READY); }
   return { c, u, pages, sid: claimsOf(await accessToken(pages[0])).sid };
 }
 // The refresh reaches the real server, which rotates; the browser keeps the old cookie (answer not applied yet).

@@ -83,7 +83,7 @@ async function confirmAll(p) {
   // ---- the front desk prints it from the schedule
   const f = await signIn(browser, 'frontdesk@demo.example');
   await f.addInitScript(() => { window.printed = 0; window.print = () => { window.printed++; }; });
-  await f.goto(`${WEB}/schedule`); const row = f.locator('tr', { hasText: last }); await row.waitFor(); await shot(f, 'summary_schedule');
+  await f.goto(`${WEB}/patients`); const row = f.locator('tr', { hasText: last }); await row.waitFor(); await shot(f, 'summary_schedule');
   await row.getByRole('button', { name: /Print summary/ }).click(); const paper = f.getByTestId('summary'); await paper.waitFor();
   const text = await paper.innerText();
   const line = async (drug) => (await f.getByTestId('medicines').locator('tr', { hasText: drug }).innerText()).replace(/\s+/g, ' ');
@@ -107,7 +107,7 @@ async function confirmAll(p) {
   await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.locator('main .msg.bad').waitFor(); await f.getByTestId('fix').waitFor();
   check(await f.evaluate(() => window.printed) === 1 && /Timolol is for the left eye/.test(await f.getByTestId('fix').innerText()), 'the old page is not printed again; the correction stands on top of the new one');
   check(/is out of date/.test(await f.getByTestId('out-of-date').innerText()), 'and the desk sees that the patient has an old one'); await shot(f, 'summary_corrected');
-  await f.goto(`${WEB}/tasks`); const task = f.locator('.li', { hasText: 'Take-home page is out of date' }).filter({ hasText: 'Hanna' }).first(); await task.waitFor(); await shot(f, 'summary_task');
+  await f.goto(`${WEB}/patients`); const task = f.locator('.li', { hasText: 'Take-home page is out of date' }).filter({ hasText: 'Hanna' }).first(); await task.waitFor(); await shot(f, 'summary_task');
   await task.getByRole('button', { name: /Open the take-home page/ }).click(); await f.getByTestId('fix').waitFor();
   await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByTestId('out-of-date').waitFor({ state: 'detached' });
   check(await f.evaluate(() => window.printed) === 1, 'the task opens the page, and the new one can be printed');

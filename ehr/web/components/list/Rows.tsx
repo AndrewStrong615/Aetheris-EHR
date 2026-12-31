@@ -50,6 +50,7 @@ export function PatientRow({ row, n }: { row: Row<Item>; /** N opens this one */
   // here, first or booked: the row says that, the rest is "Also". Somebody who is not here has just "2 things"
   const together = rest.length > 0 && !["first", "here", "day"].includes(row.group), others = together ? row.items : rest, open = shown || others.some((x) => x.form || x.open);
   useEffect(() => { if (!rest.length) show(false); }, [rest.length]);
+  const lent = !open && !main.gone && !main.act && !main.menu?.length ? others.find((x) => x.group === "day" && x.act) : undefined;   // they are booked today and wait for a doctor's answer: check in with one press all the same
   const p = main.p, age = ageOf(row.items.find((x) => x.p?.dob)?.p?.dob), said = [...new Set(others.map((x) => x.what))].join(", ");
   const toggle = <button type="button" className="mini" aria-expanded={open} aria-label={`${open ? "Close" : "Show"} ${p ? nameOf(p) : ""}: ${said}`} data-testid="row-show" disabled={open && !shown /* a form is open in it */} onClick={(e) => { e.stopPropagation(); show(!open); }}>{open ? "Close" : together ? others.length === 2 ? "Show both" : `Show all ${others.length}` : "Show"}</button>;
   return (
@@ -61,7 +62,7 @@ export function PatientRow({ row, n }: { row: Row<Item>; /** N opens this one */
       <div className="w">{together ? <span>{others.length} things: {said}</span> : main.line}{main.next && !together && main.facts?.()} {p && <LanguageChip p={p} />}
         {!together && rest.length > 0 && <span className="also"><span>Also: {said}</span> {toggle}</span>}</div>
       {together ? <span className="s" /> : <Pill x={main} />}
-      {together ? <span className="a">{toggle}</span> : <Acts x={main} strong={main.next || row.group === "first"} kbd={n} />}
+      {together ? <span className="a">{toggle}</span> : lent ? <span className="a"><Button act={lent.act!} /></span> : <Acts x={main} strong={main.next || row.group === "first"} kbd={n} />}
       {!together && <Below key={main.key} x={main} />}
       {others.length > 0 && <div className="more things" hidden={!open}>{others.map((x) => <div key={x.key} className="thing" data-testid={x.testid ?? "pl-thing"}><div className="w">{x.line}</div><Pill x={x} /><Acts x={x} /><Below x={x} /></div>)}</div>}
     </div>);

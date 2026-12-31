@@ -487,10 +487,10 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const d = await api(`/encounters/${E4}/process`, { token: prov, body: { transcript: 'OCT macula today, right eye dry, left eye trace fluid. Assessment: wet AMD OS.' } });
   const body = { draft_version: d.draft_version, findings: d.findings, billing: d.billing, orders: d.orders, medications: d.medications, follow_up: d.follow_up };
   await api(`/encounters/${E4}/sign`, { token: prov, body }).catch((x) => api(`/encounters/${E4}/sign`, { token: prov, body: { ...body, acknowledgements: x.detail.review.items.filter((i) => i.actions.includes('confirm')).map((i) => ({ item_id: i.item_id, fingerprint: i.fingerprint })) } }));
-  await page.goto(`${WEB}/tasks`);
-  const row = page.getByTestId('unread-images').locator('.li', { hasText: last }).filter({ hasText: 'one visit' });
+  await page.goto(`${WEB}/patients`);
+  const row = page.getByTestId('unread-images').filter({ hasText: last }).filter({ hasText: 'signed without a read' });
   await row.waitFor();
-  check(await row.count() === 1 && /2 scans of one visit/.test(await row.innerText()), 'two scans of one signed visit are one row');
+  check(await row.count() === 1 && /2 scans to read/.test(await row.innerText()), 'two scans of one signed visit are one row');
   await shot(page, 'scans_2_tasks');
   await row.getByRole('button', { name: /^Read/ }).click();
   await page.waitForURL(new RegExp(`visit=${E4}`));
@@ -500,7 +500,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await save(page).click();
   await page.getByTestId('scans-done').waitFor();
   check(reads([tR])[tR] === 'Right eye dry' && reads([tL])[tL] === 'Left eye trace fluid', 'one press records both');
-  await page.goto(`${WEB}/tasks`); await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor(); await page.waitForLoadState('networkidle');
+  await page.goto(`${WEB}/patients`); await page.getByTestId('patient-list').waitFor(); await page.waitForLoadState('networkidle');
   check(await row.count() === 0, 'and the row is gone');
 
   // ---- 5. the classic visit screen leads to the same page

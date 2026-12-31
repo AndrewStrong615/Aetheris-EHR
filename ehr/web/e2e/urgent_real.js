@@ -125,15 +125,15 @@ const login = async (email) => {
 
   // U3: the doctor's list, while the technician still has the patient
   const d = await open(doc);
-  if (!d.url().includes('/worklist')) await d.goto(WEB + '/worklist');
-  await d.waitForSelector('[data-testid=nc-urgent]');
+  if (!d.url().includes('/patients')) await d.goto(WEB + '/patients');
+  await d.waitForSelector('[data-group=first] .li');
   const rows = d.locator('[data-testid=wl-row]');
   check((await rows.first().innerText()).includes('Urgent' + tag) && /pressure 58 right eye/.test(await rows.first().innerText()), 'U3: first on the list, with the reason');
-  check(/still with the technician/i.test(await d.locator('[data-testid=next-card]').innerText()), 'U3: the card says who has the patient');
-  await d.waitForSelector('[data-testid=next-card] .nc-facts[data-encounter]');
+  check(/with technician/i.test(await d.locator('.li.next').innerText()), 'U3: the card says who has the patient');
+  await d.waitForSelector('.li.next .nc-facts[data-encounter]');
   await shot(d, '2_worklist');
   await t.waitForTimeout(1600);
-  await t.click('button:has-text("Save and send to doctor")'); await t.waitForURL(/worklist/);
+  await t.click('button:has-text("Save and send to doctor")'); await t.waitForURL(/patients/);
   check(!!(await api('/encounters/' + paula.e, { token: T.tec })).intake_done_at, 'U2: the second press sends');
 
   // U4: from another visit
@@ -147,7 +147,7 @@ const login = async (email) => {
   await d.setViewportSize({ width: 1440, height: 900 });
 
   // U3: N opens the patient
-  await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=nc-urgent]');
+  await d.goto(WEB + '/patients'); await d.waitForSelector('[data-group=first] .li');
   await d.keyboard.press('n'); await d.waitForURL((u) => u.href.includes('/visit?id=' + paula.e)); await visitScreen(d);
   check(true, 'U3: N opens the urgent patient');
 
@@ -159,12 +159,12 @@ const login = async (email) => {
     await shot(d, '4_visit');
     await d.click('[data-testid=urgent] button:has-text("Noted")');
     await d.waitForSelector('[data-testid=urgent].noted');
-    await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=wl-row]');
-    check(await d.locator('[data-testid=nc-urgent], .grp.urg').count() === 0, 'U5: noted: nobody stands above the others any more');
+    await d.goto(WEB + '/patients'); await d.waitForSelector('[data-testid=wl-row]');
+    check(await d.locator('[data-group=first]').count() === 0, 'U5: noted: nobody stands above the others any more');
     check(/pressure 58 right eye/.test(await d.locator(`[data-testid=wl-row]:has-text("Urgent${tag}")`).innerText()), 'U5: the reason stays on the list');
     await api(`/encounters/${paula.e}/findings?confirm=true`, { method: 'PUT', token: T.tec, body: { iop_od: 61 } });
     await d.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await d.waitForSelector('[data-testid=nc-urgent]:has-text("pressure 61")');
+    await d.waitForSelector('[data-group=first] .li:has-text("pressure 61")');
     check(true, 'U5: 61 later is news again');
     await api(`/encounters/${paula.e}/urgent-noted`, { token: T.doc, body: { seen: (await api('/encounters/' + paula.e, { token: T.doc })).urgent.reasons.map((r) => r.text) } });
   }
@@ -193,10 +193,10 @@ const login = async (email) => {
   // U6: another doctor's
   const other = await visit('Other', 'Red eye', 'doc2', { iop_od: 44, iop_os: 15 });
   if (screen === 'workspace') {
-    await d.goto(WEB + '/worklist');
-    await d.waitForSelector(`.grp.urg ~ [data-testid=wl-row]:has-text("Other${tag}"), [data-testid=wl-row]:has-text("Other${tag}"):has-text("Dr. Omar Kim")`);
+    await d.goto(WEB + '/patients');
+    await d.waitForSelector(`[data-group=first] [data-testid=wl-row]:has-text("Other${tag}"), [data-testid=wl-row]:has-text("Other${tag}"):has-text("Dr. Omar Kim")`);
     check((await rows.first().innerText()).includes('Dr. Omar Kim'), "U6: another doctor's urgent patient stands on top with that doctor's name");
-    check(!(await d.locator('[data-testid=next-card]').innerText()).includes('Other' + tag), "U6: but is not this doctor's next");
+    check(!(await d.locator('.li.next').innerText()).includes('Other' + tag), "U6: but is not this doctor's next");
     await shot(d, '5_other_doctor');
     await d.goto(WEB + '/visit?id=' + other.e); await d.waitForSelector('[data-testid=urgent]:has-text("Dr. Omar Kim")');
     check(await d.locator('[data-testid=urgent] button').count() === 0, 'U6: and only that doctor can note it');
@@ -225,21 +225,21 @@ const login = async (email) => {
   };
   await checkIn('Routine', 'Glaucoma follow-up'); await checkIn('Redeye', 'red eye since yesterday');
   const curtain = await checkIn('Curtain', 'sudden loss of vision left eye an hour ago, like a curtain'), called = await checkIn('Called', 'eye feels odd', 'eye feels odd since the weekend');
-  const names = async (page) => (await page.locator('[data-testid=wl-row] .who b').allInnerTexts()).map((x) => x.split(',')[0].replace(tag, ''));
-  await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]');
-  check((await names(t)).slice(0, 2).join() === 'Curtain,Called' && /Urgent/i.test(await t.locator('.grp').first().innerText()), 'U9: both stand on top of the technician\'s list ' + JSON.stringify((await names(t)).slice(0, 8)));
-  check(/loss of vision, a curtain or shadow/.test(await t.locator('[data-testid=next-card]').innerText()), 'U9: with the reason, and as the next one for intake');
+  const names = async (page) => (await page.locator('[data-testid=wl-row] .n b').allInnerTexts()).map((x) => x.split(',')[0].replace(tag, ''));
+  await t.goto(WEB + '/patients'); await t.waitForSelector('[data-group=first] .li');
+  check((await names(t)).slice(0, 2).join() === 'Curtain,Called' && /First/i.test(await t.locator('.grp').first().innerText()), 'U9: both stand on top of the technician\'s list ' + JSON.stringify((await names(t)).slice(0, 8)));
+  check(/loss of vision, a curtain or shadow/.test(await t.locator('.li.next').innerText()), 'U9: with the reason, and as the next one for intake');
   const red9 = t.locator(`[data-testid=wl-row]:has-text("Redeye${tag}")`);
   check(await red9.locator('[data-testid=worry]').innerText() === 'red eye since yesterday' && await red9.locator('[data-testid=urgent-why]').count() === 0, 'U9: "red eye" keeps its place and stands in colour');
   check(await t.locator(`[data-testid=wl-row]:has-text("Routine${tag}") [data-testid=worry]`).count() === 0, 'U9: a routine reason has no colour');
   await shot(t, '7_technician_words');
   await t.goto(WEB + '/intake?id=' + drops.e); await t.waitForSelector('[data-testid=side-next].urg');
   check((await t.locator('[data-testid=side-next]').innerText()).includes('Curtain' + tag), 'U9: the technician sees it beside another intake too');
-  await t.keyboard.press('Escape'); await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]'); await t.keyboard.press('n');
+  await t.keyboard.press('Escape'); await t.goto(WEB + '/patients'); await t.waitForSelector('[data-group=first] .li'); await t.keyboard.press('n');
   await t.waitForURL((u) => u.href.includes('/intake?id=' + curtain)); await t.waitForSelector('[data-testid=urgent-words]');
   check(/Urgent: loss of vision/.test(await t.locator('[data-testid=urgent-words]').innerText()) && await t.locator('[data-testid=urgent]').count() === 0, 'U9: N opens the intake, which says it; nothing about a measurement');
   await shot(t, '8_intake_words');
-  await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=nc-urgent]');
+  await d.goto(WEB + '/patients'); await d.waitForSelector('[data-group=first] .li');
   const mine = (await names(d)).filter((x) => x !== 'Other');
   check(mine.slice(0, 2).join() === 'Curtain,Called', 'U9: and on top of the doctor\'s list ' + JSON.stringify(mine.slice(0, 8)));
   check(/Dr\. Lena Hart said "come today"/.test(await d.locator(`[data-testid=wl-row]:has-text("Called${tag}")`).innerText()), 'U9: "come today" says who said it');
@@ -247,7 +247,7 @@ const login = async (email) => {
   if (screen === 'workspace') {
     await d.goto(WEB + '/visit?id=' + called); await d.click('[data-testid=urgent] button:has-text("Noted")'); await d.waitForSelector('[data-testid=urgent].noted:has-text("noted by Dr. Lena Hart")');
     check(true, 'U9: "Noted" works before anything was measured');
-    await t.goto(WEB + '/worklist'); await t.waitForSelector('[data-testid=nc-urgent]');
+    await t.goto(WEB + '/patients'); await t.waitForSelector('[data-group=first] .li');
     check((await names(t)).slice(0, 2).join() === 'Curtain,Called', 'U9: and does not send the patient back in the technician\'s queue');
   }
   // weak words from the phone move nobody, but the visit and the intake still show them
@@ -266,7 +266,7 @@ const login = async (email) => {
     await shot(d, '10_next_after_signing');
   }
   await api(`/encounters/${curtain}/process`, { token: T.doc, body: { transcript: 'Retinal detachment left eye. Assessment: retinal detachment left eye.' } });
-  await d.goto(WEB + '/worklist'); await d.waitForSelector('[data-testid=wl-row]');
+  await d.goto(WEB + '/patients'); await d.waitForSelector('[data-testid=wl-row]');
   check(await d.locator(`[data-testid=wl-row]:has-text("Curtain${tag}") [data-testid=urgent-why]`).count() === 0, 'U9: once the doctor has a note, the words stand in it');
   // leave no open call behind: the next script of the group starts from an empty list
   for (const x of await api('/tasks', { token: T.desk })) if (x.kind === 'call' && x.last_name === 'Called' + tag) await api(`/tasks/${x.task_id}/done`, { token: T.desk, body: { outcome: 'done', resolution: 'Patient told' } });

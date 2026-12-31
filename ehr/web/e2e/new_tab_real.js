@@ -48,7 +48,7 @@ function own(seeded) {   // a fresh copy of a seeded account with a known TOTP s
     const patients = await desk.tab('/patients');
     await patients.getByTestId('doubles').getByText(last).first().waitFor(); check(true, 'the front desk sees the two charts of one person');
 
-    const list = await tech.tab('/worklist');
+    const list = await tech.tab('/patients');
     await list.getByTestId('wl-row').filter({ hasText: last }).click();
     await list.waitForURL(/\/intake\?id=/); check(true, "a technician's Today opens the intake, not the doctor's visit");
   } finally { await browser.close(); }

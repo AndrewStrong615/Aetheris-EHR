@@ -57,4 +57,18 @@ async function inMenu(page, name, item) {
 // what stands in a menu, without pressing any of it
 async function menuItems(page, name) { await page.getByTestId(name).click(); const all = await page.locator('[data-menu] [role^=menuitem]').evaluateAll((e) => e.map((x) => ({ id: x.dataset.testid, text: x.innerText, off: !!x.disabled, on: x.getAttribute('aria-checked') }))); await page.keyboard.press('Escape'); return all; }
 
-module.exports = { visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, menuItems, unfold };
+// The one patient list (app/patients, components/list/Rows.tsx). A row is a patient; several things about one of them stand folded in it.
+// One entry of a patient: the row itself when it is the only or the first thing, else unfolded in the row. `who`: words of the row (its name), `kind`: the entry's data-testid.
+async function entry(page, kind, who, words) {
+  const row = page.locator('.qlist.one .li').filter({ hasText: who }).first(); await row.waitFor();
+  const main = row.and(page.getByTestId(kind)); if (await main.count() && (!words || await main.filter({ hasText: words }).count() && !await row.locator('.thing').filter({ hasText: words }).count())) return main;
+  const at = words ? row.getByTestId(kind).filter({ hasText: words }) : row.getByTestId(kind); await at.first().waitFor({ state: 'attached' });
+  if (!await at.first().isVisible()) await row.getByTestId('row-show').click(); await at.first().waitFor(); return at.first();
+}
+// What an entry offers behind its three dots (or "What happened?"), and pressing one of them.
+async function offers(page, at) { const b = at.getByTestId('row-menu').first(); if (!await b.count()) return []; await b.click(); const all = await page.getByRole('menuitem').allInnerTexts(); await page.keyboard.press('Escape'); return all.map((x) => x.trim()); }
+async function more(page, at, label) { await at.getByTestId('row-menu').first().click(); await page.getByRole('menuitem', { name: label }).click(); }
+// What is over for today is folded at the end of the list.
+async function over(page) { const b = page.locator('.one .fold1'); await b.waitFor(); if (await b.getAttribute('aria-expanded') === 'false') await b.click(); }
+
+module.exports = { entry, offers, more, over, visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, menuItems, unfold };

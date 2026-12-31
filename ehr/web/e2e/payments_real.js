@@ -61,7 +61,7 @@ async function apiLogin(email) {
     await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets['frontdesk@demo.example']));
     await page.click('button:has-text("Sign in")');
-    await page.waitForURL('**/schedule');
+    await page.waitForURL('**/patients');
     const row = page.locator('tr', { hasText: last });
     await row.locator('text=owes $40.00').waitFor();
     await page.screenshot({ path: `${SHOTS}/payments_1_schedule.png`, fullPage: true });

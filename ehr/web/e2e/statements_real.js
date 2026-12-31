@@ -56,7 +56,7 @@ async function apiLogin(email) {
   try {
     await page.goto(WEB + '/');
     await page.fill('input[autocomplete=username]', WHO[2]); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
-    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[WHO[2]])); await page.click('button:has-text("Sign in")'); await page.waitForURL('**/schedule');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[WHO[2]])); await page.click('button:has-text("Sign in")'); await page.waitForURL('**/patients');
 
     // 1. everybody's statements with one press
     const box = page.getByTestId('statements'), row = (p) => page.locator('tr', { hasText: `${p.last_name}, ${p.first_name}` });

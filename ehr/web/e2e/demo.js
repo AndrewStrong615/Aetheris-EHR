@@ -57,7 +57,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('button:has-text("Save")'); await page.waitForSelector('text=Different from what is already on file'); await shot('5_conflict');
   await page.click('text=Keep what is on file');
   await page.click('button:has-text("Save and send to doctor")');
-  await page.waitForURL(/worklist/);
+  await page.waitForURL(/patients/);
   // provider: Ada (prepared)
   await login('provider');
   await page.waitForSelector('text=ready for doctor'); await shot('6_worklist');
@@ -83,7 +83,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('button:has-text("Review & Sign")');
   await page.waitForSelector('text=Signed. Your active time'); await shot('10_signed');
   // Ben: injection + NCCI -> review
-  await page.goto(B + '/worklist/'); await page.click('button:has-text("Placeholder")');
+  await page.goto(B + '/patients/'); await page.click('button:has-text("Placeholder")');
   await page.fill('textarea[aria-label="Dictation"]', 'Lids OU normal. Macula OS subretinal fluid. OCT macula today. Fundus photos taken. Eylea injection OS. Assessment: wet AMD OS. Plan: return 4 weeks.');
   await page.click('button:has-text("Done: structure note")'); await page.waitForSelector('text=Draft note');
   await page.reload(); await page.waitForSelector('text=Draft note');            // the stored draft comes back
@@ -95,7 +95,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   // a role cannot open another role's queue by changing the URL
   // admin reports + chart
   await login('admin'); await page.goto(B + '/reports/'); await page.waitForSelector('text=Median active physician time'); await shot('13_reports');
-  await page.goto(B + '/patients/'); await page.fill('input[aria-label="Search patients"]', 'Synth'); await page.click('button:has-text("Open chart")');
+  await page.goto(B + '/patients/?show=find'); await page.fill('input[aria-label="Search patients"]', 'Synth'); await page.click('button:has-text("Open chart")');
   await page.waitForSelector('text=Timeline'); await shot('14_chart');
   console.log('errors', JSON.stringify(errs));
   if (errs.length) process.exit(1);

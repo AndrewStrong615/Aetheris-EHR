@@ -119,7 +119,7 @@ async function apiLogin(email) {
     await doc.fill('input[autocomplete=username]', 'provider@demo.example'); await doc.fill('input[type=password]', PASSWORD);
     await doc.click('button:has-text("Continue")');
     await doc.fill('input[autocomplete=one-time-code]', await freshCode(secrets['provider@demo.example']));
-    await doc.click('button:has-text("Sign in")'); await doc.waitForURL('**/worklist'); await doc.goto(WEB + '/tasks');
+    await doc.click('button:has-text("Sign in")'); await doc.waitForURL('**/patients'); await doc.goto(WEB + '/patients');
     await doc.locator('.li', { hasText: last }).locator('button:has-text("Answer")').click(); await doc.waitForURL('**/claims');
     const drow = doc.locator('tr', { hasText: last });
     await drow.locator('button:has-text("Answer")').click();

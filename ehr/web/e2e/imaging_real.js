@@ -327,14 +327,14 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     for (const mode of ['slow', 'fail']) {
       const st = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind: 'fundus_photo', eye: 'OD' } });
       await api(`/imaging/${st.study_id}/instances?eye=OD`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'gone.png')), type: 'image/png' });
-      await page.goto(`${WEB}/tasks`);   // nobody opened a visit for it: the physician's task list brings it up
-      const row = page.getByTestId('unread-images').locator('.li', { hasText: `${last}, Iris` });
+      await page.goto(`${WEB}/patients`);   // nobody opened a visit for it: the physician's task list brings it up
+      const row = page.getByTestId('unread-images').filter({ hasText: `${last}, Iris` });
       check(await row.first().waitFor().then(() => row.count()) === 1, `${mode}: an unread image outside a visit is on the physician's list, a read one is not`);
-      await page.locator('nav a[href*="/tasks"]', { hasText: /[1-9]/ }).first().waitFor();   // counted in the sidebar
+      await page.locator('nav a[href*="/patients"]', { hasText: /[1-9]/ }).first().waitFor();   // counted in the sidebar
       await page.screenshot({ path: `${SHOTS}/imaging_unread.png` });
       const tab = await page.context().newPage();   // a new tab starts without a token: the list must still come
-      await tab.goto(`${WEB}/tasks`);
-      await tab.getByTestId('unread-images').locator('.li', { hasText: `${last}, Iris` }).waitFor();
+      await tab.goto(`${WEB}/patients`);
+      await tab.getByTestId('unread-images').filter({ hasText: `${last}, Iris` }).waitFor();
       await tab.close();
       await row.getByRole('button', { name: /^Read/ }).click();
       await page.waitForURL(new RegExp(`imaging.*${st.study_id}`));
@@ -368,8 +368,8 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await api(`/imaging/${un.study_id}/instances?eye=OS`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'gone.png')), type: 'image/png' });
     execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c',
       `UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = provider_id WHERE encounter_id = ${lit(v2.encounter_id)}`]);
-    await page.goto(`${WEB}/tasks`);
-    const left = page.getByTestId('unread-images').locator('.li', { hasText: 'signed without a read' });
+    await page.goto(`${WEB}/patients`);
+    const left = page.getByTestId('unread-images').filter({ hasText: 'signed without a read' });
     await left.waitFor();
     await page.screenshot({ path: `${SHOTS}/imaging_unread_signed.png` });
     await left.getByRole('button', { name: /^Read/ }).click();
@@ -379,8 +379,8 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.click('button:has-text("Save 1 read")');   // enabled only once the picture is on the screen
     await page.getByTestId('scans-done').waitFor();
     check(await page.getByTestId('scan-text').count() === 0, 'late read recorded once; no second read is offered');
-    await page.goto(`${WEB}/tasks`);
-    await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
+    await page.goto(`${WEB}/patients`);
+    await page.getByTestId('patient-list').waitFor();
     await page.waitForLoadState('networkidle');
     check(await left.count() === 0, 'a read image of a signed visit leaves the list');
     await page.goto(`${WEB}/patient?id=${A.patient_id}`);
@@ -408,7 +408,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.getByLabel('Reason for closing without a read').fill("the only image was another patient's");
     await page.click('button:has-text("Close study without a read")');
     await page.waitForSelector('text=Study closed without a read.');
-    await page.goto(`${WEB}/tasks`);
+    await page.goto(`${WEB}/patients`);
     await page.waitForSelector('text=Image withdrawn from a signed visit: check the note');
     console.log('ok  the physicians get a task to check the signed note');
 

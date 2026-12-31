@@ -215,7 +215,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
 
   // M. Save & exit: leaves only after the server confirmed
   await open(page, E6); await structure(page, ROUTINE); await page.fill('#f-plan_text', 'Saved by Save and exit');
-  await inMenu(page, 'visit-menu', 'save-exit'); await page.waitForURL(/worklist/, { timeout: 20000 });
+  await inMenu(page, 'visit-menu', 'save-exit'); await page.waitForURL(/patients/, { timeout: 20000 });
   check((await draft(E6, prov)).working.content.findings.plan_text === 'Saved by Save and exit', 'M. Save & exit: the server holds the text before leaving');
   await open(page, E6); await page.waitForSelector('#f-plan_text');
   check((await page.inputValue('#f-plan_text')) === 'Saved by Save and exit', 'M. reopening restores it');

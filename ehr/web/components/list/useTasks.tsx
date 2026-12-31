@@ -79,14 +79,15 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   const read = useRef(0);   // when this list itself last asked: an older answer of the menu's must not bring a closed task back
   const [open, setOpen] = useState<Form | null>(null);
   const [busy, setBusy] = useState(false);
-  const now = useRef({ open, busy, rows }); now.current = { open, busy, rows };   // rows: set by put() as well, or the menu's equal answer, coming before the page is drawn, counts as a changed list and the next press is refused
+  const now = useRef({ open, busy, rows, known }); now.current = { open, busy, rows, known };   // rows: set by put() as well, or the menu's equal answer, coming before the page is drawn, counts as a changed list and the next press is refused
   useEffect(() => {   // an answer to a call must not wait for a reload. While a form is open nothing moves
     const news = (e: Event) => {
       const x = (e as CustomEvent).detail, n = now.current;
       if (n.busy || Date.now() - read.current < 3000) return;
       if (JSON.stringify(x) === JSON.stringify(n.rows)) return setFresh(null);
       if (n.open) return setFresh(x);
-      moved(); put(x);
+      if (n.known) moved();   // the first answer moves nothing: no task stood there before
+      put(x);
     };
     addEventListener(TASKS, news); return () => removeEventListener(TASKS, news);
   }, []);

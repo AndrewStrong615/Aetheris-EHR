@@ -17,11 +17,11 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   const errs = []; page.on('pageerror', e => errs.push(e.message));
   page.on('dialog', d => d.accept());
   const db = () => page.evaluate(() => JSON.parse(localStorage.getItem('aetheris-demo-v3')));
-  const rows = async () => { await page.goto(B + '/worklist/'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]'); return page.locator('[data-testid=wl-row]').count(); };
+  const rows = async () => { await page.goto(B + '/patients/'); await page.waitForSelector('[data-testid=patient-list]'); return page.locator('[data-testid=wl-row]').count(); };
   await page.goto(B + '/'); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await page.goto(B + '/');
   await page.fill('input[autocomplete=username]', 'provider@demo.example'); await page.fill('input[type=password]', 'x');
   await page.click('text=Continue'); await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")');
-  await page.waitForURL(/worklist/);
+  await page.waitForURL(/patients/);
 
   const n1 = await rows();
   ok(n1 >= 8, `day 1: a full clinic (${n1} visits)`);

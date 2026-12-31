@@ -97,7 +97,7 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       check(n('problems') === 1 && Date.now() - t0 < 15000, `an answer that never comes is not waited for: saved once, known after ${Math.round((Date.now() - t0) / 1000)} s`);
 
       await page.locator('input[aria-label*="IOP"], input[aria-label*="ressure"]').first().fill('15');
-      page.lose(/^(PUT .*\/findings|POST .*\/intake-done)$/, 'arrived', 1); await page.getByRole('button', { name: /Save and send to doctor/ }).click(); await page.waitForURL(/worklist/);
+      page.lose(/^(PUT .*\/findings|POST .*\/intake-done)$/, 'arrived', 1); await page.getByRole('button', { name: /Save and send to doctor/ }).click(); await page.waitForURL(/patients/);
       check(psql(`SELECT intake_done_at IS NOT NULL FROM encounters WHERE encounter_id = '${visit}'`) === 't', '"Save and send to doctor" finds out by itself too');
       await page.context().close();
     },
@@ -105,14 +105,14 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
     async desk() {
       const pid = await person('Desk'), page = await signIn('frontdesk');
       const at = (await api('/appointments', { token: token.frontdesk, body: { patient_id: pid, provider_id: doctor, starts_at: `${new Date().toISOString().slice(0, 10)}T23:30:00Z`, reason: 'pressure check' } })).appointment_id;
-      await page.goto(WEB + '/schedule'); const row = page.locator('tr, .appt, li').filter({ hasText: last }).filter({ hasText: 'Desk' }).last();
+      await page.goto(WEB + '/patients'); const row = page.locator('.one .li').filter({ hasText: last }).filter({ hasText: 'Desk' }).last();
       page.lose(/^POST .*\/check-in$/, 'arrived'); await row.getByRole('button', { name: /Check in/ }).click(); await page.getByText(UNKNOWN).waitFor(); await page.plain('check-in without an answer: plain words');
       check(psql(`SELECT status FROM appointments WHERE appointment_id = '${at}'`) === 'checked-in', '(it did arrive)');
       await row.getByRole('button', { name: /Check in/ }).waitFor({ state: 'detached' }); check(true, 'and the row shows what the server has, without a reload');
       check(psql(`SELECT count(*) FROM encounters WHERE patient_id = '${pid}'`) === '1', 'one visit');
       page.found();
 
-      await page.goto(WEB + '/patients'); await page.getByRole('button', { name: 'New patient' }).click();
+      await page.goto(WEB + '/patients?show=find'); await page.getByRole('button', { name: 'New patient' }).click();
       const label = (t) => page.locator('.picker label').filter({ hasText: t }).locator('input').first();
       await label('First name').fill('Regina'); await label('Last name').fill(last); await label(/birth/i).fill('1944-05-06');
       page.lose(/^POST \/patients$/, 'arrived'); await page.getByRole('button', { name: /^Register/ }).click();
@@ -125,7 +125,7 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
 
     async doctor() {
       const page = await signIn('provider'), pid = await person('Walter');
-      await page.goto(WEB + '/worklist'); await page.getByRole('button', { name: /Walk-in|Start a visit|Start visit|New visit/i }).first().click();
+      await page.goto(WEB + '/patients'); await page.getByRole('button', { name: /Walk-in|Start a visit|Start visit|New visit/i }).first().click();
       await page.getByLabel('Search patients').fill(last); page.lose(/^POST \/encounters$/, 'arrived');
       const start = page.locator('.picker').getByRole('button', { name: /Walter/ }).first(); await start.click(); await page.getByText(UNKNOWN).waitFor(); await page.plain('"Start visit" without an answer: plain words'); page.found();
       check(psql(`SELECT count(*) FROM encounters WHERE patient_id = '${pid}'`) === '1', '(it did arrive)');
@@ -186,7 +186,7 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
   const tries = async (page, n) => { for (let i = 0; i < 160 && page.sent.length < n; i++) await sleep(250); await sleep(1200); };
   const make = async (page, text) => { await page.fill('#tx', text); await page.getByTestId('structure').click(); };
   const again = async (page) => { const yes = page.getByRole('button', { name: /Replace|Make it again|Make the note again|Yes/ }); if (await yes.count()) await yes.first().click(); };
-  const row = (page, first) => page.locator('tr, .appt, li').filter({ hasText: last }).filter({ hasText: first }).last();
+  const row = (page, first) => page.locator('.one .li').filter({ hasText: last }).filter({ hasText: first }).last();
   const book = async (pid, time) => (await api('/appointments', { token: token.frontdesk, body: { patient_id: pid, provider_id: doctor, starts_at: `${new Date().toISOString().slice(0, 10)}T${time}:00Z`, reason: 'pressure check' } })).appointment_id;
 
   // What the first review of these rules broke, each as it happened there.
@@ -210,11 +210,11 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
     },
     async counter() {      // the same at the front desk, and leaving the page while nobody knows
       const pid = await person('Carl'), at = await book(pid, '23:30'), page = await signIn('frontdesk', own('frontdesk')), st = () => psql(`SELECT status FROM appointments WHERE appointment_id = '${at}'`);
-      await page.goto(WEB + '/schedule'); const btn = row(page, 'Carl').getByRole('button', { name: /Check in/ });
+      await page.goto(WEB + '/patients'); const btn = row(page, 'Carl').getByRole('button', { name: /Check in/ });
       page.lose(/^POST .*\/check-in$/, 'never'); await btn.click(); await page.getByTestId('save-notice').waitFor();
       await page.getByRole('link', { name: 'Patients' }).first().click(); await page.waitForURL(/patients/);
       check(page.asked.length === 1 && /no answer yet/.test(page.asked[0]) && st() === 'scheduled', 'leaving while the page still checks whether a save arrived: it asks first');
-      page.found(); await page.goto(WEB + '/schedule');
+      page.found(); await page.goto(WEB + '/patients');
       page.lose(/^POST .*\/check-in$/, 'arrived'); await btn.click(); await page.getByText(UNKNOWN).waitFor(); page.found(); await btn.waitFor({ state: 'detached' });
       const e = psql(`SELECT encounter_id FROM encounters WHERE patient_id = '${pid}'`);
       await api(`/encounters/${e}/cancel`, { token: token.provider, body: { reason: 'opened for the wrong patient', seen: [] } });

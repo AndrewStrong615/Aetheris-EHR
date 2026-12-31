@@ -50,7 +50,7 @@ function List() {
       line: <><CallWords c={c} />{!open && calls.begun(c.call_id) && <span className="warn">You have begun an answer: it is not sent yet.</span>}</>,
       pill: c.state === "told" ? ["not told yet", "bad"] : c.state === "callback" ? ["to call back", c.first ? "bad" : "warn"] : c.first ? ["on the phone", "bad"] : ["called"], body: calls.card(c), open,
       act: { label: open ? "Close" : "Answer", aria: `${open ? "Close the call" : "Answer the call"} of ${who}`, open, run: () => setAnswering((x) => ({ ...x, [c.call_id]: !open })) } };
-  }), ...waiting.rows.map((c): Item => ({ key: `call ${c.call_id}`, pid: c.patient_id, p: c, testid: "waits-row", group: c.first ? "first" : "away", rank: 0, at: c.taken_at, time: span(minsSince(c.taken_at)), what: `called: “${c.said}”`, line: waiting.line(c), pill: ["with the doctor", c.first ? "bad" : ""] }))];
+  }), ...waiting.rows.map((c): Item => ({ key: `call ${c.call_id}`, pid: c.patient_id, p: c, testid: "waits-row", group: c.first ? "first" : "away", rank: 1 /* what the staff can do themselves stands before it */, at: c.taken_at, time: span(minsSince(c.taken_at)), what: `called: “${c.said}”`, line: waiting.line(c), pill: ["with the doctor", c.first ? "bad" : ""] }))];
 
   // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
   const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || book.isToday && !book.rows.some((a) => `visit ${a.encounter_id}` === x.key));
@@ -85,10 +85,11 @@ function List() {
 
   const inGroup = (g: Group) => rows.filter((r) => r.group === g), over = inGroup("done");
   const day1 = (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status) && !e.left_unseen), signed = (visits.rows ?? []).length - (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status)).length;
-  const isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r)).length;
-  const sub = doctor ? [`${day1.length} here`, `${needs} not here need${needs === 1 ? "s" : ""} you`, `${signed} signed`]
-    : tech ? [`${day1.filter((e) => !e.intake_done_at).length} wait for you`, `${needs} not here need${needs === 1 ? "s" : ""} you`, `${(visits.rows ?? []).filter((e) => e.intake_done_at).length} sent to the doctor`]
-    : desk ? [...(book.isToday ? [`${book.rows.filter((a) => a.status === "scheduled").length} still to come`] : []), `${needs} to call, book or print`] : [`${needs} to do`];
+  const sent = (visits.rows ?? []).filter((e) => e.intake_done_at).length, isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r)).length;
+  const absent = needs > 0 && `${needs} not here need${needs === 1 ? "s" : ""} you`, coming = book.rows.filter((a) => a.status === "scheduled").length;
+  const sub = (doctor ? [`${day1.length} here`, absent, signed > 0 && `${signed} signed`]
+    : tech ? [`${day1.filter((e) => !e.intake_done_at).length} wait for you`, absent, sent > 0 && `${sent} sent to the doctor`]
+    : desk ? [book.isToday && `${coming} still to come`, needs > 0 && `${needs} to call, book or print`] : [`${needs} to do`]).filter(Boolean);
   const TITLE: Record<Group, ReactNode> = { first: "First", here: "Here now", day: book.title, away: AWAY[me] ?? "Not here, needs you", none: "Tasks about nobody in particular",
     done: tech ? "Sent to the doctor today" : doctor ? "Signed today" : book.isToday ? "Checked out, missed or cancelled today" : "Over that day" };
   const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(errText(x)));

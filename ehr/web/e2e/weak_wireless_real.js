@@ -68,11 +68,11 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const differs = (a, b) => { const part = (x) => x.split(/(?<=[.:·])\s/); const A = part(a), B = part(b); return `gone: ${A.filter((x) => !B.includes(x)).join(' | ').slice(0, 500)}\nnew: ${B.filter((x) => !A.includes(x)).join(' | ').slice(0, 500)}`; };
   const becomes = async (page, want, ms) => { const end = Date.now() + ms; let got; do { got = await words(page); if (got === want) return ''; await sleep(200); } while (Date.now() < end); return differs(want, got); };
   const plan = {
-    provider: ['/worklist', '/tasks', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, '/sessions'],
-    technician: ['/worklist', `/intake?id=${open}`, '/tasks', `/patient?id=${anna}`],
-    frontdesk: ['/schedule', '/tasks', '/patients', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
-    biller: ['/claims', '/claims/prices', '/tasks'],
-    admin: ['/balances', '/claims', '/staff', '/bring', '/reports', `/patient?id=${anna}`],
+    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, '/sessions'],
+    technician: ['/patients', `/intake?id=${open}`, `/patient?id=${anna}`],
+    frontdesk: ['/patients', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
+    biller: ['/claims', '/claims/prices', '/patients'],
+    admin: ['/patients', '/balances', '/claims', '/staff', '/bring', '/reports', `/patient?id=${anna}`],
   };
   const answers = [['a server fault', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Internal Server Error"}' })], ['no connection', (r) => r.abort('connectionfailed')],
     ['an answer cut off', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[{"patient_id":"' })], ['an empty answer of a gateway', (r) => r.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' })]];
@@ -96,7 +96,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
       const buttons = page.getByRole('button', { name: press });
       if (!await buttons.count()) wrong.push(`${name}: nothing loads, and there is no "Try again": ${t.slice(0, 500)}`);
       if (/Loading/.test(t)) wrong.push(`${name}: nothing loads, and it still says "Loading": ${t.slice(0, 500)}`);
-      const none = /No (tasks|claims|images|visits|patients|letters|allergies|medications|problems)\b[^.]*\.|Every follow-up is booked|Nothing owed|none on file/i.exec(t);
+      const none = /No (tasks|appointments|claims|images|visits|patients|letters|allergies|medications|problems)\b[^.]*\.|Nobody is here|Every follow-up is booked|Nothing owed|none on file/i.exec(t);
       if (none) wrong.push(`${name}: nothing loads, and it says there is nothing: "${none[0]}"`);
       if (/Internal Server|Bad Gateway|JSON|Failed to fetch|undefined/.test(t)) wrong.push(`${name}: words of a machine: ${t.slice(0, 500)}`);
       let pressed = 0, d2 = 'x'; const end = Date.now() + 25000;
@@ -147,13 +147,13 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     }
     // the search only looks something up, although it is a POST
     let lost = 0; act = (r, q) => (/^POST \/patients\/search$/.test(where(q)) && lost++ < 1 ? r.abort() : r.fallback());
-    await at('/patients'); await page.getByLabel('Search patients').fill(last); await page.locator('.picker').getByText('Bert').first().waitFor();
+    await at('/patients?show=find'); await page.getByLabel('Search patients').fill(last); await page.locator('.picker').getByText('Bert').first().waitFor();
     check(of(/^POST \/patients\/search$/).length >= 2, 'a search that got no answer is asked again');
     act = (r, q) => (chart.test(where(q)) ? r.abort() : r.fallback()); await at(`/patient?id=${anna}`); await page.getByTestId('try-again').first().waitFor();
     check(/The chart could not be loaded\. The server did not answer\. Check the wireless connection\. Try again/.test(await page.getByTestId('try-again').first().innerText()), 'plain words: what is missing, why, and "Try again"');
     act = (r) => r.fallback(); await page.getByTestId('try-again').first().getByRole('button').click(); await page.getByTestId('take-call').waitFor();
     // "Try again" while a form is open: what is being typed stays, and the newer list waits for "Show"
-    await at('/tasks'); const wait = page.getByRole('button', { name: /^(Waiting|Try again later)…/ }).first(), what = page.locator('form input[maxlength="500"]'); await wait.click();
+    await at('/patients'); for (const b of await page.locator('[data-testid=row-show][aria-expanded=false]').all()) await b.click(); const wait = { click: async () => { for (const b of await page.getByTestId('pl-task').getByTestId('row-menu').all()) { await b.click(); const i = page.getByRole('menuitem', { name: /^(Waiting|Try again later)…/ }); if (await i.count()) return i.click(); await page.keyboard.press('Escape'); } throw new Error('no task that can wait'); } }, what = page.locator('form input[maxlength="500"]'); await wait.click();
     act = (r, q) => (/^GET \/tasks$/.test(where(q)) ? r.abort() : r.fallback());
     await what.fill('left a message'); await page.getByRole('button', { name: /^Keep/ }).click(); const stale = page.getByTestId('try-again').filter({ hasText: 'Could not refresh the tasks' }); await stale.waitFor();
     await wait.click(); await what.fill('macular hole, surgery next week');
@@ -171,11 +171,11 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     await doc.waitForFunction((id) => { const i = [...document.querySelectorAll(`[data-study="${id}"] img`)]; return i.length && i.every((k) => k.complete && k.naturalWidth > 0); }, study, { timeout: 25000 });
     check(Date.now() - t0 > 7500 && hung >= 2, `the list of scans never answered: given up and asked again, the picture is there after ${Math.round((Date.now() - t0) / 1000)} s`);
     // ---------- a connection that swallows everything: also a list that is read again every few seconds says so ----------
-    const quiet = await doc.context().newPage(); await quiet.goto(WEB + '/worklist'); await quiet.getByText('Good', { exact: false }).first().waitFor(); await settled(quiet);
-    const calls = await doc.context().newPage(); await calls.goto(WEB + '/tasks'); await settled(calls); const t1 = Date.now();
+    const quiet = await doc.context().newPage(); await quiet.goto(WEB + '/patients'); await quiet.getByTestId('patient-list').waitFor(); await settled(quiet);
+    const calls = await doc.context().newPage(); await calls.goto(WEB + '/patients'); await settled(calls); const t1 = Date.now();
     await Promise.all([quiet, calls].map((p, k) => p.route('**/api/**', (r) => ((k ? /^GET \/calls/ : /^GET \/encounters/).test(where(r.request())) ? undefined : r.fallback()))));
     await Promise.all([quiet.getByText("Today's list may be out of date.").waitFor({ timeout: 45000 }), calls.getByText(/Could not (refresh the|check for patients') calls/).waitFor({ timeout: 45000 })]);
-    check(true, `the worklist and the calls say so after ${Math.round((Date.now() - t1) / 1000)} s of silence`);
+    check(true, `the visits and the calls say so after ${Math.round((Date.now() - t1) / 1000)} s of silence`);
     await doc.context().close();
   }
   await browser.close();

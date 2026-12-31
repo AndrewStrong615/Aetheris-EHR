@@ -121,7 +121,7 @@ async function signIn(browser, seeded) {
   // one eye, a slip refused, a number typed and not saved asked about, somebody else's change seen, taken away again
   await type('os', '45'); check(await goal('os').getByRole('button', { name: 'Save for left eye' }).isDisabled(), '45 cannot be a target');
   await everySize('target_typing');
-  let asked = ''; doc.once('dialog', (d) => { asked = d.message(); d.dismiss(); }); await doc.getByRole('link', { name: 'Tasks' }).first().click(); await doc.waitForTimeout(300);
+  let asked = ''; doc.once('dialog', (d) => { asked = d.message(); d.dismiss(); }); await doc.getByRole('link', { name: 'Patients' }).first().click(); await doc.waitForTimeout(300);
   check(/target pressure typed for the left eye is not saved/.test(asked) && await goal('os').locator('input').inputValue() === '45', 'leaving with a typed number asks first');
   await goal('os').locator('input').fill('15'); await doc.keyboard.press('Enter'); await doc.waitForFunction(() => document.querySelectorAll('.overv').length === 2);
   check(/^Pressure above target 15, set /.test(await goal('os').innerText()) && /^Pressure above target 18, set /.test(await goal('od').innerText()), 'typed for the left eye: the right eye keeps its own');
