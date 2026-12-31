@@ -141,6 +141,12 @@ POLICY = {
     ("POST", "/appointments/{appointment_id}/status"): FRONT,
     ("POST", "/appointments/{appointment_id}/move"): FRONT,
     ("POST", "/patients/{patient_id}/prior-auths"): {"provider", "biller", "admin"},
+    ("GET", "/approvals"): {"frontdesk", "biller", "admin"},
+    ("GET", "/patients/{patient_id}/approvals"): ALL,
+    ("POST", "/patients/{patient_id}/approvals"): ALL,
+    ("POST", "/approvals/{auth_id}/asked"): {"frontdesk", "biller", "admin"},
+    ("POST", "/approvals/{auth_id}/not-needed"): {"frontdesk", "biller", "admin"},
+    ("POST", "/approvals/{auth_id}/remove"): ALL,
     ("POST", "/encounters/{encounter_id}/prescriptions"): {"provider"},
     ("POST", "/encounters/{encounter_id}/imaging"): {"provider", "technician"},
     ("PUT", "/imaging/{study_id}"): {"provider"},
@@ -223,7 +229,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id")})
 
 
 @pytest.fixture(scope="module")
@@ -296,9 +302,11 @@ def other(env, heads):
     with psycopg.connect(env["owner"]) as conn:
         second = str(conn.execute("INSERT INTO second_claims (clinic_id, encounter_id, claim_id, payer_id, status) SELECT clinic_id, encounter_id, claim_id, 'PLAN-B', 'review' FROM billing_claims WHERE claim_id = %s RETURNING second_id",
                                   (s.json()["claim"]["claim_id"],)).fetchone()[0])
+        approval = str(conn.execute("INSERT INTO prior_auths (clinic_id, patient_id, drug, eye, status, auth_number, valid_from, valid_until) SELECT clinic_id, patient_id, 'Eylea', 'OD', 'approved', 'PA-THEIRS', current_date - 90, current_date + 5 "
+                                    "FROM patients WHERE patient_id = %s RETURNING auth_id", (pid,)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
-    return {"bring_id": brought["bring_id"], "second_id": second, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -398,6 +406,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/appointments/{appointment_id}/move"): {"starts_at": when},
         ("POST", "/appointments/{appointment_id}/keep"): {"keys": ["weekday"], "starts_at": "2030-01-05T09:00:00Z", "provider_id": str(uuid.uuid4())},
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
+        ("POST", "/patients/{patient_id}/approvals"): {"drug": "Eylea", "eye": "OD", "auth_number": "PA-1", "valid_from": str(dt.date.today()), "valid_until": str(dt.date.today() + dt.timedelta(days=100))},
+        ("POST", "/approvals/{auth_id}/remove"): {"reason": "entered in error"},
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "contacts", "od": {"sph": 0, "bc": 8.6, "dia": 14.2}, "os": {"sph": 0, "bc": 8.6, "dia": 14.2}},
         ("POST", "/encounters/{encounter_id}/imaging"): {"kind": "oct_macula", "eye": "OD"},
         ("PUT", "/imaging/{study_id}"): {"interpretation": "x", "image_revision": 0},
@@ -458,12 +468,12 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     assert tried > 60
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
-                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances")):
+                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/approvals")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text
         assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "second_id", "appointment_id",
-                                                       "recall_id")), path
+                                                       "recall_id", "auth_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
     theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",

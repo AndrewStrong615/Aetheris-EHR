@@ -12,6 +12,7 @@ import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Trea
 import { useSpokenWords } from "@/lib/encounter/useSpokenWords";
 import { Reminders } from "@/components/encounter/Assistant";
 import { NextTime } from "@/components/encounter/NextTime";
+import { NotApproved } from "@/components/Approvals";
 import "@/components/encounter/encounter.css";
 import { WordsKept } from "@/components/encounter/WordsKept";
 import { afterLostAnswer, checkMeds, LOST, lostAnswer, nextReady, signedText } from "@/lib/encounter/adapter";
@@ -539,6 +540,7 @@ export default function Visit() {
       </div>
       <Msg m={msg} />
       {kept.reminders.length > 0 && <div className="ws askchart" data-testid="kept-reminders"><Reminders a={{ ...kept, reminded: kept.done }} /></div>}
+      <NotApproved rows={ctx.approvals} />
       {(ctx.next_time ?? []).length > 0 && <div className="ws askchart"><NextTime rows={ctx.next_time} visit={id} today={enc.date_of_service} provider={me === "provider"} off={!open} reload={refreshChart}
         change={(rows) => { chartSeq.current++; setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); void refreshChart(); }} /></div>}
       {conflict && (

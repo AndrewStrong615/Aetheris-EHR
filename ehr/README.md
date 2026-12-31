@@ -287,7 +287,7 @@ This is the demo only: the real EHR needs its backend and Postgres and cannot ru
   approved until the physician confirms it: they get a task, and "yes" adds an amendment to the note, "no" goes back
   to the biller as a task. A yes covers that whole claim and replaces the earlier set ("right eye" does not also
   leave the left eye billable). "Resend" repeats an unchanged claim and
-  exists only for rejected or failed ones. An approved prior authorization for the code and eye is sent as REF*G1.
+  exists only for rejected or failed ones. An insurer approval on file is sent as REF*G1, only for the drug, eye, day and insurer it was given for.
   Every unpaid claim stays on the Claims page however old it is. One the payer has not answered 30 days after it was sent
   appears under "No answer" (migration 020): the biller asks the payer, then notes the answer and a day to ask again, or
   replaces the claim; when and how it was first sent stays on file. The 30 days are a fixed rule, not per payer.

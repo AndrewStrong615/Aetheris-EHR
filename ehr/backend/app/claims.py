@@ -23,7 +23,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, charges, clearinghouse, coding, db, insured, scribe
+from . import approvals, audit, auth, charges, clearinghouse, coding, db, insured, scribe
 from .main import _amendment, _task, app, conn_for
 from .textcheck import required_text
 
@@ -137,9 +137,19 @@ def insurer_unasked(conn, claim) -> str | None:
 def anothers_authorization(conn, claim) -> str | None:
     """The claim carries the prior authorization number of another patient (two charts were joined by mistake, join_charts.py), and none like it is on this patient's chart."""
     r = conn.execute("SELECT b.prior_auth_number AS n FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE b.claim_id = %s "
-                     "AND EXISTS (SELECT 1 FROM prior_auths a WHERE a.auth_number = b.prior_auth_number AND a.patient_id <> e.patient_id) "
-                     "AND NOT EXISTS (SELECT 1 FROM prior_auths a WHERE a.auth_number = b.prior_auth_number AND a.patient_id = e.patient_id)", (claim["claim_id"],)).fetchone()
+                     "AND EXISTS (SELECT 1 FROM prior_auths a WHERE a.auth_number = b.prior_auth_number AND a.patient_id <> e.patient_id AND a.removed_at IS NULL) "
+                     "AND NOT EXISTS (SELECT 1 FROM prior_auths a WHERE a.auth_number = b.prior_auth_number AND a.patient_id = e.patient_id AND a.removed_at IS NULL)", (claim["claim_id"],)).fetchone()
     return r and f"prior authorization {r['n']} on this claim is another patient's: correct the claim"
+
+
+GONE = {"removed": "the approval with this claim's number was taken off as a mistake", "insurer": "the approval with this claim's number was given by another insurer than the one that gets it"}
+
+
+def approval_gone(conn, claim) -> str | None:
+    """The number on this claim must not go out (SQL claim_approval_gone, which the worker asks as well right before sending)."""
+    r = conn.execute("SELECT claim_approval_gone(b, coalesce(b.payer_id, p.insurance_payer_id)) AS x FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
+                     "WHERE claim_id = %s", (claim["claim_id"],)).fetchone()["x"]
+    return r and f"{GONE[r]}: correct the claim"
 
 
 def no_insurer(conn, claim) -> bool:
@@ -202,14 +212,9 @@ def _payer_number(conn, claim, aside=None) -> str | None:
     return last["payer_claim_number"] if last and (later or not named) else named
 
 
-def auth_on_file(conn, patient_id, dos, lines) -> str | None:
-    """The newest approved prior authorization covering one of these lines (same code, not another eye) on that date."""
-    for a in conn.execute("SELECT cpt_code, eye, auth_number FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
-                          "AND auth_number IS NOT NULL AND valid_until >= %s ORDER BY created_at DESC", (patient_id, dos)):
-        other = {"OD": "LT", "OS": "RT"}.get(a["eye"])
-        if any(c["code"] == a["cpt_code"] and not (other and {other, "50"} & set(c["modifiers"])) for c in lines):
-            return a["auth_number"]
-    return None
+def auth_on_file(conn, patient_id, dos, lines, encounter_id=None, payer=None, keep=None) -> str | None:
+    """The approved prior authorization for one of these lines on that date: same code, eye, drug (from the visit's treatments) and insurer (approvals.for_claim)."""
+    return approvals.for_claim(conn, patient_id, dos, lines, encounter_id, payer, keep)[0]
 
 
 def close_tasks(conn, user, encounter_id, resolution, keep=()):
@@ -240,7 +245,7 @@ def get_claim(claim_id: UUID, conn=conn_for):
             "self_pay": _self_pay(conn, c, versions), "drugs": charges.drug_box(conn, c),
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
             "claim_codes": sorted(_keys(c).elements()),
-            "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"])}
+            "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"], c["encounter_id"], c["payer_id"], c["prior_auth_number"])}
 
 
 def _self_pay(conn, claim, versions) -> dict | None:
@@ -405,7 +410,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         reasons.append(f"check that prior authorization {body.prior_auth_number} is from {payer or 'the right insurer'}: this patient has had {' and '.join(insurers)}")
     if ref and latest and ref != latest:
         reasons.append(f"replaces payer claim {ref}, but the payer's last answer has the number {latest}")
-    if body.prior_auth_number and body.prior_auth_number != auth_on_file(conn, old["patient_id"], old["dos"], lines):
+    if body.prior_auth_number and body.prior_auth_number != auth_on_file(conn, old["patient_id"], old["dos"], lines, old["encounter_id"], payer, body.prior_auth_number):
         reasons.append(f"prior authorization {body.prior_auth_number} is not the one on file for these codes and eye")
 
     conn.execute("UPDATE billing_claims SET superseded_at = now() WHERE claim_id = %s", (claim_id,))

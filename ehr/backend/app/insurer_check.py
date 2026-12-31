@@ -149,11 +149,13 @@ def _approvals(drug: str, eye: str | None, chart: dict, today: dt.date) -> tuple
     """What was asked of an insurer, by the drug's NAME (one code is billed for every injection): about this product and eye | everything else on file, so that "nothing here" is never said beside an approval for
     the other eye, one without a drug, or one whose name we cannot read. Also the answers the front desk wrote down when it closed the task of an insurer's sheet."""
     out: tuple[list, list] = ([], [])
-    for a in sorted(chart.get("prior_auths") or [], key=lambda a: (str(a["created_at"]), a["cpt_code"], str(a["drug"])), reverse=True):
-        name, end = " ".join((a["drug"] or "").split()), a["valid_until"] and _day(a["valid_until"])
+    for a in sorted(chart.get("prior_auths") or [], key=lambda a: (str(a["created_at"]), str(a["cpt_code"]), str(a["drug"])), reverse=True):
+        name, end, typed = " ".join((a["drug"] or "").split()), a["valid_until"] and _day(a["valid_until"]), a.get("entered_by")
         own = name and not papers.another(name, drug) and (eye not in ("OD", "OS") or a["eye"] in (eye, "OU", None))
-        out[0 if own else 1].append(f"{name or 'No drug named'}, code {a['cpt_code']}, {papers.EYES.get(a['eye'], 'no eye named')}: {a['status']} (asked {_on(_day(a['created_at']))})" + (f", number {a['auth_number']}" if a["auth_number"] else "")
-                                    + (f", valid until {_on(end)}" + (", which is over" if end < today else "") if end else ""))
+        n = a.get("treatments_allowed")
+        out[0 if own else 1].append(f"{name or 'No drug named'}{f', code {a['cpt_code']}' if a['cpt_code'] else ''}, {papers.EYES.get(a['eye'], 'no eye named')}: {a['status']} ({'letter entered' if typed else 'asked'} {_on(_day(a['created_at']))})"
+                                    + (f", number {a['auth_number']}" if a["auth_number"] else "") + (f", by {a['payer_id']}" if typed and a.get("payer_id") else "") + (f", for {n} treatment{'s' * (n > 1)}" if n else "")
+                                    + (f", valid from {_on(_day(a['valid_from']))}" if a.get("valid_from") else "") + (f"{' until' if a.get('valid_from') else ', valid until'} {_on(end)}" + (", which is over" if end < today else "") if end else ""))
     for t in sorted(chart.get("tasks") or [], key=lambda t: (str(t.get("done_at") or t.get("created_at")), t["title"]), reverse=True):
         if not t["title"].startswith(papers.ANSWER) or t["status"] == "cancelled" and not t.get("resolution"):
             continue

@@ -688,7 +688,7 @@ def paper_given(paper_id: UUID, body: Given, user=Depends(auth.require_role(*FRO
     conn.execute("UPDATE papers SET given_at = now(), given_by = %s, how = %s, content = %s WHERE paper_id = %s", (user["sub"], body.how, Jsonb(content), paper_id))
     if p["kind"] == "insurer" and not p["corrects"]:
         _task(conn, p["patient_id"], p["encounter_id"], "clinical", f"{ANSWER}{p['drug']}" + (f", {EYES[p['eye']]}" if p["eye"] in EYES else ""), p["eye"] if p["eye"] in EYES else None, "frontdesk",
-              due=db.today(conn) + dt.timedelta(days=ANSWER_DAYS), detail="The facts have gone to the insurer. When the answer is there, write it under prior authorizations on the patient's page and close this with it.")
+              due=db.today(conn) + dt.timedelta(days=ANSWER_DAYS), detail="The facts have gone to the insurer. When the approval is there, enter it on the patient's page under Insurer approvals: that closes this. Any other answer: close this with it.")
     return {"status": "given"}
 
 

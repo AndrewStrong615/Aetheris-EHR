@@ -546,7 +546,7 @@ def _chart(conn, patient_id, queue_role=None):
             "eligibility": lambda: audit.read(conn, "eligibility_checks", q(
                 "SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 5"), "check_id"),
             "prior_auths": lambda: audit.read(conn, "prior_auths", q(
-                "SELECT * FROM prior_auths WHERE patient_id = %s ORDER BY created_at DESC"), "auth_id"),
+                "SELECT * FROM prior_auths WHERE patient_id = %s AND removed_at IS NULL ORDER BY created_at DESC"), "auth_id"),
             "prescriptions": lambda: _prescriptions(conn, q(
                 "SELECT r.*, e.patient_id, e.date_of_service, e.signed_at FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
                 "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC, r.rx_id")),   # those are void
@@ -1037,7 +1037,7 @@ def context(conn, e) -> dict:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
     return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]) + urgent.noted(lists["next_time"]), "pressure": goals,
-            "next_time": next_time.shown(conn, e), "alerts": alerts, "rules_version": cds.RULES_VERSION}
+            "next_time": next_time.shown(conn, e), "approvals": approvals_mod.of_visit(conn, e, db.today(conn)), "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
 @app.put("/encounters/{encounter_id}/findings")
@@ -1700,6 +1700,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     insured = conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients WHERE patient_id = %s", (pid,)).fetchone()["x"]
     # a diagnosis the physician picked or took off is theirs to say, and claim_warnings has checked that it exists: only services are asked about
     changed = {k: [x for x in v if not scribe.ICD.fullmatch(x)] for k, v in content["changed_from_draft"]["codes"].items() if k in ("added", "removed")}
+    # the insurer's approval for what was given today, and whether it does not hold (any more)
+    approval, no_approval = approvals_mod.for_claim(conn, pid, dos, [c.model_dump() for c in lines], encounter_id)
     reasons = list(b.ncci_flags) + scribe.claim_warnings(b, dos) + scribe.postop_warning(b, body.findings.assessment_text) + \
         ([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed "
           f"{', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
@@ -1712,19 +1714,21 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     charges.steady(conn)
     bill = charges.settle(conn, {"encounter_id": encounter_id, "frequency_code": "1", "cpt_codes": [c.model_dump() for c in lines], "drugs_unbilled": []}, dos)
     ask = charges.open_questions(bill)
+    bill["to_do"] += charges.approval_note(no_approval)
+    look = [*reasons, *([ask] if ask else []), *([no_approval] if no_approval else [])]
     claim = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, to_do, "
         "clearinghouse_status, review_reasons, environment, coding_version, prior_auth_number) VALUES (current_clinic(), %s, %s, %s, "
         "%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (encounter_id) WHERE superseded_at IS NULL DO NOTHING RETURNING *",
         (encounter_id, Jsonb(bill["cpt_codes"]), Jsonb([d.model_dump() for d in b.icd10_codes]),
          Jsonb(bill["modifiers"]), bill["total_charges"], Jsonb(bill["to_do"]),
-         "review" if reasons or ask else "pending", Jsonb(reasons), clearinghouse.environment(), coding.label(res),
-         claims_mod.auth_on_file(conn, pid, dos, [c.model_dump() for c in lines]))).fetchone()
+         "review" if look else "pending", Jsonb(reasons), clearinghouse.environment(), coding.label(res),
+         approval)).fetchone()
     if not claim:
         raise HTTPException(409, "this visit already has a claim")
     charges.ask_admin(conn, bill["to_do"])
-    if reasons or ask:
-        _task(conn, pid, encounter_id, "claim-review", "Review claim: " + "; ".join([*reasons, *([ask] if ask else [])]), None, "biller",
+    if look:
+        _task(conn, pid, encounter_id, "claim-review", "Review claim: " + "; ".join(look), None, "biller",
               detail="Approve on the Claims page if the codes look right, or correct them there: the physician is asked about any "
                      "code they did not sign.")
     t = body.telemetry
@@ -2061,9 +2065,10 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, body: ApproveIn =
     if body.state and body.state != charges.state(seen):
         raise HTTPException(409, charges.CHANGED)
     fresh = charges.refresh(conn, claim_id)
-    if fresh and any(fresh[k] != seen[k] for k in ("cpt_codes", "to_do", "drugs_unbilled", "total_charges")):
+    if fresh and any(fresh[k] != seen[k] for k in ("cpt_codes", "to_do", "drugs_unbilled", "total_charges", "prior_auth_number")):
         # returned, not raised: the claim keeps what it was just brought up to date with, so that the next look shows it
-        return JSONResponse({"detail": charges.open_questions(fresh) or f"{charges.CHANGED}. It is ${fresh['total_charges']:.2f} now"}, status_code=409)
+        said = "; ".join(x["words"] for x in fresh["to_do"] if x["kind"] == "approval") or fresh["prior_auth_number"] != seen["prior_auth_number"] and (f"its approval number is now {fresh['prior_auth_number']}" if fresh["prior_auth_number"] else "it has no approval number any more")
+        return JSONResponse({"detail": charges.open_questions(fresh) or f"{charges.CHANGED}. It is ${fresh['total_charges']:.2f} now" + (f"; {said}" if said else "")}, status_code=409)
     c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s FOR UPDATE", (claim_id,)).fetchone()
     if c and conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"]:
         raise HTTPException(409, "the payer has meanwhile decided the claim this one replaces: correct this claim, so that it "
@@ -2073,7 +2078,7 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, body: ApproveIn =
         raise HTTPException(409, f"this claim is addressed to {c['payer_id']}, but the patient's insurer is now {now}: correct it again and choose which one it goes to")
     if c and claims_mod.no_insurer(conn, c):
         raise HTTPException(409, claims_mod.NO_INSURER_VOID if c["frequency_code"] == "8" else claims_mod.NO_INSURER)
-    if c and (wrong := claims_mod.anothers_authorization(conn, c)):
+    if c and (wrong := claims_mod.anothers_authorization(conn, c) or claims_mod.approval_gone(conn, c)):
         raise HTTPException(409, wrong)
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
@@ -2081,6 +2086,9 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, body: ApproveIn =
                                  "confirmed; the claim can go once they confirm it, or correct the claim again without it")
     if fresh and (ask := charges.open_questions(fresh)):
         raise HTTPException(409, ask)
+    read = [x["words"] for x in fresh["to_do"]] if fresh else []       # only what is said about the insurer's approval can be left here: read, and answered with this press
+    if read:
+        conn.execute("UPDATE billing_claims SET to_do = '[]' WHERE claim_id = %s", (claim_id,))
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s, "
                      "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' AND superseded_at IS NULL "
                      "AND closed_at IS NULL RETURNING *", (user["sub"], claim_id)).fetchone()
@@ -2088,7 +2096,7 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, body: ApproveIn =
         raise HTTPException(409, "claim not found or not waiting for review")
     # sending a void settles nothing about a second payment
     claims_mod.close_tasks(conn, user, c["encounter_id"], "claim approved by biller", keep=claims_mod.LATE_ANSWER if c["frequency_code"] == "8" else ())
-    audit.event(conn, "APPROVE", "billing_claims", claim_id, {"reasons": len(c["review_reasons"] or [])})
+    audit.event(conn, "APPROVE", "billing_claims", claim_id, {"reasons": len(c["review_reasons"] or []) + len(read)})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c
 
@@ -2166,7 +2174,7 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
-                        "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, b.to_do, b.drugs_unbilled, "
+                        "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, b.to_do, b.drugs_unbilled, b.prior_auth_number, "
                         "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, (SELECT s.status FROM second_claims s WHERE s.claim_id = b.claim_id AND s.superseded_at IS NULL) AS second_status, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
                         f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
@@ -2444,10 +2452,10 @@ def request_prior_auth(patient_id: UUID, body: PriorAuthIn, conn=conn_for):
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
     return conn.execute(
-        "INSERT INTO prior_auths (clinic_id, patient_id, cpt_code, drug, eye, status, auth_number, valid_until) "
-        "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) RETURNING *",
-        (patient_id, body.cpt_code, body.drug, body.eye, status, number,
-         db.today(conn) + dt.timedelta(days=180) if status == "approved" else None)).fetchone()
+        "INSERT INTO prior_auths (clinic_id, patient_id, cpt_code, drug, eye, status, auth_number, valid_until, payer_id, member_id) "
+        "SELECT current_clinic(), patient_id, %(c)s, %(drug)s, %(eye)s, %(s)s, %(n)s, %(until)s, payer_key(insurance_payer_id), insurance_member_id FROM patients WHERE patient_id = %(p)s RETURNING *",
+        {"p": patient_id, "c": body.cpt_code, "drug": body.drug, "eye": body.eye, "s": status, "n": number,
+         "until": db.today(conn) + dt.timedelta(days=180) if status == "approved" else None}).fetchone()
 
 
 class RxEye(BaseModel):
@@ -2663,13 +2671,15 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     # the full-fee charge this answer ends; a second insurer's (or claim's) answer finds it ended already
     billed = conn.execute("SELECT self_pay_amount AS x FROM billing_claims b WHERE encounter_id = %s AND self_pay_amount IS NOT NULL AND self_pay_stands(b)",
                           (c["encounter_id"],)).fetchone()
-    auths = conn.execute("SELECT cpt_code FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
+    auths = conn.execute("SELECT cpt_code, auth_number FROM prior_auths WHERE patient_id = %s AND status = 'approved' AND removed_at IS NULL "
                          "AND valid_until >= current_date", (c["patient_id"],)).fetchall()
+    # a letter names the drug and often no code: the number on the claim stands for its codes
+    named = [{"cpt_code": x["code"]} for x in c["cpt_codes"] if c["prior_auth_number"] in {a["auth_number"] for a in auths}]
     copay = conn.execute("SELECT copay FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
                          (c["patient_id"],)).fetchone()
     try:
         next_ = insured.other(insured.chart(conn, c["patient_id"]), c["payer_id"], c["member_id"])
-        r = clearinghouse.get().remit({**c, "authorized_cpts": {a["cpt_code"] for a in auths},
+        r = clearinghouse.get().remit({**c, "authorized_cpts": {a["cpt_code"] for a in [*auths, *named]},
                                        "copay": copay and copay["copay"], "second": next_[0] if next_[1] else None})
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
@@ -2727,7 +2737,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim went to {c['payer_id']}, but the patient's insurer is now {now}: correct the claim and choose which one it goes to")
-    if c and (wrong := claims_mod.anothers_authorization(conn, c)):
+    if c and (wrong := claims_mod.anothers_authorization(conn, c) or claims_mod.approval_gone(conn, c)):
         raise HTTPException(409, wrong)
     # taken off the chart since. A correction or void made while the chart was empty names an insurer on purpose.
     if c and claims_mod.chart_empty(conn, c) and not (c["payer_id"] and c["replaces_claim_id"] and not c["chart_payer_id"]):
@@ -2787,6 +2797,7 @@ from . import missing_tests  # noqa: E402,F401   # Tests nobody has done for lon
 from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans (migration 060): /own-plans, POST .../keep-plan, .../use-plan
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
+from . import approvals as approvals_mod  # noqa: E402   # Insurer approvals that run out (migration 064): /approvals, /patients/{id}/approvals
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
