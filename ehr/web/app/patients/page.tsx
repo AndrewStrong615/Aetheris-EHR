@@ -52,8 +52,9 @@ function List() {
       act: { label: open ? "Close" : "Answer", aria: `${open ? "Close the call" : "Answer the call"} of ${who}`, open, run: () => setAnswering((x) => ({ ...x, [c.call_id]: !open })) } };
   }), ...waiting.rows.map((c): Item => ({ key: `call ${c.call_id}`, pid: c.patient_id, p: c, testid: "waits-row", group: c.first ? "first" : "away", rank: 1 /* what the staff can do themselves stands before it */, at: c.taken_at, time: span(minsSince(c.taken_at)), what: `called: “${c.said}”`, line: waiting.line(c), pill: ["with the doctor", c.first ? "bad" : ""] }))];
 
+  const shownToo = new Set(book.items.map((x) => `visit ${(x.p as any).encounter_id}`));
   // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
-  const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || book.isToday && !book.rows.some((a) => `visit ${a.encounter_id}` === x.key));
+  const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || !shownToo.has(x.key) && (book.isToday || x.group !== "done"));
   const sources = [visits, tasks, book, ups, toMove, doubles], all = [...seen, ...phone, ...book.items, ...toMove.items, ...tasks.items, ...ups.items, ...doubles.items];
   const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
@@ -87,7 +88,7 @@ function List() {
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const next = rows.flatMap((r) => (r.items[0].next && r.items[0].visit ? [r.items[0]] : []))[0];
+  const next = rows.flatMap((r) => r.items).find((x) => x.next && x.visit && !x.gone);
   useEffect(() => {
     const key = (ev: KeyboardEvent) => { if (ev.key === "n" && next && !shortcutBlocked(ev)) { ev.preventDefault(); next.visit!(); } };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);

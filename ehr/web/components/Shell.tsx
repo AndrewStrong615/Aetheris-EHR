@@ -170,7 +170,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   // one number beside "Patients": how many people need this role now, and red as soon as one of them must not wait
   const mine = me === "frontdesk" ? [] : today.filter((e) => (tech ? waiting(e) : ready(e) || waitsFirst(e))), { calls: phoned = [], appts = [], ...rest } = lists;
   const n = (h: string) => (h === "/claims" ? claims : h === "/patients" ? people(me === "admin" ? [] : mine, phoned, appts.filter((a) => a.status === "scheduled"), ...Object.values(rest)) : 0);
-  const red = (href: string) => href === "/patients" && (!!urgent || calls.some((c) => c.first) || (lists.tasks ?? []).some((t) => t.urgent && !(t.due_on > new Date().toLocaleDateString("en-CA"))));
+  const red = (href: string) => href === "/patients" && (!!urgent || calls.some((c) => c.first) || [lists.tasks, lists.overlooked, lists.unread].some((all) => (all ?? []).some((t) => t.urgent && !(t.due_on > new Date().toLocaleDateString("en-CA")))));
   const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at ?? (e === urgent ? e.created_at : null); return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
 
   return (
@@ -235,7 +235,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
   const [pts, setPts] = useState<{ q: string; rows: any[]; failed?: boolean }>({ q: "", rows: [] });   // which words these patients answer
   const [enter, setEnter] = useState(false);   // Enter was pressed before the answer came: it opens what is found, never what stood there for earlier words
   const newest = useRef(0);
-  const [i, setI] = useState(0);
+  const [i, setI] = useState(0), chosen = useRef(false);   // chosen: with the arrows or the mouse
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => { box.current?.focus(); api<any[]>("/encounters").then(setEncs).catch(() => {}); }, []);
   useEffect(() => {
@@ -250,23 +250,25 @@ function Find({ me, close }: { me: Role; close: () => void }) {
     ...encs.filter((e) => !["signed", "billed"].includes(e.status) && words.every((w) => `${e.last_name} ${e.first_name}`.toLowerCase().includes(w)))
       .slice(0, 6).map((e) => ({ group: "Today's visits", label: `${e.last_name}, ${e.first_name}`, sub: e.chief_complaint ?? "", path: visitPath(e) })),
     ...pts.rows.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `born ${born(p.dob)}${p.phone ? ` · ${p.phone}` : ""}${p.former_names?.length ? ` · formerly ${p.former_names.join(", ")}` : ""}`, path: `/patient?id=${p.patient_id}` })),
-    ...(s && pts.q === q && !pts.failed && me !== "biller" ? [{ group: "Not found?", label: "Register a new patient", path: "/patients?show=find", go: () => leaveWith("/patients", { to: "register", text: q.trim() }) }] : []),
     ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
+    ...(s && pts.q === q && !pts.failed && me !== "biller" ? [{ group: "Not found?", label: "Register a new patient", path: "/patients?show=find", go: () => leaveWith("/patients", { to: "register", text: q.trim() }) }] : []),
   ];
+  const enters = () => (items[i]?.group === "Not found?" && !chosen.current ? -1 : i);   // Enter alone never registers a new patient: a name typed wrong, or a page's name, would open the form
   const pick = (n: number) => { const x = items[n]; if (x?.go) x.go(); else if (x && mayLeave()) go(x.path); };
-  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2 && !pts.rows[0]?.loose) pick(0); } }, [enter, pts]);   // several people, or one who is not quite what was typed: nobody has seen yet who stands there
+  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2 && !pts.rows[0]?.loose) pick(enters()); } }, [enter, pts]);   // several people, or one who is not quite what was typed: nobody has seen yet who stands there
   return (
     <div className="scrim" onClick={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
         <div className="row"><Icon d="search" />
           <input ref={box} value={q} placeholder="Patient name, phone, birthday or page" aria-label="Search"
-            onChange={(e) => { setQ(e.target.value); setI(0); setEnter(false); }}
+            onChange={(e) => { setQ(e.target.value); setI(0); chosen.current = false; setEnter(false); }}
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); close(); }
               if (e.key === "Tab") e.preventDefault();   // one field: focus stays in the search box
+              if (e.key.startsWith("Arrow")) chosen.current = true;
               if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
-              if (e.key === "Enter") { if (s && pts.q !== q) setEnter(true); else pick(i); }
+              if (e.key === "Enter") { if (s && pts.q !== q) setEnter(true); else pick(enters()); }
             }} /><kbd>esc</kbd>
         </div>
         <div className="results" role="listbox">
@@ -275,7 +277,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
           {items.map((it, n) => (
             <div key={it.group + it.path}>
               {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
-              <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => setI(n)} onClick={() => pick(n)}>
+              <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => { setI(n); chosen.current = true; }} onClick={() => pick(n)}>
                 {it.label.includes(", ") ? <span className="pav sm" aria-hidden="true">{it.label.split(", ").reverse().map((x) => x[0]).join("")}</span> : <span className="muted">→</span>}
                 <span><b>{it.label}</b> {it.sub && <span className="muted sm">· {it.sub}</span>}</span>
                 {n === i && <kbd className="go">↵ open</kbd>}

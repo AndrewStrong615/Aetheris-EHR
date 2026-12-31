@@ -8,7 +8,7 @@ import { saidNone } from "@/components/ChartLists";
 import { TryAgain } from "@/components/TryAgain";
 import { Reason } from "@/components/UrgentLine";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
-import { clock, minsSince, span } from "@/lib/time";
+import { clock, minsSince, span, dateWords } from "@/lib/time";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
 import type { Item, Source } from "./Rows";
 
@@ -67,7 +67,7 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
     // the technician is finished with whoever the doctor has; a doctor still has to finish or cancel the visit of somebody who left
     const group = top(e) ? "first" : done(e) || tech && st !== "intake" ? "done" : st === "left" ? "away" : "here";
     return {
-      key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group, rank: group === "here" ? (e === next ? 0 : st === mine ? 1 : 2) : 0, at: since(e), next: e === next, testid: "wl-row", visit: () => open(e),
+      key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group, here: !done(e) && !e.left_unseen && !(tech && st !== "intake"), rank: group === "here" ? (e === next ? 0 : st === mine ? 1 : 2) : 0, at: since(e), next: e === next, testid: "wl-row", visit: () => open(e),
       what: done(e) ? "seen today" : st === "left" ? "left before being seen" : "here now", time: done(e) ? clock(e.signed_at) : st === "left" ? clock(e.created_at) : wait != null ? span(wait) : "", long: wait != null && wait >= LONG_WAIT,
       line: <><Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" /><Told e={e} /></>, facts: tech ? undefined : () => <Facts key={e.encounter_id} id={e.encounter_id} refresh={loads} />,
       pill: st === "ready" ? ["ready" + (tech ? " for doctor" : ""), tech ? "" : "ok"] : st === "intake" ? [tech ? "needs intake" : "with technician", "info"] : st === "left" ? ["left before being seen", "warn"] : [st],
@@ -75,7 +75,7 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
     };
   });
   const old = (late ?? []).map((e): Item => ({
-    key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group: "away", rank: 0, at: String(e.date_of_service).slice(0, 10), testid: "unsigned-row", visit: () => open(e), what: "note to sign",
+    key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group: waitsFirst(e) ? "first" : "away", rank: 0, at: String(e.date_of_service).slice(0, 10), testid: "unsigned-row", visit: () => open(e), what: "note to sign",
     line: <>{e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} /><Reason e={e} none="no reason given" /><Told e={e} /></>,
     pill: [e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet", "warn"], act: { label: e.physician_gone ? "Open visit" : "Finish note", run: () => open(e) },
   }));
@@ -104,7 +104,7 @@ function Facts({ id, refresh }: { id: string; refresh: number }) {
   useEffect(() => { fetchNow(); }, [fetchNow, refresh]);
   useEffect(() => () => { seq.current++; }, []);   // unmounted: any answer still on its way is ignored
   const d = got && got.id === id ? got.data : null, failed = fail && fail.id === id ? fail : null, stale = d && failed && failed.at >= (got?.at ?? 0);
-  const f = d?.findings ?? {}, ctx = d?.context ?? {}, allergies = ctx.allergies ?? [], none = saidNone(ctx, "allergies");
+  const f = d?.findings ?? {}, ctx = d?.context ?? {}, allergies = ctx.allergies ?? [], prev = (ctx.previous ?? [])[0], none = saidNone(ctx, "allergies");
   const pair = (od: any, os: any) => (od == null && os == null ? null : <><b>{od ?? "—"}</b><i className="od">OD</i><b>{os ?? "—"}</b><i className="os">OS</i></>);
   const va = pair(f.va_sc_od ?? f.va_cc_od, f.va_sc_os ?? f.va_cc_os), iop = pair(f.iop_od, f.iop_os);
   const stops = (ctx.alerts ?? []).filter((x: any) => x.severity === "stop" || x.severity === "warn");
@@ -114,6 +114,7 @@ function Facts({ id, refresh }: { id: string; refresh: number }) {
       {iop ? <span className="fact"><span className="k">Pressure</span>{iop}</span> : <span className="fact miss">Pressure not measured</span>}
       {allergies.length > 0 ? <span className="fact al">Allergy: {allergies.map((x: any) => x.substance).join(", ")}</span> : <span className="fact m">{none ? `No known allergies · asked ${none.asked_on}` : "No allergies recorded"}</span>}
       {stops.length > 0 && <span className="fact al" title={stops.map((x: any) => x.message).join("\n")}>{stops.length} alert{stops.length > 1 ? "s" : ""}</span>}
+      {prev && <span className="fact m">Last visit {dateWords(String(prev.date_of_service))}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}
       {stale && <span className="fact miss" data-testid="nc-stale">Not updated since {clock(new Date(got!.at).toISOString())}. <button className="mini" onClick={fetchNow}>Retry</button></span>}
     </>}
   </span>;

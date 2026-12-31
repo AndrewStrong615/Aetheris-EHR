@@ -3,6 +3,7 @@
 // clinic day, on pages that stay open and refresh by themselves, together with whatever the scripts before this one have left in the database.
 //  L1 what must not be forgotten: a visit unsigned since yesterday, an unread scan, a call, overdue work, a return visit, a booking nobody resolved, one on a closed day, two charts of one person, a task about nobody
 //  L2 one patient with several things is one row; urgent ones stand on top; each step moves the patient, and never out of the list
+//  L4 what a separate reviewer found: whose menu it is, urgent work about somebody who is here, news while somebody writes
 //  L3 the old addresses still lead here, for every role; the menu's number is the number of people
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -103,6 +104,46 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     await sign(R.encounter_id, 'Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 2 weeks.'); await nobodyLost('one visit is signed'); check(await group('frontdesk', rita) === 'day', 'signed: the front desk still has them, for the check-out');
     const C2 = await visit(bo, 'walk-in'); await nobodyLost('a walk-in'); await api(`/encounters/${C2}/cancel`, { token: T.provider, body: { reason: 'Opened by mistake', seen: [] } }); await nobodyLost('opened by mistake, cancelled');
     sql(`UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = ${lit(B1.encounter_id)}; UPDATE appointments SET starts_at = starts_at - interval '1 day' WHERE patient_id IN (${lit(rita)}, ${lit(lea)}, ${lit(bo)})`); await nobodyLost('the next morning');
+
+    // ---- L4: what the separate reviewer of the list found (2026-12-31); each of these went wrong once
+    const [two, ulla, dora, wen] = await Promise.all(['Twi', 'Ulla', 'Dora', 'Wen'].map((n, i) => someone(n, { dob: `194${i}-1${i % 3}-0${i + 3}`, phone: `214-555-02${i}0`, ...(n === 'Wen' && { insurance_payer_id: undefined, insurance_member_id: undefined }) })));
+    const row = (role, pid) => pages[role].locator(`.one .li[data-patient="${pid}"]`), fresh = async (role, f, what) => { const end = Date.now() + 25000; for (;;) { if (await f().catch(() => false)) return check(true, what); if (Date.now() > end) { check(false, what); } await pages[role].evaluate(() => dispatchEvent(new Event('focus'))); await pages[role].waitForTimeout(400); } };
+    const [t1, t2] = [await book(two, `${day(0)}T23:35:00Z`, 'first'), await book(two, `${day(0)}T23:55:00Z`, 'second')], fd = pages.frontdesk;
+    await fresh('frontdesk', async () => (await row('frontdesk', two).getByTestId('row-menu').count()) > 0 && (await row('frontdesk', two).textContent()).includes('Also: booked 11:55'), 'a patient with two bookings today is one row');
+    await row('frontdesk', two).getByTestId('row-menu').first().click(); await fd.getByRole('menuitem', { name: 'Cancel' }).waitFor();
+    await api(`/appointments/${t1}/move`, { token: T.frontdesk, body: { starts_at: `${day(2)}T15:00:00Z`, provider_id: doc } });
+    await fresh('frontdesk', async () => !(await row('frontdesk', two).textContent()).includes('Also: booked') , 'the first one is moved at another desk');
+    check(await fd.getByRole('menuitem').count() === 0 && sql(`SELECT status FROM appointments WHERE appointment_id = ${lit(t2)}`) === 'scheduled', 'the open menu closes: it never becomes the menu of the other booking');
+    // an urgent task about somebody who is here: the row says first that they are here, and what is to be done with them
+    const D1 = (await api(`/appointments/${await book(dora, `${day(0)}T23:30:00Z`, 'flashes')}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter.encounter_id;
+    for (const [role, title] of [['technician', 'OCT macula today'], ['frontdesk', 'Refer to retina today']]) sql(`INSERT INTO tasks (clinic_id, patient_id, kind, title, role, urgent, due_on, created_at) SELECT clinic_id, patient_id, ${lit(role === 'technician' ? 'order' : 'referral')}, ${lit(title)}, ${lit(role)}, true, current_date - 1, now() - interval '3 days' FROM encounters WHERE encounter_id = ${lit(D1)}`);
+    for (const [role, state] of [['technician', 'needs intake'], ['frontdesk', 'with technician'], ['provider', 'with technician']]) await fresh(role, async () => { const r = row(role, dora), w = flat(await r.textContent()); return await r.evaluate((e) => e.closest('[data-group]').dataset.group) === 'first' && w.includes(state) && w.includes('Also:') && await r.locator('.also b.bad').count() > 0; }, `${role}: here, and urgent work beside it: on top, “${state}”, the work in red behind it`);
+    check(await row('technician', dora).locator('> .a').getByText('Start intake').count() === 1, 'and the technician still starts the intake with one press');
+    await api(`/encounters/${D1}/findings`, { method: 'PUT', token: T.technician, body: { iop_od: 15, iop_os: 16 } }); await api(`/encounters/${D1}/intake-done`, { token: T.technician, method: 'POST' });
+    await fresh('provider', async () => (await row('provider', dora).locator('> .a').getByText('Open visit').count()) === 1 && (await pages.provider.locator('.one .li.next').count()) === 1, 'the doctor opens the visit from the row, and one patient is marked as the next');
+    const kbd = await pages.provider.evaluate(() => document.querySelector('.wlfoot .kh')?.textContent ?? ''); check(/N/.test(kbd), 'N opens the next patient');
+    // a patient of the list becomes urgent while the doctor is writing
+    const U2 = await visit(ulla, 'check'); await fresh('provider', async () => await group('provider', ulla) === 'here', 'one more is here');
+    const call = row('provider', cal); await call.getByRole('button', { name: /^Answer the call/ }).first().click(); const words = call.locator('textarea:visible, input[type=text]:visible, input:not([type]):visible').first(); await words.fill('Come at once');
+    await api(`/encounters/${U2}/findings`, { method: 'PUT', token: T.technician, body: { iop_od: 46, iop_os: 16 } });
+    await fresh('provider', async () => /First: Ulist/.test(await pages.provider.locator('.newsbars').textContent()), 'she becomes urgent while the doctor writes: the bar at the bottom says so');
+    check(await group('provider', ulla) === 'here' && await words.inputValue() === 'Come at once', 'nothing has moved, no word is lost'); await words.fill(''); await call.getByRole('button', { name: /^Close the call/ }).first().click(); await fresh('provider', async () => await group('provider', ulla) === 'first', 'then she stands on top');
+    sql(`UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = ${lit(U2)}`); await fresh('provider', async () => /not signed|no note/.test(await row('provider', ulla).textContent()), 'the next day'); check(await group('provider', ulla) === 'first', 'a visit left unsigned with an urgent pressure stays on top');
+    // the task "No return interval": Book opens the form with the patient
+    sql(`INSERT INTO tasks (clinic_id, patient_id, kind, title, role) SELECT clinic_id, patient_id, 'follow-up', 'No return interval in the signed plan', 'frontdesk' FROM patients WHERE patient_id = ${lit(wen)}`);
+    await fresh('frontdesk', async () => (await row('frontdesk', wen).count()) === 1, 'a visit signed without a return interval'); await fd.getByRole('button', { name: `Book Wlist${tag}, Wen`, exact: false }).first().click(); await fd.locator('.card h2', { hasText: `Wlist${tag}, Wen` }).waitFor(); check(true, 'Book opens the form, filled in with the patient'); await fd.locator('.card').getByRole('button', { name: 'Back' }).click(); await fd.getByRole('button', { name: 'Close', exact: true }).first().click();
+    // a warning about a row far down comes into sight
+    await book(wen, `${day(0)}T23:58:00Z`, 'glasses'); await fd.setViewportSize({ width: 1440, height: 420 }); await fresh('frontdesk', async () => (await fd.getByRole('button', { name: `Check in Wen Wlist${tag}` }).count()) === 1, 'a patient without insurance is booked'); await fd.getByRole('button', { name: `Check in Wen Wlist${tag}` }).click();
+    await fd.waitForFunction(() => { const m = [...document.querySelectorAll('.msg.warn')].map((e) => e.getBoundingClientRect())[0]; return m && m.top >= 0 && m.bottom <= innerHeight; }); check(true, 'the warning at the check-in is in sight, however far down the row stands'); await fd.setViewportSize({ width: 1440, height: 1000 });
+    // WAIT behind a fold; the administrator's other days; the search
+    const ad = pages.admin; await fresh('admin', async () => !!(await group('admin', dora)), 'the administrator sees who is here'); await ad.getByRole('button', { name: 'Next day' }).click(); await ad.waitForTimeout(1200); check(!!(await group('admin', dora)), 'and still sees them while another day is shown'); await ad.getByRole('button', { name: 'Today', exact: true }).click();
+    const find = async (p, q) => { await p.keyboard.press('Control+k'); await p.getByRole('dialog', { name: 'Search' }).locator('input').fill(q); await p.waitForTimeout(900); await p.keyboard.press('Enter'); };
+    await find(ad, 'Zzyx'); await ad.waitForTimeout(500); check(await ad.getByRole('dialog', { name: 'Search' }).count() === 1 && await ad.getByRole('button', { name: /Register a new patient/ }).count() + await ad.getByRole('option', { name: /Register a new patient/ }).count() > 0, 'a name nobody has: Enter alone does not register anybody'); await ad.keyboard.press('Escape');
+    await find(ad, 'claims'); await ad.waitForURL(/\/claims/); check(true, 'the name of a page and Enter open the page'); await ad.goto(WEB + '/patients'); await ad.getByTestId('patient-list').waitFor();
+    // left open overnight
+    const night = await browser.newContext({ viewport: { width: 1200, height: 900 }, timezoneId: 'UTC', storageState: await fd.context().storageState() }), np = await night.newPage(); await np.clock.install(); await np.goto(WEB + '/patients'); await np.getByTestId('patient-list').waitFor();
+    await np.clock.setSystemTime(Date.now() + 864e5); await np.clock.runFor(41000); await np.waitForFunction((d) => document.querySelector('input[type=date][aria-label=Day]')?.value === d, day(1)); check(true, 'a page left open overnight goes on to the new day'); await night.close();
+    await nobodyLost('L4 after all this');
 
     // ---- L3
     for (const role of ROLES) for (const [from, to] of [['/worklist', /\/patients\/?$/], ['/tasks', /\/patients\/?$/], ['/schedule', /\/patients\/?\?show=day$/]]) { await pages[role].goto(WEB + from); await pages[role].waitForURL(to); await pages[role].getByTestId('patient-list').waitFor(); }

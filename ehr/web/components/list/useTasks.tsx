@@ -4,13 +4,14 @@
 // /tasks/overlooked: each leaves when they close it, book it or choose a new day).
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, type Role } from "@/lib/api";
-import { day, EYE, Msg } from "@/components/Shell";
+import { day, EYE } from "@/components/Shell";
 import { callsChanged, justMoved, MOVED, moved, NewsBar, TASKS } from "@/components/Calls";
+import { leaveWith } from "@/lib/assistant/handover";
 import { KINDS } from "@/components/Imaging";
 import { TryAgain } from "@/components/TryAgain";
 import { byPatient, sameWords } from "@/lib/late";
 import { useLists } from "@/lib/useLists";
-import { nameOf, type Act, type Item, type Source } from "./Rows";
+import { nameOf, Say, type Act, type Item, type Source } from "./Rows";
 
 // Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
 const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
@@ -121,7 +122,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
     const who = `${t.last_name}, ${t.first_name}`, over = t.due_on && t.due_on < today, call = t.kind === "call" ? `, ${t.first_name} ${t.last_name}` : "";
     // from the usual one to the rare ones: the first is the row's button, the others stand behind the three dots
     const acts: Act[] = [
-      ...(t.kind === "follow-up" || t.title.startsWith("Call the patient: come") ? [{ label: "Book", aria: `Book ${who}`, run: () => go(t.call_id ? `/patients?call=${t.call_id}&task=${t.task_id}` : "/patients?show=day") }] : []),
+      ...(t.kind === "follow-up" || t.title.startsWith("Call the patient: come") ? [{ label: "Book", aria: `Book ${who}`, run: () => t.call_id ? go(`/patients?call=${t.call_id}&task=${t.task_id}`) : leaveWith("/patients", { to: "book", p: t }) }] : []),
       ...(t.paper_id ? [{ label: "Open paper", aria: `Open the paper of ${who}`, run: () => go(`/paper?id=${t.paper_id}`) }] : []),
       ...(t.letter_id ? [{ label: "Open letter", aria: `Open the letter of ${who}`, run: () => go(`/letter?id=${t.letter_id}`) }] : []),
       ...(t.title.startsWith("Take-home page is out of date") ? [{ label: "Open page", aria: `Open the take-home page of ${who}`, run: () => go(`/summary?id=${t.encounter_id}`) }] : []),
@@ -131,7 +132,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
     ];
     return {
       key: `task ${t.task_id}`, pid: t.patient_id, p: t.patient_id ? t : null, name: "System", testid: "pl-task",
-      group: t.urgent && !(t.due_on > today) ? "first" : t.patient_id ? "away" : "none", rank: t.urgent ? 0 : 1, at: t.due_on ?? t.created_at, what: t.title,
+      group: t.urgent && !(t.due_on > today) ? "first" : t.patient_id ? "away" : "none", rank: t.urgent ? 0 : 1, at: t.due_on ?? t.created_at, what: `${t.wait ? "WAIT, ask the doctor: " : ""}${t.title}${t.urgent ? " (urgent)" : over ? " (late)" : ""}`, hot: !!t.wait,
       line: <><span className="what"><b>{t.title}</b> {EYE(t.eye, t.title)}</span>
         {(t.due_on || t.detail) && <span className="sub2" style={{ whiteSpace: "pre-line" }}>{[t.due_on && `${over ? "overdue since" : "due"} ${t.due_on}`, t.detail].filter(Boolean).join(" · ")}</span>}
         {t.wait && <span className="bad sub3" role="alert" data-testid="wait"><b>WAIT, ask the doctor before it is called in.</b> New on the chart since it was ordered: {t.wait}</span>}</>,
@@ -159,7 +160,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   };
   // Still open with the staff after the day it was wanted or put off to: ask them, or call the patient.
   const behind = ([t, ...more]: any[]): Item => ({
-    key: `late ${t.task_id ?? t.recall_id}`, pid: t.patient_id, p: t, testid: "overlooked", group: t.urgent ? "first" : "away", rank: 1, at: t.due_on ?? t.created_at, what: t.title,
+    key: `late ${t.task_id ?? t.recall_id}`, pid: t.patient_id, p: t, testid: "overlooked", group: t.urgent ? "first" : "away", rank: 1, at: t.due_on ?? t.created_at, what: `${t.title} (${t.urgent ? "urgent, " : ""}late with staff)`,
     line: <><span className="what"><b>{t.title}</b> {EYE(t.eye, t.title)}</span><span className="sub2" style={{ whiteSpace: "pre-line" }}>{t.role === "frontdesk" ? "front desk" : t.role}{t.kind === "referral" && " · referral"} · {[t, ...more].map((x) => (x.due_on ? `overdue since ${x.due_on}` : `open since ${day(x.created_at)}`)).join(", ")}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</span></>,
     pill: t.urgent ? ["urgent, late with staff", "bad"] : ["late with staff", "warn"], act: { label: "Open chart", aria: `Open the chart of ${nameOf(t)}`, run: () => go(`/patient?id=${t.patient_id}`) } });
   const w = open && fresh?.find((t) => t.task_id === open.id)?.wait, isNew = w && w !== rows.find((t) => t.task_id === open!.id)?.wait;   // the open form is about a drug that the chart has just ruled out
@@ -167,7 +168,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
     items: [...rows.map(task), ...(doctor ? [...visits(unread.filter((s) => s.urgent)), ...visits(unread.filter((s) => !s.urgent))].map(scan) : []), ...(doctor ? byPatient(late).flatMap(sameWords).map(behind) : [])],
     busy: !!open || busy, turn, load, ready: (known || !!stale) && looked, lost: !!(stale || unreadErr || lateErr),
     news: fresh && open && <NewsBar hot={!!isNew} onShow={show}>{isNew ? <b>WAIT, ask the doctor before it is called in. {w}</b> : "The tasks have changed"}</NewsBar>,
-    head: <><Msg m={msg} />
+    head: <><Say m={msg} />
       <TryAgain what={known ? "Could not refresh the tasks." : "The tasks could not be loaded."} err={stale} again={again} />
       <TryAgain what="Could not check for unread images." err={unreadErr} again={loadUnread} />
       <TryAgain what="Could not check for overdue orders and return visits." err={lateErr} again={loadLate} /></> };

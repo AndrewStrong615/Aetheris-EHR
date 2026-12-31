@@ -200,5 +200,5 @@ def test_the_list_says_how_far_an_arrival_is(env, h, pid):
     assert sign_confirming(c, h["provider"], eid, body).status_code == 200
     assert row()["visit_status"] in ("signed", "billed") and not row()["checked_out"]   # seen, and nobody has given them the page yet
     s = c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
-    assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": s["content"]["version"]}).status_code == 200
+    assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": s["content"]["version"]}).status_code == 201
     assert row()["checked_out"]

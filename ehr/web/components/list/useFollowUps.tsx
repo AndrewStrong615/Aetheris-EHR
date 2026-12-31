@@ -4,12 +4,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { clock } from "@/lib/time";
-import { Msg } from "@/components/Shell";
 import { days } from "@/lib/hours";
 import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TryAgain } from "@/components/TryAgain";
 import { useLists } from "@/lib/useLists";
-import { nameOf as name, type Item, type Source } from "./Rows";
+import { nameOf as name, type Item, type Source, Say } from "./Rows";
 
 const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${clock(s)}`;
 const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
@@ -77,7 +76,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
       <button type="button" className="mini" disabled={busy} onClick={() => setOpen(null)}>Back</button>
     </form>,
   }));
-  return { items: [...missed, ...due], load, busy: !!open || busy, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Msg m={msg} />
+  return { items: [...missed, ...due], load, busy: !!open || busy, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Say m={msg} />
     <TryAgain what={rows ? "The follow-ups to book may be out of date." : "The follow-ups to book could not be loaded."} err={lost} again={() => load()} />
     <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} /></> };
 }
