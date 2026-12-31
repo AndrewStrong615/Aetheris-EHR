@@ -79,7 +79,12 @@ async function apiLogin(seeded) {
     check(notes() === 0, 'nothing was filed by all this');
 
     // a note for work, and the insurer's sheet, also when it is asked as a question (backend/app/papers.py)
-    await tell('What does the insurer need for Eylea?'); check(/^Facts for the insurer about Eylea\. Which eye\? /.test((await lines())[0]) && await t('ask-drop').count() === 0, 'the insurer: one line, the eye is asked: ' + await lines()); await line.getByTestId('ready-away').click();
+    await tell('Facts for the insurer about Eylea'); check(/^Facts for the insurer about Eylea\. Which eye\? /.test((await lines())[0]) && await line.count() === 1 && await t('ask-drop').count() === 0, 'the insurer: one line, the eye is asked: ' + await lines()); await line.getByTestId('ready-away').click();
+    // the question shows what the record holds (insurer_check.py) and makes no line; the sheet is one press further, and its line stands above the record, not under it
+    await tell('What does the insurer need for Eylea?'); await t('insurer').waitFor(); check(await line.count() === 0 && /Not in the record/.test(await t('insurer').innerText()), 'asked what the insurer needs: the record answers, nothing is prepared');
+    await t('insurer-write').click(); await line.waitFor(); await page.waitForTimeout(300);
+    const covered = await line.first().getByRole('button', { name: 'right eye' }).evaluate((b) => { const r = b.getBoundingClientRect(), top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !(top === b || b.contains(top)); });
+    check(/^Write a prior authorization for Eylea\. Which eye\? Right Left/.test((await lines())[0]) && await line.count() === 1 && !covered && !/Eylea/.test(await text()), 'one press, one line, its eye is asked, and nothing lies over it: ' + await lines()); await line.getByTestId('ready-away').click();
     await tell('she needs a note for work'); check(/^She needs a note for work Add to your words/.test((await lines())[0]), 'a note for work: ' + await lines()); await line.getByTestId('ready-away').click();
     await tell('he needs a letter for the DMV'); check(await line.count() === 0 && /No paper for the DMV/.test(await t('answer').innerText()), 'the DMV is named as not possible');
 

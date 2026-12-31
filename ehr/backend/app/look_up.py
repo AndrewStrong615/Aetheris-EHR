@@ -541,10 +541,16 @@ def search(question: str, chart: dict, today: dt.date) -> dict:
 def _found(question: str, chart: dict, today: dt.date) -> dict:
     """`worked`: what could be worked out of this patient's measurements (worked_out.py), above the entries."""
     out = _entries(question, chart, today)
-    from . import exam_beside, kinds, may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
+    from . import exam_beside, insurer_check, kinds, may_have, since, story, who, worked_out          # they read over_time, and that one reads this module
     alone = {"looked_for": [], "dropped": [], "missing": [], "period": None, "chart": [], "visits": [], "count": None, "apart": False, "partly": 0, "more": {"chart": 0, "visits": 0}}
     if one := {k: x for k, f in (("story", story), ("who", who)) if (x := f.answer(question, chart, today))}:      # a question of its own: no entry is looked for
         return out | alone | one | {"read_as": []}
+    spelled = question
+    for r in out["read_as"]:
+        spelled = re.sub(rf"\b{re.escape(r['said'])}\b", r["as"], spelled)
+    for asked, read_as in ((question, []), (spelled, out["read_as"])):
+        if need := insurer_check.answer(asked, chart, today):      # what the sheet for an insurer would hold, and what is missing
+            return out | alone | {"insurer": need, "read_as": read_as}
     if n := _last_visits(question):
         return out | alone | {"read_as": []} | _newest(n, chart)
     if beside := exam_beside.answer(question, chart):      # what was described last, for the page to lay beside today's note
@@ -711,7 +717,7 @@ def of_patient(conn, pid, dob, user, body: Ask, said: str = "") -> dict:
     sections = main._chart(conn, pid)
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
     more = {}
-    from . import who
+    from . import imaging, insurer_check, join_charts, who
     if who.understand(body.question):      # these are read, and logged, only when somebody asks for them
         p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (pid,)).fetchone()
         audit.read(conn, "patients", [p], "patient_id")
@@ -719,4 +725,11 @@ def of_patient(conn, pid, dob, user, body: Ask, said: str = "") -> dict:
         more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
                 "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (pid,))}}
     off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (pid,)).fetchall(), "allergy_id")
-    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob, "said": said}, db.today(conn))
+    chart = {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob, "said": said}
+    out = search(body.question, chart, db.today(conn))
+    if out.get("insurer"):      # its own rows are read, and logged, only now: whether it is this question is known only once its words were understood (also misspelled ones)
+        p = conn.execute("SELECT patient_id, insurance_payer_id, insurance_member_id FROM patients WHERE patient_id = %s", (pid,)).fetchone()
+        chart |= {"patient": audit.read(conn, "patients", [p], "patient_id")[0], "prior_auths": sections["prior_auths"](), "mixed": join_charts.mixed_up(conn, pid, "provider"),
+                  "scans": imaging.studies(conn, "s.patient_id = %s AND s.kind <> 'outside_report' AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed'))", (pid,))}
+        out = search(body.question, chart, db.today(conn))
+    return out

@@ -84,6 +84,7 @@ const EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both
 export const foundLine = (l: Look, w: { enc: any; note: { findings: Record<string, any> } | null }) => {
   const c = l.chart.length + l.more.chart, v = l.visits.length + l.more.visits, n = (k: number, one: string, more: string) => (k ? `${k} ${k === 1 ? one : more}` : "");
   if (l.story) return l.story.only_open ? `On the screen: ${l.story.open.length ? `${l.story.open.length} open ${l.story.open.length === 1 ? "thing" : "things"}` : "no open care item found in this record"}.` : "On the screen: this patient’s record on one page.";
+  if (l.insurer) return l.insurer.drug ? `On the screen: what this record holds for an insurer about ${l.insurer.title}.` : "Please name the drug.";
   if (l.who) return `${l.who.rows[0].title}: ${l.who.rows[0].text}`;
   if (l.beside && !l.since) return besideLine(l.beside, notCompared(w.enc, w.note?.findings ?? null), dateWords);
   if (l.since) return `On the screen: ${l.since.title[0].toLowerCase()}${l.since.title.slice(1)}.`;
@@ -110,7 +111,7 @@ const saidOf = (rows: TakesRow[], q: { what: Ask["what"]; words: string }) => {
   return [...new Set(rows.filter((r) => every || (q.what === "free" && names(r).some((x) => q.words.toLowerCase().includes(x)))).map((r) => `Said today, ${r.kind === "add" ? "not on the list yet" : "the list is not changed yet"}: “${r.said}”`))];
 };
 /** The search knew what was asked, not only some of the words. */
-const understood = (l: Look) => !!(l.short || l.story || l.who || l.since || l.worked || l.may || l.kind || Object.keys(l.beside?.fields ?? {}).length);
+const understood = (l: Look) => !!(l.short || l.insurer || l.story || l.who || l.since || l.worked || l.may || l.kind || Object.keys(l.beside?.fields ?? {}).length);
 /** freed: whoever is asked first for what nobody here knows (the reading model, reader.ts); `known`: a question this file or the clinic's lists have an answer to; aloud: it was spoken, so the answer is said, too. True: it is answered there. */
 export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow[] = [], freed?: { current: ((words: string, known: boolean, aloud?: boolean) => boolean) | null }) {
   const can = ASSISTANT_ENABLED && w.open && w.provider && !w.fromRecording;
@@ -227,7 +228,7 @@ export function useAssistant(w: ReturnType<typeof useEncounter>, takes: TakesRow
         // words that no signed entry holds may stand in today's: that comes first, or "No entry holds ..." reads as if nobody had said it
         const here = look.missing.length && w.enc.encounter_id ? todayHolds(look.missing, { note: w.note, transcript: w.transcript }) : []; if (here.length) setAsked((a) => a.map((x) => (x.id === id && !x.today ? { ...x, today: here } : x)));
         if (look.beside && !look.since && w.note) setAsked((a) => a.map((x) => (x.id === id && x.today ? { ...x, today: undefined } : x)));      // today's words stand beside the earlier ones
-        const any = look.short || Object.keys(look.beside?.fields ?? {}).length || look.story || look.who || look.since || look.worked || look.may || look.kind?.rows.length || look.chart.length || look.visits.length;
+        const any = look.short || look.insurer || Object.keys(look.beside?.fields ?? {}).length || look.story || look.who || look.since || look.worked || look.may || look.kind?.rows.length || look.chart.length || look.visits.length;
         // today's orders, prescriptions or follow-up were asked for and stand above: an empty search is one quiet line below them, no page of its own
         const of = w.enc.encounter_id && w.note ? ofNote(asked)?.kind : null; if (!any && !look.searched.unsigned.length && (of === "orders" || of === "medications" || of === "follow_up")) { setSheet(null); change(id, ["Nothing else on file with these words."]); return; }
         setSheet({ show: "found", eye: null, asked, look }); change(id, look.short ? lines : [foundLine(look, w)]); speak(say && known(say) ? say : any ? ["on_screen"] : ["look"], fresh);

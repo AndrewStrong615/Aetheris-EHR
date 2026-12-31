@@ -10,7 +10,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from app import letters, paper_words, papers, plan_lines, returns, scribe, told
+from app import insurer_check, letters, paper_words, papers, plan_lines, returns, scribe, told
 from tests.review_util import sign_confirming
 from tests.test_imaging import png, store, study, up  # noqa: F401
 from tests.test_integrity import h, new_visit  # noqa: F401
@@ -322,7 +322,7 @@ def test_the_sheet_from_the_words_to_the_insurers_answer(env, h):
     assert [w["label"] for w in seen] == ["Facts for the insurer: Eylea, right eye"] and not seen[0]["need"]
     (t,) = desk(c, h, eid)
     x = page(c, h, t)["content"]
-    assert [e["eye"] for e in x["eyes"]] == ["right eye"] and x["purpose"] == "injections and implants for the retina" and any("No NPI" in m or "No treatment is on file" in m for m in x["missing"])
+    assert [e["eye"] for e in x["eyes"]] == ["right eye"] and x["purpose"] == "injections and implants for the retina" and any("No NPI" in m or "No injection, laser or operation is on file" in m for m in x["missing"])
     assert not re.search(r"medically necessary|necess", json.dumps(x), re.I)
     assert give(c, h, t, x["version"], "faxed").status_code == 200
     (a,) = [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["encounter_id"] == eid and t["title"].startswith("Insurer's answer")]
@@ -388,6 +388,23 @@ def test_the_sheet_equals_a_second_count_on_random_charts(env, h):
                 if not gone:
                     want[eye]["treatments"].append((str(day), drug))
         drug = r.choice(DRUGS)
+        # the assistant's answer before anything is signed (insurer_check.py) is the same count
+        told = c.post(f"/patients/{pid}/look-up", headers=h["provider"], json={"question": f"What does the insurer need for {drug}, both eyes?"}).json()["insurer"]
+        for got in told["eyes"]:
+            w, part = want[got["eye"]], {p["title"].split(",")[0]: p for p in got["parts"]}
+            # the newest rows, and the last one with a vision and with a pressure, however old
+            m = w["measured"]
+            keep = {len(m) - 1 - k for k in range(min(insurer_check.MOST["measured"], len(m)))} | {max((k for k, x_ in enumerate(m) if x_[n]), default=None) for n in (1, 2)}
+            rows = next((p["rows"] for t_, p in part.items() if t_.startswith("Vision and pressure")), [])
+            assert [(p["on"], p["text"]) for p in rows] == [(d, ", ".join([*([f"{va} with correction"] if va else []), *([f"pressure {iop}"] if iop is not None else [])])) for k, (d, va, iop) in reversed([*enumerate(m)]) if k in keep]
+            for n, name in ((1, "vision"), (2, "pressure")):
+                assert got["empty"] or any(x_[n] for x_ in m) == (not any(name in x and x.endswith(("right eye." if got["eye"] == "OD" else "left eye.", "right and left eye.")) and ("measured" in x) for x in told["missing"]))
+            shots = " | ".join(p["text"] for p in part["Treatments given"]["rows"]) if w["treatments"] else ""
+            for d in DRUGS:
+                n = sum(1 for _, x_ in w["treatments"] if x_ == d)
+                assert (f"Intravitreal injection: {d}," in shots) == bool(n) and (n < 2 or f"{n} times" in shots), (d, n, shots)
+        for e in ("OD", "OS"):
+            assert next(g for g in told["eyes"] if g["eye"] == e)["empty"] or any("Which drug" not in m for m in told["missing"]) or not want[e]["treatments"]
         body["findings"]["plan_text"] = f"Tears. Do the prior authorization for {drug}, both eyes."
         sign(c, h, eid, body)
         (t,) = desk(c, h, eid)
