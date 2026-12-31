@@ -7,13 +7,14 @@
 import { allAsk, type AllAsk } from "./allPatients.ts";
 import { closedDay, GONE, notFilled, places, plusDays, taken, visitMinutes, type Hours } from "../hours.ts";
 import { byPatient } from "../late.ts";
+import { callRow, lateRows, leftAnswer, leftAsk, scanRows, taskRow, type LeftAsk, type Rules } from "./leftToday.ts";
 import { readyAnswer, readyAsk, type Part, type Ready } from "./ready.ts";
 import { clock, dateWords, span } from "../time.ts";
 import { nextUrgent, say, waitsFirst } from "../urgent.ts";
 
-export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "all" | "ready" | "none";
-export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; half?: true; all?: AllAsk };
-export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean; /** "Get me ready": what stands below the name */ parts?: Part[] };
+export type Kind = "next" | "waiting" | "dilated" | "today" | "urgent" | "unsigned" | "calls" | "unread" | "overdue" | "returns" | "injections" | "missed" | "tasks" | "free" | "day" | "seen" | "page" | "all" | "ready" | "left" | "none";
+export type ClinicAsk = { kind: Kind; day?: string; edge?: "first" | "last"; part?: "morning" | "afternoon"; go?: boolean; page?: string; half?: true; all?: AllAsk; only?: LeftAsk["only"] };
+export type Row = { key: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean; /** "Get me ready": what stands below the name */ parts?: Part[]; /** "What is left": the heading it stands under */ group?: string };
 /** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. other: about another day than today. */
 export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string]; other?: boolean };
 /** here: the visit on the screen, which is no answer to "who is next". page: asked on Today itself. demo: the public demo keeps no phone calls. */
@@ -72,8 +73,8 @@ const ALONE: [RegExp, Omit<ClinicAsk, "day" | "edge">][] = [
   f("unread", `(?:do i have |are there |is there |have i got )?(?:any |an |the |my |new |which |what |how many )*(?:unread |new )*${SCANS}(?: (?:i have not read|have i not read|(?:are |is )?(?:not read|unread)|to (?:read|review)|do i have to read))?(?: yet)?`, "(?:is there |do i have )?anything (?:left )?to (?:read|review)", "what (?:do i|have i) (?:still )?(?:have |need |got |left )?to (?:read|review)", "what have i not read(?: yet)?"),
   f("calls", "(?:do i have |are there |have i got |were there )?(?:any |the |my |open |missed |new )*(?:phone )?calls(?: today)?"), f("unsigned", "(?:is there |do i have )?anything (?:left )?to sign", "(?:any |my |the )?open (?:visits|notes)"),
   f("overdue", "(?:what|is anything|anything|who) (?:is )?(?:still )?(?:overdue|late|past due)", "(?:any |the |all |which |what |how many )*(?:overdue |open |late )*(?:orders|referrals|orders and (?:returns|referrals))(?: (?:are )?(?:overdue|late|open|still open|past due))?"),
-  f("injections", `(?:any |the |all )*(?:missed|overdue|late) ${DRUG}`), f("missed", "(?:any |the |how many )?no shows", "(?:any )?missed (?:appointments|visits)"), f("returns", "lost to follow up"), f("tasks", "what do i (?:still )?(?:have|need) to do(?: today)?", "what is (?:still )?(?:open|left to do)(?: today)?", "(?:open |any |show |all )?tasks"),
-  f("urgent", "(?:is )?anything urgent(?: today)?", "urgent"), f("waiting", "waiting"), f("dilated", "dilated"), f("today", "how many left", "what is left"), f("next", "next"),
+  f("injections", `(?:any |the |all )*(?:missed|overdue|late) ${DRUG}`), f("missed", "(?:any |the |how many )?no shows", "(?:any )?missed (?:appointments|visits)"), f("returns", "lost to follow up"), f("tasks", "(?:open |any |show |all )?tasks"),
+  f("urgent", "(?:is )?anything urgent(?: today)?", "urgent"), f("waiting", "waiting"), f("dilated", "dilated"), f("today", "how many left"), f("next", "next"),
 ];
 
 // While a record is open these short ones ask about its patient, whose tasks, calls, visits and scans are looked up as ever. On Today they mean the clinic.
@@ -126,6 +127,7 @@ export const flat = (words: string) => {
 export function clinicAsk(words: string, alone = false): ClinicAsk | null {
   const s = flat(words); if (!s || s.length > 160) return null;
   const ready = readyAsk(s, D, alone); if (ready) return ready;      // "Get me ready for today" (ready.ts)
+  const left = leftAsk(s, alone); if (left) return left;      // "What is left before I go home?" (leftToday.ts)
   if (!alone && HERS.some((x) => x.test(s) || x.test(flat(words.replace(/\bshow me\b/i, "show"))))) return null;
   const whole = flat(words.replace(/\bshow me\b/i, "show")), all = alone ? [...FORMS, ...ALONE] : FORMS;
   for (const t of whole === s ? [s] : [s, whole]) for (const [form, is] of all) {
@@ -162,7 +164,7 @@ export function daysOf(said: string, today: string): string[] {
   return [];
 }
 
-export const CAN = "to get you ready for the day, who is next, waiting or dilated, how many are left, what is not signed, not read or overdue, who called, missed injections, free times, the list of another day, or about all your patients: who is above target, on a drug, not booked, not seen or tested for a year";
+export const CAN = "to get you ready for the day, what is left before you go home, who is next, waiting or dilated, how many are left, what is not signed, not read or overdue, who called, missed injections, free times, the list of another day, or about all your patients: who is above target, on a drug, not booked, not seen or tested for a year";
 const NAME = (x: any) => `${x.last_name}, ${x.first_name}`;
 const signed = (e: any) => e.status === "signed" || e.status === "billed", open = (e: any) => !signed(e) && !e.left_unseen;
 /** Next as the page beside it says: on Today by how long they are ready, everywhere else by check-in, as the sidebar and the button after signing do. */
@@ -191,7 +193,7 @@ type Get = (path: string) => Promise<any>;
 export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise<Clinic> {
   const now = where.now ?? Date.now(), me = where.me, at = now, kind = ask.kind;
   // "today" is the clinic's day, not this computer's; the lists that need no day do not wait for it
-  const hours: Hours | null = ["none", "page", "all", "next", "waiting", "dilated", "tasks"].includes(kind) ? null : await get("/clinic/hours"), ymd = (d: Date) => dayIn(d, hours?.time_zone), today = ymd(new Date(now));
+  const hours: Hours | null = ["none", "page", "all", "next", "waiting", "dilated"].includes(kind) ? null : await get("/clinic/hours"), ymd = (d: Date) => dayIn(d, hours?.time_zone), today = ymd(new Date(now));
   const mins = (s?: string | null) => (s ? Math.max(0, Math.round((now - new Date(s).getTime()) / 6e4)) : 0), mine = (x: any) => x.provider_id === me;
   const out = (line: string, rows: Row[] = [], notes: (string | false | null | undefined | 0)[] = [], more: Partial<Clinic> = {}): Clinic => ({ kind, line, rows, other: kind === "free" || (kind === "day" && (ask.day ?? "today") !== "today"), notes: notes.filter((x): x is string => !!x), at, ...more });
   const whose = (x: any) => (mine(x) ? undefined : x.provider ?? "another doctor");
@@ -204,6 +206,7 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   // The doctor began a visit and the desk never checked the patient in: that booking is no second patient (as check_in in the backend, which would join the two)
   const waited = (booked: any[], visits: any[]) => { const free = visits.filter((e) => !booked.some((a) => a.encounter_id === e.encounter_id)).sort((a, b) => Number(signed(a)) - Number(signed(b))); return booked.filter((a) => { if (a.status !== "scheduled") return false; const i = free.findIndex((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && !(signed(e) && new Date(e.signed_at) < new Date(a.created_at))); if (i < 0) return true; free.splice(i, 1); return false; }); };
   const people = (l: any[], more = "booking") => n(l.length, new Set(l.map((x) => x.patient_id)).size === l.length ? "patient" : more);      // two bookings of one person are not two patients
+  const rules: Rules = { ymd, today, now };
   const NOT_HERE = "The patient on the screen is not counted.";
 
   if (kind === "none") return out(`I found no list of the clinic for this question. Ask ${CAN}.`);
@@ -218,6 +221,11 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   }
   if (kind === "page") return out(`${{ "/patients?show=day": "The schedule", "/patients": "The patient list" }[ask.page!]} is a page of its own.`, [], [], { go: ask.page, by: true });
 
+  if (kind === "left") {
+    const some = <T,>(want: boolean, path: string): Promise<T[]> => (want ? get(path) : Promise.resolve([])), all = !ask.only;
+    const [visits, unsigned, calls, unread, tasks, late, booked] = await Promise.all([some<any>(all, "/encounters"), some<any>(all, "/encounters/unsigned"), some<any>(ask.only !== "results" && !where.demo, "/calls?brief=true"), some<any>(ask.only !== "messages", "/imaging/unread"), get("/tasks") as Promise<any[]>, some<any>(all, "/tasks/overlooked"), some<any>(all, "/appointments")]);
+    const a = leftAnswer({ visits, unsigned, calls, unread, tasks, late, coming: waited(booked, visits) }, { ...rules, me, here: where.here, demo: where.demo }, ask.only); return out(a.line, a.rows, a.notes, { to: ["Open the patient list", "/patients"] });
+  }
   if (kind === "next" || kind === "waiting") {
     const { all, here } = await encounters(), rows = all.filter(open), ready = rows.filter((e) => e.intake_done_at), intake = rows.filter((e) => !e.intake_done_at), at = (e: any) => e.intake_done_at ?? e.created_at;
     const list = own([...ready].sort((a, b) => Number(waitsFirst(b)) - Number(waitsFirst(a)) || String(at(a)).localeCompare(String(at(b))))), text = (e: any) => `${e.intake_done_at ? `ready for ${span(mins(e.intake_done_at))}` : `with the technician, here for ${span(mins(e.created_at))}`} · ${why(e)}`;
@@ -247,13 +255,13 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   }
   if (kind === "urgent") {
     const [{ all, here }, rung] = await Promise.all([encounters(), where.demo ? [] : get("/calls?brief=true")]), rows = all.filter((e) => open(e) && e.urgent?.reasons.length), first = rows.filter((e) => waitsFirst(e)), noted = rows.filter((e) => !waitsFirst(e)), calls = (rung as any[]).filter((c) => c.first), away = all.filter((e) => e.left_unseen && !signed(e) && waitsFirst(e)), worry = all.filter((e) => open(e) && !e.urgent?.reasons.length && e.worry?.length);
-    return out(`${first.length ? `${n(first.length, "patient is", "patients are")} marked urgent` : "Nobody here is marked urgent"}.${calls.length ? ` ${n(calls.length, "phone call is", "phone calls are")} marked urgent, too.` : ""}${away.length ? ` ${n(away.length, "patient who was marked urgent has", "patients who were marked urgent have")} left before being seen.` : ""}`, [...own(away).map((e) => visit(e, `left before being seen · ${why(e)}`, clock(e.created_at))), ...[...own(first), ...own(noted)].map((e) => visit(e, `${why(e)}${e.urgent.noted_by ? ` · noted by ${e.urgent.noted_by}` : ""}`, clock(e.created_at)))].concat(calls.map(callRow)).concat(own(worry).map((e) => visit(e, why(e), clock(e.created_at)))),
+    return out(`${first.length ? `${n(first.length, "patient is", "patients are")} marked urgent` : "Nobody here is marked urgent"}.${calls.length ? ` ${n(calls.length, "phone call is", "phone calls are")} marked urgent, too.` : ""}${away.length ? ` ${n(away.length, "patient who was marked urgent has", "patients who were marked urgent have")} left before being seen.` : ""}`, [...own(away).map((e) => visit(e, `left before being seen · ${why(e)}`, clock(e.created_at))), ...[...own(first), ...own(noted)].map((e) => visit(e, `${why(e)}${e.urgent.noted_by ? ` · noted by ${e.urgent.noted_by}` : ""}`, clock(e.created_at)))].concat(calls.map((c) => callRow(c, rules))).concat(own(worry).map((e) => visit(e, why(e), clock(e.created_at)))),
       [split(first).others > 0 && `${n(split(first).others, "of them is", "of them are")} of other doctors.`, noted.length > 0 && `${n(noted.length, "more was", "more were")} urgent and a doctor has noted it.`, worry.length > 0 && `${n(worry.length, "more came", "more came")} with words that stand in colour on the list.`, here && (waitsFirst(here) ? "The patient on the screen is marked urgent, too, and is not counted." : NOT_HERE), where.demo && "The demo has no phone calls."], { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "calls") {
     if (where.demo) return out("The demo has no patients’ phone calls.");
     const rows: any[] = await get("/calls?brief=true"), waits = rows.filter((c) => c.state !== "told"), told = rows.length - waits.length, fresh = waits.filter((c) => ymd(new Date(c.taken_at)) === today).length, others = waits.filter((c) => !c.mine).length;
-    return out(`${waits.length ? `${n(waits.length, "call waits", "calls wait")} for a doctor, ${fresh === waits.length ? (fresh === 1 ? "from today" : "all from today") : `${fresh || "none"} of them from today`}` : "No call waits for a doctor"}.`, rows.map(callRow), [others > 0 && `${n(others, "is", "are")} of other doctors’ patients.`, told > 0 && `${n(told, "more is", "more are")} answered, and the patient has not been told yet.`, "Calls that are answered and done are not on this list."], { to: ["Open the patient list", "/patients"] });
+    return out(`${waits.length ? `${n(waits.length, "call waits", "calls wait")} for a doctor, ${fresh === waits.length ? (fresh === 1 ? "from today" : "all from today") : `${fresh || "none"} of them from today`}` : "No call waits for a doctor"}.`, rows.map((c) => callRow(c, rules)), [others > 0 && `${n(others, "is", "are")} of other doctors’ patients.`, told > 0 && `${n(told, "more is", "more are")} answered, and the patient has not been told yet.`, "Calls that are answered and done are not on this list."], { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "unsigned") {
     const [earlier, { all, here }] = await Promise.all([get("/encounters/unsigned") as Promise<any[]>, encounters()]), old = earlier, gone = old.filter((e) => e.physician_gone), begun = (here ? [here, ...all] : all).filter((e) => open(e) && mine(e) && e.note_started), left = old.length - gone.length;
@@ -262,19 +270,19 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
       [gone.length > 0 && `${n(gone.length, "more is", "more are")} of a physician who can no longer sign: you can only cancel ${gone.length === 1 ? "it" : "them"}.`, "Visits of today without a note are not counted.", (old.some((e) => e.encounter_id === where.here) || begun.some((e) => e === here)) && "The visit on the screen is one of them."], { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "unread") {
-    const rows: any[] = await get("/imaging/unread"), groups = new Map<string, any[]>(); for (const s of rows) { const k = s.signed_visit && !s.read_outdated_at ? s.encounter_id : s.study_id; groups.set(k, [...(groups.get(k) ?? []), s]); }
-    const people = new Set(rows.map((s) => s.patient_id)).size, KIND: Record<string, string> = { fundus_photo: "fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "visual field", outside_report: "outside report" };
-    return out(rows.length ? `${n(rows.length, "scan or report", "scans or reports")} of ${n(people, "patient")} ${rows.length === 1 ? "is" : "are"} not read.` : "Every scan and report outside an open visit is read.", [...groups].map(([k, g]): Row => ({ key: k, name: NAME(g[0]), when: dateWords(g[0].signed_visit ?? ymd(new Date(g[0].created_at))), text: g.map((s) => `${KIND[s.kind] ?? s.kind} ${s.eye === "unknown" ? "eye unknown" : s.eye}${s.read_outdated_at ? " (images changed after the read)" : ""}`).join(", "), urgent: g.some((s) => s.urgent), href: g[0].signed_visit && !g[0].read_outdated_at ? `/imaging?visit=${k}` : `/imaging?id=${k}` })),
+    const rows: any[] = await get("/imaging/unread");
+    const people = new Set(rows.map((s) => s.patient_id)).size;
+    return out(rows.length ? `${n(rows.length, "scan or report", "scans or reports")} of ${n(people, "patient")} ${rows.length === 1 ? "is" : "are"} not read.` : "Every scan and report outside an open visit is read.", scanRows(rows, rules),
       ["All doctors of the clinic. Scans of a visit that is still open are read there and are not counted.", where.demo && "The demo has no scans."], { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "overdue") {
     const rows: any[] = await get("/tasks/overlooked"), backs = rows.filter((t) => t.kind === "recall").length, orders = rows.filter((t) => ["order", "referral", "rx"].includes(t.kind)).length, ring = rows.filter((t) => t.kind === "call").length, rest = rows.length - backs - orders - ring, people = byPatient(rows);
-    return out(rows.length ? `Overdue for ${n(people.length, "patient")}: ${[orders && n(orders, "order, referral or prescription", "orders, referrals or prescriptions"), backs && `${n(backs, "return visit")} not booked`, ring && `${n(ring, "patient")} to be called by the staff`, rest && `${n(rest, "other task")} of the staff`].filter(Boolean).join(", ")}.` : "Nothing the staff have open is overdue: no order, referral, prescription or return visit.", people.map((g): Row => ({ key: g[0].patient_id, name: NAME(g[0]), when: dateWords(g.map((t) => String(t.due_on ?? ymd(new Date(t.created_at)))).sort()[0]), text: g.map((t) => `${t.title}${t.eye && t.eye !== "NA" ? ` ${t.eye}` : ""}`).join(" · "), urgent: g.some((t) => t.urgent), href: `/patient?id=${g[0].patient_id}` })),
+    return out(rows.length ? `Overdue for ${n(people.length, "patient")}: ${[orders && n(orders, "order, referral or prescription", "orders, referrals or prescriptions"), backs && `${n(backs, "return visit")} not booked`, ring && `${n(ring, "patient")} to be called by the staff`, rest && `${n(rest, "other task")} of the staff`].filter(Boolean).join(", ")}.` : "Nothing the staff have open is overdue: no order, referral, prescription or return visit.", lateRows(rows, rules),
       ["All doctors of the clinic.", rows.length > 0 && "The day shown is the day it was wanted, or the day it was ordered."], { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "tasks") {
     const rows: any[] = await get("/tasks"), urgent = rows.filter((t) => t.urgent).length;
-    return out(rows.length ? `${n(rows.length, "task is", "tasks are")} open for you${urgent ? `, ${urgent} urgent` : ""}.` : "No task is open for you.", rows.map((t): Row => ({ key: t.task_id, name: NAME(t), text: t.title, when: dateWords(t.due_on ?? ymd(new Date(t.created_at))), urgent: t.urgent, href: `/patient?id=${t.patient_id}` })), ["Scans to read, calls and overdue orders are lists of their own."], { to: ["Open the patient list", "/patients"] });
+    return out(rows.length ? `${n(rows.length, "task is", "tasks are")} open for you${urgent ? `, ${urgent} urgent` : ""}.` : "No task is open for you.", rows.map((t) => taskRow(t, rules)), ["Scans to read, calls and overdue orders are lists of their own."], { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "injections" || kind === "returns") {
     // a return visit that is not booked, and a booking that is over without an outcome. An injection: the visit it comes from gave one, or its words name one.
@@ -316,7 +324,4 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
   const say1 = (d: string, l: any[]) => `${longDay(d)}: ${l.length ? `${people(l)}, ${clock(l[0].starts_at)}${l.length > 1 ? ` to ${clock(l.at(-1).starts_at)}` : ""}` : "nobody booked with you"}`;
   return out(!range ? `${asked.map((d, i) => say1(d, my[i])).join(". ")}.` : my.flat().length ? `${people(my.flat())} with you ${ask.day}.` : `Nobody is booked with you ${ask.day}.`, asked.flatMap((d, i) => [...my[i].map(row(d)), ...there[i].filter((a) => !mine(a)).map(row(d))]), [...(!range ? [] : asked.map((d, i) => my[i].length > 0 && `${say1(d, my[i])}.`)), ...notes, ask.day === "this week" && "Counted from today on."], { to: ["Open the schedule", "/patients?show=day"] });
 
-  function callRow(c: any): Row {
-    return { key: c.call_id, when: ymd(new Date(c.taken_at)) === today ? clock(c.taken_at) : dateWords(ymd(new Date(c.taken_at))), name: NAME(c), text: `“${c.said}”`, tag: [!c.mine && c.whose, c.state === "callback" && `${c.doctor} will call`, c.state === "told" && "answered, not told yet"].filter(Boolean).join(" · ") || undefined, urgent: c.first, href: "/patients" };
-  }
 }

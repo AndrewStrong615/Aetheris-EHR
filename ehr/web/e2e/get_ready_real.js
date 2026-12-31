@@ -40,7 +40,7 @@ const dayOf = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(
   const C = (await api('/encounters', { token: doc, body: { patient_id: cy, chief_complaint: 'follow-up' } })).encounter_id;
   const browser = await chromium.launch(), errs = [];
   const open = async (email) => {
-    const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'UTC', deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); page.setDefaultTimeout(15000); page.on('pageerror', (e) => errs.push(e.message));
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'UTC', deviceScaleFactor: SHOTS ? 2 : 1 })).newPage(); await page.addInitScript(() => { Date.prototype.getHours = () => 9; }); page.setDefaultTimeout(15000);   /* which button stands there depends on the hour (leftToday.ofTheHour) */ page.on('pageerror', (e) => errs.push(e.message));
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/)); return page;
   };

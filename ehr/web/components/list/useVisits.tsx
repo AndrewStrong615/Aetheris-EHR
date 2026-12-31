@@ -9,11 +9,10 @@ import { TryAgain } from "@/components/TryAgain";
 import { Reason } from "@/components/UrgentLine";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 import { clock, minsSince, span, dateWords } from "@/lib/time";
+import { signed as done, stage } from "@/lib/unfinished";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
 import type { Item, Source } from "./Rows";
 
-const done = (e: any) => e.status === "signed" || e.status === "billed";
-const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left" : e.intake_done_at ? "ready" : "intake";
 const LONG_WAIT = 30;   // minutes: from here a wait is shown in amber
 
 /** "Remind me ..." of the doctor whose list this is, kept with the visit until "Done": a patient whose drops are working is not forgotten. */

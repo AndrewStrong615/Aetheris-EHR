@@ -610,6 +610,8 @@ html:has(.helper:not(.off)) { scroll-padding-top: 84px; } .ws:has(.helper:not(.o
 .ws .clinic li button.urgent { background: #fdf3f1; border-color: var(--red); box-shadow: inset 4px 0 var(--red); }
 .ws .clinic .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
 
+/* "What is left before I go home?" (leftToday.ts): the headings between the rows */
+.ws .clinic li.grp { padding: 14px 0 2px; border: 0; } .ws .clinic li.grp h3 { margin: 0; font-size: 14px; font-weight: 600; }
 /* "Get me ready for today" (GetReady.tsx): below each name what is new, open or not on file */
 .ws .clinic[data-kind=ready] li button { align-items: flex-start; padding: 10px 14px; } .ws .clinic .ready { display: block; margin-top: 4px; } .ws .clinic .ready .part { display: grid; grid-template-columns: 150px 1fr; gap: 12px; margin-top: 4px; } .ws .clinic .ready .part b { font-weight: 600; font-size: 13px; line-height: 20px; }
 .ws .clinic .ready .got { display: block; overflow-wrap: anywhere; } .ws.askchart .readybtn { margin: 8px 0 0; }
