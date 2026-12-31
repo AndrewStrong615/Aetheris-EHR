@@ -11,6 +11,7 @@ import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
 import { MenuItem } from "./Menu";
 import { OtherChart } from "../JoinCharts";
 import { doneToday, drugsOpen, warnsOf } from "@/lib/encounter/treatments";
+import { visionMissing } from "@/lib/encounter/injection";
 import { claimCodes, type Write } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
@@ -99,19 +100,22 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
   // Follow-ups that are due and that this visit does not complete yet, as they were when the dialog opened: one press says that today was it.
   const [due, setDue] = useState<Due[]>([]);
   const [differs, setDiffers] = useState<Fact[]>([]), [told, setTold] = useState<Reminder[]>([]), asked = useRef(reminders); asked.current = reminders;      // from the assistant, about the note as it is now: they come with the list, and nothing moves afterwards
+  // An injected eye whose vision nobody filled in today (lib/encounter/injection.ts), read off the chart as it is when the window opens: the technician may have typed it in the meantime.
+  const [noVision, setNoVision] = useState<ReturnType<typeof visionMissing>>([]), chartNow = useRef<Promise<any>>(Promise.resolve()), encNow = useRef(w.enc); encNow.current = w.enc;
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
   const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOn, setLettersOn] = useState<string[]>([]), [papersOn, setPapersOn] = useState<Record<string, PaperChoice>>({}), [glassesOn, setGlassesOn] = useState<boolean | null>(null);
   useEffect(() => {
-    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers([]); setTold([]);
+    setMl(null); setMlErr(false); setAns({}); setSettled(false); setGlassesOn(null); setDiffers([]); setTold([]); setNoVision([]);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
-    const slow = setTimeout(() => { if (on) { on = false; setTold(asked.current); setMlErr(true); } }, 5000);
+    const vision = (enc: any) => setNoVision(visionMissing(w.note!, enc ?? encNow.current, dateWords));
+    const slow = setTimeout(() => { if (on) { on = false; vision(null); setTold(asked.current); setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
     // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
-    const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list);
-    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now()))]).then(([d]) => { clearTimeout(slow); if (on) { setDiffers(d); setTold(asked.current); then(); } });
+    const id = w.enc.encounter_id, until = performance.now() + 4000, list = medList(id, w.note, w.enc.provider_id), off = facts(1500, list), chart = Promise.race([chartNow.current, new Promise((done) => setTimeout(done, 1500))]);
+    const at = (then: () => void) => Promise.all([off, scansHere(id, Math.max(0, until - performance.now())), chart]).then(([d, , e]) => { clearTimeout(slow); if (on) { vision(e); setDiffers(d); setTold(asked.current); then(); } });
     list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setPapersOn(Object.fromEntries((x.papers ?? []).filter((p) => !p.off).map((p) => [p.key, { key: p.key }]))); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -126,7 +130,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + (ml.refills?.length ?? 0) + ml.unclear.length + (ml.not_prescribed?.length ?? 0) + unasked(ml).length) && !ml.glasses && !ml.cannotBe?.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note") && !ml.papers?.some((p) => p.off || p.need || p.blocked || p.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, and a paper without its days or eye, is seen first
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !told.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + (ml.refills?.length ?? 0) + ml.unclear.length + (ml.not_prescribed?.length ?? 0) + unasked(ml).length) && !ml.glasses && !ml.cannotBe?.length && !noVision.length && !differs.some((f) => f.kind !== "leaving") && !ml.letters?.some((l) => l.off || l.why !== "note") && !ml.papers?.some((p) => p.off || p.need || p.blocked || p.why !== "note")) signNow();   // the question about glasses, a return visit that cannot be, or a letter the note does not ask for, and a paper without its days or eye, is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -154,7 +158,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
       setTimeout(() => setWhy("Not signed: something was changed after Sign was pressed. Press Sign again.")); }   // later: drawing the window again before the field has taken the letter would lose the letter
   };
   const sent = useRef(false), spaceOnSign = useRef(false);
-  const setDlg = (v: boolean) => { press.current++; waiting.current = false; setWhy(""); openFrom.current = 0; if (v) { shownAt.current = performance.now(); sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setAnswered(false); setWords(false); setDue(v && w.note ? dueNow(w) : []); } setDlgState(v); };
+  const setDlg = (v: boolean) => { press.current++; waiting.current = false; setWhy(""); openFrom.current = 0; if (v) { chartNow.current = w.refreshChart(); shownAt.current = performance.now(); sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setAnswered(false); setWords(false); setDue(v && w.note ? dueNow(w) : []); } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
   // A drug or a follow-up answered here is being saved: Sign may be pressed meanwhile. doSign saves first and signs only what the server has reviewed (useEncounter).
   const savingAnswer = answered && w.checking && !submitting && ["modified", "saving"].includes(w.status) && r.blockers.every((b) => b.group === "state" || w.rows.some((x) => "review:" + x.id === b.id && x.state === "checking"));   // a confirmed item is "checking" during any save
@@ -167,7 +171,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
     const on = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
       if (dialogOpen() || submitting || e.repeat) { e.preventDefault(); return; }
-      if (w.open && r.ready) { e.preventDefault(); setDlg(true); void w.refreshChart(); }
+      if (w.open && r.ready) { e.preventDefault(); setDlg(true); }
       else if (w.open && r.blockers.length && r.blockers.every((b) => b.group === "state")) { e.preventDefault(); wanted.current = { id: w.enc?.encounter_id, at: Date.now(), by: e }; }
     };
     // Nothing is open but a save or check of a moment (it comes and goes with every answer): the press is kept for it and never lost. Anything else pressed meanwhile ends it.
@@ -177,7 +181,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
   }, [w.open, r.ready, r.blockers, submitting, w.note, w.enc?.encounter_id]);
   useEffect(() => {
     const p = wanted.current; if (!p || !r.ready) return;
-    wanted.current = null; if (p.id === w.enc?.encounter_id && Date.now() - p.at < 4000 && !dialogOpen() && !submitting) { setDlg(true); void w.refreshChart(); }
+    wanted.current = null; if (p.id === w.enc?.encounter_id && Date.now() - p.at < 4000 && !dialogOpen() && !submitting) { setDlg(true); }
   }, [r.ready]);
   // while a signature is on its way, navigation shortcuts wait (lib/keys.ts)
   useEffect(() => { setBusy(submitting); return () => setBusy(false); }, [submitting]);
@@ -209,7 +213,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
       </div>
       {/* one button at a time: while something is open, the way to it; then Sign */}
       {!signed && <>
-        <button className={"primary" + (work > 0 && !submitting ? " later" : "")} disabled={!r.ready || submitting} onClick={() => { setDlg(true); void w.refreshChart(); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
+        <button className={"primary" + (work > 0 && !submitting ? " later" : "")} disabled={!r.ready || submitting} onClick={() => { setDlg(true); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
         {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}
@@ -240,6 +244,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
             {([["Differs from the chart", "sum-facts", differs.filter((f) => f.kind !== "leaving")], [LEAVING, "sum-leaving", differs.filter((f) => f.kind === "leaving")]] as const).map(([title, id, all]) => all.length > 0 && <Fragment key={id}><dt>{title}</dt><dd data-testid={id}>{all.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></Fragment>)}
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
+            {noVision.length > 0 && <><dt>Vision</dt><dd data-testid="sum-vision">{noVision.map((x) => <div key={x.eye}><EyeB eye={x.eye} /> {x.text}</div>)}</dd></>}
             {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length + (ml.refills?.length ?? 0) + (ml.not_prescribed?.length ?? 0) + unasked(ml).length > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">
               {!ml && n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}
               {mlErr && <span className="warn">The medication list could not be checked. The prescriptions are added to it; staff will be asked about lines they may replace, about anything the plan stops and about what was said that the patient takes.</span>}
