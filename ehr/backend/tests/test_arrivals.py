@@ -192,6 +192,7 @@ def test_the_list_says_how_far_an_arrival_is(env, h, pid):
     assert not row()["intake_done"] and not row()["checked_out"]
     eid = c.post(f"/appointments/{a}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
     assert not row()["intake_done"]
+    c.put(f"/encounters/{eid}/findings", headers=h["technician"], json={"iop_od": 17, "iop_os": 16})
     assert c.post(f"/encounters/{eid}/intake-done", headers=h["technician"]).status_code == 200
     assert row()["intake_done"] and not row()["checked_out"]
     n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 6 months."}).json()
