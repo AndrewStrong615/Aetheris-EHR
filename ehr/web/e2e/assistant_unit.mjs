@@ -474,7 +474,7 @@ for (const [t, q, rest] of [['Can she take timolol, allergic to sulfa.', 'Can sh
   for (const [q] of W.asked) { const typed = heard(q, false), live = heard(`${q} Cornea clear left eye.`, true);
     eq([typed.asks.map((x) => [x.what, x.ask ?? null]), typed.rest], [[['free', null]], ''], 'for the insurer: ' + q); eq([live.asks.length, live.rest], [1, 'Cornea clear left eye.'], 'and a finding behind it: ' + q);
     eq([instructions(q).does.length, clinicAsk(q)], [0, null], 'a question about this patient: ' + q); }
-  for (const q of ['Chart, what does the insurer need for Eylea?', 'Lens clear both eyes. Chart, what does her insurance need for Eylea, left eye?', 'Chart, does she meet step therapy for Eylea?']) eq(!!freely(q), true, 'said while dictating: ' + q);
+  for (const q of ['Chart, what does the insurer need for Eylea?', 'Lens clear both eyes. Chart, what does her insurance need for Eylea, left eye?', 'Chart, does she meet step therapy for Eylea?', 'Chart, what does the insurer need for Eylea HD, left eye?']) eq(!!freely(q), true, 'said while dictating: ' + q);
   for (const q of ['Chart, what does the insurer need for surgery?', 'Chart, what does the insurer need for Eylea.', 'What does the insurer need for Eylea?', 'Chart, is Eylea covered?']) eq([freely(q), questions(q).length], [null, 0], 'stays in the text: ' + q); }
 // ---- small questions about the person (backend/app/who.py), and two scans side by side
 for (const q of ['How old is she?', 'When was she first seen?', 'Who saw her last?', 'Who is her primary care doctor?', 'Who referred her?', 'Does she need an interpreter?', 'What insurance does she have?', 'Is she a new patient?']) {

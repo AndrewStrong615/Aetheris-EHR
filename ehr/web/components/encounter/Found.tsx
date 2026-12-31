@@ -45,7 +45,9 @@ const Insurer = ({ n, ask, now, write }: { n: Need; ask: (q: string) => void; no
   : n.mixed ? <p className="warn" data-testid="insurer-mixed">This chart may hold two people: its lists have not been gone through since two charts were separated. Nothing is shown for an insurer until that task is closed.</p> : <>
     <h3>For the insurer{n.insurer ? ` (${n.insurer})` : ""}: {n.title}</h3>
     {n.missing.length > 0 && <div className="warn" data-testid="insurer-missing"><b>Not in the record:</b><ul>{n.missing.map((x) => <li key={x}>{x}</li>)}</ul></div>}
-    {n.approvals.length > 0 ? <Lines title="Asked of an insurer before" of={n.approvals} id="insurer-approvals" /> : <p className="small" data-testid="insurer-approvals">No approval for {n.drug} is written down here.</p>}
+    {n.approvals.length > 0 ? <Lines title="Asked of an insurer before" of={n.approvals} id="insurer-approvals" /> : <p className="small" data-testid="insurer-approvals">No approval on file names {n.title}.</p>}
+    {n.others.length > 0 && <Lines title="Others on file: another drug or eye, or none named" of={n.others} id="insurer-others" />}
+    {n.allergies.length > 0 && <Lines title="Allergies on file to such a medicine" of={n.allergies} id="insurer-allergies" />}
     <div className="sides">{n.eyes.map((e) => { const today = (["iop", "va"] as const).map((k) => now(e.eye, k)).filter(Boolean); return <div key={e.eye} data-testid={`insurer-${e.eye}`}><p><EyeTag eye={e.eye} big /></p>
       {e.empty && <p className="muted">No signed diagnosis, no treatment and no medicine of this kind for this eye.</p>}
       {today.length > 0 && <p className="small" data-testid="insurer-today">Today, not signed yet: {today.join(", ")}</p>}

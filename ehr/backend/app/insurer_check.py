@@ -62,6 +62,8 @@ def _thing(d: str) -> str | None:
     end = m[2] + (form.end() if form else 0)
     if paper_words._DOSE.match(d, end).end() != len(d):
         return None
+    if re.search(r"\b(?:tablets?|pills?|capsules?|oral|by mouth)\b", d, I) and not cds.read(m[0]).ingredients & paper_words._BY_MOUTH:
+        return None      # "timolol tablets" are not the drops
     name = spelling.RIGHT.get(m[0].lower(), m[0]) + (form[0] if form else "")
     return name[:1].upper() + name[1:]
 
@@ -69,11 +71,19 @@ def _thing(d: str) -> str | None:
 _PAPER = re.compile(rf"\b(?:{paper_words._INS}|{_AUTH}|{_RULES}|documentation|charting|notes?|charts?|records?|paperwork)\b", I)      # "Is it covered?" may be the cornea
 
 
+_ENOUGH = re.compile(r"what\b.* (?:do|does|would|will) (?:we|i|the|her|his|their|my|our)\b.* (?:need|have)\b|(?:do|did) (?:we|i)\b.* enough\b", I)      # "Do we have enough for Eylea today?" asks for the stock, unless it speaks of an insurer or of writing
+_WRITING = re.compile(rf"{_PAPER.pattern}|\b(?:document(?:ed)?|show|prove|{_OK})\b", I)
+_TAG = re.compile(r",\s*(?:right|correct|yes|no)\s*$|(?<=\w)\s+right\s*$", I)       # "Is Eylea approved, right?" names no eye
+
+
 def _asked(question: str) -> tuple[str | None, set] | None:
     """What stands where the drug belongs (None: nothing), and the eyes that are named; None = no wording of ours."""
     t = " ".join(re.sub(r"[?.!]+\s*$", "", re.sub(r"[’‘]", "'", question)).replace(" - ", " ").split())
     while (s := _POLITE.sub("", t).strip(" ,")) != t:
         t = s
+    if (tag := _TAG.search(t)) and (tag[0].lstrip().startswith(",") or re.match(r"(?:is|are|was|were|do|does|did|has|have|had|will|would|can)\b", t, I)):
+        t = t[:tag.start()]
+    t = re.sub(r"\b(?:in|on|of|for) (?=(?:both|each|either) eyes?\b)", "", t, flags=I)
     t, eyes = re.sub(r"\b(what|who|when|where|there|insurance|chart|documentation)'s\b", r"\1 is", t, flags=I), set()
     for eye, rx in _EYE:
         if rx.search(t):
@@ -83,13 +93,10 @@ def _asked(question: str) -> tuple[str | None, set] | None:
     for rx in FORMS:
         if m := rx.fullmatch(t):
             d = next((x for x in m.groupdict().values() if x), None)
+            if _ENOUGH.match(t) and not _WRITING.search(t):
+                return None
             return (d, eyes) if d and not _IT.fullmatch(d.strip()) or _PAPER.search(t) else None
     return None
-
-
-def wanted(question: str) -> bool:
-    """May this be one of these questions? Then the rows that only it needs are read (look_up.of_patient)."""
-    return _asked(question) is not None
 
 
 def understand(question: str) -> tuple[str | None, str | None] | None:
@@ -138,22 +145,31 @@ def _span(first: str, last: str | None) -> str:
     return a if last == first else f"{a} to {_on(dt.date.fromisoformat(last)) if last else 'now'}"
 
 
-def _approvals(drug: str, eye: str | None, chart: dict, today: dt.date) -> list[str]:
-    """What was asked of an insurer about this very product, or about something without a drug's name. By the drug's name: the same code is billed for every injection."""
-    out = []
-    for a in chart.get("prior_auths") or []:
-        name = " ".join((a["drug"] or "").split())
-        if name and papers.another(name, drug) or eye in ("OD", "OS") and a["eye"] not in (eye, "OU", None):
+def _approvals(drug: str, eye: str | None, chart: dict, today: dt.date) -> tuple[list[str], list[str]]:
+    """What was asked of an insurer, by the drug's NAME (one code is billed for every injection): about this product and eye | everything else on file, so that "nothing here" is never said beside an approval for
+    the other eye, one without a drug, or one whose name we cannot read. Also the answers the front desk wrote down when it closed the task of an insurer's sheet."""
+    out: tuple[list, list] = ([], [])
+    for a in sorted(chart.get("prior_auths") or [], key=lambda a: (str(a["created_at"]), a["cpt_code"], str(a["drug"])), reverse=True):
+        name, end = " ".join((a["drug"] or "").split()), a["valid_until"] and _day(a["valid_until"])
+        own = name and not papers.another(name, drug) and (eye not in ("OD", "OS") or a["eye"] in (eye, "OU", None))
+        out[0 if own else 1].append(f"{name or 'No drug named'}, code {a['cpt_code']}, {papers.EYES.get(a['eye'], 'no eye named')}: {a['status']} (asked {_on(_day(a['created_at']))})" + (f", number {a['auth_number']}" if a["auth_number"] else "")
+                                    + (f", valid until {_on(end)}" + (", which is over" if end < today else "") if end else ""))
+    for t in sorted(chart.get("tasks") or [], key=lambda t: (str(t.get("done_at") or t.get("created_at")), t["title"]), reverse=True):
+        if not t["title"].startswith(papers.ANSWER) or t["status"] == "cancelled" and not t.get("resolution"):
             continue
-        end = a["valid_until"] and _day(a["valid_until"])
-        out.append(f"{name or 'No drug named'}, code {a['cpt_code']}, {papers.EYES.get(a['eye'], 'no eye named')}: {a['status']} (asked {_on(_day(a['created_at']))})" + (f", number {a['auth_number']}" if a["auth_number"] else "")
-                   + (f", valid until {_on(end)}" + (", which is over" if end < today else "") if end else ""))
+        named = t["title"].removeprefix(papers.ANSWER)
+        own = not papers.another(named, drug) and (eye not in ("OD", "OS") or t.get("eye") in (eye, "OU", None))
+        out[0 if own else 1].append(f"The insurer's answer about {named}: " + ("still awaited" if t["status"] == "open" else f"“{t['resolution']}”, written {_on(_day(t['done_at']))}"))
     return out
 
 
 def _cut(kind: str, lines: list, newest_last: bool = True) -> tuple[list, int]:
     n = MOST[kind]
     return (lines[-n:][::-1] if newest_last else lines[:n]), max(0, len(lines) - n)
+
+
+def measured(m: dict) -> str:
+    return ", ".join(x for x in (m["cc"] and f"{m['cc']} with correction", m["sc"] and f"{m['sc']} without correction", m["iop"] and f"pressure {m['iop']}") if x) + ("*" if m["corrected"] else "")
 
 
 def _eye(e: dict, today: dt.date, purpose: str | None, drug: str, empty: bool) -> dict:
@@ -169,8 +185,11 @@ def _eye(e: dict, today: dt.date, purpose: str | None, drug: str, empty: bool) -
          lambda t: f"{t['text']}, {'' if t['first_known'] else 'before '}{_span(t['first'], t['last'])}" + (f": “{t['why']}”" if t["why"] else ""))
     part("What the signed notes say about how it went", "said", e["said"], lambda s: f"“{s['text']}”" + (" (names no eye)" if s["no_eye"] else ""))
     if e["measured"]:
-        part(f"Vision and pressure, last measured at a signed visit {_ago(e['measured'][-1]['day'], today)}", "measured", e["measured"],
-             lambda m: ", ".join(x for x in (m["cc"] and f"{m['cc']} with correction", m["sc"] and f"{m['sc']} without correction", m["iop"] and f"pressure {m['iop']}") if x) + ("*" if m["corrected"] else ""))
+        # vision and pressure each have a last day of their own; an older line that holds the last vision is shown, however many pressures came after it
+        last = {k: next((m for m in reversed(e["measured"]) if any(m[x] for x in of)), None) for k, of in (("vision", ("cc", "sc")), ("pressure", ("iop",)))}
+        kept = [m for m in e["measured"] if m in e["measured"][-MOST["measured"]:] or m in last.values()]
+        parts.append({"title": "Vision and pressure at signed visits. Last " + ", last ".join(f"{k} {_ago(m['day'], today)}" for k, m in last.items() if m), "more": len(e["measured"]) - len(kept), "rows": []})
+        parts[-1]["rows"] = [{"on": m["day"], "text": measured(m)} for m in reversed(kept)]
     folded: dict = {}
     for t in e["treatments"]:
         folded.setdefault(t["text"], []).append(t["day"])
@@ -185,7 +204,7 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
         return None
     drug, eye = asked
     said = papers.EYES.get(eye)
-    out = {"drug": drug, "eye": eye, "title": f"{drug}{', ' + said if said else ''}" if drug else None, "which": [], "mixed": bool(chart.get("mixed")), "missing": [], "eyes": [], "approvals": [], "corrections": [], "star": False}
+    out = {"drug": drug, "eye": eye, "title": f"{drug}{', ' + said if said else ''}" if drug else None, "which": [], "mixed": bool(chart.get("mixed")), "missing": [], "eyes": [], "approvals": [], "others": [], "allergies": [], "corrections": [], "star": False}
     if drug is None:
         return out | {"which": _candidates(chart, eye)}
     if out["mixed"]:                             # the lists of two people: nothing is read out of them for an insurer
@@ -197,12 +216,16 @@ def answer(question: str, chart: dict, today: dt.date) -> dict | None:
     missing = [] if p.get("insurance_payer_id") else ["No insurer is on file."] if p else []
     if p.get("insurance_payer_id") and not p.get("insurance_member_id"):
         missing.append("No member number is on file.")
+    for e, x in zip(s["eyes"], nothing):
+        if e["measured"] and not x:
+            missing += [f"No {k} was measured at a signed visit, {e['eye']}." for k, of in (("vision", ("cc", "sc")), ("pressure", ("iop",))) if not any(m[y] for m in e["measured"] for y in of)]
     missing += [m for m in s["missing"] if not any(m.endswith(q) for q in quiet)]
     right, left = (f", {papers.EYES[e]}." for e in ("OD", "OS"))
     both = {m.removesuffix(left) for m in missing if m.endswith(left)} & {m.removesuffix(right) for m in missing if m.endswith(right)}      # the same is missing for either eye: one line
     missing = [m.replace(right, ", right and left eye.") if m.removesuffix(right) in both else m for m in missing if not (m.endswith(left) and m.removesuffix(left) in both)]
-    if approvals := _approvals(drug, eye, chart, today):
-        out["approvals"] = approvals
+    out["approvals"], out["others"] = _approvals(drug, eye, chart, today)
+    family = (papers._purpose(drug) or ("", frozenset()))[1] | cds.read(drug).ingredients
+    out["allergies"] = [f"{a['substance']}{': ' + a['reaction'] if a.get('reaction') else ''}" for a in chart["allergies"] if cds.read(a["substance"]).ingredients & family]      # why another one was not tried
     fixes, more = _cut("corrections", sorted(s["corrections"], key=lambda c: (c["day"], c["written"])))
     return out | {"insurer": letters._words(p.get("insurance_payer_id")) or None, "missing": missing, "eyes": [_eye(e, today, s["purpose"], drug, x) for e, x in zip(s["eyes"], nothing)],
                   "corrections": [{"on": c["day"], "text": f"{c['text']} (written {_on(dt.date.fromisoformat(c['written']))})"} for c in fixes], "more_corrections": more, "star": any(m["corrected"] for e in s["eyes"] for m in e["measured"])}

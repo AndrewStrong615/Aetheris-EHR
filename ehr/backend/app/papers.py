@@ -405,27 +405,38 @@ def _members(name: str) -> frozenset:
     return frozenset(i for i in cds.read(name).ingredients if (i not in _ONLY or re.search(rf"\b(?:{_ONLY[i]})", name, re.I)) and not (i in _NOT and re.search(_NOT[i], name, re.I)))
 
 
-_ONE_BRAND = {"bevacizumab": "avastin", "faricimab": "vabysmo", "brolucizumab": "beovu", "pegcetacoplan": "syfovre", "avacincaptad pegol": "izervay"}
+ANSWER = "Insurer's answer: "      # the front desk's task once a sheet has gone
+# One product by its other names: a substance with a single brand, an implant, and the four letters behind the name of a biosimilar
+_ONE_BRAND = {"bevacizumab": "avastin", "faricimab": "vabysmo", "faricimab-svoa": "vabysmo", "brolucizumab": "beovu", "brolucizumab-dbll": "beovu", "pegcetacoplan": "syfovre", "avacincaptad pegol": "izervay",
+              "dexamethasone implant": "ozurdex", "ranibizumab implant": "susvimo", "bimatoprost implant": "durysta", "ranibizumab-nuna": "byooviz", "ranibizumab-eqrn": "cimerli",
+              "aflibercept-jbvf": "yesafili", "aflibercept-yszy": "opuviz", "aflibercept-mrbb": "ahzantive", "aflibercept-abzv": "enzeevu", "aflibercept-ayyh": "pavblu"}
 
 
 def _product(name: str | None) -> str:
-    """The product without its strength: "Eylea 2 mg" and "aflibercept 2 mg (Eylea)" are "eylea", "Eylea HD" and "aflibercept 8 mg" are "eylea hd". A substance sold under several names stays the substance."""
+    """The product without its strength, billing code and eye: "Eylea 2 mg" and "aflibercept 2 mg (Eylea)" are "eylea", "Eylea HD" and "aflibercept 8 mg" are "eylea hd". A substance sold under several names stays the substance."""
     said = " ".join((name or "").lower().split())
-    brand = re.search(r"\(([^()]+)\)\s*$", said)
-    s = " ".join(re.sub(r"\d+(?:\.\d+)? ?(?:mg|mcg|ml|%)(?:/[\d.]+ ?ml)?|\b(?:injections?|implant|intravitreal)\b", " ", brand[1] if brand else said).split())
+    named = [x.strip() for x in (*re.findall(r"\(([^()]+)\)", said), re.sub(r"\([^()]*\)", " ", said)) if cds.read(x).ingredients]      # "faricimab (Vabysmo)", "Triesence (triamcinolone)"
+    brand = next((x for x in named if not _generic(x)), None)
+    s = re.sub(r"\d+(?:\.\d+)? ?(?:mg|mcg|ml|%)(?:/[\d.]* ?ml)?|\([^()]*\)|\bj\d{4}\b|\b(?:injections?|intravitreal|both eyes|(?:right|left) eye)\b|[,;:]", " ", brand or said)
+    s = " ".join(s.split())
+    if s.endswith(" implant") and not _generic(s.removesuffix(" implant")):
+        s = s.removesuffix(" implant")
     s = spelling.RIGHT.get(s, _ONE_BRAND.get(s, s))
     if re.search(r"\b8 ?mg\b", said) and s in ("eylea", "aflibercept"):
         return "eylea hd"
     return s
 
 
+def _generic(product: str) -> bool:
+    """Only the substances are named, no brand: "aflibercept", "dorzolamide-timolol"."""
+    made = cds.read(product).ingredients
+    return product in made or set(re.split(r" ?[-/+] ?| and | ", product)) - {"implant", "acetonide", "acetate", "hcl", "maleate"} <= made
+
+
 def another(a: str | None, b: str | None) -> bool:
-    """Are these surely two products? "aflibercept" on file may have been Eylea: nobody wrote the brand, so nothing is said about a change from one to the other."""
+    """Are these surely two products? "aflibercept" on file may have been Eylea or Pavblu: nobody wrote the brand, so nothing is said about a change from one to the other."""
     x, y = _product(a), _product(b)
-    if x == y:
-        return False
-    made = lambda s: cds.read(s).ingredients      # noqa: E731
-    return not (made(x) and made(x) == made(y) and "eylea hd" not in (x, y) and (x in made(x) or y in made(y)))
+    return x != y and not (cds.read(x).ingredients and cds.read(x).ingredients == cds.read(y).ingredients and (_generic(x) or _generic(y)))
 
 
 def _purpose(drug: str) -> tuple[str, frozenset] | None:
@@ -506,13 +517,16 @@ def sheet(drug: str, eye: str | None, as_of: dt.date, visit: dt.date, rows: dict
         for t in given:
             for i in sorted(_members(f"{t['name']} {t['drug'] or ''}") & (purpose[1] if purpose else frozenset())) if mine(t) else []:
                 before.setdefault((i, _product(t["drug"])), []).append(t)
-        said = []
+        said, unsure = [], []
         add = lambda quotes: said.extend(q for q in quotes if q not in said)      # noqa: E731, B023
         for i in sorted(asked):
             add(_quotes(visits, signed, amended, i, eye))
         for (i, product), ts in before.items():
             brand = ts[-1]["drug"]
             if not another(brand, drug):
+                if product != _product(drug):
+                    unsure.append(brand)
+                    missing.append(f"“{brand}”, {name}, was written down without a brand: whether it was {drug} is not known.")
                 continue
             quotes = _quotes(visits, signed, amended, i, eye)
             tried.append({"text": f"{brand}: {len(ts)} time{'s' if len(ts) > 1 else ''}", "first": str(ts[0]["done_on"]), "first_known": True, "last": str(ts[-1]["done_on"]), "why": None})
@@ -538,7 +552,7 @@ def sheet(drug: str, eye: str | None, as_of: dt.date, visit: dt.date, rows: dict
                 missing.append(f"{what} of {_short(taken)}, {name}: no read that counts.")
         reads.sort(key=lambda r: r["day"])
         for rows, none in ((diagnoses, "No signed diagnosis names this eye"), (measured, "No vision or pressure was measured at a signed visit"), (treated, "No injection, laser or operation is on file"),
-                           (tried or not purpose, f"None of the {purpose and purpose[0]} is on file"), (reads, "No read of a scan is on file")):
+                           (tried or unsure or not purpose, f"None of the other {purpose and purpose[0]} is on file"), (reads, "No read of a scan is on file")):
             if not rows:
                 missing.append(f"{none}, {name}.")
         eyes.append({"eye": name, "diagnoses": diagnoses, "measured": measured, "treatments": treated, "tried": tried, "said": sorted(said, key=lambda r: r["day"]), "reads": reads})
@@ -673,7 +687,7 @@ def paper_given(paper_id: UUID, body: Given, user=Depends(auth.require_role(*FRO
         raise HTTPException(409, "this paper was closed as not given")
     conn.execute("UPDATE papers SET given_at = now(), given_by = %s, how = %s, content = %s WHERE paper_id = %s", (user["sub"], body.how, Jsonb(content), paper_id))
     if p["kind"] == "insurer" and not p["corrects"]:
-        _task(conn, p["patient_id"], p["encounter_id"], "clinical", f"Insurer's answer: {p['drug']}" + (f", {EYES[p['eye']]}" if p["eye"] in EYES else ""), p["eye"] if p["eye"] in EYES else None, "frontdesk",
+        _task(conn, p["patient_id"], p["encounter_id"], "clinical", f"{ANSWER}{p['drug']}" + (f", {EYES[p['eye']]}" if p["eye"] in EYES else ""), p["eye"] if p["eye"] in EYES else None, "frontdesk",
               due=db.today(conn) + dt.timedelta(days=ANSWER_DAYS), detail="The facts have gone to the insurer. When the answer is there, write it under prior authorizations on the patient's page and close this with it.")
     return {"status": "given"}
 

@@ -189,6 +189,26 @@
    "Is medical necessity documented for cataract surgery?",
    "Cataract surgery",
    null
+  ],
+  [
+   "What does the insurer need for Eylea in both eyes?",
+   "Eylea",
+   "OU"
+  ],
+  [
+   "Is Eylea approved, right?",
+   "Eylea",
+   null
+  ],
+  [
+   "Is Eylea approved for the right eye?",
+   "Eylea",
+   "OD"
+  ],
+  [
+   "What does the insurer need for Eylea HD, left eye?",
+   "Eylea HD",
+   "OS"
   ]
  ],
  "none": [
@@ -222,6 +242,11 @@
   "What does the technician need for Eylea?",
   "What did the insurer pay for Eylea?",
   "What does the insurer need for Eylea and the laser?",
-  "Is my note enough?"
+  "Is my note enough?",
+  "What do we still need to do for cataract surgery?",
+  "What do I have to do for SLT?",
+  "Do we have enough for Eylea today?",
+  "What do we have for Eylea?",
+  "What does the insurer need for timolol tablets?"
  ]
 }

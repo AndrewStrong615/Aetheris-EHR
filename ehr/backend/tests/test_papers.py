@@ -392,7 +392,13 @@ def test_the_sheet_equals_a_second_count_on_random_charts(env, h):
         told = c.post(f"/patients/{pid}/look-up", headers=h["provider"], json={"question": f"What does the insurer need for {drug}, both eyes?"}).json()["insurer"]
         for got in told["eyes"]:
             w, part = want[got["eye"]], {p["title"].split(",")[0]: p for p in got["parts"]}
-            assert [(p["on"], p["text"]) for p in part["Vision and pressure"]["rows"]] == [(d, ", ".join([*([f"{va} with correction"] if va else []), *([f"pressure {iop}"] if iop is not None else [])])) for d, va, iop in reversed(w["measured"][-insurer_check.MOST["measured"]:])] if w["measured"] else "Vision and pressure" not in part
+            # the newest rows, and the last one with a vision and with a pressure, however old
+            m = w["measured"]
+            keep = {len(m) - 1 - k for k in range(min(insurer_check.MOST["measured"], len(m)))} | {max((k for k, x_ in enumerate(m) if x_[n]), default=None) for n in (1, 2)}
+            rows = next((p["rows"] for t_, p in part.items() if t_.startswith("Vision and pressure")), [])
+            assert [(p["on"], p["text"]) for p in rows] == [(d, ", ".join([*([f"{va} with correction"] if va else []), *([f"pressure {iop}"] if iop is not None else [])])) for k, (d, va, iop) in reversed([*enumerate(m)]) if k in keep]
+            for n, name in ((1, "vision"), (2, "pressure")):
+                assert got["empty"] or any(x_[n] for x_ in m) == (not any(name in x and x.endswith(("right eye." if got["eye"] == "OD" else "left eye.", "right and left eye.")) and ("measured" in x) for x in told["missing"]))
             shots = " | ".join(p["text"] for p in part["Treatments given"]["rows"]) if w["treatments"] else ""
             for d in DRUGS:
                 n = sum(1 for _, x_ in w["treatments"] if x_ == d)

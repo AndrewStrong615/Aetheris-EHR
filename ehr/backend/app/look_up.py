@@ -724,9 +724,12 @@ def of_patient(conn, pid, dob, user, body: Ask, said: str = "") -> dict:
         came = conn.execute("SELECT min(b.brought_at)::date AS on FROM bring_overs b JOIN brought_rows r USING (bring_id) WHERE r.chart = %s AND r.tab = 'patients' AND r.made", (pid,)).fetchone()
         more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
                 "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (pid,))}}
-    if insurer_check.wanted(body.question):
-        p = conn.execute("SELECT patient_id, insurance_payer_id, insurance_member_id FROM patients WHERE patient_id = %s", (pid,)).fetchone()
-        more |= {"patient": audit.read(conn, "patients", [p], "patient_id")[0], "prior_auths": sections["prior_auths"](), "mixed": join_charts.mixed_up(conn, pid, "provider"),
-                 "scans": imaging.studies(conn, "s.patient_id = %s AND s.kind <> 'outside_report' AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed'))", (pid,))}
     off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (pid,)).fetchall(), "allergy_id")
-    return search(body.question, {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob, "said": said}, db.today(conn))
+    chart = {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob, "said": said}
+    out = search(body.question, chart, db.today(conn))
+    if out.get("insurer"):      # its own rows are read, and logged, only now: whether it is this question is known only once its words were understood (also misspelled ones)
+        p = conn.execute("SELECT patient_id, insurance_payer_id, insurance_member_id FROM patients WHERE patient_id = %s", (pid,)).fetchone()
+        chart |= {"patient": audit.read(conn, "patients", [p], "patient_id")[0], "prior_auths": sections["prior_auths"](), "mixed": join_charts.mixed_up(conn, pid, "provider"),
+                  "scans": imaging.studies(conn, "s.patient_id = %s AND s.kind <> 'outside_report' AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed'))", (pid,))}
+        out = search(body.question, chart, db.today(conn))
+    return out
