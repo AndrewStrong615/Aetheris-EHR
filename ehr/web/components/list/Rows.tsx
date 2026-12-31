@@ -73,7 +73,7 @@ export function PatientRow({ row, n }: { row: Row<Item>; /** N opens this one */
       <div className="w">{together ? <span>{others.length} things: {words}</span> : main.line}{main.next && !together && main.facts?.()} {p && <LanguageChip p={p} />}
         {!together && rest.length > 0 && <span className="also"><span>Also: {words}</span> {toggle}</span>}</div>
       {together ? <span className="s" /> : <Pill x={main} />}
-      {together ? <span className="a">{toggle}</span> : lent ? <span className="a"><Button act={lent.act!} /></span>  : <Acts key={main.key /* another booking of the same patient: an open menu closes, it never changes hands */} x={main} strong={main.next || row.group === "first"} kbd={n} />}
+      {together ? <span className="a">{toggle}</span> : lent ? <span className="a"><Button act={lent.act!} /></span>  : <Acts key={`acts ${main.key}` /* another booking of the same patient: an open menu closes, it never changes hands */} x={main} strong={main.next || row.group === "first"} kbd={n} />}
       {!together && <Below key={main.key} x={main} />}
       {others.length > 0 && <div className="more things" hidden={!open}>{others.map((x) => <div key={x.key} className="thing" data-testid={x.testid ?? "pl-thing"}><div className="w">{x.line}</div><Pill x={x} /><Acts x={x} /><Below x={x} /></div>)}</div>}
     </div>);

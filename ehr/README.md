@@ -323,7 +323,7 @@ This is the demo only: the real EHR needs its backend and Postgres and cannot ru
   possible, tomorrow, "within 48 hours") is marked urgent and stays first in the queue until it is closed; one that could
   not be done stays urgent for the physicians. Pattern matching (`order_due`): silence is not proof.
 - **Silence is news too**: an order, referral, prescription or allergy question the staff still have open past its time is on every physician's
-  Tasks page (`GET /tasks/overlooked`, derived): an urgent one the day after it was wanted, a prescription after 2 days, others after 14, or
+  patient list (`GET /tasks/overlooked`, derived): an urgent one the day after it was wanted, a prescription after 2 days, others after 14, or
   when their own words say ("within 1 week", "in 6 months" plus 2 weeks). It leaves when the staff close it or choose a new day. A return visit a signed plan ordered that is still
   not booked is there too, once a quarter of the interval has passed after the due date (30 days at most; "return tomorrow": the day after, as urgent). One booked later than that is booked, and the
   physicians get a task with the day (the front desk is told before saving). The limits are guesses.

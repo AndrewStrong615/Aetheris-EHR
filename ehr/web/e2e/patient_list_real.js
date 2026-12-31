@@ -42,7 +42,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     const g = (p) => api(p, { token: T[role] }), out = [], add = (rows, what, words) => { for (const x of rows) out.push([x.patient_id ?? null, words(x).filter(Boolean).map(flat), what]); }, clinical = ['provider', 'technician'].includes(role), staff = ['technician', 'frontdesk'].includes(role);
     add(await g('/tasks'), 'a task', (x) => [x.title]);
     if (clinical || role === 'admin') add(await g('/encounters'), 'a visit of today', () => []);
-    if (role === 'provider') { add(await g('/encounters/unsigned'), 'a visit not signed', () => ['not signed']); add(await g('/imaging/unread'), 'an unread scan', () => []); add(await g('/tasks/overlooked'), 'work past its time', (x) => [x.title]); add(await g('/calls'), 'a call', (x) => [x.said]); }
+    if (role === 'provider') { add(await g('/encounters/unsigned'), 'a visit not signed', (x) => [x.note_started ? 'note not signed' : x.left_unseen ? 'left before being seen' : 'no note yet']); add(await g('/imaging/unread'), 'an unread scan', () => []); add(await g('/tasks/overlooked'), 'work past its time', (x) => [x.title]); add(await g('/calls'), 'a call', (x) => [x.said]); }
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
@@ -113,7 +113,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     await row('frontdesk', two).getByTestId('row-menu').first().click(); await fd.getByRole('menuitem', { name: 'Cancel' }).waitFor();
     await api(`/appointments/${t1}/move`, { token: T.frontdesk, body: { starts_at: `${day(2)}T15:00:00Z`, provider_id: doc } });
     await fresh('frontdesk', async () => !(await row('frontdesk', two).textContent()).includes('Also: booked') , 'the first one is moved at another desk');
-    check(await fd.getByRole('menuitem').count() === 0 && sql(`SELECT status FROM appointments WHERE appointment_id = ${lit(t2)}`) === 'scheduled', 'the open menu closes: it never becomes the menu of the other booking');
+    const left = await fd.getByRole("menuitem").allInnerTexts(), st = sql(`SELECT status FROM appointments WHERE appointment_id = ${lit(t2)}`); check(!left.length && st === "scheduled", 'the open menu closes: it never becomes the menu of the other booking');
     // an urgent task about somebody who is here: the row says first that they are here, and what is to be done with them
     const D1 = (await api(`/appointments/${await book(dora, `${day(0)}T23:30:00Z`, 'flashes')}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter.encounter_id;
     for (const [role, title] of [['technician', 'OCT macula today'], ['frontdesk', 'Refer to retina today']]) sql(`INSERT INTO tasks (clinic_id, patient_id, kind, title, role, urgent, due_on, created_at) SELECT clinic_id, patient_id, ${lit(role === 'technician' ? 'order' : 'referral')}, ${lit(title)}, ${lit(role)}, true, current_date - 1, now() - interval '3 days' FROM encounters WHERE encounter_id = ${lit(D1)}`);
@@ -135,7 +135,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     // a warning about a row far down comes into sight
     await book(wen, `${day(0)}T23:58:00Z`, 'glasses'); await fd.setViewportSize({ width: 1440, height: 420 }); await fresh('frontdesk', async () => (await fd.getByRole('button', { name: `Check in Wen Wlist${tag}` }).count()) === 1, 'a patient without insurance is booked'); await fd.getByRole('button', { name: `Check in Wen Wlist${tag}` }).click();
     await fd.waitForFunction(() => { const m = [...document.querySelectorAll('.msg.warn')].map((e) => e.getBoundingClientRect())[0]; return m && m.top >= 0 && m.bottom <= innerHeight; }); check(true, 'the warning at the check-in is in sight, however far down the row stands'); await fd.setViewportSize({ width: 1440, height: 1000 });
-    // WAIT behind a fold; the administrator's other days; the search
+    // the administrator's other days; the search
     const ad = pages.admin; await fresh('admin', async () => !!(await group('admin', dora)), 'the administrator sees who is here'); await ad.getByRole('button', { name: 'Next day' }).click(); await ad.waitForTimeout(1200); check(!!(await group('admin', dora)), 'and still sees them while another day is shown'); await ad.getByRole('button', { name: 'Today', exact: true }).click();
     const find = async (p, q) => { await p.keyboard.press('Control+k'); await p.getByRole('dialog', { name: 'Search' }).locator('input').fill(q); await p.waitForTimeout(900); await p.keyboard.press('Enter'); };
     await find(ad, 'Zzyx'); await ad.waitForTimeout(500); check(await ad.getByRole('dialog', { name: 'Search' }).count() === 1 && await ad.getByRole('button', { name: /Register a new patient/ }).count() + await ad.getByRole('option', { name: /Register a new patient/ }).count() > 0, 'a name nobody has: Enter alone does not register anybody'); await ad.keyboard.press('Escape');
