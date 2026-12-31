@@ -1,0 +1,11 @@
+// Cloudflare Workers: publishes the EHR's browser-only DEMO (made-up patients, no server, no database), the same site as on GitHub Pages.
+// NOT the real EHR: that needs the backend and Postgres (ehr/README.md). Never enter a real patient here.
+// It stands at the top of the repository because Cloudflare runs `npx wrangler deploy` there; without it: "Could not detect a directory containing static files".
+// In Cloudflare: root directory empty (ehr/web works too), build command empty, deploy command `npx wrangler deploy`, no variables.
+{
+  "name": "aetheris-ehr",
+  "compatibility_date": "2026-12-01",
+  "main": "ehr/web/cloudflare/worker.mjs",      // only asked for what is not a file: it joins the files that had to be cut
+  "build": { "command": "cd \"$(git rev-parse --show-toplevel)/ehr/web\" && ONNXRUNTIME_NODE_INSTALL=skip npm ci && npm run build:cloudflare" },
+  "assets": { "directory": "ehr/web/out", "binding": "ASSETS", "not_found_handling": "404-page" }
+}

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node speech_files.mjs && node demo_files.mjs && node reader_files.mjs && next dev",
     "build": "node speech_files.mjs && node demo_files.mjs && node reader_files.mjs && next build",
+    "build:cloudflare": "node cloudflare/build.mjs",
     "start": "next start"
   },
   "dependencies": {

@@ -138,6 +138,11 @@ that accepts each claim after ~4 s). No server, no database, no real MFA: any pa
 Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the default branch. To try it locally:
 `NEXT_PUBLIC_DEMO=1 npm run build`, then serve `out/`.
 
+The same demo on Cloudflare: connect this repository to a Worker named `aetheris-ehr`, leave root directory, build command and
+variables empty, deploy command `npx wrangler deploy`. `wrangler.jsonc` at the top of the repository says the rest;
+`ehr/web/cloudflare/` builds the demo and cuts the files over Cloudflare's limit (25 MiB), which its small worker joins again.
+This is the demo only: the real EHR needs its backend and Postgres and cannot run this way. No real patient data there.
+
 ## How the safeguards work
 
 - **Tenant isolation**: every table carries `clinic_id`; RLS policy `clinic_id = current_clinic()`. The API
