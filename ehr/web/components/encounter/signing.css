@@ -7,7 +7,7 @@
 .ws .asks .q { flex: 1 1 200px; min-width: 0; }
 .ws .asks .q .why { display: block; font-size: 13px; color: var(--ink2); margin: 0; }
 .ws .asks .answers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.ws .asks .answers button { min-height: 38px; padding: 5px 12px; font-size: 14px; background: #fff; border: 1px solid #cfd4dc; border-radius: 9px; text-align: left; }
+.ws .asks .answers button { min-height: 38px; padding: 5px 12px; font-size: 14px; border-radius: 9px; text-align: left; }
 .ws .asks .answers button[aria-pressed=true] { background: #1d2025; border-color: #1d2025; color: #fff; }
 .ws .asks .answers input { min-height: 38px; width: 230px; }
 .ws .asks > p { margin: 4px 0 0; }
@@ -23,7 +23,7 @@
 .ws .signscan .tile { border: 0; padding: 0; margin: 0; background: none; min-height: 140px; } .ws .signscan .tile img { display: block; width: 100%; height: 140px; object-fit: contain; border-radius: 6px; background: #000; }
 .ws .signscan header { display: flex; align-items: center; gap: 8px; } .ws .signscan header a { margin-left: auto; }
 .ws .signscan .what > p { margin: 5px 0 0; overflow-wrap: anywhere; } .ws .signscan .from { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
-.ws .signscan .offer { display: block; width: 100%; text-align: left; margin-top: 6px; min-height: 40px; padding: 5px 12px 7px; line-height: 1.35; font-weight: 400; white-space: normal; background: #fff; border: 1px solid #cfd4dc; }
+.ws .signscan .offer { display: block; width: 100%; text-align: left; margin-top: 6px; min-height: 40px; padding: 5px 12px 7px; line-height: 1.35; font-weight: 400; white-space: normal; }
 .ws .signscan .offer[aria-pressed=true] { background: #1d2025; border-color: #1d2025; color: #fff; } .ws .signscan .offer[aria-pressed=true] .from { color: #d5d9e0; }
 .ws .scanask .allreads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-top: 1px solid var(--line2); padding-top: 10px; } .ws .scanask .allreads button { min-height: 40px; }
 .ws .signscan.none { display: block; padding: 7px 0; } .ws .signscan.none p { margin: 2px 0 0; }
@@ -41,7 +41,7 @@
 .ws textarea.line { display: block; resize: none; overflow: hidden; field-sizing: content; line-height: 1.4; }
 .ws table.exam textarea.line { width: 100%; min-height: 32px; padding: 6px 4px; border-color: transparent; background: transparent; font-size: 15px; }
 .ws .paper table.exam textarea.line { font-size: 13.5px; }
-.ws table.exam textarea.line:hover:not(:disabled) { border-color: var(--line); background: var(--surface); }
+.ws table.exam textarea.line:hover:not(:disabled) { border-color: var(--field); background: var(--surface); }
 .ws table.exam textarea.line::placeholder { color: #855512; font-style: italic; font-size: 13px; opacity: 1; }
 .ws table.exam td.empty textarea.line { background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(233, 190, 92, .10) 6px 7px); }
 .ws table.exam textarea.line.edited { border-color: rgba(15, 118, 110, .45); background: var(--teal-tint); }
@@ -67,7 +67,7 @@
 
 /* a note for work or school, or the insurer's sheet: the days or the eye that nobody said */
 .paperpick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
-.paperpick [aria-pressed="true"] { background: var(--ink, #111); color: var(--bg, #fff); }
+.paperpick [aria-pressed="true"], .ws .paperpick button[aria-pressed="true"]:hover { background: var(--ink, #111); border-color: var(--ink, #111); color: #fff; }
 .paperpick label { display: inline-flex; gap: 6px; align-items: center; } .paperpick input { width: auto; }
 /* today's exam beside the last one: three columns, and the same table in the closed line below the exam */
 .ws table.beside { margin: 4px 0 10px; } .ws table.beside caption { text-align: left; font-weight: 650; padding: 4px 0; }
