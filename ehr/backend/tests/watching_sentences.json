@@ -196,19 +196,8 @@
 "Dermatochalasis OU, photos for insurance."
 ],
 "silent": [
-"Not dilated today, patient drove. Return for dilated exam.",
-"Patient did not want to be dilated, has to drive.",
-"Needs diabetic eye exam, will schedule.",
-"Dilated exam due, patient declined.",
 "Subconj heme OS, resolving.",
 "Dry eye disease OU, moderate. Plugs lower lids.",
-"Could not dilate, narrow angles.",
-"Dilate next visit.",
-"DFE next visit.",
-"Deferred DFE, patient has a ride issue.",
-"Needs dilated exam, reschedule.",
-"Schedule diabetic eye exam.",
-"Overdue for diabetic exam.",
 "Dermatochalasis OU, photos for insurance."
 ],
 "missed": [
@@ -405,20 +394,7 @@
 "Optic nerve photo unchanged.",
 "Bleb leak negative Seidel."
 ],
-"silent": [
-"POAG stable. Return 6 months with HVF.",
-"Plan: HVF and OCT next visit.",
-"Patient could not do the visual field today.",
-"Patient declines visual field testing.",
-"No show for visual field last month.",
-"Return in 4 months, visual field then.",
-"Next visit HVF.",
-"HVF not done today, machine down.",
-"Needs updated HVF.",
-"Schedule VF 24-2.",
-"Due for fields.",
-"Order HVF 24-2 OU."
-],
+"silent": [],
 "missed": []
 },
 "h": {
@@ -593,16 +569,10 @@
 ],
 "silent": [
 "OCT RNFL normal, glaucoma suspect.",
-"Will schedule 10-2 and OCT.",
-"On Plaquenil, needs screening.",
 "Dermatochalasis superior field loss, HVF taped/untaped.",
 "Corneal topography normal, tomography no ectasia.",
 "Pentacam tomography normal.",
-"Diabetic retinopathy mild OU.",
-"Order OCT mac and 10-2.",
-"Schedule 10-2 next visit.",
-"Due for Plaquenil screening.",
-"Pt missed Plaquenil testing appointment."
+"Diabetic retinopathy mild OU."
 ],
 "missed": []
 },

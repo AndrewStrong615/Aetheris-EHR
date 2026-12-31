@@ -151,6 +151,33 @@ async function apiLogin(seeded) {
   asked = 0;
   await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/patients/);
   check(asked === 0 && (await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'handed over without a needless question');
+
+  // tests this patient has had none of for long (backend/app/missing_tests.py): said on the list and on the page, before the drops, and gone once one is stored
+  const G = await api('/patients?confirm_new=true', { token: doc, body: { first_name: 'Gunda', last_name: 'Test' + last.slice(6), dob: '1948-03-04' } });
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO problems (clinic_id, patient_id, code, description, source, recorded_at) SELECT clinic_id, patient_id, 'H40.1132', 'Primary open-angle glaucoma', 'technician', now() - interval '900 days' FROM patients WHERE patient_id = ${lit(G.patient_id)}`]);
+  const EG = (await api('/encounters', { token: doc, body: { patient_id: G.patient_id, chief_complaint: 'pressure check' } })).encounter_id, tests = page.getByTestId('missing-tests'), SHOTS = process.env.E2E_SHOTS;
+  await page.goto(`${WEB}/patients`);
+  const row = page.locator(`.one .li[data-patient="${G.patient_id}"]`); await row.getByTestId('wl-tests').waitFor();
+  check((await row.innerText()).includes('Tests to ask the doctor about: Visual field: none stored or billed here'), 'the technician\'s list says which test this patient has had none of');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/list.png` });
+  // ordered elsewhere while another patient arrives: the only line there was goes; the order is closed as not done while that one leaves: it is back
+  const sql = (q) => execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', q]);
+  sql(`INSERT INTO tasks (clinic_id, patient_id, kind, title, role) SELECT clinic_id, patient_id, 'order', 'Visual field 24-2, both eyes', 'technician' FROM patients WHERE patient_id = ${lit(G.patient_id)}`);
+  const Z = await api('/patients?confirm_new=true', { token: doc, body: { first_name: 'Zacharias', last_name: 'Next' + last.slice(6), dob: '1971-08-09' } }), EZ = (await api('/encounters', { token: doc, body: { patient_id: Z.patient_id } })).encounter_id;
+  await row.getByTestId('wl-tests').waitFor({ state: 'detached', timeout: 30000 }); check(true, 'the test is ordered at another desk: the line goes, also when it was the only one');
+  sql(`UPDATE tasks SET status = 'cancelled', done_at = now(), resolution = 'the machine was broken' WHERE patient_id = ${lit(G.patient_id)}`);
+  await api(`/encounters/${EZ}/cancel`, { token: doc, body: { reason: 'opened by mistake', seen: [] } });
+  await row.getByTestId('wl-tests').waitFor({ timeout: 30000 }); check(true, 'the order was not carried out: the line is back');
+  await row.getByTestId('wl-act').or(row.getByRole('button', { name: 'Start intake' })).first().click(); await page.waitForURL(/intake/); await tests.waitFor();
+  let said = await tests.innerText();
+  check(/^No recent test here\. Ask the doctor whether to do it today, before dilating drops\./.test(said) && said.includes('Visual field: none stored or billed here') && said.includes('Glaucoma on the problem list at least since'), 'so does the intake page, with the reason: ' + said.replace(/\s+/g, ' '));
+  check(!(await tests.locator('button, a').count()), 'and orders nothing');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/intake.png` });
+  await page.click('button:has-text("Dilating drops given now")'); check((await tests.innerText()).startsWith('No recent test here. Ask the doctor whether to do it today.'), 'once the drops are in, it no longer says "before dilating drops"');
+  await box('IOP (mmHg) OD').fill('17'); await im.locator('button:has-text("Add images")').click();
+  await im.locator('label:has-text("Type") select').selectOption('visual_field'); await im.locator('label:has-text("Study eye") select').selectOption('OU'); await im.locator('input[type=file]').setInputFiles({ name: 'vf.png', mimeType: 'image/png', buffer: png });
+  await im.locator('label:has-text("Which eye") select').selectOption('OU'); await im.locator('button:text-is("Upload")').click(); await shown('Image stored');
+  await tests.waitFor({ state: 'detached' }); check(await box('IOP (mmHg) OD').inputValue() === '17', 'the field is done and stored: the line goes by itself, and what was typed stays');
   await browser.close();
   console.log(`PASS intake_real (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });

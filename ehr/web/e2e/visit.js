@@ -61,9 +61,13 @@ async function menuItems(page, name) { await page.getByTestId(name).click(); con
 // One entry of a patient: the row itself when it is the only or the first thing, else unfolded in the row. `who`: words of the row (its name), `kind`: the entry's data-testid.
 async function entry(page, kind, who, words) {
   let all = page.locator(`.qlist.one .li[data-testid="${kind}"], .qlist.one .li:has([data-testid="${kind}"])`).filter({ hasText: who }); if (words) all = all.filter({ hasText: words }); const row = all.first(); await row.waitFor();
-  const main = row.and(page.getByTestId(kind)); if (await main.count() && (!words || await main.filter({ hasText: words }).count() && !await row.locator('.thing').filter({ hasText: words }).count())) return main;
-  const at = words ? row.getByTestId(kind).filter({ hasText: words }) : row.getByTestId(kind); await at.first().waitFor({ state: 'attached' });
-  if (!await at.first().isVisible()) await row.getByTestId('row-show').click(); await at.first().waitFor(); return at.first();
+  // Both places in ONE locator, looked up anew at every use: when a list is read again the entry may move from "folded in the row" to "the row itself" (the visit answers a call, the call goes, the booking
+  // stays), and whoever had looked once waited in the old place for good.
+  const main = words ? row.and(page.getByTestId(kind)).filter({ hasText: words, hasNot: page.locator('.thing').filter({ hasText: words }) }) : row.and(page.getByTestId(kind));
+  const at = main.or(words ? row.getByTestId(kind).filter({ hasText: words }) : row.getByTestId(kind)).first(); await at.waitFor({ state: 'attached' });
+  const shut = row.locator('[data-testid=row-show][aria-expanded=false]');
+  for (let i = 0; i < 20 && !await at.isVisible(); i++) { if (await shut.count()) await shut.click({ timeout: 1000 }).catch(() => {}); await page.waitForTimeout(50); }      // it may have become the row itself just now: then there is nothing to unfold
+  await at.waitFor(); return at;
 }
 // What an entry offers behind its three dots (or "What happened?"), and pressing one of them.
 async function offers(page, at) { const b = at.getByTestId('row-menu').first(); if (!await b.count()) return []; await b.click(); const all = await page.getByRole('menuitem').allInnerTexts(); await page.keyboard.press('Escape'); return all.map((x) => x.trim()); }

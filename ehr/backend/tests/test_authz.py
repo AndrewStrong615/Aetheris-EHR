@@ -149,7 +149,8 @@ POLICY = {
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
-    ("GET", "/ask-all"): {"provider"}, ("GET", "/get-ready"): {"provider"},
+    ("GET", "/ask-all"): {"provider"}, ("GET", "/get-ready"): {"provider"}, ("GET", "/missing-tests"): {"technician"},
+    ("GET", "/encounters/{encounter_id}/missing-tests"): {"provider", "technician", "admin"},      # tested in test_missing_tests
     ("POST", "/assistant/read"): {"provider", "technician", "frontdesk", "biller", "admin"},   # tested in test_reader
     ("GET", "/encounters/{encounter_id}/scan-words"): {"provider"},  # dictated words offered as the read (app/scan_reads.py)
     ("GET", "/tasks/overlooked"): {"provider"},

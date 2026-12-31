@@ -11,6 +11,7 @@ import { ChartLists } from "@/components/ChartLists";
 import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
+import { MissingTests } from "@/components/MissingTests";
 import { NextTime } from "@/components/encounter/NextTime";
 import { measured, say, whenFree } from "@/lib/urgent";
 import { Told } from "@/components/UrgentLine";
@@ -44,13 +45,14 @@ export default function Intake() {
   // What the boxes held when they last matched the server. A box that differs from it holds something typed and not saved yet:
   // a reload (after a save, or after an allergy was added below) never touches it.
   const saved = useRef<Record<string, string>>({});
+  const [turn, setTurn] = useState(0);   // the visit was read again, or a scan was added: the tests on file may have changed
   const sent = useRef(0);   // only the newest answer counts: an older one arriving late would blank what was just saved
   const vNow = useRef(v); vNow.current = v;
   const reasonSeen = useRef("");   // the reason on file as this box last showed it; one set by someone else since was never seen
   const askNow = useRef(() => {});
   const load = (n = ++sent.current) => api(`/encounters/${id}`).then((e) => {
     if (n !== sent.current) return;
-    setLost("");
+    setLost(""); setTurn((k) => k + 1);
     const was = saved.current;
     const now = Object.fromEntries([...KEYS, ...EXTRA].map((k) => [k, (k === "chief_complaint" ? e : e.findings)?.[k]?.toString() ?? ""]));
     saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
@@ -196,6 +198,7 @@ export default function Intake() {
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}
           <a className="btn" style={{ marginTop: 8 }} href={link("/patients")}>Mark it done on the patient list</a>
         </div>)}
+      {!locked && <MissingTests id={id} turn={turn} drops={!!v.dilation_time} />}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       {!locked && words.length > 0 && <div className="urgline" style={{ margin: "0 0 14px" }} data-testid="urgent-words"><b>Urgent: {say({ reasons: words })}</b><span>{enc.urgent.noted_by ? `${enc.urgent.noted_by} has seen this.` : "On top of the doctor's list until they begin."}</span></div>}
       {!locked && <Told e={enc} />}
@@ -233,7 +236,7 @@ export default function Intake() {
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
       </fieldset>
-      <div className="box" id="images" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={setUploading} /></div>
+      <div className="box" id="images" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={(open) => { setUploading(open); if (!open) setTurn((k) => k + 1); }} changed={() => setTurn((k) => k + 1)} /></div>
     </Shell>
   );
 }

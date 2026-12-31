@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, get_ready, imaging, join_charts, letters, listen, look_up, main, med_list, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, spoken_words, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, get_ready, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, spoken_words, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -252,7 +252,7 @@ class Db:
                 (r"SELECT .* FROM iop_targets ", list),          # and no target pressures in the demo
                 (r"SELECT note_id, encounter_id, kind, content FROM notes", lambda: [n for n in c["notes"] if n["encounter_id"] in args[0] and n["kind"] != "ai_draft"]),
                 (r"SELECT n\.note_id, n\.encounter_id, n\.kind, n\.content, n\.transcript", lambda: [{**n, "written": n["created_day"], "on": x["date_of_service"]} for x in before for n in notes(x["encounter_id"], "signed", "amendment")]),
-                (r"SELECT c\.claim_id, c\.encounter_id, c\.cpt_codes FROM billing_claims", lambda: [x for x in c["claims"] if not x.get("superseded_at")]),
+                (r"SELECT c\.claim_id, c\.encounter_id, c\.cpt_codes, c\.frequency_code, c\.clearinghouse_status FROM billing_claims", lambda: [x for x in c["claims"] if not x.get("superseded_at")]),
                 (r"SELECT treatment_id, code, name, eye, drug, done_on FROM treatments", lambda: sorted(given, key=lambda t: (t["done_on"], str(t["treatment_id"])))),
                 (r"SELECT treatment_id, name, note, coalesce\(done_on", lambda: [{**t, "on": t["done_on"] or t["recorded_day"]} for t in given]),
                 (r"SELECT \* FROM treatments ", lambda: sorted((t for t in given if t["eye"] in (args[1], "NA") and t["encounter_id"] != now and min(args[2], args[3] - dt.timedelta(days=args[4])) <= t["done_on"] <= args[5]), key=lambda t: t["done_on"])),
@@ -268,7 +268,7 @@ class Db:
                 (r"SELECT appointment_id, starts_at::date AS day, status FROM appointments", lambda: sorted(({**a, "day": a["starts_day"]} for a in c["appointments"] if a["status"] in ("no-show", "left") and args[1] < a["starts_day"] and (a["starts_day"] < args[2] or args[3] and a["starts_day"] == args[4] and str(a["encounter_id"]) != str(args[5]))), key=lambda a: a["starts_at"])),
                 (r"SELECT appointment_id, reason, starts_at::date AS on FROM appointments", lambda: [{**a, "on": a["starts_day"]} for a in c["appointments"] if a["reason"] and a["status"] in ("scheduled", "checked-in")]),
                 (r"SELECT EXISTS \(SELECT 1 FROM recalls", lambda: [{"yes": ahead()}]),
-                (r"SELECT task_id, title, detail, resolution, status", lambda: [{**t, "done": t["done_day"], "made": t["created_day"]} for t in c["tasks"]])):
+                (r"SELECT task_id, (?:kind, )?title, detail, resolution, status", lambda: [{**t, "done": t["done_day"], "made": t["created_day"]} for t in c["tasks"]])):
             if re.match(pattern, q):
                 return rows()
 
@@ -584,6 +584,7 @@ CALLS = {
     "rename-plan": (dict, lambda conn, e, b, u: own_plans.rename_plan(b["plan_id"], own_plans.Name(name=b["name"]), u, conn)),
     "remove-plan": (dict, lambda conn, e, b, u: own_plans.remove_plan(b["plan_id"], u, conn)),
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
+    "missing-tests": (dict, lambda conn, e, b, u: {"tests": missing_tests.of(conn, {**conn.v["patient"], **conn.v["encounter"]}, "technician", db.today(conn))}),      # for the technician, before the doctor comes in
     "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
     "get-ready": (dict, lambda conn, e, b, u: _get_ready(conn, u)),      # the day's patients, before the first one comes in
     "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls

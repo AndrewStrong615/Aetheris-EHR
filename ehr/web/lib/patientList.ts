@@ -5,7 +5,7 @@ export const GROUPS: Group[] = ["first", "here", "day", "away", "none", "done"];
 /** rank, then `at` (a day or a moment): the order inside a group, the lowest and the oldest first. `at` "": not known, after the others of its rank. */
 /** here: the patient is in the clinic now, and this is their visit or booking of today: their row says that first, and an urgent task about them behind it (the row stands among the first all the same).
  *  held: the group it had when the list last stood still by itself (hold). */
-export type Entry = { key: string; pid: string | null; group: Group; rank: number; at: string; here?: boolean; gone?: boolean; held?: Group };
+export type Entry = { key: string; pid: string | null; group: Group; rank: number; at: string; here?: boolean; gone?: boolean; held?: Group; grown?: string };   // grown: words of this entry that arrive after its row and may push the rows below it down
 export type Row<T extends Entry> = { id: string; group: Group; items: T[] };   // items[0] is what the row says first
 
 const moment = (s: string) => (s ? s.length === 10 ? new Date(s + "T00:00:00").getTime() : new Date(s).getTime() : Infinity);
@@ -33,7 +33,7 @@ export function hold<T extends Entry>(was: Row<T>[], entries: T[], same: (was: T
 }
 
 /** Which rows, and what stands on each: when this changes, something has moved under the finger. */
-export const shape = (rows: Row<Entry>[]) => rows.map((r) => `${r.group} ${r.id}: ${r.items.map((e) => e.key).join(" ")}`).join("\n");
+export const shape = (rows: Row<Entry>[]) => rows.map((r) => `${r.group} ${r.id}: ${r.items.map((e) => e.key + (e.grown ?? "")).join(" ")}`).join("\n");
 
 /** The number beside "Patients": people who need this role now (and tasks about nobody). The same person is one, whatever is open for them. */
 export const people = (...lists: any[][]) => new Set(lists.flat().map((x) => x.patient_id ?? x.task_id)).size;

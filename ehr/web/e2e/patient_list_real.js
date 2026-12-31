@@ -43,6 +43,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     add(await g('/tasks'), 'a task', (x) => [x.title]);
     if (clinical || role === 'admin') add(await g('/encounters'), 'a visit of today', () => []);
     if (role === 'provider') { add(await g('/encounters/unsigned'), 'a visit not signed', (x) => [x.note_started ? 'note not signed' : x.left_unseen ? 'left before being seen' : 'no note yet']); add(await g('/imaging/unread'), 'an unread scan', () => []); add(await g('/tasks/overlooked'), 'work past its time', (x) => [x.title]); add(await g('/calls'), 'a call', (x) => [x.said]); }
+    if (role === 'technician') add(await g('/missing-tests'), 'tests to ask about', (x) => ['Tests to ask the doctor about', ...x.tests.map((t) => t.text)]);
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
@@ -82,6 +83,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     const L = await visit(lea, 'pressure'); await sign(L, 'Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 4 weeks.');
     sql(`INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role) SELECT clinic_id, patient_id, encounter_id, 'referral', 'Refer to retina', 'OU', 'frontdesk' FROM encounters WHERE encounter_id = ${lit(L)}`);
     sql(`UPDATE tasks SET due_on = current_date - 40, created_at = now() - interval '45 days' WHERE patient_id = ${lit(lea)}; UPDATE recalls SET due_on = current_date - 3 WHERE patient_id = ${lit(lea)}`);
+    sql(`INSERT INTO problems (clinic_id, patient_id, code, description, source, recorded_at) SELECT clinic_id, patient_id, 'H40.1132', 'Primary open-angle glaucoma', 'technician', now() - interval '900 days' FROM patients WHERE patient_id = ${lit(rita)}`);
     const past = await book(per, `${day(1)}T15:00:00Z`, 'glasses'); sql(`UPDATE appointments SET starts_at = now() - interval '2 days' WHERE appointment_id = ${lit(past)}`);
     await book(clo, `${day(9)}T15:00:00Z`, 'check'); shut = (await api('/clinic/closures', { token: T.admin, body: [{ from_day: day(9), to_day: day(9), label: 'Painting' }] })).closures.find((c) => c.from_day === day(9)).closure_id;
     await someone('Mia', { dob: '1957-08-17', phone: '214-555-0177' });
@@ -96,7 +98,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     // ---- L2: a day, step by step; Lea (four things already) is booked for today, too
     const late = `${day(0)}T23:45:00Z`, A = await book(rita, late, 'pressure check'), B = await book(lea, late, 'follow-up'), C = await book(bo, late, 'dry eye'); await nobodyLost('L2 three bookings');
     check(await group('frontdesk', rita) === 'day', 'booked: among the bookings of today');
-    const R = (await api(`/appointments/${A}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter; await nobodyLost('one is checked in'); check(await group('provider', rita) === 'here' && await group('technician', rita) === 'here', 'here now, for the doctor and the technician');
+    const R = (await api(`/appointments/${A}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter; await nobodyLost('one is checked in'); check(await group('provider', rita) === 'here' && await group('technician', rita) === 'here', 'here now, for the doctor and the technician'); check((await api('/missing-tests', { token: T.technician })).some((x) => x.patient_id === rita), 'with a test nobody has done for long, which the technician reads there');
     await api(`/encounters/${R.encounter_id}/findings`, { method: 'PUT', token: T.technician, body: { iop_od: 44, iop_os: 16 } }); await nobodyLost('a pressure of 44'); check(await group('provider', rita) === 'first', 'measured and urgent: on top');
     await api(`/encounters/${R.encounter_id}/intake-done`, { token: T.technician, method: 'POST' }).catch(() => sql(`UPDATE encounters SET intake_done_at = now() WHERE encounter_id = ${lit(R.encounter_id)}`)); await nobodyLost('sent to the doctor');
     await api(`/appointments/${C}/status`, { token: T.frontdesk, body: { status: 'no-show' } }); await nobodyLost('one did not come'); check(await group('frontdesk', bo) !== 'done', 'who did not come has a return visit to book: not folded away with what is over');

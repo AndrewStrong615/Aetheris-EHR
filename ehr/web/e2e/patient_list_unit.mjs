@@ -20,6 +20,7 @@ for (let n = 0; n < Number(process.env.N ?? 4000); n++) {
   }
   const top = (r) => [...r.items].sort(compare)[0];
   for (let k = 1; k < rows.length; k++) assert.ok(compare(top(rows[k - 1]), top(rows[k])) <= 0, "in order");
+  if (all.length) assert.notEqual(shape(arrange(all.map((e, i) => (i ? e : { ...e, grown: "Visual field: none" })))), shape(arrange(all)), "words that arrive later move the rows below: noticed like any other move");
   if (want.size === all.length) assert.equal(shape(arrange([...all].reverse())), shape(rows), "whatever answers first, the list is the same");
   // somebody types: some entries end, some change, some are new
   const later = [...all.filter(() => rnd() < 0.7).map((e) => ({ ...e, group: one(GROUPS), changed: true })), ...some(int(6)).map((e) => ({ ...e, key: "n" + e.key }))];

@@ -1,9 +1,11 @@
 "use client";
 // The visits of the day, for whoever sees or measures patients (GET /encounters is the clinic's whole day, so nothing here says "my"), and for a physician their own visits of earlier
 // days that were never signed, with those of a physician who no longer can (GET /encounters/unsigned).
+// The technician also sees which tests a patient who waits for them has had none of for long (GET /missing-tests), so that one can still be done before the doctor comes in.
 // Urgent patients (a measurement, or the words they came with) stand first for the physician, also while the technician still has them; for the technician those with urgent words (lib/urgent.ts).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, claim, errText, go, type Role } from "@/lib/api";
+import type { Missing } from "@/components/MissingTests";
 import { saidNone } from "@/components/ChartLists";
 import { TryAgain } from "@/components/TryAgain";
 import { Reason } from "@/components/UrgentLine";
@@ -22,10 +24,15 @@ function Why({ e, other }: { e: any; other?: string | null }) {
   return !e.urgent ? null : <><span className={e.urgent.first ? "urgt" : "warn"} data-testid="urgent-why">{say(e.urgent)}</span>{e.urgent.noted_by && ` · noted by ${e.urgent.noted_by}`}{other && ` · ${other}`} · </>;
 }
 
+/** What the technician reads behind the reason. The chart of one patient that could not be read says so; the others are there all the same. */
+const Tests = ({ x }: { x?: { tests: Missing[]; failed: boolean } }) => (!x ? null : <span className="calm" data-testid="wl-tests"> · {x.failed ? "Tests on file could not be read" : <><b>Tests to ask the doctor about:</b> {x.tests.map((t) => t.text).join("; ")}</>}</span>);
+const TESTS_AGAIN = 60000;      // ms: read again when somebody has come or gone, and once a minute: a scan was filed, a list was changed
+
 export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null } {
   const [rows, setRows] = useState<any[] | null>(null), [late, setLate] = useState<any[] | null>(null);   // late: earlier days' visits still to sign; null = not known yet
   const [lateErr, setLateErr] = useState(false), [lost, setLost] = useState("");   // lost: why today could not be loaded
   const [, tick] = useState(0), [loads, setLoads] = useState(0);   // loads: bumped by every refresh; the next patient's details are fetched anew with it
+  const [tests, setTests] = useState<Record<string, { tests: Missing[]; failed: boolean }>>({}), [noTests, setNoTests] = useState(""), readTests = useRef<() => unknown>(() => {});
   const now = useRef<() => unknown>(() => {});   // reads the day again
   const tech = me === "technician", doctor = me === "provider", uid = claim("sub");
   useEffect(() => {
@@ -54,6 +61,21 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
     return () => { sent++; clearInterval(t); clearInterval(m); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, []);
 
+  const waiting = tech ? (rows ?? []).filter((e) => stage(e) === "intake").map((e) => e.encounter_id).sort().join(" ") : "";
+  useEffect(() => {
+    if (!on || !waiting) return;
+    let sent = 0, running = 0;      // only the newest request counts: neither an older one that answers late, nor one from before somebody came
+    const load = () => {
+      const n = ++sent; running++;
+      return api<any[]>("/missing-tests", { background: true })
+        .then((r) => whenFree(() => { if (n === sent) { setNoTests(""); setTests(Object.fromEntries(r.map((x) => [x.encounter_id, x]))); } }))
+        .catch((x) => whenFree(() => { if (n === sent) setNoTests(errText(x)); })).finally(() => running--);
+    };
+    readTests.current = load; void load();
+    const t = setInterval(() => running || void load(), TESTS_AGAIN);
+    return () => { sent++; clearInterval(t); };
+  }, [on, waiting]);
+
   const mine = tech ? "intake" : "ready", since = (e: any) => (done(e) ? e.signed_at : e.intake_done_at && !tech ? e.intake_done_at : e.created_at) ?? "";
   const top = (e: any) => waitsFirst(e, tech) && !(tech && e.left_unseen);
   const sorted = [...(rows ?? [])].sort((a, b) => Number(top(b)) - Number(top(a)) || String(since(a)).localeCompare(String(since(b))));   // who has waited longest first
@@ -68,8 +90,9 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
     return {
       key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group, here: !done(e) && !e.left_unseen && !(tech && st !== "intake"), rank: group === "here" ? (e === next ? 0 : st === mine ? 1 : 2) : 0, at: since(e), next: e === next, testid: "wl-row", visit: () => open(e),
       what: done(e) ? "seen today" : st === "left" ? "left before being seen" : "here now", time: done(e) ? clock(e.signed_at) : st === "left" ? clock(e.created_at) : wait != null ? span(wait) : "", long: wait != null && wait >= LONG_WAIT,
-      line: <><Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" /><Told e={e} /></>, facts: tech ? undefined : () => <Facts key={e.encounter_id} id={e.encounter_id} refresh={loads} />,
+      line: <><Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" />{st === "intake" && <Tests x={tests[e.encounter_id]} />}<Told e={e} /></>, facts: tech ? undefined : () => <Facts key={e.encounter_id} id={e.encounter_id} refresh={loads} />,
       pill: st === "ready" ? ["ready" + (tech ? " for doctor" : ""), tech ? "" : "ok"] : st === "intake" ? [tech ? "needs intake" : "with technician", "info"] : st === "left" ? ["left before being seen", "warn"] : [st],
+      grown: st === "intake" && tests[e.encounter_id] ? JSON.stringify(tests[e.encounter_id]) : "",      // these words come after the row and make it higher: a press right then was meant for what stood there
       act: { label: tech && st === "intake" ? "Start intake" : done(e) || tech ? "Open" : st === "left" ? "Finish or cancel" : "Open visit", run: () => open(e) },
     };
   });
@@ -80,7 +103,8 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
   }));
   return { items: [...today, ...old], rows, busy: false, ready: !on || (rows !== null || !!lost) && (!doctor || late !== null || lateErr), lost: !!lost || !!lateErr, head: on && <>
     <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />
-    <TryAgain what="Could not check for unsigned visits from earlier days." err={lateErr ? "Trying again." : ""} again={() => now.current()} /></> };
+    <TryAgain what="Could not check for unsigned visits from earlier days." err={lateErr ? "Trying again." : ""} again={() => now.current()} />
+    {waiting && <TryAgain what="Could not check for missing tests." err={noTests} again={() => readTests.current()} />}</> };
 }
 
 // Vision, pressure and allergies of the next patient, from the encounter itself (GET /encounters/{id}), the same answer the visit screen opens with.
