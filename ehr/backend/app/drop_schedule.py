@@ -105,19 +105,24 @@ _OINTMENT = re.compile(r"\b(?:ointment|oint|ung)\b", re.I)
 TODAY = ("New", "Prescribed today", "Changed")
 ASK = "Ask us before you leave"
 # A name may hold directions or a remark ("latanoprost (hold)", "Pred Forte weekends", "moxifloxacin - start after surgery"): every word of it has to be part of a name.
-_FORMS = set("""ophthalmic eye drop drops solution suspension emulsion ointment oint ung gel forming gel-forming xe gfs pf preservative free preservative-free p z u x ls acetate phosphate sodium maleate hydrochloride hcl tartrate hemihydrate besylate etabonate
+_FORMS = set("""ophthalmic eye drop drops solution suspension emulsion ointment oint ung gel forming gel-forming xe gfs pf preservative free preservative-free p z u ls acetate phosphate sodium maleate hydrochloride hcl tartrate hemihydrate besylate etabonate
 mesylate dimesylate tromethamine fumarate sulfate and in ext extended generic otc brand percent sol soln susp opth ophth tears artificial lubricant lubricating lubricant sterile hydrate bromide nitrate nf usp mg ml g gram mcg per units iu""".split())
 _NO_DROP = set("lid lids scrub scrubs wipes shampoo compress compresses warm cold cool hygiene contact lens lenses shield patch plug plugs wash eyewash mask bruder grid amsler balanced salt areds vitamin vitamins omega".split())
 _NAMES = {w for n in [*cds.NAMES, *re.split(r",\s*", drug_labels.OTHER)] for w in re.findall(r"[a-z]+", n.lower())} - _NO_DROP
 
 
+_NUMBERS = re.compile(r"\b\d*\.?\d+\s?%|\b128\b|\b\d*\.\d+\b|\b[\d,]+ units\b(?:\s?(?:/|per )\s?(?:g|gram|ml)\b)?|\b\d+(?:\.\d+)?\s?ml\b")
+
+
 def plain_name(name: str) -> bool:
-    return all(w in _NAMES or w in _FORMS for w in re.findall(r"[a-z]+", name.lower())) and not re.search(r"[:;?!]", name)
+    """Only a name, its strength and its form. Any other number may be how often or how long: "latanoprost x 7", "Pred Forte 4-3-2-1"."""
+    bare = _NUMBERS.sub(" ", _PER_ML.sub(" ", name.lower()))
+    return all(w in _NAMES or w in _FORMS for w in re.findall(r"[a-z]+", bare)) and not re.search(r"[\d:;?!]", bare)
 
 
-def sheet(medicines: list[dict], twice, elsewhere_, unsure=frozenset(), others=()) -> tuple[dict | None, list[str]]:
+def sheet(medicines: list[dict], twice, elsewhere_, unsure=frozenset(), others=(), visit=None) -> tuple[dict | None, list[str]]:
     """(the sheet or None, what the desk has to know). `medicines`: the page's table. `twice(a, b)`: do both bottles hold the same drug, or two of one kind? `elsewhere_(name, eye)`: no drop for home (a tablet, an injection of the clinic).
-    `unsure`: names of lines the patient uses differently than the list says. `others`: what the page lists without a table ("Artificial tears"): named, so that nobody takes the sheet for all they have."""
+    `unsure`: names of lines the patient uses differently than the list says. `others`: what the page lists without a table ("Artificial tears"): named, so that nobody takes the sheet for all they have. `visit`: its day."""
     rows, stop, elsewhere, tell = [], [], [], []
     for m in medicines:
         name, eye = m["name"], m["eye"]
@@ -151,7 +156,8 @@ def sheet(medicines: list[dict], twice, elsewhere_, unsure=frozenset(), others=(
                 tell.append(f"{name}: a course in steps that began before this visit ({m['how']}). Ask the physician at which step the patient is, and write it on the eye drop sheet.")
             else:
                 row["steps"] = steps
-                row["since"] = m["was"] if steps and steps[0]["when"] and m["status"] not in TODAY else None
+                if steps and steps[0]["when"]:                              # the page may be printed days later, or hang there for weeks
+                    row["since"] = m["was"] if m["status"] not in TODAY else visit and f"Prescribed on {visit}"
     form, ointment = lambda r: bool(_LAST.search(r["name"])), lambda r: bool(_OINTMENT.search(r["name"]))
     sides = lambda r: {"right eye", "left eye"} if r["eye"] in ("both eyes", "") else {r["eye"]}
     for i, a in enumerate(rows):
