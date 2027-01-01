@@ -130,7 +130,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   async function take(a: any, method: string) {
     if (busy) return;
     setBusy(true); setMsg(null);
-    try { await api(`/patients/${a.patient_id}/payments`, { body: { payment_id: taking!.id, amount: Number(a.copay_due), method } }); setTook({ text: `Took ${money(a.copay_due)} from ${a.first_name} ${a.last_name}, ${method}.`, id: taking!.id }); setTaking(null); }
+    try { await api(`/patients/${a.patient_id}/payments`, { body: { payment_id: taking!.id, amount: Number(a.copay_due), method, copay_of: a.encounter_id } }); setTook({ text: `Took ${money(a.copay_due)} from ${a.first_name} ${a.last_name}, ${method}.`, id: taking!.id }); setTaking(null); }
     catch (x) { setMsg({ text: `${a.last_name}: ${errText(x)}`, cls: "bad" }); }
     await load(); setBusy(false);
   }
@@ -153,7 +153,8 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     const seen = seenBy(a), out = seen && (DEMO || a.checked_out), who = `${a.first_name} ${a.last_name}`, over = out || ["no-show", "cancelled", "left"].includes(a.status);
     const act: Act | undefined = a.status === "scheduled" && a.days_away === 0 ? { label: "Check in", aria: `Check in ${who}`, run: () => checkIn(a) } : a.status === "left" && a.days_away === 0 ? { label: "Still here", aria: `Still here: ${who}`, run: () => mark(a, "checked-in") }
       : seen && !DEMO && !out ? { label: "Check out", aria: `Check out and print the summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }
-      : mayTake && a.copay_due && a.status === "checked-in" && !seen ? { label: `Take ${money(a.copay_due)}`, aria: `Take the copay of ${who}, ${money(a.copay_due)}`, off: busy, open: taking?.of === a.appointment_id, run: () => { setTook(null); setTaking(taking?.of === a.appointment_id ? null : { of: a.appointment_id, id: crypto.randomUUID() }); } } : undefined;
+      : mayTake && a.copay_due && a.status === "checked-in" && !seen ? { label: `Take ${money(a.copay_due)}`, aria: `Take the copay of ${who}, ${money(a.copay_due)}`, off: busy, open: taking?.of === a.appointment_id, run: () => { setTook(null); setTaking(taking?.of === a.appointment_id ? null : { of: a.appointment_id, id: crypto.randomUUID() }); } }
+      : mayTake && !a.copay_due && a.copay_open && a.status === "checked-in" && !seen ? { label: `Copay ${money(a.copay_open)}`, aria: `Copay of ${who}, ${money(a.copay_open)}: the account is not at zero, look at it first`, run: () => go(`/patient?id=${a.patient_id}#account`) } : undefined;
     // someone who comes on another day is moved to today first, then checked in
     const menu: Act[] = a.status === "scheduled" ? [...(a.days_away >= 0 ? [{ label: "Move", off: busy, run: () => move(a) }] : []), ...(a.days_away <= 0 ? [{ label: "No-show", run: () => mark(a, "no-show") }] : []), { label: "Cancel", run: () => mark(a, "cancelled") }]
       : a.status === "checked-in" && !seen && !a.note_started ? [{ label: "Left", run: () => left(a) }] : out && !DEMO ? [{ label: "Print summary", aria: `Print summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }] : [];

@@ -220,6 +220,133 @@ def test_two_workers_at_once_do_everything_once(env, h):
     assert all(len(desk_list(env, h, a["patient_id"])) == 1 for a in missed)
 
 
+# ---------- what the separate reviewer found
+
+def test_checked_in_and_cancelled_by_the_doctor_did_come(env, h):
+    a = booking(env, h, 0, hour=23)
+    eid = check_in(env, h, a)
+    r = env["client"].post(f"/encounters/{eid}/cancel", headers=h["provider"], json={"reason": "sent to the emergency room"})
+    assert r.status_code == 200, r.text
+    assert state(env, a) == "scheduled"
+    owner_rows_do(env, "UPDATE appointments SET starts_at = starts_at - interval '1 day', created_at = created_at - interval '9 days' WHERE appointment_id = %s", a["appointment_id"])
+    owner_rows_do(env, "UPDATE encounters SET date_of_service = date_of_service - 1 WHERE encounter_id = %s", eid)
+    came(env, h, -1, 3)
+    assert run(env)["missed"] == 0
+
+
+def other_doctor(env):
+    pid = str(uuid.uuid4())
+    owner_rows_do(env, "INSERT INTO users (user_id, clinic_id, email, full_name, role, password_hash) SELECT %s, clinic_id, %s, 'Second Doctor', 'provider', password_hash FROM users WHERE email = 'provider@demo.example'", pid, pid + "@demo.example")
+    return pid
+
+
+def test_each_doctors_day_counts_for_itself(env, h):
+    ill = other_doctor(env)
+    came(env, h, -1, 6)
+    theirs = [booking(env, h, -1) for _ in range(5)]
+    for a in theirs:
+        owner_rows_do(env, "UPDATE appointments SET provider_id = %s WHERE appointment_id = %s", ill, a["appointment_id"])
+    assert run(env)["missed"] == 0
+    # that doctor saw most of them, but their account is closed now: nobody could have checked the last one in
+    for a in theirs[1:]:
+        owner_rows_do(env, "UPDATE appointments SET status = 'checked-in' WHERE appointment_id = %s", a["appointment_id"])
+    owner_rows_do(env, "UPDATE users SET disabled_at = now() WHERE user_id = %s", ill)
+    assert run(env)["missed"] == 0
+    owner_rows_do(env, "UPDATE users SET disabled_at = NULL WHERE user_id = %s", ill)
+    assert run(env)["missed"] == 1
+
+
+def test_work_on_an_odd_day_does_not_turn_the_rule_off(env, h):
+    came(env, h, -1, 3)
+    open_ = [booking(env, h, -1) for _ in range(5)]
+    assert run(env)["missed"] == 0
+    for a, s in zip(open_, ("no-show", "no-show", "cancelled")):
+        assert env["client"].post(f"/appointments/{a['appointment_id']}/status", headers=h["frontdesk"], json={"status": s}).status_code == 200
+        assert run(env)["missed"] == 0
+
+
+def test_a_missed_friday_can_be_taken_back_on_monday(env, h):
+    came(env, h, -1)
+    a = booking(env, h, -1)
+    assert run(env)["missed"] == 1
+    owner_rows_do(env, "UPDATE desk_actions SET done_at = done_at - interval '3 days'")
+    [x] = get(env, h, "/desk/done")["rows"]
+    assert x["can_undo"] and not x["today"]
+    assert env["client"].post(f"/desk/actions/{x['action_id']}/undo", headers=h["frontdesk"]).status_code == 200
+    assert state(env, a) == "scheduled" and get(env, h, "/desk/done")["rows"] == []
+
+
+@pytest.mark.parametrize("why", ["came early", "follow-up over", "second chart"])
+def test_seen_in_another_way_is_left_to_a_person(env, h, why):
+    came(env, h, -1, 3)
+    a = booking(env, h, -1)
+    if why == "came early":
+        eid = env["client"].post("/encounters", headers=h["provider"], json={"patient_id": a["patient_id"]}).json()["encounter_id"]
+        owner_rows_do(env, "UPDATE encounters SET date_of_service = current_date - 3 WHERE encounter_id = %s", eid)
+    if why == "follow-up over":
+        pid, eid, r = signed_plan(env, h)
+        owner_rows_do(env, "UPDATE recalls SET status = 'closed', closed_reason = 'seen elsewhere', done_at = now(), done_by = (SELECT user_id FROM users LIMIT 1) WHERE recall_id = %s", r["recall_id"])
+        owner_rows_do(env, "UPDATE appointments SET recall_id = %s WHERE appointment_id = %s", r["recall_id"], a["appointment_id"])
+    if why == "second chart":
+        name = owner_rows(env, "SELECT last_name FROM patients WHERE patient_id = %s", a["patient_id"])[0]["last_name"]
+        twin = patient(env, h)
+        eid = env["client"].post("/encounters", headers=h["provider"], json={"patient_id": twin}).json()["encounter_id"]
+        owner_rows_do(env, "UPDATE patients SET last_name = upper(%s) WHERE patient_id = %s", name, twin)
+        owner_rows_do(env, "UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = %s", eid)
+    assert run(env)["missed"] == 0 and state(env, a) == "scheduled"
+
+
+def test_an_inactive_plan_stays_on_the_list_when_the_booking_changes(env, h):
+    pid = patient(env, h, member="X1")
+    a = booking(env, h, 2, pid=pid)
+    assert run(env)["checked"] == 1
+    assert env["client"].post(f"/appointments/{a['appointment_id']}/status", headers=h["frontdesk"], json={"status": "cancelled"}).status_code == 200
+    b = booking(env, h, 3, pid=pid)
+    run(env)
+    assert [x["appointment_id"] for x in get(env, h, "/desk/insurance")] == [b["appointment_id"]]
+    assert env["client"].post(f"/desk/insurance/{b['appointment_id']}/known", headers=h["frontdesk"]).status_code == 200
+    assert get(env, h, "/desk/insurance") == []
+
+
+def test_one_patient_who_cannot_be_asked_about_holds_up_nobody(env, h, monkeypatch):
+    bad, all_ = patient(env, h), [patient(env, h) for _ in range(6)]
+    for p in [bad, *all_]:
+        booking(env, h, 1, pid=p)
+    real = desk.check_eligibility
+
+    def ask(conn, pid):
+        if str(pid) == bad:
+            raise RuntimeError("no answer")
+        return real(conn, pid)
+    monkeypatch.setattr(desk, "check_eligibility", ask)
+    assert run(env)["checked"] == 6
+    assert "1 patient could not be checked" in get(env, h, "/desk/done")["trouble"]
+
+
+def test_standing_still_is_said(env, h):
+    assert get(env, h, "/desk/done")["trouble"] is None and get(env, h, "/desk/done")["ran"] is None
+    owner_rows_do(env, "UPDATE clinics SET desk_agent_ran = now() - interval '9 days'")
+    assert "has not run since" in get(env, h, "/desk/done")["trouble"]
+    assert run(env) is not None and get(env, h, "/desk/done")["trouble"] is None
+
+
+def test_two_desks_take_one_copay_once(env, h):
+    import threading
+    a = booking(env, h, 0, hour=23)
+    eid = check_in(env, h, a)
+    i, out = str(uuid.uuid4()), []
+    take = lambda n: out.append(env["client"].post(f"/patients/{a['patient_id']}/payments", headers=h["frontdesk"], json={"payment_id": n, "amount": 40, "method": "cash", "copay_of": eid}).status_code)
+    ts = [threading.Thread(target=take, args=(n,)) for n in (i, str(uuid.uuid4()), str(uuid.uuid4()))]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert sorted(out) == [201, 409, 409]
+    assert owner_rows(env, "SELECT count(*) AS n FROM patient_payments WHERE patient_id = %s", a["patient_id"]) == [{"n": 1}]
+    if owner_rows(env, "SELECT 1 FROM patient_payments WHERE payment_id = %s", i):
+        take(i)
+        assert out[-1] == 201      # the same press again after a lost answer
+    other = booking(env, h, 0, hour=22)
+    assert env["client"].post(f"/patients/{other['patient_id']}/payments", headers=h["frontdesk"], json={"payment_id": str(uuid.uuid4()), "amount": 40, "method": "cash", "copay_of": eid}).status_code == 409
+
+
 # ---------- the copay, and check out
 
 def check_in(env, h, a):
@@ -267,6 +394,16 @@ def test_no_copay_when_nobody_can_be_sure(env, h, why):
     assert due(env, h, a, eid) is None
 
 
+def test_a_copay_beside_an_open_account_is_said_and_not_taken_by_itself(env, h):
+    a = booking(env, h, 0, hour=23)
+    i = pay(env, h, a["patient_id"], 40)
+    owner_rows_do(env, "UPDATE patient_payments SET taken_at = taken_at - interval '30 days' WHERE payment_id = %s", i)
+    eid = check_in(env, h, a)
+    x = get(env, h, f"/encounters/{eid}/checkout")
+    assert x["copay_due"] is None and float(x["copay_open"]) == 40 and float(x["balance"]) == -40
+    assert float(next(y for y in get(env, h, "/appointments") if y["appointment_id"] == a["appointment_id"])["copay_open"]) == 40
+
+
 def test_check_out_names_the_return_visits(env, h):
     pid, eid, r = signed_plan(env, h)
     x = get(env, h, f"/encounters/{eid}/checkout")
@@ -291,7 +428,7 @@ def test_random_days(env, h):
                 day.append((a["appointment_id"], s))
             open_ = [i for i, s in day if s == "scheduled"]
             rest = [s for _, s in day if s in ("checked-in", "left")]
-            if "checked-in" in rest and len(open_) <= len(rest):
+            if "checked-in" in rest and 2 * len(rest) >= len(day):
                 want |= set(open_)
             all_ += day
         run(env)

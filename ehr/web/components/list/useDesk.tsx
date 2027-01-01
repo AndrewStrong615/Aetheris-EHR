@@ -35,13 +35,13 @@ export function useDesk(wanted: boolean, again: () => unknown): Source & { line:
     menu: [{ label: "Ask the insurer again", off: busy, run: () => press(`/patients/${a.patient_id}/eligibility`, undefined, setMsg, `Asked again about ${nameOf(a)}: if the plan is active now, the row is gone.`) },
       { label: "The patient knows", off: busy, run: () => press(`/desk/insurance/${a.appointment_id}/known`, undefined, setMsg, `${nameOf(a)}: nobody is reminded before this visit any more.`) }] }));
 
-  const admin = role() === "admin", list = (done?.rows ?? []) as any[], missed = list.filter((x) => x.kind === "missed"), plans = list.filter((x) => x.kind === "insurance"), bad = plans.filter((x) => x.result === "inactive"), good = plans.filter((x) => x.result === "active");
+  const admin = role() === "admin", list = (done?.rows ?? []) as any[], today = list.filter((x) => x.today), missed = list.filter((x) => x.kind === "missed"), plans = list.filter((x) => x.kind === "insurance"), bad = plans.filter((x) => x.result === "inactive"), good = plans.filter((x) => x.result === "active");
   const name = (x: any) => <a className="nmlink" href={link(`/patient?id=${x.patient_id}`)}>{nameOf(x)}</a>;
   const flip = (to: boolean) => press("/desk/agent", { method: "PUT", body: { on: to } }, setSaid, to ? "Switched on. It begins within ten minutes." : "Switched off. Nothing is done by itself any more: missed visits and insurance stand where the staff did them before.");
   const show = on && done && (list.length > 0 || done.trouble || admin);
   const line = show && <section className="didit" data-testid="desk-done">
     <button type="button" className="fold1" aria-expanded={open} onClick={() => setOpen(!open)}><i className="tri" aria-hidden="true" />
-      <span>{!done.on ? "The front desk agent is off" : list.length ? `${list.length} thing${list.length === 1 ? " was" : "s were"} done for you today` : done.trouble ? "The front desk agent has stopped" : "Nothing was done by itself today"}</span>{done.on && done.trouble && <b className="warn">Look</b>}</button>
+      <span>{!done.on ? "The front desk agent is off" : today.length ? `${today.length} thing${today.length === 1 ? " was" : "s were"} done for you today` : list.length ? `${list.length} missed visit${list.length === 1 ? "" : "s"} marked for you this week` : done.trouble ? "The front desk agent has stopped" : !done.ran ? "The front desk agent has not begun yet" : "Nothing was done by itself today"}</span>{done.on && done.trouble && <b className="warn">Look</b>}</button>
     {open && <div className="card">
       {done.trouble && <p className="warn" role="status">{done.trouble}</p>}
       <Say m={said?.text ? said : null} />

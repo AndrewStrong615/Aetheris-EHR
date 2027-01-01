@@ -1896,13 +1896,15 @@ SEEN_WITHOUT_DESK = ("e.patient_id = a.patient_id AND e.provider_id = a.provider
                      "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id)")
 
 
-# What the front desk may still ask patient p for at visit e: the copay the insurer named today. NULL: nothing, or nobody can be sure (money owed or paid ahead, a second insurer that is
-# asked first, something paid today already, a visit billed with $0 such as one after an operation). The same rule as the form on the account (web components/Account.tsx).
-COPAY_DUE = ("(SELECT k.copay FROM (SELECT active, copay, payer_id, member_id FROM eligibility_checks x WHERE x.patient_id = p.patient_id AND x.checked_at::date = current_date ORDER BY checked_at DESC LIMIT 1) k "
-             "JOIN patient_balances b ON b.patient_id = p.patient_id WHERE e.date_of_service = current_date AND e.status <> 'cancelled' AND k.active AND k.copay > 0 AND payer_key(p.second_payer_id) IS NULL "
-             "AND k.payer_id IS NOT DISTINCT FROM p.insurance_payer_id AND k.member_id IS NOT DISTINCT FROM p.insurance_member_id AND b.balance = 0 AND b.waiting = 0 "
-             "AND NOT EXISTS (SELECT 1 FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at::date = current_date AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)) "
-             "AND NOT EXISTS (SELECT 1 FROM billing_claims c WHERE c.encounter_id = e.encounter_id AND c.superseded_at IS NULL AND c.total_charges = 0))")
+# The copay the insurer named today for patient p at visit e, and nobody has taken anything today. NULL: none, or not to be asked for now (a second insurer is asked first, the visit is billed with $0 such
+# as one after an operation, the insurer has answered already and the balance says it all).
+COPAY_OPEN = ("(SELECT k.copay FROM (SELECT active, copay, payer_id, member_id FROM eligibility_checks x WHERE x.patient_id = p.patient_id AND x.checked_at::date = current_date ORDER BY checked_at DESC LIMIT 1) k "
+              "JOIN patient_balances b ON b.patient_id = p.patient_id WHERE e.date_of_service = current_date AND e.status <> 'cancelled' AND k.active AND k.copay > 0 AND payer_key(p.second_payer_id) IS NULL "
+              "AND k.payer_id IS NOT DISTINCT FROM p.insurance_payer_id AND k.member_id IS NOT DISTINCT FROM p.insurance_member_id "
+              "AND NOT EXISTS (SELECT 1 FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at::date = current_date AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)) "
+              "AND NOT EXISTS (SELECT 1 FROM billing_claims c WHERE c.encounter_id = e.encounter_id AND c.superseded_at IS NULL AND (c.total_charges = 0 OR c.clearinghouse_status IN ('paid', 'denied'))))")
+# ... and nothing else is open between patient and clinic: exactly this may be taken with one press. Otherwise (money owed or paid ahead) a person looks at the account. The same rule as the form there (Account.tsx).
+COPAY_DUE = COPAY_OPEN[:-1] + " AND b.balance = 0 AND b.waiting = 0)"
 
 
 def _not_for_the_desk(user, rows: list[dict]) -> None:
@@ -2326,7 +2328,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
         f"EXISTS (SELECT 1 FROM recalls r WHERE r.recall_id = a.recall_id AND {INJECTED}) AS injected, "
         f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
-        f"el.active AS insurance_active, el.copay, {COPAY_DUE} AS copay_due, payer_key(p.second_payer_id) AS second_payer, "
+        f"el.active AS insurance_active, el.copay, {COPAY_DUE} AS copay_due, {COPAY_OPEN} AS copay_open, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id AND n.kind <> 'moved') AS note_started, "
         "e.intake_done_at IS NOT NULL AS intake_done, "   # with the technician, or ready for the doctor
