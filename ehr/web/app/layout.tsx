@@ -16,8 +16,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={sans.variable}>
       <head>
-        {/* Pages fade into each other (@view-transition in globals.css). A fade the browser gives up on (a slow page, a second click) is no fault: nobody needs to hear of it. */}
-        <script dangerouslySetInnerHTML={{ __html: `for(const t of ["pagereveal","pageswap"])addEventListener(t,e=>{const v=e.viewTransition;if(v)for(const k of ["ready","finished","updateCallbackDone"])v[k]&&v[k].catch(()=>{})})` }} />
+        {/* Pages fade into each other (@view-transition in globals.css). A fade the browser gives up on (a slow page, a second click, the Back button) is no fault and the page is there all the same:
+            it must not look like an error of the app. Only the browser's own words about a fade are kept quiet, nothing else. */}
+        <script dangerouslySetInnerHTML={{ __html: `addEventListener("unhandledrejection",e=>{const r=e.reason;if(r instanceof DOMException&&/^(View )?transition was /i.test(r.message)){e.preventDefault();e.stopImmediatePropagation()}})` }} />
       </head>
       <body>
         <div className="demo">{DEMO ? <DemoBanner /> : "DEV SCAFFOLD: synthetic patients only, not for real patient data"}</div>

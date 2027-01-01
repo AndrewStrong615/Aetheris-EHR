@@ -1,6 +1,6 @@
 /* files of an old system: one card for each, the questions behind them, one press at the end */
 .bring { max-width: 900px; } .bring fieldset { border: 0; padding: 0; margin: 14px 0 0; min-width: 0; } .bring fieldset.wait { opacity: .55; }
-.bring .drop { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; border: 1.5px dashed #c9ced8; border-radius: 12px; padding: 18px; margin: 0 0 14px; background: #fff; color: var(--ink); cursor: pointer; }
+.bring .drop { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; border: 1.5px dashed #c9ced8; border-radius: 20px; padding: 24px; margin: 0 0 14px; background: #fff; color: var(--ink); cursor: pointer; }
 .bring .drop input { margin-top: 8px; } .bring .drop:focus-within { border-color: var(--ink); }
 .bring .card p { margin: 8px 0; } .bring .card > h2 { margin: 0; } .bring .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .bring .top h2 { margin: 0 auto 0 0; font: 700 15px var(--serif); overflow-wrap: anywhere; } .bring .top select { width: auto; }
 .bring .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; color: var(--ink); font-size: 14px; } .bring .line > span { min-width: 0; overflow-wrap: anywhere; } .bring .line :is(select, input) { width: 300px; max-width: 55%; flex: none; margin: 0; }
