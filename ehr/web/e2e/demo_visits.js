@@ -52,7 +52,7 @@ const draft = (p, id) => p.evaluate((id) => JSON.parse(localStorage.getItem('aet
   };
   const extras = async () => {
     const p = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); p.on('pageerror', (e) => errs.push(e.message));
-    await p.goto(B + '/'); ok((await p.innerText('[data-testid=left-out]')).includes('Not in this demo: scans'), 'the sign-in page says what the demo leaves out');
+    await p.goto(B + '/'); await p.click('summary:has-text("What this demo leaves out")'); ok((await p.innerText('[data-testid=left-out]')).includes('Not in this demo: scans'), 'the sign-in page says what the demo leaves out');
     await signIn(p);
     for (let i = 0; i < 3; i++) await add(p, { name: 'ready', base: { iop_od: 15, iop_os: 15 }, chart: {} }, 100 + i);
     const ready = async (i) => {

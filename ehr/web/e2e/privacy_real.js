@@ -73,7 +73,7 @@ function filesWith(dir, text) {
     const ask = async (fn) => { for (let i = 0; ; i++) try { return await page.evaluate(fn); } catch (e) { if (i >= 5 || !/context was destroyed/.test(e.message)) throw e; await page.waitForTimeout(50); } };
     await hold();
 
-    await page.click('button:has-text("Sign out")');
+    await page.getByTestId('me-menu').click(); await page.click('button:has-text("Sign out")');
     await page.waitForFunction(() => location.pathname === '/');
     await page.locator('input[type=password]').waitFor();
     const left = await page.evaluate(async () => JSON.stringify([{ ...localStorage }, { ...sessionStorage },
@@ -102,7 +102,7 @@ function filesWith(dir, text) {
     await page.fill('.picker input', last);
     await page.locator('.picker', { hasText: 'Test' }).getByText(last).first().waitFor();
     await hold();
-    await page.click('.side a:has-text("Sessions")');
+    await page.getByTestId('me-menu').click(); await page.click('.side a:has-text("Sessions")');
     await page.waitForURL(/sessions/);
     await page.goBack({ waitUntil: 'commit' });
     check(await ask(() => window.__same === true), 'Back while signed in: the browser put the old page back from memory');
