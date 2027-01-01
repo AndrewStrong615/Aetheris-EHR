@@ -1,6 +1,6 @@
 "use client";
-// A note for work or school, or the facts for the insurer, written from the signed note (backend/app/papers.py). The front desk prints it and says how it went; nothing is sent from
-// here. Days or an eye that nobody said are written down here, after asking the physician. Once it has gone the page shows the paper as it went.
+// A note for work or school, or the facts for the insurer, written from the signed note (backend/app/papers.py). The front desk prints it and says how it went. Where the insurer takes
+// requests electronically, its sheet goes by itself (backend/app/ask_insurer.py). Days or an eye that nobody said are written down here, after asking the physician. Once it has gone the page shows the paper as it went.
 import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
@@ -35,25 +35,28 @@ export default function PaperPage() {
   };
   const again = <TryAgain what={p ? "This page could not be refreshed." : "The paper could not be loaded."} err={lost} again={() => load(id)} />;
   if (!p) return <Shell crumb={<b>Paper</b>}>{!lost && <Loading />}{again}</Shell>;
-  const c = p.content, back = role() === "provider" ? `/visit?id=${p.encounter_id}` : "/patients", asked = p.kind === "work" ? !p.days : !p.eye;
+  const c = p.content, back = role() === "provider" ? `/visit?id=${p.encounter_id}` : "/patients", asked = p.kind === "work" ? !p.days : !p.eye, leaving = ["ready", "sending"].includes(p.request?.status);
   return (
     <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Patients"}</a><span aria-hidden="true">›</span><b>{p.label}</b></>}>
       <div className="noprint">
         <h1>{p.corrects ? "Corrected: " : ""}{p.label}</h1>
         <Msg m={msg} />{again}
-        {p.given_at ? <p data-testid="paper-state"><b>{HOW[p.how]}</b> on {full(day(p.given_at))}, noted by {p.given_by_name}. This is the paper as it went. <button className="mini" onClick={() => window.print()}>Print a copy</button></p>
+        {p.given_at ? <p data-testid="paper-state"><b>{HOW[p.how] ?? "Sent to the insurer electronically"}</b> on {full(day(p.given_at))}{p.given_by_name && `, noted by ${p.given_by_name}`}. This is the paper as it went. <button className="mini" onClick={() => window.print()}>Print a copy</button></p>
           : !open ? <p data-testid="paper-state">Not given. {p.resolution}</p> : <>
           {p.ask && <p className="warn" data-testid="ask-first"><b>Ask the physician first.</b> {p.task_detail}</p>}
           {p.said && !p.task_detail?.includes(p.said) && <p className="muted">The note says: <q>{p.said}</q></p>}
           {(p.ask || asked) && <Told p={p} busy={busy} save={(b) => void save("told", b, "Written down. Now print it.")} />}
           {p.blocked && <p className="warn" data-testid="blocked">{p.blocked}</p>}
-          {c && !p.ask && <><div className="row letteracts" role="group" aria-label="Print, then say how it went">
+          {leaving && <p data-testid="leaving"><b>It is on its way to the insurer.</b> There is nothing to do: if it cannot be sent, it comes back to the patient list.</p>}
+          {p.request?.status === "failed" && <p className="warn" data-testid="not-sent"><b>Not sent electronically.</b> {p.request.status_detail}</p>}
+          {c && !p.ask && p.can_send && <div className="row"><button disabled={busy} onClick={() => void save("send", {}, "On its way to the insurer.")}>Send it electronically</button></div>}
+          {c && !p.ask && !leaving && <><div className="row letteracts" role="group" aria-label="Print, then say how it went">
             <button className="primary" disabled={busy} onClick={() => { setPrinted(true); setStale(false); window.print(); }}>Print</button>
             <span className="muted">{stale ? "print it again, then say how it went out:" : "then say how it went out:"}</span>
             {Object.entries(HOW).map(([k, t]) => <button key={k} disabled={busy || stale} onClick={() => void save("given", { how: k, version: c.version }, "Written down. The task is closed.")}>{t}</button>)}
           </div></>}
           {c?.missing?.length > 0 && <div className="warn" data-testid="missing"><b>Not in the record</b> (this list is not printed):<ul>{c.missing.map((x: string) => <li key={x}>{x}</li>)}</ul></div>}
-          <p className="muted small">{p.kind === "insurer" && "Fill in the insurer's own form from it. "}Nothing is sent from here. Not needed any more? Close it on the <a href={link("/patients")}>patient list</a> with the reason.</p></>}
+          <p className="muted small">{p.kind === "insurer" && "Fill in the insurer's own form from it. "}Not needed any more? Close it on the <a href={link("/patients")}>patient list</a> with the reason.</p></>}
       </div>
       {c && (c.kind === "work" ? <WorkNote c={c} p={p} /> : <Sheet c={c} p={p} />)}
     </Shell>

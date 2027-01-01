@@ -10,12 +10,20 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from app import insurer_check, letters, paper_words, papers, plan_lines, returns, scribe, told
+from app import clearinghouse, insurer_check, letters, paper_words, papers, plan_lines, returns, scribe, told
 from tests.review_util import sign_confirming
 from tests.test_imaging import png, store, study, up  # noqa: F401
 from tests.test_integrity import h, new_visit  # noqa: F401
 from tests.test_join_charts import joined, register, separate, two
 from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+
+
+@pytest.fixture(autouse=True)
+def on_paper(monkeypatch):
+    """An insurer that takes no electronic requests, as every real one until there is a contract: its sheet is printed. The electronic way: test_ask_insurer.py."""
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "can_ask", lambda self, payer: False)
+
 
 DAY = dt.date(2026, 12, 23)                     # a Wednesday
 D = lambda n: DAY + dt.timedelta(days=n)        # noqa: E731

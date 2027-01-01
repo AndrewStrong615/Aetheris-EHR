@@ -151,17 +151,20 @@ def _approvals(drug: str, eye: str | None, chart: dict, today: dt.date) -> tuple
     out: tuple[list, list] = ([], [])
     for a in sorted(chart.get("prior_auths") or [], key=lambda a: (str(a["created_at"]), str(a["cpt_code"]), str(a["drug"])), reverse=True):
         name, end, typed = " ".join((a["drug"] or "").split()), a["valid_until"] and _day(a["valid_until"]), a.get("entered_by")
+        sent = not typed and a.get("valid_from")               # the insurer's own electronic answer (ask_insurer.py)
         own = name and not papers.another(name, drug) and (eye not in ("OD", "OS") or a["eye"] in (eye, "OU", None))
         n = a.get("treatments_allowed")
-        out[0 if own else 1].append(f"{name or 'No drug named'}{f', code {a['cpt_code']}' if a['cpt_code'] else ''}, {papers.EYES.get(a['eye'], 'no eye named')}: {a['status']} ({'letter entered' if typed else 'asked'} {_on(_day(a['created_at']))})"
-                                    + (f", number {a['auth_number']}" if a["auth_number"] else "") + (f", by {a['payer_id']}" if typed and a.get("payer_id") else "") + (f", for {n} treatment{'s' * (n > 1)}" if n else "")
+        out[0 if own else 1].append(f"{name or 'No drug named'}{f', code {a['cpt_code']}' if a['cpt_code'] else ''}, {papers.EYES.get(a['eye'], 'no eye named')}: {a['status']} ({'letter entered' if typed else 'answered electronically' if sent else 'asked'} {_on(_day(a['created_at']))})"
+                                    + (f", number {a['auth_number']}" if a["auth_number"] else "") + (f", by {a['payer_id']}" if (typed or sent) and a.get("payer_id") else "") + (f", for {n} treatment{'s' * (n > 1)}" if n else "")
                                     + (f", valid from {_on(_day(a['valid_from']))}" if a.get("valid_from") else "") + (f"{' until' if a.get('valid_from') else ', valid until'} {_on(end)}" + (", which is over" if end < today else "") if end else ""))
     for t in sorted(chart.get("tasks") or [], key=lambda t: (str(t.get("done_at") or t.get("created_at")), t["title"]), reverse=True):
         if not t["title"].startswith(papers.ANSWER) or t["status"] == "cancelled" and not t.get("resolution"):
             continue
         named = t["title"].removeprefix(papers.ANSWER)
         own = not papers.another(named, drug) and (eye not in ("OD", "OS") or t.get("eye") in (eye, "OU", None))
-        out[0 if own else 1].append(f"The insurer's answer about {named}: " + ("still awaited" if t["status"] == "open" else f"“{t['resolution']}”, written {_on(_day(t['done_at']))}"))
+        last = (t.get("detail") or "").split("\n")[-1]          # an electronic answer that a person has to finish (ask_insurer.record)
+        back = last if last.startswith(("The insurer wants more", "The insurer did not take", "The insurer's answer needs")) else None
+        out[0 if own else 1].append(f"The insurer's answer about {named}: " + (f"not settled: {back}" if t["status"] == "open" and back else "still awaited" if t["status"] == "open" else f"“{t['resolution']}”, written {_on(_day(t['done_at']))}"))
     return out
 
 

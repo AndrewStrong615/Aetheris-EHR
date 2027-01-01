@@ -432,6 +432,7 @@ def images_again(src, identity, url, store):
 
 HELD = ("Records were restored from a copy made before this claim's result was known: it may have been sent already. "
         "Check at the clearinghouse before sending it again.")
+HELD_REQUEST = "Records were restored from a copy: this request for an approval may have been sent or answered since. Nothing goes to the insurer by itself: call them."
 
 
 def _make_safe(conn, made_at, lost_images):
@@ -453,6 +454,10 @@ def _make_safe(conn, made_at, lost_images):
         conn.execute("INSERT INTO audit_logs (clinic_id, action, table_name, record_id, detail) VALUES (%s, 'CLAIM', 'billing_claims', %s, %s)",
                      (clinic, str(claim), Jsonb({"to": "error", "failure": "restored"})))
     conn.execute("UPDATE second_claims SET status = 'error', lease_until = NULL, sent_at = now(), status_detail = %s WHERE status IN ('pending', 'submitting')", (HELD,))      # on the Claims page
+    # requests for an approval: the ones on their way are not sent again by themselves, and of the ones without an answer the front desk's task stands in the list on its day
+    conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, %s::text) WHERE status = 'open' AND task_id IN (SELECT coalesce(r.task_id, p.task_id) FROM approval_requests r JOIN papers p USING (paper_id) "
+                 "WHERE r.status IN ('ready', 'sending', 'waiting'))", (HELD_REQUEST,))
+    conn.execute("UPDATE approval_requests SET status = CASE WHEN status = 'waiting' THEN 'stopped' ELSE 'failed' END, lease_until = NULL, status_detail = %s WHERE status IN ('ready', 'sending', 'waiting')", (HELD_REQUEST,))
     # A visit signed after the copy was made is open again here, and signing it again would send its claim a second time.
     conn.execute("UPDATE clinics SET auto_submit_clean_claims = false")
     # interchange control numbers used since the copy must not be used again: clearinghouses refuse repeats

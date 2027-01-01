@@ -1596,7 +1596,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "kept": [med_list.label(rows[k]) for k, a in answers.items() if not a.stop], "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
                "glasses": spectacles and {"od": spectacles["od"], "os": spectacles["os"], "prescribed": body.glasses.on if body.glasses else None},
-               "letters": going, "letters_off": refused, "papers": [papers.label(p) for p in printing], "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
+               "letters": going, "letters_off": refused, "papers": [papers.label(p) for p in printing], "papers_off": [papers.label(p) for p in sheets if p["kind"] == "insurer" and p["label"] not in {papers.label(x) for x in printing}], "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
                                               + ai_billing.icd10_codes, [body.billing.visit_code] + body.billing.procedures
@@ -1749,6 +1749,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                  (user["sub"], t and t.active_seconds, t and t.edits, len(rv["accepted"]),
                   Jsonb({**(t.model_dump() if t else {}), "server_structuring_ms": draft["content"].get("structuring_ms"),
                          "corrections": len(r["corrections"])}), encounter_id))
+    if any(p["kind"] == "insurer" for p in printing):
+        ask_insurer.at_signing(conn, encounter_id)     # the sheets for the insurer go by themselves (the worker sends them)
     background.add_task(summary.look, user["clinic"], user["sub"], pid, signed=encounter_id)
     audit.event(conn, "SIGN", "encounters", encounter_id, {"note_version": version, "acknowledged": len(content["acknowledged"]),
                                                           "corrections": len(r["corrections"])})
@@ -1848,7 +1850,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
     rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter, (SELECT letter_id FROM letters l WHERE l.task_id = t.task_id) AS letter_id, (SELECT paper_id FROM papers x WHERE x.task_id = t.task_id) AS paper_id FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
+                        f"WHERE t.role = %s AND t.status = %s AND NOT (t.status = 'open' AND ({ask_insurer.QUIET})) ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
     calls.wait(conn, rows)
@@ -2815,6 +2817,7 @@ from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans 
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import approvals as approvals_mod  # noqa: E402   # Insurer approvals that run out (migration 064): /approvals, /patients/{id}/approvals
+from . import ask_insurer  # noqa: E402   # Asking the insurer for an approval electronically (migration 068): POST /patients/{id}/approvals/ask, /papers/{id}/send
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
