@@ -121,8 +121,8 @@ function filesWith(dir, text) {
   check(kept.length === 0, `no file of the browser on disk holds the patient's name (${kept.join(', ') || 'none'})`);
   fs.rmSync(dir, { recursive: true, force: true });
   for (const f of ['api.log', 'web.log']) {
-    const log = path.join(LOGS, f);
-    if (fs.existsSync(log)) check(!fs.readFileSync(log, 'utf8').includes(last), `the search left no name in ${f}`);
+    const said = fs.readFileSync(path.join(LOGS, f), 'utf8');   // a log that is not there is a failure, not a pass
+    check(said && !said.includes(last), `the search left no name in ${f}`);
   }
   console.log('privacy_real: all checks passed');
 })().catch((e) => { console.error(e); process.exit(1); });

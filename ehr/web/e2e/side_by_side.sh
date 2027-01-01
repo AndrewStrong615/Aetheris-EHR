@@ -5,6 +5,7 @@
 # a failure; it fails if any of them failed or never ran, and names them at the end.
 set -uo pipefail
 n=$1; shift
+[ $# -gt 0 ] || { echo "nothing to run"; exit 1; }
 OUT=$(mktemp -d); export OUT
 one() {
   local t=$SECONDS out; out=$(mktemp -p "$OUT")
