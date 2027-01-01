@@ -20,7 +20,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   // an amendment still being typed is not lost by a wrong press: leaving asks first
   useEffect(() => askBeforeLeaving(() => amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : ""), [amend]);
   const note = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
-  const c = note?.content, measured = new Set(MEASURED.map(([k]) => k)), corrected = (enc.notes ?? []).some((n: any) => n.kind === "amendment" && !n.content?.glasses && !n.content?.billing_codes), drawn = drawings(f);
+  const c = note?.content, measured = new Set(MEASURED.map(([k]) => k)), corrected = (enc.notes ?? []).some((n: any) => n.kind === "amendment" && !n.content?.glasses), drawn = drawings(f);
   const val = (k: string, e: string) => isEmpty(f[`${k}_${e}`]) ? <span className="muted">{measured.has(k) ? "not recorded" : "not examined"}</span> : <><Said text={String(f[`${k}_${e}`])} d={corrected ? null : drawn} field={k} eye={e} />{k === "iop" && " mmHg"}{c?.unchanged?.[`${k}_${e}`] && <span className="muted small since">unchanged since {dateWords(c.unchanged[`${k}_${e}`])}</span>}</>;
   return (
     <section className="card" aria-label="Signed note" data-testid="signed-note">

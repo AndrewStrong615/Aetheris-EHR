@@ -2,7 +2,7 @@
 // The exam as a picture, right where it is read: nobody presses or draws anything. lib/encounter/eyeDrawing.ts decides what may be drawn and where; this file only paints it.
 // The numbers stand in the table right behind the words they belong to (`Said`), so the words are on the page once. Correcting the words corrects the picture.
 // The colours show what a thing looks like (blood, drusen, a scar); blue, violet and teal (the eyes) and the colours of urgency are not used.
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { EyeB } from "./Header";
 import { EXAM } from "@/lib/encounter/model";
 import { centre, draw, numbers, point, spanOf, worth, type At, type Drawing, type Eye, type Mark, type View } from "@/lib/encounter/eyeDrawing";
@@ -23,11 +23,8 @@ export const Numbers = ({ d, field, eye }: { d: Drawings; field: string; eye: st
 /** The words of a field, each drawn part with its number right behind it. */
 export function Said({ text, d, field, eye }: { text: string; d: Drawings; field: string; eye: string }) {
   const out: ReactNode[] = []; let from = 0;
-  for (const m of d ? shown(d[eye as Eye]).filter((x) => x.field === field) : []) {
-    if (out.some((x: any) => x?.key === `n${m.n}`)) continue;
-    const a = text.indexOf(m.say, from), to = a < 0 ? from : a + m.say.length;
-    out.push(text.slice(from, to), <Num key={`n${m.n}`} n={m.n} />); from = to;
-  }
+  const ends = new Map((d ? shown(d[eye as Eye]) : []).filter((m) => m.field === field).map((m) => [m.n, m.to]));
+  for (const [n, to] of [...ends].sort((a, b) => a[1] - b[1] || a[0] - b[0])) { out.push(text.slice(from, to), <Num key={`n${n}`} n={n} />); from = Math.max(from, to); }
   return <>{out}{text.slice(from)}</>;
 }
 
@@ -53,6 +50,7 @@ const LINES = new Set(["lattice", "membrane", "fluid", "detached"]);      // dra
 
 function Shape({ m, eye, id }: { m: Mark; eye: Eye; id: string }) {
   const at = m.at, deep = Math.min(1, .45 + m.level * .15);
+  if (m.outline) return <path d={region(m, eye, at)} className="edge" />;      // one thing somewhere in this part: where, nobody said
   if (at.kind === "part" || at.kind === "whole") {
     const d = region(m, eye, at), dot = DOTS[m.shape], fill = TINT[m.shape];
     return <g>{fill && <path d={d} fillRule="evenodd" fill={fill} opacity={["red", "flush"].includes(m.shape) ? deep * .6 : m.shape === "lattice" ? .25 : ["sheen", "arcus"].includes(m.shape) ? .7 : .6} />}
@@ -114,18 +112,27 @@ function Picture({ d, view, eye, asked }: { d: Drawing; view: View; eye: Eye; as
     <text className="side" x={-108} y={113}>{eye === "od" ? "T" : "N"}</text><text className="side" x={108} y={113}>{eye === "od" ? "N" : "T"}</text>
   </svg>;
 }
+/** What the picture leaves out: fields that say more than is drawn, and a cup size without a picture of that side. */
+const left = (d: Drawing) => [...new Set([...d.words, ...d.marks.filter((m) => !worth(d, m.view)).map((m) => m.field)])];
 const named = (k: string) => (EXAM.find(([x]) => x === k)?.[1] ?? k.replace(/_/g, " ")).toLowerCase();
 
+/** In the open note: half a word empties the picture until it is typed to its end. The room it once took stays, so that nothing below jumps up and down meanwhile. */
+export function SteadyDrawing({ d, asked }: { d: Drawings; asked: (key: string) => boolean }) {
+  const ref = useRef<HTMLDivElement>(null), [room, setRoom] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => { const b = ref.current?.getBoundingClientRect(); if (b && (Math.abs(b.width - room.w) > 1 ? d : b.height > room.h + 1)) setRoom({ w: b.width, h: d ? b.height : 0 }); });
+  return <div ref={ref} style={room.h ? { minHeight: room.h } : undefined}>{d ? <EyeDrawing d={d} asked={asked} /> : room.h > 0 && <p className="muted small" data-testid="nothing-drawn">Nothing in these words can be drawn.</p>}</div>;
+}
 /** Right eye on the left, as in the table above it. `corrected`: the visit was corrected after signing, so its words may not be true any more and nothing is drawn. */
 export function EyeDrawing({ d, corrected, asked }: { d: Drawings; corrected?: boolean; asked?: (key: string) => boolean }) {
   if (!d) return null;
-  if (corrected) return <p className="muted small" data-testid="not-drawn">No drawing: this exam was corrected after signing. Read the words.</p>;
+  if (corrected) return <p className="muted small" data-testid="not-drawn">No drawing: words were added to this visit after signing. Read them with the exam.</p>;
   const part = EYES.some(([e]) => d[e].marks.some((m) => m.at.kind === "part" && worth(d[e], m.view)));
+  const dots = EYES.some(([e]) => shown(d[e]).some((m) => DOTS[m.shape] && m.at.kind !== "spot"));
   return <figure className="eyedraw" data-testid="eye-drawing">
     <div className="two">{EYES.map(([e, side]) => { const views = VIEWS.filter(([v]) => worth(d[e], v)); return <div key={e}>
       <div className="cap"><EyeB eye={e.toUpperCase()} /> {side}{!views.length && <span className="muted">: nothing drawn, read the words</span>}</div>
       {views.length > 0 && <div className="pics">{views.map(([v]) => <Picture key={v} d={d[e]} view={v} eye={e} asked={asked} />)}</div>}
-      {d[e].words.length > 0 && views.length > 0 && <p className="muted small" data-testid={`words-only-${e}`}>In words only: {[...new Set(d[e].words)].map(named).join(", ")}</p>}</div>; })}</div>
-    <figcaption className="muted small">Drawn from the exam&apos;s words. An empty place does not mean normal.{part && " Dashed: the part that was named, not the exact spot."} N nasal, T temporal.</figcaption>
+      {views.length > 0 && left(d[e]).length > 0 && <p className="muted small" data-testid={`words-only-${e}`}>In words only: {left(d[e]).map(named).join(", ")}</p>}</div>; })}</div>
+    <figcaption className="muted small">Drawn from the exam&apos;s words. An empty place does not mean normal.{part && " Dashed: the part that was named, not the exact spot."}{dots && " Dots show where, not how many."} N nasal, T temporal.</figcaption>
   </figure>;
 }

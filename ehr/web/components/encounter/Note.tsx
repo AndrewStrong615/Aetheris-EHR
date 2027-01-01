@@ -23,7 +23,7 @@ import { sameDrops } from "@/lib/encounter/unchanged";
 import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
 import { Menu, MenuItem } from "./Menu";
 import { ExamDiffers } from "./ExamBeside";
-import { drawings, EyeDrawing, Numbers } from "./EyeDrawing";
+import { drawings, Numbers, SteadyDrawing } from "./EyeDrawing";
 import { EyeB } from "./Header";
 import { AskedLine, type Answers } from "./AskedLine";
 import "./signing.css";
@@ -124,7 +124,7 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
                   className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onText={(v) => setField(key, v)} onBlur={w.flush} title={srcText(key)} />{then(key) && note.findings[key] && <span className="muted small since" data-testid={`since-${key}`}>since {dateWords(then(key))}</span>}<Numbers d={drawn} field={k} eye={e} /></div>{came(key) && <New />}{k === GLASSES && besideGlasses(e)}
                   {sources && (edited(key) || note.evidence.some((x) => x.field === key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
             </tr></Fragment>))}</tbody></table>}
-        <EyeDrawing d={drawn} asked={(k) => flagged.has(k)} />
+        <SteadyDrawing d={drawn} asked={(k) => flagged.has(k)} />
         {(all || note.findings.eom) && <div className="fu"><label htmlFor="f-eom" className="flabel">Motility</label>
           <Line id="f-eom" value={note.findings.eom ?? ""} placeholder="not examined" disabled={!editable} className={edited("eom") ? "edited" : ""} onText={(v) => setField("eom", v)} onBlur={w.flush} title={srcText("eom")} /></div>}
         {(all || note.findings[TESTS]) && <div className="fu"><label htmlFor={"f-" + TESTS} className="flabel">Tests</label>

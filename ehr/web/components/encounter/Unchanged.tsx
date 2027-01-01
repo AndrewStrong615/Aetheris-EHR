@@ -18,10 +18,10 @@ export function NotOffered({ out }: { out: NonNullable<Unchanged["out"]> }) {
     {today.length > 0 && <details className="why" data-testid="not-offered"><summary>Not offered: {[...new Set(today.map((o) => named(o.structure).toLowerCase()))].join(", ")}</summary>{today.map(line)}</details>}</>;
 }
 
-/** The last signed exam, as its note has it: to read, never a source for today's note by itself. */
-export function LastExam({ exam, open }: { open?: boolean; exam?: { on: string; provider: string; findings: Record<string, string>; since: Record<string, string>; amended: string[] } | null }) {
+/** The last signed exam, as its note has it: to read, never a source for today's note by itself. later: words of any kind were added after signing, so nothing is drawn. */
+export function LastExam({ exam, open, later }: { open?: boolean; later?: boolean; exam?: { on: string; provider: string; findings: Record<string, string>; since: Record<string, string>; amended: string[] } | null }) {
   if (!exam) return null;
-  const f = exam.findings, corrected = exam.amended.length > 0, drawn = drawings(f), since = (k: string) => exam.since[k] && exam.since[k] !== exam.on ? <span className="muted small since">unchanged since {dateWords(exam.since[k])}</span> : null;
+  const f = exam.findings, corrected = later || exam.amended.length > 0, drawn = drawings(f), since = (k: string) => exam.since[k] && exam.since[k] !== exam.on ? <span className="muted small since">unchanged since {dateWords(exam.since[k])}</span> : null;
   return <details className="lastexam" open={open} data-testid="last-exam"><summary>Exam of {dateWords(exam.on)}</summary>
     {exam.amended.map((a) => <p key={a}><b>Corrected later:</b> {a}</p>)}
     <table className="signedexam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>

@@ -53,8 +53,8 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
   // signed visits, newest first: dated by the visit, not by when it was signed
   const signed: any[] = p.encounters.flatMap((e: any) => { const n = p.notes.find((x: any) => x.kind === "signed" && x.encounter_id === e.encounter_id);
     return n ? [{ ...n.content.findings, encounter_id: e.encounter_id, date_of_service: String(e.date_of_service).slice(0, 10), at: e.signed_at ?? n.created_at, amendments: amendments(e.encounter_id), amended: amendments(e.encounter_id).length > 0, since: n.content.unchanged ?? {},
-      // corrections of anything but glasses numbers or codes: beside them the exam is words, no drawing (EyeDrawing.tsx)
-      corrected: p.notes.filter((x: any) => x.kind === "amendment" && x.encounter_id === e.encounter_id && !x.content.glasses && !x.content.billing_codes).map((x: any) => x.content.text) }] : []; })
+      // corrections of anything but glasses numbers: beside them the exam is words, no drawing (EyeDrawing.tsx)
+      corrected: p.notes.filter((x: any) => x.kind === "amendment" && x.encounter_id === e.encounter_id && !x.content.glasses).map((x: any) => x.content.text) }] : []; })
     .sort((a: any, b: any) => b.date_of_service.localeCompare(a.date_of_service) || String(b.at).localeCompare(String(a.at)));
   const last = signed[0], measured = signed.filter((v) => NUMBERS.some(([k]) => v[k + "_od"] != null || v[k + "_os"] != null)), now = measured[0];
   const tasks = p.tasks.filter((t: any) => t.status === "open" && !deskWork(t)), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
