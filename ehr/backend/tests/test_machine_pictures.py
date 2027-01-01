@@ -15,7 +15,7 @@ from tests.test_phase1 import ADMIN, env, login, pytestmark  # noqa: F401
 
 TECH, DOC, ADM, DESK = (f"{r}@demo.example" for r in ("technician", "provider", "admin", "frontdesk"))
 names, rooms = itertools.count(), itertools.count()
-ROOM = ["OCT room"]
+ROOM, CLOCK = ["OCT room"], [None, 0]      # the machine; when this test began (so that "3 minutes ago" is the same moment all through it), and the clinic's hours from UTC
 
 
 def new_room():
@@ -25,11 +25,15 @@ def new_room():
 @pytest.fixture(autouse=True)
 def room():
     """A machine of its own for every test: what one machine sent before is a part of every decision."""
+    CLOCK[0] = dt.datetime.now(dt.timezone.utc)
     new_room()
 
 
 @pytest.fixture(scope="module", autouse=True)
-def store(tmp_path_factory):
+def store(env, tmp_path_factory):  # noqa: F811
+    CLOCK[1] = 12 - dt.datetime.now(dt.timezone.utc).hour      # the clinic of these tests lies where it is midday now: at midnight "20 minutes ago" would be another day
+    with psycopg.connect(env["owner"]) as c:
+        c.execute("UPDATE clinics SET time_zone = %s WHERE clinic_id = (SELECT clinic_id FROM users WHERE email = %s)", (f"Etc/GMT{-CLOCK[1]:+d}" if CLOCK[1] else "UTC", TECH))
     storage.use(storage.LocalStorage(tmp_path_factory.mktemp("machine-store")))
     yield
     storage.use(None)
@@ -53,7 +57,7 @@ def h(env):  # noqa: F811
 
 
 def now():
-    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)      # the demo clinics of the tests live in UTC
+    return (CLOCK[0] + dt.timedelta(hours=CLOCK[1])).replace(tzinfo=None, microsecond=0)
 
 
 def patient(env, last=None, first="Nora", dob=None, sex="F"):  # noqa: F811

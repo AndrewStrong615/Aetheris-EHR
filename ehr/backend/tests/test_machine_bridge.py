@@ -5,12 +5,13 @@ import socket
 import sys
 import threading
 import time
+import types
 
 import psycopg
 import pytest
 
 from app import machine_pictures as mp, main
-from tests.test_machine_pictures import chart, held, key, patient, store, visit  # noqa: F401
+from tests.test_machine_pictures import chart, held, key, now, patient, room, store, visit  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "bridge"))
@@ -41,6 +42,12 @@ def line(env, key, tmp_path_factory):  # noqa: F811
     yield {"to": ("127.0.0.1", c["port"]), "bridge": b, "said": said, "dir": d}
     scp.shutdown()
     server.should_exit = True
+
+
+@pytest.fixture(autouse=True)
+def its_clock(room, monkeypatch):  # noqa: F811
+    """The made-up machine stands in the clinic, so its clock shows the clinic's time."""
+    monkeypatch.setattr(fm, "dt", types.SimpleNamespace(datetime=types.SimpleNamespace(now=now), timedelta=fm.dt.timedelta))
 
 
 @pytest.fixture

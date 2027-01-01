@@ -12,7 +12,7 @@ from pydicom.sequence import Sequence
 from pydicom.uid import generate_uid
 
 from app import machine_pictures as mp, storage
-from tests.test_machine_pictures import ADM, DOC, TECH, chart, env, file, h, held, key, login, new_room, now, patient, pytestmark, ROOM, room, scan, send, store, visit, why  # noqa: F401
+from tests.test_machine_pictures import ADM, DOC, TECH, chart, env, file, h, held, key, login, new_room, now, patient, pytestmark, CLOCK, ROOM, room, scan, send, store, visit, why  # noqa: F401
 
 
 def give(env, h, p, g):  # noqa: F811
@@ -54,7 +54,7 @@ def test_what_a_person_has_said_is_not_forgotten(env, h, key):  # noqa: F811
     assert give(env, h, q, g).status_code == 200
     assert send(env, key, scan(p, "R", at=6, series="Optic Disc")) == "held" and why(env, p) == {"left"}
     [words] = checks(env, p)      # and the one that had filed itself behind it is to be looked at, by its time
-    assert f"{now() - dt.timedelta(minutes=7):%H:%M}"[:4] in words and "L" not in [s["eye"] for s in chart(env, h, q)]
+    assert f"{now() - dt.timedelta(minutes=7):%H:%M}" in words and "L" not in [s["eye"] for s in chart(env, h, q)]
     new_room()      # put aside counts as much
     r, _ = two(env)
     send(env, key, scan(r, None, at=9))
@@ -150,7 +150,7 @@ def test_taking_one_off_names_the_others(env, h, key):  # noqa: F811
     doc = login(env["client"], DOC)
     first = next(s["instances"][0]["instance_id"] for s in chart(env, h, p) if s["eye"] == "OD")
     words = env["client"].post(f"/imaging/instances/{first}/remove", headers=doc, json={"reason": "not hers at all"}).json()["message"]
-    assert f"1 more from {ROOM[0]} filed itself on this chart that day" in words and f"{now() - dt.timedelta(minutes=4):%H:%M}"[:4] in words
+    assert f"1 more from {ROOM[0]} filed itself on this chart that day" in words and f"{now() - dt.timedelta(minutes=4):%H:%M}" in words
     # taken off by mistake, and put back: nothing of it stays
     [g] = held(env, h, p)
     assert file(env, h, p, g).status_code == 200 and send(env, key, scan(p, "L", at=3)) == "filed"
@@ -229,11 +229,12 @@ def test_when_it_was_taken(env, h, key):  # noqa: F811
     for only in ("Content", "Study"):
         assert one(0, **date(only, new)) == ("held", {"time"})
     assert one(5, **date("Study", old)) == ("held", {"time"}) and one(5, **date("Acquisition", new - dt.timedelta(minutes=3))) == ("held", {"time"})
-    assert one(5, TimezoneOffsetFromUTC="+0900") == ("held", {"clock"}) and one(5, TimezoneOffsetFromUTC="+0000") == ("filed", None)
+    here, far = f"{CLOCK[1]:+03d}00", f"{CLOCK[1] + (5 if CLOCK[1] < 5 else -5):+03d}00"
+    assert one(5, TimezoneOffsetFromUTC=far) == ("held", {"clock"}) and one(5, TimezoneOffsetFromUTC=here) == ("filed", None)
     new_room()
     p = patient(env)
     visit(env, p)
-    assert send(env, key, scan(p, AcquisitionDateTime=stamp(new) + ".000000-0600")) == "held" and why(env, p) == {"clock"}
+    assert send(env, key, scan(p, AcquisitionDateTime=stamp(new) + ".000000" + far)) == "held" and why(env, p) == {"clock"}
     new_room()
     p = patient(env)      # a pause is seen by it, too
     visit(env, p)
