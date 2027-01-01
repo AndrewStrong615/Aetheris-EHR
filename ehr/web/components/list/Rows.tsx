@@ -57,12 +57,12 @@ const Pill = ({ x }: { x: Item }) => <span className="s">{x.gone ? <span classNa
 
 export function PatientRow({ row, n, solid, at }: { row: Row<Item>; /** N opens this one */ n: boolean; /** the one row of the list with a real button */ solid?: boolean; /** the entry somebody came here for */ at?: string }) {
   const [main, ...rest] = row.items, [of, setOf] = useState(""), box = useRef<HTMLDivElement>(null);      // of: what stood in the row when it was opened
-  const it = !!at && row.items.some((x) => x.key === at), [shut, setShut] = useState(false);      // it may come later than the row: every list answers in its own time
-  useEffect(() => { if (!it) return; const e = box.current!; e.scrollIntoView({ block: "center" }); e.classList.add("hereitis"); setTimeout(() => e.classList.remove("hereitis"), 2600); }, [it]);
+  const [here, setHere] = useState(""), [shut, setShut] = useState(false), it = !!at && row.items.some((x) => x.key === at), stays = !!here && row.items.some((x) => x.key === here);      // it may come later than the row: every list answers in its own time
+  useEffect(() => { if (!it) return; setHere(at!); const e = box.current!; e.scrollIntoView({ block: "center" }); e.classList.add("hereitis"); setTimeout(() => e.classList.remove("hereitis"), 2600); }, [it]);
   // here, first or booked: the row says that, the rest is "Also". Somebody who is not here has just "2 things"
   const together = rest.length > 0 && !["first", "here", "day"].includes(row.group), others = together ? row.items : rest, menu = !together && !main.gone && main.menu || [];
   // another booking of the same patient now stands in the row: what was open closes, it never changes hands
-  const shown = of === main.key || it && !shut, form = others.some((x) => x.form || x.open), more = others.length > 0 || menu.length > 0, open = more && (shown || form);
+  const shown = of === main.key || stays && !shut, form = others.some((x) => x.form || x.open), more = others.length > 0 || menu.length > 0, open = more && (shown || form);
   const flip = () => { if (form && !shown) return; setShut(shown); setOf(shown ? "" : main.key); };
   const lent = !open && !main.gone && !main.act && !menu.length ? others.find((x) => x.group === "day" && x.act) : undefined;   // they are booked today and wait for a doctor's answer: check in with one press all the same
   const p = main.p, age = ageOf(row.items.find((x) => x.p?.dob)?.p?.dob), goes = main.visit && !together && !main.gone;

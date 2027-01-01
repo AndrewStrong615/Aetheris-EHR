@@ -124,9 +124,9 @@ async function apiLogin(email) {
     await box.locator('button:has-text("bill it this way")').click();
     await row(vabysmo).locator('.codes:has-text("67028-RT · J2777-JZ x60")').waitFor();
     check(true, 'one press, and the drug stands on the claim: 60 units, nothing thrown away');
-    for (const v of [vabysmo, avastin]) { await row(v).locator('button:has-text("add 25")').click(); await row(v).locator('.codes:has-text("92012-25")').waitFor(); }
+    for (const v of [vabysmo, avastin]) { await page.waitForTimeout(800); await row(v).locator('button:has-text("add 25")').click(); await row(v).locator('.codes:has-text("92012-25")').waitFor(); }
     check(await page.locator('button:has-text("add 25")').count() === 0, 'one press says that the exam beside the injection was separate work');
-    for (const v of [field, vabysmo, avastin]) { await send(v).click(); await send(v).waitFor({ state: 'detached' }); }
+    for (const v of [field, vabysmo, avastin]) { await page.waitForTimeout(800); /* right after the rows have moved a press does nothing */ await send(v).click(); await send(v).waitFor({ state: 'detached' }); }
     for (let i = 0; i < 6 && [plain, field, vabysmo, avastin].some((v) => v.claim().clearinghouse_status !== 'accepted'); i++) work();
     check([plain, field, vabysmo, avastin].every((v) => v.claim().clearinghouse_status === 'accepted'), 'all four were accepted by the stub clearinghouse');
     const edi = (v) => fs.readFileSync(path.join(OUTBOX, v.claim().claim_id + '.837'), 'utf8');
