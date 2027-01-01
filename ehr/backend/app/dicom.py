@@ -260,7 +260,7 @@ def _inspect_dicom(data):
             raise Refused("malformed DICOM: laterality value is not R, L, B or U")
     if {img_lat, ser_lat} == {"R", "L"} or len({v for v in (mea_lat, img_lat or ser_lat, ser_lat) if v and v != "U"}) > 1 and mea_lat:
         raise Refused("the file contradicts itself about the eye (image, measurement and series laterality)")
-    lat = LATERALITY.get(img_lat or mea_lat or ser_lat or "U")
+    lat = LATERALITY[next((v for v in (img_lat, mea_lat, ser_lat) if v and v != "U"), "U")]
     device = " ".join(x for x in (_txt(ds.get("Manufacturer")), _txt(ds.get("ManufacturerModelName"))) if x) or None
     meta.update({
         "SOPClassUID": _txt(ds.get("SOPClassUID"), 64), "Modality": modality, "TransferSyntaxUID": tsyntax or None,
@@ -292,7 +292,7 @@ def _inspect_dicom(data):
     if modality == "OPV" and preview is None and "PixelData" not in ds:
         try:      # the numbers of the test, and a picture drawn from them; a file whose numbers cannot be read is stored all the same, without them
             meta["VisualField"] = visual_field.line(ds)
-            if preview := visual_field.draw(ds, {"OD": "R", "OS": "L", "OU": "B"}.get(lat), meta["AcquisitionDateTime"], device):
+            if preview := visual_field.draw(ds, {"OD": "R", "OS": "L", "OU": "B"}.get(lat), meta["AcquisitionDateTime"], device, dated=bool(_when(ds.get("PerformedProcedureStepStartDate")))):
                 note = visual_field.NOTE
         except Exception as exc:
             meta.pop("VisualField", None)

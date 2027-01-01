@@ -83,46 +83,49 @@ export default function Intake() {
   };
   askNow.current = ask;
   const [busy, setBusy] = useState(false);
-  const [card, setCard] = useState(false);   // the pressure machine's file waits for an answer
+  const [card, setCard] = useState("");   // the pressure machine's file is being read ("reading") or waits for an answer ("card")
+  const cardNow = useRef(card); cardNow.current = card;   // as it is when the save has come back
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
-    return askBeforeLeaving(() => unsaved ? "What you typed is not saved yet. Leave and lose it?" : uploading ? "The form for new images is still open. Leave without adding them?" : "");
-  }, [unsaved, uploading]);
+    return askBeforeLeaving(() => unsaved ? "What you typed is not saved yet. Leave and lose it?" : uploading ? "The form for new images is still open. Leave without adding them?" : card ? "The numbers from the machine's file are not used yet. Leave without them?" : "");
+  }, [unsaved, uploading, card]);
 
   // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.
   const unsure = (x: any, keys: object) => { if (!(x?.status < 500)) for (const k in keys) saved.current[k] = UNKNOWN; };
 
-  // The pressure machine's file whose numbers stand in the boxes and are not saved yet: saved together with them, as their source.
-  const mach = useRef<Machine | null>(null);
-  const untaken = (at: Record<string, string>) => Object.fromEntries(Object.entries(numbers(mach.current)).filter(([k, n]) => (at[k] ?? "").trim() === n && saved.current[k] !== n).map(([k]) => [k, saved.current[k] === UNKNOWN ? "" : saved.current[k] ?? ""]));
+  // box -> the pressure machine's file its number came from, and what the box held before: not saved yet, saved together with the number as its source. Each
+  // box has its own: some machines write one file per eye, and the second one must not take the first eye's number away.
+  const mach = useRef<Record<string, { m: Machine; n: string; was: string }>>({});
   const fill = (m: Machine) => {
-    const next = { ...untaken(vNow.current), ...numbers(m) };   // what an earlier file filled in goes first: the new file may hold one eye only
-    mach.current = m; for (const [k, x] of Object.entries(next)) type(k, x);
+    for (const [k, n] of Object.entries(numbers(m))) { const old = mach.current[k], has = vNow.current[k] ?? ""; mach.current[k] = { m, n, was: old && has.trim() === old.n ? old.was : has }; type(k, n); }
     setTimeout(() => askNow.current(), 0);   // is the pressure urgent?
   };
-  const withFile = (body: Record<string, any>) => (mach.current && Object.entries(numbers(mach.current)).some(([k, n]) => body[k] === n) ? { ...body, machine: mach.current.token, machine_checked: !!mach.current.checked } : body);
+  const withFile = (body: Record<string, any>) => { const from = Object.entries(mach.current).filter(([k, x]) => body[k] === x.n), files = [...new Set(from.map(([, x]) => x.m))];
+    return files.length ? { ...body, machine: files.map((m) => ({ token: m.token, checked: !!m.checked, eyes: from.filter(([, x]) => x.m === m).map(([k]) => k.slice(-2).toUpperCase()) })) } : body; };
+  // a file's number that stands in its box and is not saved (one that was typed over, or put back to what it was, is none)
+  const waiting = () => Object.entries(mach.current).some(([k, x]) => (vNow.current[k] ?? "").trim() === x.n);
   // the server does not take this file (used at another visit, chosen hours ago): its numbers leave the boxes, or the next Save would store them as typed by hand
-  const fileRefused = (x: any, at: Record<string, string>) => { if (mach.current && x?.status === 409 && typeof x.detail === "string") { const back = untaken(at); mach.current = null; for (const [k, was] of Object.entries(back)) type(k, was); } };
+  const fileRefused = (x: any, at: Record<string, string>) => { if (x?.status === 409 && typeof x.detail === "string") { const all = mach.current; mach.current = {}; for (const [k, f] of Object.entries(all)) if ((at[k] ?? "").trim() === f.n) type(k, f.was); } };
 
   const onFile = useRef<any[] | null>(null);   // urgent reasons in the answer to the last save
   async function save(v0 = v): Promise<boolean> {
     const body: Record<string, string | null> = {};
     setMsg(null); setConflicts(null);
-    const file = mach.current;
+    const file = { ...mach.current };
     for (const [k, val] of Object.entries(v0)) {
       if (val.trim() === (saved.current[k] ?? "")) continue;   // send only what changed
       body[k] = asTyped(k, val);
     }
     // a number the file confirms is sent even when it stands on file already: it gets its source
-    for (const [k, n] of Object.entries(numbers(mach.current))) if ((v0[k] ?? "").trim() === n) body[k] = n;
+    for (const [k, { n }] of Object.entries(file)) if ((v0[k] ?? "").trim() === n) body[k] = n;
     if (!Object.keys(body).length) return true;
     try {
       // the reason is edited knowing the old one, which stood in the box: asked only if someone else changed it meanwhile
       const was = reasonSeen.current;
       const r = await api(`/encounters/${id}/findings`, { method: "PUT", body: withFile("chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body) });
-      if (mach.current === file) mach.current = null;
+      for (const k in file) if (mach.current[k] === file[k] && body[k] === file[k].n) delete mach.current[k];   // not one that was filled in while this was on its way
       for (const k in body) saved.current[k] = v0[k];   // these boxes are saved; one typed into meanwhile is not
       if (r?.urgent) { asked.current++; heard(r.urgent); setFiled(say({ reasons: r.urgent })); askedFor.current = "{}"; onFile.current = r.urgent; }
       setMsg({ text: "Saved", cls: "ok" }); await load();
@@ -146,7 +149,7 @@ export default function Intake() {
         return x.detail?.conflicts ? setConflicts(x.detail.conflicts)   // changed again meanwhile: ask again
           : setMsg({ text: errText(x), cls: "bad" }); }
     } else for (const k in c) { next[k] = c[k].on_file; saved.current[k] = UNKNOWN; }   // sent back: if it changed meanwhile, that is asked
-    setV(next);
+    setV((cur) => ({ ...cur, ...Object.fromEntries(Object.keys(c).map((k) => [k, next[k]])) }));   // only these: a file may have filled another box meanwhile
     if (await save(next)) setMsg({ text: "Saved", cls: "ok" });
   }
   async function done() {
@@ -169,7 +172,8 @@ export default function Intake() {
     if (await save()) {
       const news = (onFile.current ?? hot.reasons).filter((r: any) => !known.includes(r.text));
       if (news.length) return setMsg({ text: `Saved, not sent yet. Urgent: ${say({ reasons: news })}. Not sure? Measure again. If it is right, tell the doctor now and press "Save and send to doctor" again.`, cls: "bad" });
-      if (card) setMsg({ text: "Not sent yet: say below whether the numbers from the machine's file are used.", cls: "bad" });
+      if (cardNow.current) setMsg({ text: cardNow.current === "reading" ? "Not sent yet: the machine's file is still being read." : "Not sent yet: say below whether the numbers from the machine's file are used.", cls: "bad" });
+      else if (waiting()) setMsg({ text: "Not sent yet: the numbers from the machine's file have just come. Look at them and press again.", cls: "bad" });
       else if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
       else if (uploading) setMsg({ text: "Not sent yet: images below are not uploaded. Upload them or cancel the upload first.", cls: "bad" });
       else await done();
@@ -192,7 +196,7 @@ export default function Intake() {
           <label key={k} className="fld" style={k === "refraction" ? { gridColumn: "1 / -1" } : undefined}>{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
             <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
               inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span>
-            {k === "iop" && <FromMachine m={mach.current} k={`iop_${e}`} v={v[`iop_${e}`] ?? ""} f={enc.findings} />}
+            {k === "iop" && <FromMachine m={mach.current[`iop_${e}`]?.m ?? null} k={`iop_${e}`} v={v[`iop_${e}`] ?? ""} f={enc.findings} />}
             {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}{enc.context.last_refraction.corrected ? `, ${enc.context.last_refraction.corrected}` : ""}{enc.context.last_refraction.amended ? ", note amended later" : ""}</span>}</label>))}
       </div></div>);
   const onFileNow = filed === say(hot);

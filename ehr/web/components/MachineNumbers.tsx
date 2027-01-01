@@ -18,10 +18,10 @@ export function FromMachine({ m, k, v, f }: { m: Machine | null; k: string; v: s
   return text ? <span className="src" style={{ display: "block", margin: "5px 2px 0" }} data-testid={`from-${k}`}>From the machine: {text}{now && v.trim() === now ? ". Not saved yet" : ""}</span> : null;
 }
 
-export function MachineNumbers({ id, name, v, fill, off, onCard }: { id: string; name: string; v: Record<string, string>; fill: (m: Machine) => void; off: boolean; /** a file waits for an answer */ onCard: (open: boolean) => void }) {
+export function MachineNumbers({ id, name, v, fill, off, onCard }: { id: string; name: string; v: Record<string, string>; fill: (m: Machine) => void; off: boolean; /** a file is being read, or waits for an answer */ onCard: (is: "" | "reading" | "card") => void }) {
   const [m, setM] = useState<Machine | null>(null), [msg, setMsg] = useState(""), [busy, setBusy] = useState(false), [sure, setSure] = useState(false), input = useRef<HTMLInputElement>(null), card = useRef<HTMLDivElement>(null);
   const now = useRef(v); now.current = v;
-  useEffect(() => onCard(!!m?.token), [!!m?.token]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const is = busy ? "reading" : m?.token ? "card" : ""; useEffect(() => onCard(is), [is]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (m) card.current?.scrollIntoView({ block: "nearest" }); }, [m]);
   if (DEMO) return null;
   const held = (x: Machine) => Object.entries(numbers(x)).filter(([k, n]) => (now.current[k] ?? "").trim() && now.current[k].trim() !== n);
@@ -35,7 +35,7 @@ export function MachineNumbers({ id, name, v, fill, off, onCard }: { id: string;
     } catch (x: any) { setMsg(x?.status ? errText(x) : "No answer from the server. Nothing was read: choose the file again, or type the numbers."); }
     finally { setBusy(false); }
   }
-  const said = (x: Machine) => [...EYES.filter(([e]) => x.eyes[e]?.value == null).map(([e, , label]) => `${label}: ${x.eyes[e]?.text ?? "nothing in the file"}.`), x.other.length ? `Also in the file, not taken: ${x.other.join(", ")}.` : ""].filter(Boolean).join(" ");
+  const said = (x: Machine) => [...EYES.filter(([e]) => x.eyes[e]?.value == null).map(([e, k, label]) => `${label}: ${x.eyes[e]?.text ?? "nothing in the file"}.${(now.current[k] ?? "").trim() ? ` ${now.current[k].trim()} stays in its box.` : ""}`), x.other.length ? `Also in the file, not taken: ${x.other.join(", ")}.` : ""].filter(Boolean).join(" ");
   const replaced = m ? held(m) : [];
   return (
     <div style={{ margin: "14px 0" }} data-testid="machine">
@@ -46,7 +46,7 @@ export function MachineNumbers({ id, name, v, fill, off, onCard }: { id: string;
         <b>{m.token ? "Look at this file before its numbers are used" : "No pressure can be taken from this file"}</b>
         <div>{m.source}</div>
         {EYES.map(([e, k, label]) => <div key={e}><span className={"eyeb " + e.toLowerCase()} aria-hidden="true">{e}</span> {label}: {m.eyes[e]?.value != null ? <><b>{m.eyes[e]!.value} mmHg</b> <span className="muted sm">({m.eyes[e]!.text})</span></> : m.eyes[e]?.text ?? "nothing in the file"}
-          {replaced.some(([x]) => x === k) && <b className="warn"> The box holds {v[k]}.</b>}</div>)}
+          {replaced.some(([x]) => x === k) ? <b className="warn"> The box holds {v[k]}.</b> : m.token && m.eyes[e]?.value == null && v[k]?.trim() ? <b className="warn"> {v[k].trim()} stays in its box.</b> : null}</div>)}
         {m.other.length > 0 && <div className="muted sm">Also in the file, not taken: {m.other.join(", ")}.</div>}
         {m.doubts.map((d) => <div key={d} className="warn">{d}</div>)}
         {m.token && m.doubts.length > 0 && <label className="row" style={{ marginTop: 8 }}><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I checked: this is {name}'s measurement for this visit</label>}

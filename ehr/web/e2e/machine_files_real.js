@@ -28,7 +28,7 @@ async function apiLogin(seeded) {
 }
 async function signIn(browser, seeded, viewport) {
   const page = await (await browser.newContext({ viewport, deviceScaleFactor: process.env.E2E_SHOTS ? 2 : 1 })).newPage(); page.setDefaultTimeout(15000);
-  page.on('pageerror', (e) => { throw e; }); page.on('dialog', (d) => d.accept().catch(() => {}));
+  page.on('pageerror', (e) => { throw e; }); page.on('dialog', (d) => { page.asked = d.message(); return d.dismiss().catch(() => {}); });   // "leave?" -> stay
   await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', own(seeded)); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
   await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[own(seeded)])); await page.click('button:has-text("Sign in")');
   await page.waitForURL((u) => !u.pathname.match(/^\/?$/)); return page;
@@ -105,9 +105,30 @@ open(sys.argv[2], 'wb').write(joia(r=s(a['r']), l=s(a['l']), first=a['first'], l
   const late = xml('c', { r: [14, 14], l: [13, 13] });
   await choose(late); await card.waitFor(); await card.locator('input[type=checkbox]').check(); await use.click(); check(await values() === '14,13', 'another nameless file fills them');
   const ED = await visit(await patient('Theo')), t = await api(`/encounters/${ED}/machine-file`, { token: tech, raw: fs.readFileSync(late) });
-  await api(`/encounters/${ED}/findings`, { method: 'PUT', token: tech, body: { iop_od: 14, iop_os: 13, machine: t.token, machine_checked: true } });
+  await api(`/encounters/${ED}/findings`, { method: 'PUT', token: tech, body: { iop_od: 14, iop_os: 13, machine: [{ token: t.token, checked: true, eyes: ['OD', 'OS'] }] } });
   await save(); await page.waitForSelector('text=already used at another visit');
   check(await values() === ',' && (await file(EC)).iop_od === undefined, 'saved at another visit meanwhile: refused, and the boxes are empty again');
+
+  // ---- 5b. found by a reviewer: a file for each eye, a file that is still being read, a card left behind
+  const named = { first: 'Uma', family: last, born: dob }, one = xml('e1', { ...named, r: [31, 31], l: null }), two = xml('e2', { ...named, r: null, l: [16, 16] });
+  await page.goto(`${WEB}/intake?id=${EC}`); await page.getByTestId('machine').waitFor();
+  await choose(one); await page.getByTestId('from-iop_od').waitFor(); await choose(two); await page.getByTestId('from-iop_os').waitFor();
+  check(await values() === '31,16' && /31 stays in its box/.test(await page.getByTestId('machine-msg').innerText()), "a machine that writes one file per eye: the second does not take the first eye's number away");
+  await save(); await page.waitForSelector('text="Saved"'); const both = await file(EC);
+  check(both.iop_od === 31 && both.iop_os === 16 && both.machine_od && both.machine_os, 'both are saved, each with its source');
+  await choose(xml('e3', { ...named, r: [26], l: null })); await card.waitFor();
+  check(/Left eye:.*nothing in the file\s*16 stays in its box/.test(await card.innerText()), 'a card names the number that stays when the file holds one eye only');
+  await card.getByRole('button', { name: "Use the file" }).click(); await box('OD').fill('31');
+  await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/\/patients/, { timeout: 8000 });
+  check((await file(EC)).iop_od === 31, "a file's number that was typed over again does not hold the hand-over for good");
+  const EF = await visit(await patient('Vera')), last2 = xml('f', { r: [33], l: [32] });
+  await page.goto(`${WEB}/intake?id=${EF}`); await page.getByTestId('machine').waitFor();
+  await page.route('**/machine-file', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue(); });
+  await box('OD').fill('20'); await choose(last2); await page.click('button:has-text("Save and send to doctor")'); await page.waitForSelector('text=still being read');
+  check(!(await api(`/encounters/${EF}`, { token: doc })).intake_done_at, 'a file that is still being read holds the hand-over');
+  await card.waitFor(); page.asked = ''; await page.locator('a[href="/patients"]:visible').first().click(); await page.waitForTimeout(700);
+  check(/file are not used yet/.test(page.asked) && page.url().includes('/intake'), 'leaving with an open card asks first');
+  await card.getByRole('button', { name: 'Do not use' }).click();
 
   // ---- 6. the physician: where the pressure came from, and the visual field
   const field = path.join(tmp, 'field.dcm');

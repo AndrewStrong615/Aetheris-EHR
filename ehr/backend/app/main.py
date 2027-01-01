@@ -868,11 +868,16 @@ class FindingsIn(BaseModel):
     plan_text: str | None = None
 
 
+class MachineFile(BaseModel):
+    token: Annotated[str, Field(max_length=8000)]
+    checked: bool = False   # the person has said that it is this patient's, where the file leaves a doubt
+    eyes: list[Literal["OD", "OS"]] = ["OD", "OS"]   # whose numbers in the boxes came from this file
+
+
 class FindingsPut(FindingsIn):
     chief_complaint: required_text(1, 1000) | None = None   # the visit's reason: kept on the encounter, saved from the same page; two of them after check_in() joined a booking
     replaces: dict[str, str] = {}   # field -> the value on file the person saw and chose to replace
-    machine: Annotated[str, Field(max_length=8000)] | None = None   # the pressures come from this file of the pressure machine (POST .../machine-file, machine_routes.py)
-    machine_checked: bool = False   # ... and the person has said that it is this patient's, where the file leaves a doubt
+    machine: Annotated[list[MachineFile], Field(max_length=2)] = []   # the pressures come from these files of the pressure machine (POST .../machine-file, machine_routes.py)
 
 
 @app.post("/encounters", status_code=201)
@@ -1049,7 +1054,7 @@ def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
     the call returns 409 with both values, and goes through only if `replaces` names the value on file, as the person was shown it, or with
     confirm=true (the audit log keeps both)."""
     data = body.model_dump(exclude_unset=True)
-    replaces, machine, checked = data.pop("replaces", {}), data.pop("machine", None), data.pop("machine_checked", False)
+    replaces, machine = data.pop("replaces", {}), data.pop("machine", [])
     if not data:
         raise HTTPException(422, "no fields")
     if user["role"] == "technician" and set(data) - VITALS - {"chief_complaint"}:
@@ -1072,7 +1077,7 @@ def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
         if not data:   # no findings row for a reason alone: an empty one would count as "measured"
             return reason
     if machine:
-        data |= machine_routes.source(conn, user, encounter_id, machine, checked, data, old)
+        data |= machine_routes.source(conn, user, encounter_id, machine, data, old)
     cols = [sql.Identifier(k) for k in data]
     q = sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
                 "VALUES (%(eid)s, current_clinic(), {vals}) ON CONFLICT (encounter_id) "
@@ -1576,7 +1581,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     going = [a for a in wanted if a["key"] != "other letter" and (a["key"] in body.letters.on if body.letters else not a["off"] and a["why"] != "new")]
     refused = [a["name"] for a in wanted if body.letters and a["why"] == "new" and a not in going]      # not offered again
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
-                            if k not in ("encounter_id", "clinic_id", "updated_at", "machine_file") and v is not None},
+                            if k not in ("encounter_id", "clinic_id", "updated_at", "machine_file_od", "machine_file_os") and v is not None},
                "provenance": r["provenance"], "corrections": r["corrections"],
                "unchanged": rv["unchanged"],                        # findings taken over from the last exam, with the day they were described
                "acknowledged": [{"id": i["item_id"], "message": i["message"], "binding": rv["accepted"][i["item_id"]]}
