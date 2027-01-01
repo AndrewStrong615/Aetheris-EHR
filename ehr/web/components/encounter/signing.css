@@ -6,7 +6,7 @@
 .ws .asks .q { flex: 1 1 200px; min-width: 0; } .ws .asks .q .why { display: block; font-size: 13.5px; color: var(--ink2); margin: 0; }
 /* the answers of one question: one tray, the chosen one black */
 .ws .asks .answers { display: inline-flex; flex-wrap: wrap; gap: 2px; align-items: center; padding: 3px; border-radius: 13px; background: #e9ecf3; }
-.ws .asks .answers button { min-height: 36px; padding: 4px 14px; font-size: 14.5px; font-weight: 570; border: 0; border-radius: 10px; background: none; box-shadow: none; text-align: left; white-space: normal; } .ws .asks .answers button:hover:not(:disabled) { background: rgba(28, 36, 60, .08); }
+.ws .asks .answers button { min-height: 36px; padding: 4px 14px; font-size: 14.5px; font-weight: 600; border: 0; border-radius: 10px; background: none; box-shadow: none; text-align: left; white-space: normal; } .ws .asks .answers button:hover:not(:disabled) { background: rgba(28, 36, 60, .08); }
 .ws .asks .answers button[aria-pressed=true], .ws .asks .answers button[aria-pressed=true]:hover:not(:disabled) { background: var(--brand); color: #fff; }
 .ws .asks .answers input { min-height: 38px; width: 230px; }
 .ws .asks > p { margin: 4px 0 0; }
