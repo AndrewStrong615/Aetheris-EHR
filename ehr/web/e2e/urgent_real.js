@@ -160,7 +160,7 @@ const login = async (email) => {
     await d.click('[data-testid=urgent] button:has-text("Noted")');
     await d.waitForSelector('[data-testid=urgent].noted');
     await d.goto(WEB + '/patients'); await d.waitForSelector('[data-testid=wl-row]');
-    check(await d.locator('[data-group=first]').count() === 0, 'U5: noted: nobody stands above the others any more');
+    check(await d.locator('[data-group=first] .li', { hasText: tag }).count() === 0, 'U5: noted: the patient does not stand above the others any more');      // another script's urgent task, a day old since midnight, may stand there
     check(/pressure 58 right eye/.test(await d.locator(`[data-testid=wl-row]:has-text("Urgent${tag}")`).innerText()), 'U5: the reason stays on the list');
     await api(`/encounters/${paula.e}/findings?confirm=true`, { method: 'PUT', token: T.tec, body: { iop_od: 61 } });
     await d.evaluate(() => window.dispatchEvent(new Event('focus')));
