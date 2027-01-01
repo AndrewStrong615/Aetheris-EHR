@@ -22,6 +22,8 @@ import io
 import re
 import unicodedata
 
+from . import visual_field
+
 SUPPORTED = {"OP": "ophthalmic photography", "OPT": "ophthalmic tomography (OCT)", "OPV": "visual field",
              "OPM": "ophthalmic mapping", "XC": "external camera photo", "OT": "other", "SC": "secondary capture"}
 # A study's declared type and the modalities its files may have (an OCT study also holds its OP reference image).
@@ -252,18 +254,20 @@ def _inspect_dicom(data):
         raise Refused(f"modality {modality} is not supported here (ophthalmic imaging only: "
                       f"{', '.join(sorted(SUPPORTED))})", 415)
     img_lat, ser_lat = _txt(ds.get("ImageLaterality")), _txt(ds.get("Laterality"))
-    for v in (img_lat, ser_lat):
+    mea_lat = _txt(ds.get("MeasurementLaterality"))      # the eye of a visual field, which is no image
+    for v in (img_lat, ser_lat, mea_lat):
         if v and v not in LATERALITY:
             raise Refused("malformed DICOM: laterality value is not R, L, B or U")
-    if {img_lat, ser_lat} == {"R", "L"}:
-        raise Refused("the file contradicts itself about the eye (image vs series laterality)")
-    lat = LATERALITY.get(img_lat or ser_lat or "U")
+    if {img_lat, ser_lat} == {"R", "L"} or len({v for v in (mea_lat, img_lat or ser_lat, ser_lat) if v and v != "U"}) > 1 and mea_lat:
+        raise Refused("the file contradicts itself about the eye (image, measurement and series laterality)")
+    lat = LATERALITY.get(img_lat or mea_lat or ser_lat or "U")
     device = " ".join(x for x in (_txt(ds.get("Manufacturer")), _txt(ds.get("ManufacturerModelName"))) if x) or None
     meta.update({
         "SOPClassUID": _txt(ds.get("SOPClassUID"), 64), "Modality": modality, "TransferSyntaxUID": tsyntax or None,
         "ImageLaterality": img_lat, "Laterality": ser_lat,
-        "AcquisitionDateTime": _when(ds.get("AcquisitionDate") or ds.get("ContentDate"),
-                                     ds.get("AcquisitionTime") or ds.get("ContentTime")),
+        # a visual field is dated by its test: its content date may be the day of the export
+        "AcquisitionDateTime": (_when(ds.get("PerformedProcedureStepStartDate"), ds.get("PerformedProcedureStepStartTime")) if modality == "OPV" else None)
+        or _when(ds.get("AcquisitionDate") or ds.get("ContentDate"), ds.get("AcquisitionTime") or ds.get("ContentTime")),
         "StudyDateTime": _when(ds.get("StudyDate"), ds.get("StudyTime")),
         "BodyPartExamined": _txt(ds.get("BodyPartExamined"), 64), "Device": device,
         "SeriesNumber": int(ds.SeriesNumber) if _txt(ds.get("SeriesNumber")) and str(ds.SeriesNumber).isdigit() else None,
@@ -276,13 +280,23 @@ def _inspect_dicom(data):
     })
     meta["missing"] = [k for k in ("ImageLaterality", "AcquisitionDateTime", "StudyDateTime", "BodyPartExamined",
                                    "Device", "AccessionNumber") if not meta.get(k)]
-    if not img_lat and not ser_lat:
+    if mea_lat:
+        meta["MeasurementLaterality"] = mea_lat
+    if not img_lat and not ser_lat and not mea_lat:
         meta["missing"].append("Laterality")
     born = _txt(ds.get("PatientBirthDate"))
     ident = {"names": person_names(ds.get("PatientName")),
              "dob": _when(born),                     # None if absent or not a valid date
              "dob_present": bool(born)}
     preview, note = _dicom_preview(ds)
+    if modality == "OPV" and preview is None and "PixelData" not in ds:
+        try:      # the numbers of the test, and a picture drawn from them; a file whose numbers cannot be read is stored all the same, without them
+            meta["VisualField"] = visual_field.line(ds)
+            if preview := visual_field.draw(ds, {"OD": "R", "OS": "L", "OU": "B"}.get(lat), meta["AcquisitionDateTime"], device):
+                note = visual_field.NOTE
+        except Exception as exc:
+            meta.pop("VisualField", None)
+            preview, note = None, f"the numbers of this visual field could not be read ({type(exc).__name__})"
     return {"format": "dicom", "laterality": lat, "metadata": meta, "identity": ident,
             "preview": preview, "preview_note": note}
 

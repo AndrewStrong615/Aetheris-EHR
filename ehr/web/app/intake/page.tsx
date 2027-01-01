@@ -11,6 +11,7 @@ import { ChartLists } from "@/components/ChartLists";
 import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
+import { FromMachine, MachineNumbers, numbers, type Machine } from "@/components/MachineNumbers";
 import { MissingTests } from "@/components/MissingTests";
 import { NotApproved } from "@/components/Approvals";
 import { NextTime } from "@/components/encounter/NextTime";
@@ -82,6 +83,7 @@ export default function Intake() {
   };
   askNow.current = ask;
   const [busy, setBusy] = useState(false);
+  const [card, setCard] = useState(false);   // the pressure machine's file waits for an answer
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
@@ -92,25 +94,41 @@ export default function Intake() {
   // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.
   const unsure = (x: any, keys: object) => { if (!(x?.status < 500)) for (const k in keys) saved.current[k] = UNKNOWN; };
 
+  // The pressure machine's file whose numbers stand in the boxes and are not saved yet: saved together with them, as their source.
+  const mach = useRef<Machine | null>(null);
+  const untaken = (at: Record<string, string>) => Object.fromEntries(Object.entries(numbers(mach.current)).filter(([k, n]) => (at[k] ?? "").trim() === n && saved.current[k] !== n).map(([k]) => [k, saved.current[k] === UNKNOWN ? "" : saved.current[k] ?? ""]));
+  const fill = (m: Machine) => {
+    const next = { ...untaken(vNow.current), ...numbers(m) };   // what an earlier file filled in goes first: the new file may hold one eye only
+    mach.current = m; for (const [k, x] of Object.entries(next)) type(k, x);
+    setTimeout(() => askNow.current(), 0);   // is the pressure urgent?
+  };
+  const withFile = (body: Record<string, any>) => (mach.current && Object.entries(numbers(mach.current)).some(([k, n]) => body[k] === n) ? { ...body, machine: mach.current.token, machine_checked: !!mach.current.checked } : body);
+  // the server does not take this file (used at another visit, chosen hours ago): its numbers leave the boxes, or the next Save would store them as typed by hand
+  const fileRefused = (x: any, at: Record<string, string>) => { if (mach.current && x?.status === 409 && typeof x.detail === "string") { const back = untaken(at); mach.current = null; for (const [k, was] of Object.entries(back)) type(k, was); } };
+
   const onFile = useRef<any[] | null>(null);   // urgent reasons in the answer to the last save
   async function save(v0 = v): Promise<boolean> {
     const body: Record<string, string | null> = {};
     setMsg(null); setConflicts(null);
+    const file = mach.current;
     for (const [k, val] of Object.entries(v0)) {
       if (val.trim() === (saved.current[k] ?? "")) continue;   // send only what changed
       body[k] = asTyped(k, val);
     }
+    // a number the file confirms is sent even when it stands on file already: it gets its source
+    for (const [k, n] of Object.entries(numbers(mach.current))) if ((v0[k] ?? "").trim() === n) body[k] = n;
     if (!Object.keys(body).length) return true;
     try {
       // the reason is edited knowing the old one, which stood in the box: asked only if someone else changed it meanwhile
       const was = reasonSeen.current;
-      const r = await api(`/encounters/${id}/findings`, { method: "PUT", body: "chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body });
+      const r = await api(`/encounters/${id}/findings`, { method: "PUT", body: withFile("chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body) });
+      if (mach.current === file) mach.current = null;
       for (const k in body) saved.current[k] = v0[k];   // these boxes are saved; one typed into meanwhile is not
       if (r?.urgent) { asked.current++; heard(r.urgent); setFiled(say({ reasons: r.urgent })); askedFor.current = "{}"; onFile.current = r.urgent; }
       setMsg({ text: "Saved", cls: "ok" }); await load();
       return true;
     } catch (x: any) {
-      unsure(x, body);
+      unsure(x, body); fileRefused(x, v0);
       if (x.detail?.conflicts) setConflicts(x.detail.conflicts);
       else if (Array.isArray(x.detail)) setMsg({ cls: "bad", text: "Not saved yet. " + x.detail.map((d: any) =>
         `${labelOf(d.loc?.[1] ?? "")} "${d.input}": ${String(d.msg).replace(/^Value error, /, "")}`).join(" · ") });
@@ -122,9 +140,9 @@ export default function Intake() {
   async function answer(replace: boolean) {
     const c = conflicts!, next = { ...v };
     if (replace) {
-      try { await api(`/encounters/${id}/findings`, { method: "PUT", body: { ...Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.new || null])),
-        replaces: Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.on_file])) } }); }
-      catch (x: any) { unsure(x, c);
+      try { await api(`/encounters/${id}/findings`, { method: "PUT", body: withFile({ ...Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.new || null])),
+        replaces: Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.on_file])) }) }); }
+      catch (x: any) { unsure(x, c); fileRefused(x, v);
         return x.detail?.conflicts ? setConflicts(x.detail.conflicts)   // changed again meanwhile: ask again
           : setMsg({ text: errText(x), cls: "bad" }); }
     } else for (const k in c) { next[k] = c[k].on_file; saved.current[k] = UNKNOWN; }   // sent back: if it changed meanwhile, that is asked
@@ -151,7 +169,8 @@ export default function Intake() {
     if (await save()) {
       const news = (onFile.current ?? hot.reasons).filter((r: any) => !known.includes(r.text));
       if (news.length) return setMsg({ text: `Saved, not sent yet. Urgent: ${say({ reasons: news })}. Not sure? Measure again. If it is right, tell the doctor now and press "Save and send to doctor" again.`, cls: "bad" });
-      if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
+      if (card) setMsg({ text: "Not sent yet: say below whether the numbers from the machine's file are used.", cls: "bad" });
+      else if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
       else if (uploading) setMsg({ text: "Not sent yet: images below are not uploaded. Upload them or cancel the upload first.", cls: "bad" });
       else await done();
     }
@@ -173,6 +192,7 @@ export default function Intake() {
           <label key={k} className="fld" style={k === "refraction" ? { gridColumn: "1 / -1" } : undefined}>{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
             <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
               inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span>
+            {k === "iop" && <FromMachine m={mach.current} k={`iop_${e}`} v={v[`iop_${e}`] ?? ""} f={enc.findings} />}
             {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}{enc.context.last_refraction.corrected ? `, ${enc.context.last_refraction.corrected}` : ""}{enc.context.last_refraction.amended ? ", note amended later" : ""}</span>}</label>))}
       </div></div>);
   const onFileNow = filed === say(hot);
@@ -207,6 +227,7 @@ export default function Intake() {
       <label className="fld" style={{ marginBottom: 14 }}>Reason for visit
         <input value={v.chief_complaint ?? ""} maxLength={1000} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
+      {!locked && role() !== "admin" && <MachineNumbers id={id} name={`${enc.first_name} ${enc.last_name}`} v={v} fill={fill} off={busy} onCard={setCard} />}
       {!locked && hot.reasons.length > 0 && (
         <div className="callout r urgnow" role="alert" data-testid="urgent">
           <b>Urgent: {say(hot)}</b>

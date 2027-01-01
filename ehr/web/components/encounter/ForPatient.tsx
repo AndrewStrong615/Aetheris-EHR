@@ -43,7 +43,7 @@ export function ForPatient({ a, enc, f }: { a: Helper; enc: any; f: NonNullable<
     <Modal label="For the patient" onClose={a.unface} testId="for-patient" className="forpt">
       {/* what was open is not to be shown any more (visit signed elsewhere, a second chart turned up): empty, never the doctor's page in front of the patient */}
       {a.blank ? <p className="eyes" data-testid="pt-blank">Please give the screen back.</p> : f.over ? <div className="eyes">{eyes.map((e) => <Eye key={e} data={f.over![e]} eye={e} m={m} now={now(e)} today={f.over!.today} beside={other(e)} sure={sure} />)}</div>
-        : <div className="shots">{f.scans!.map((x) => <section key={x.s.study_id + x.eye}><h2>{SIDE[x.eye] ?? SIDE.NA}</h2><p>{KIND[x.s.kind] ?? "Picture"}, {takenOn(x.s)}{x.newest ? "" : ", the time before"}</p>{x.imgs.map((i) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} big lean />)}</section>)}</div>}
+        : <div className="shots">{f.scans!.map((x) => <section key={x.s.study_id + x.eye}><h2>{SIDE[x.eye] ?? SIDE.NA}</h2><p>{KIND[x.s.kind] ?? "Picture"}, {takenOn(x.s)}{x.newest ? "" : ", the time before"}</p>{x.imgs.map((i) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} big lean facing />)}</section>)}</div>}
       <div className="foot">{f.over && !a.blank && <><button aria-pressed={m === "iop"} onClick={() => setM("iop")}>Eye pressure</button><button aria-pressed={m === "va"} onClick={() => setM("va")} data-testid="pt-vision">Vision</button></>}
         {a.waiting && !a.blank && <span className="muted small" role="status" data-testid="pt-waiting">An answer is waiting behind this page.</span>}<button className="back" onClick={a.unface} data-testid="pt-back">Back to the chart</button></div>
     </Modal>);

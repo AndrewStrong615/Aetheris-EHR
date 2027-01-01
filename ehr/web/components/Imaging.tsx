@@ -46,7 +46,7 @@ const FIELD: Record<string, string> = { family_name: "family name", given_name: 
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
 // lean: the picture and its warnings, without the file facts (they are in the viewer). onShown: the picture itself is on the screen.
-export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: Record<string, any>; get: (iid: string) => unknown; big?: boolean; lean?: boolean; onShown?: (ok: boolean) => void }) {
+export function ImageTile({ i, urls, get, big, lean, facing, onShown }: { i: any; urls: Record<string, any>; get: (iid: string) => unknown; big?: boolean; lean?: boolean; /** the patient looks at it: no numbers beside it */ facing?: boolean; onShown?: (ok: boolean) => void }) {
   const l = urls[i.instance_id];
   const [tries, setTries] = useState(0);   // a link lasts ~2 minutes, so a failed picture asks for a new one, twice; then it says so instead of trying for ever
   const failed = l?.error || tries > 2;
@@ -69,6 +69,7 @@ export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: 
         {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
         {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
+        {!facing && i.metadata?.VisualField && <div className="sm" data-testid="field-numbers">{i.metadata.VisualField}</div>}
         {lean && i.preview_note && l?.view_url && <span className="chip warn">{i.preview_note}</span>}
         {!lean && <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>}
         {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a className="btn" href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
