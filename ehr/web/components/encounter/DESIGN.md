@@ -52,6 +52,14 @@ questions and Stop are never folded away.
 floating bar, one dark bar for the next step, short movement. The eye cards carry a tint of their eye. The rules that stay: every fact once, one next step, no value broken or cut, warnings never folded away, colour means eye or urgency and nothing else.
 See "The look" in CLAUDE.md.
 
+**Calm page (2027-01-01, "your button maxing").** One question is open, the others wait as one line each with their first words (`useOneOpen` in `Note.tsx`); answering brings up the next one by itself, so no answer costs a press more than before.
+- Never cut short, open or not: a contradiction, a drug or allergy warning, whatever the server refused. "Needs you n" counts all of them. What stands only inside a closed question is one press away and holds the signature until then.
+- The answers of the open question stand below each other in one tray, the whole row is the button. Black = the one that fits most often; in a tray `even` none is. Which eye = one tray of three. An answered question is one grey line with "Change".
+- A question that has just come up takes no press for 0.4 s: the second half of a double click must not answer it. "Undo" opens the question it takes back.
+- One real button on the page (Make the note, Review & sign, Stop). Every other step is a strong word (600, `.ws :is(button.link, button.mini, a.btn)` in encounter.css), 44 px high for a finger. Around images and on the chart the class `calm` does the same.
+- A box of the note reads like the page while it holds words and shows its edge under the mouse or the cursor; an empty one always has it.
+- `e2e/doctor_pages_real.js` counts the buttons of every page. Scripts load `e2e/questions.js`: what stands in a closed question is opened first, as a person does.
+
 **Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):
 
 | | before | after |
