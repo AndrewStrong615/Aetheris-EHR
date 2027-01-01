@@ -246,6 +246,7 @@ function read(s: string, asks: boolean, { today, visit }: { today: string; visit
 
   // ---- a page, or a patient
   if ((m = new RegExp(`^(${OPEN}|${SHOW}) (.+)$`, "i").exec(s))) {
+    if (/^switch to$/i.test(m[1]) && PARTS.has(m[2].split(/[\s,.]+/)[0].toLowerCase())) return null;      // "Switch to latanoprost at bedtime." is a plan, and nobody of that name
     const go = new RegExp(`^${OPEN}$`, "i").test(m[1]), to = m[2].replace(/^(?:the |my |our )/i, "").replace(/ page$/i, (x) => (/^(?:the )?(?:take|patients|today|home)/i.test(m![2]) ? x : ""));
     const dated = /^(?:(.+?)(?:'s?)? (?:schedule|calendar|appointments|bookings)|(?:schedule|calendar|appointments|bookings) (?:for|of|on) (.+))$/i.exec(to), on = dated && when(dated[1] ?? dated[2], today); if (!asks && !visit && on?.day && !on.rest && !on.time) return [{ do: "page", path: "/patients?show=day", go, day: on.day }];
     if (!asks && !visit) for (const [x, path] of PAGES) if (x.test(to)) return [{ do: "page", path, go }];
