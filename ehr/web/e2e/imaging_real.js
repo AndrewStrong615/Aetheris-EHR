@@ -128,7 +128,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.click('button:has-text("Add images")');
     await page.getByLabel('Type').selectOption('fundus_photo');
     await page.getByLabel('Study eye').selectOption('OS');
-    await page.setInputFiles('input[type=file]', path.join(tmp, 'today.png'));
+    await page.setInputFiles('label:has-text("File (") input[type=file]', path.join(tmp, 'today.png'));
     check(await page.getByRole('button', { name: 'Upload', exact: true }).isDisabled(), 'a photo cannot be uploaded before its eye is chosen');
     await page.getByLabel('Which eye is this photo? (required)').selectOption('OS');
     await page.getByRole('button', { name: 'Upload', exact: true }).click();
@@ -236,14 +236,14 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.waitForSelector('text=Imaging · this visit and prior');
     await page.click('button:has-text("Add images")');
     await page.locator('.imaging .card.inset select').first().selectOption(prior.study_id);
-    await page.setInputFiles('input[type=file]', path.join(tmp, 'wrong_given.dcm'));
+    await page.setInputFiles('label:has-text("File (") input[type=file]', path.join(tmp, 'wrong_given.dcm'));
     await page.getByRole('button', { name: 'Upload', exact: true }).click();
     await page.waitForSelector('text=does not exactly match this chart');
     const confirmBtn = page.getByRole('button', { name: /I checked: it is this patient's/ });
     check(await confirmBtn.isDisabled(), 'the confirmation needs a reason');
-    await page.setInputFiles('input[type=file]', path.join(tmp, 'prior.dcm'));
+    await page.setInputFiles('label:has-text("File (") input[type=file]', path.join(tmp, 'prior.dcm'));
     check(await page.locator('text=does not exactly match this chart').count() === 0, 'choosing another file clears the identity warning');
-    await page.setInputFiles('input[type=file]', path.join(tmp, 'wrong_given.dcm'));
+    await page.setInputFiles('label:has-text("File (") input[type=file]', path.join(tmp, 'wrong_given.dcm'));
     await page.getByRole('button', { name: 'Upload', exact: true }).click();
     await page.waitForSelector('text=does not exactly match this chart');
     await page.getByLabel(/Why are you sure this file is this patient's/).fill('Checked with the device operator (e2e)');
