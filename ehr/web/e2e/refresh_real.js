@@ -117,7 +117,8 @@ async function expectDown(tab, path, log, since, label) {
 }
 async function expectEnded(tab, log, since, label) {
   await tab.waitForURL(/\/\?ended=1/, { timeout: 20000 });
-  check(await tab.isVisible('text=Your session ended') && !contentShown(log, tab, since),
+  await tab.waitForSelector('text=Your session ended');   // the sign-in page writes it once its script runs: a moment after the address, longer on a busy machine
+  check(!contentShown(log, tab, since),
     `${label}: sent to sign-in, and nothing of the page was shown first`);
 }
 
