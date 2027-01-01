@@ -125,8 +125,8 @@ browser against `next start` + FastAPI + Postgres. `test_refresh_recovery.py` co
 straight at PostgreSQL. `E2E_SCRIPTS="refresh_recovery_real.js" bash e2e/real_stack.sh` runs one script.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Aetheris-EHR npm run build`, serve `out/`
 as `/Aetheris-EHR`, then `node e2e/demo_workspace.js` (needs `playwright`; `e2e/demo.js` drives the old visit screen, so it
-needs a build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
-every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
+needs a build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`). `.github/workflows/ehr-ci.yml` runs them on several machines side by side for
+every pull request (the jobs to require: EHR backend, EHR web build, EHR browser e2e, EHR real-stack e2e; skipped, which counts as passed, when `ehr/` is
 untouched); to block merging on a failure they are required status checks of the default branch (branch protection).
 Speed: `python bench.py` (5,000 synthetic patients, 20 visits; medians per step).
 

@@ -4,7 +4,7 @@
 //  F2  a question it put into our wording is answered from the record; what our own rules know never goes to it
 //  F3  what it made up, left out or turned round counts for nothing: another name, "don't", a relative, "yes" to an open card
 //  F4  slow, broken or gone: the assistant answers as it did before there was a model, and no word is lost; F5 the same in a visit; no name is ever in an address
-// Run: NEXT_PUBLIC_ASSISTANT=1 ASSISTANT_MODEL_URL=http://localhost:8099 ASSISTANT_MODEL_KEY=e2e-key E2E_REBUILD=1 E2E_SCRIPTS=reader_real.js bash e2e/real_stack.sh
+// Run: NEXT_PUBLIC_ASSISTANT=1 E2E_READER=reader_real.js E2E_REBUILD=1 E2E_SCRIPTS=reader_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto'), http = require('http');
 const { execFileSync } = require('child_process');
