@@ -16,8 +16,7 @@ export async function showPart(p: Part, ms = 8000): Promise<boolean> {
   const end = Date.now() + ms; let e = look(p.find);
   while (!e && Date.now() < end) { await new Promise((r) => setTimeout(r, 150)); e = look(p.find); }
   if (!e) return false;
-  if (e.tagName === "SUMMARY") (e.parentElement as HTMLDetailsElement).open = true;
-  for (let d = e.closest("details"); d; d = d.parentElement?.closest("details") ?? null) d.open = true;
+  for (let d = e.closest("details"); d; d = d.parentElement?.closest("details") ?? null) { d.classList.add("atonce"); d.open = true; }      // at once, without the unfolding: what is still growing cannot be brought into sight
   await new Promise((r) => requestAnimationFrame(() => r(0)));
   const box = (e.matches(".li") ? e : e.tagName === "SUMMARY" ? e.parentElement! : e.closest<HTMLElement>("section, .box, details") ?? e), own = box === e || e.tagName === "SUMMARY" || box.querySelector("h1, h2, h3, h4, summary") === e, mark = !own || box.getBoundingClientRect().height > innerHeight * 1.5 ? e : box;      // "Closed days" stands inside the box "Opening hours": then its own heading is shown
   mark.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
