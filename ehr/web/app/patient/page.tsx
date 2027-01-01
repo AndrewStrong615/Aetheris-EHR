@@ -9,6 +9,7 @@ import { notPrinted } from "@/components/encounter/Glasses";
 import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { Approvals } from "@/components/Approvals";
+import { LensLine } from "@/components/LensPlan";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
 import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
@@ -133,6 +134,7 @@ export default function Chart() {
         {p.calls?.some((c: any) => c.answers.length || c.state === "answered") && <div className="box"><CallHistory calls={p.calls} /></div>}
         {boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
+        {role() === "technician" && !DEMO && <LensLine pid={id} />}
         {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={false} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={role() === "technician"} canRemove={role() === "admin"} /></div>}
         {role() === "admin" && <div className="box"><ChartAccess pid={id} /></div>}

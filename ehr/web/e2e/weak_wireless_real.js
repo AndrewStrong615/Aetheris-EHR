@@ -68,8 +68,8 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const differs = (a, b) => { const part = (x) => x.split(/(?<=[.:·])\s/); const A = part(a), B = part(b); return `gone: ${A.filter((x) => !B.includes(x)).join(' | ').slice(0, 500)}\nnew: ${B.filter((x) => !A.includes(x)).join(' | ').slice(0, 500)}`; };
   const becomes = async (page, want, ms) => { const end = Date.now() + ms; let got; do { got = await words(page); if (got === want) return ''; await sleep(200); } while (Date.now() < end); return differs(want, got); };
   const plan = {
-    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`],
-    technician: ['/patients', `/intake?id=${open}`, `/patient?id=${anna}`],
+    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, `/lens?id=${anna}`],
+    technician: ['/patients', `/intake?id=${open}`, `/patient?id=${anna}`, `/lens?id=${anna}&check=1`],
     frontdesk: ['/patients', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/patients'],
     admin: ['/patients', '/balances', '/claims', '/staff', '/bring', '/reports', `/patient?id=${anna}`],

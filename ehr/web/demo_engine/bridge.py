@@ -250,6 +250,7 @@ class Db:
                 (r"SELECT .* FROM patient_calls ", list),
                 (r"SELECT .* FROM imaging_studies ", list),      # no scans
                 (r"SELECT .* FROM iop_targets ", list),          # and no target pressures in the demo
+                (r"SELECT .* FROM lens_plans ", list),           # nor cataract lens plans
                 (r"SELECT note_id, encounter_id, kind, content FROM notes", lambda: [n for n in c["notes"] if n["encounter_id"] in args[0] and n["kind"] != "ai_draft"]),
                 (r"SELECT n\.note_id, n\.encounter_id, n\.kind, n\.content, n\.transcript", lambda: [{**n, "written": n["created_day"], "on": x["date_of_service"]} for x in before for n in notes(x["encounter_id"], "signed", "amendment")]),
                 (r"SELECT c\.claim_id, c\.encounter_id, c\.cpt_codes, c\.frequency_code, c\.clearinghouse_status FROM billing_claims", lambda: [x for x in c["claims"] if not x.get("superseded_at")]),

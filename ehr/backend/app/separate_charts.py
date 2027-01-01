@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, claims, db, deid, insured, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod, told_meds
+from . import auth, claims, db, deid, insured, lens_plan, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod, told_meds
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -188,6 +188,10 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"Treatment {t['name']}{_eye(t)} of {_day(t['done_on'])}: stands on {{kept}}.")
     for t in since("iop_targets", "target_id"):
         clinical.append(f"Target pressure {t['eye']} {t['mmhg'] or 'taken away'}, set on {_on(conn, t['set_at'])}: stands on {{kept}}. Ask the physician.")
+    for p in since("lens_plans", "plan_id"):
+        clinical.append(f"Cataract lens plan {p['eye']}: {lens_plan.label(p) if p['model'] else 'taken away'}, set on {_on(conn, p['set_at'])}: stands on {{kept}}. Ask the surgeon whose it is. No lens plan of either chart counts until the surgeon makes it again.")
+    for c in since("lens_checks", "check_id"):
+        clinical.append(f"A lens box ({c['model']}, {c['eye']}) was compared with the plan on {_on(conn, c['checked_at'])}: stands on {{kept}}.")
     for x in since("patient_calls", "call_id"):
         clinical.append(f"Phone call of {_on(conn, x['taken_at'])} (\u201c{x['said']}\u201d): stands on {{kept}}.")
         desk.append(clinical[-1])

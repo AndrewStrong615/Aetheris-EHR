@@ -104,6 +104,9 @@ def full(env, h):
     problem = add(env, h, pid, "problems", description="Dry eye", eye="OU")
     assert c.post(f"/problems/{problem['problem_id']}/end", headers=h["provider"], json={"outcome": "resolved", "reason": "better"}).status_code == 200
     assert c.post(f"/patients/{pid}/iop-target", headers=h["provider"], json={"targets": {"OD": 15}, "was": {}}).status_code == 201
+    lens = {"eye": "OD", "was": None, "model": "SN60WF", "power": 21.5, "target": -0.25}
+    assert c.post(f"/patients/{pid}/lens-plan", headers=h["provider"], json=lens).status_code == 201
+    assert c.post(f"/patients/{pid}/lens-check", headers=h["technician"], json={"birthday": str(p["dob"]), "eye": "OD", "model": "SN60WF", "power": 21.5}).status_code == 201
     assert c.post(f"/patients/{pid}/eligibility", headers=h["frontdesk"]).status_code == 200
     assert c.post(f"/patients/{pid}/prior-auths", headers=h["biller"], json={"cpt_code": "67028"}).status_code == 201
     assert c.post(f"/patients/{pid}/payments", headers=h["frontdesk"], json={"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": 40, "method": "cash"}).status_code == 201

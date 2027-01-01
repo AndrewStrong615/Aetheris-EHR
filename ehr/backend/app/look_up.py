@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, db, diagnoses, letters, logsafe, own_words, redness, test_results, told_meds
+from . import audit, auth, cds, db, diagnoses, lens_plan, letters, logsafe, own_words, redness, test_results, told_meds
 from . import main
 from .look_up_names import SAME, THEMSELVES
 from .told import MOST as MOST_TOLD, Sentence
@@ -458,6 +458,7 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
     for t in chart.get("targets") or []:      # newest first
         out.append(Entry("Target pressure" if t["eye"] not in newest else "Target pressure, not any more", f"{t['mmhg']} mmHg" if t["mmhg"] else "none any more", _day(t["set_at"]), eye=t["eye"]))
         newest.add(t["eye"])
+    out += [Entry("Cataract lens plan" if p["newest"] else "Cataract lens plan, not any more", p["words"], _day(p["set_at"]), eye=p["eye"]) for p in chart.get("lens_plans") or []]
     for r in chart.get("prescriptions") or []:
         if r["standing"]["state"] != "unsigned" if r.get("standing") else True:
             numbers = "; ".join(f"{EYES[e]} {', '.join(f'{k} {x}' for k, x in (r[e.lower()] or {}).items())}" for e in ("OD", "OS"))
@@ -716,13 +717,13 @@ def of_patient(conn, pid, dob, user, body: Ask, said: str = "") -> dict:
     """The same answer in a visit and beside it (ask_chart.py): it comes from the patient's record, never from the visit that is open. Only the check of a drug also reads what was `said` there today."""
     sections = main._chart(conn, pid)
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
-    more = {}
+    more = {"lens_plans": lens_plan.told(conn, pid)}
     from . import imaging, insurer_check, join_charts, who
     if who.understand(body.question):      # these are read, and logged, only when somebody asks for them
         p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (pid,)).fetchone()
         audit.read(conn, "patients", [p], "patient_id")
         came = conn.execute("SELECT min(b.brought_at)::date AS on FROM bring_overs b JOIN brought_rows r USING (bring_id) WHERE r.chart = %s AND r.tab = 'patients' AND r.made", (pid,)).fetchone()
-        more = {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
+        more |= {"brought": came["on"], "patient": {k: p[k] for k in who.PATIENT}, "eligibility": sections["eligibility"](),
                 "doctors": {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE user_id IN (SELECT provider_id FROM encounters WHERE patient_id = %s)", (pid,))}}
     off = audit.read(conn, "allergies", conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NOT NULL ORDER BY removed_at DESC, substance", (pid,)).fetchall(), "allergy_id")
     chart = {**more, **{k: sections[k]() for k in SECTIONS}, "allergies_off": off, "me": user["sub"], "targets": targets, "born": dob, "said": said}

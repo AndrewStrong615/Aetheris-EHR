@@ -531,7 +531,7 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
 
 
 def _entered(conn, e, user) -> list[dict]:
-    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target", "lenses" have no button here: they are undone where they were done."""
+    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target", "lens-plan", "lenses" have no button here: they are undone where they were done."""
     mine = {(r["table_name"], r["record_id"]) for r in conn.execute(
         "SELECT table_name, record_id FROM audit_logs WHERE user_id = %s AND action = 'CREATE' AND \"timestamp\" >= %s AND table_name IN ('allergies', 'problems', 'medications')",
         (user["sub"], e["created_at"])).fetchall()}
@@ -542,6 +542,7 @@ def _entered(conn, e, user) -> list[dict]:
     for kind, table, sql in (("next-time", "next_time_notes", "SELECT next_id AS id, words AS text FROM next_time_notes WHERE patient_id = %(p)s AND written_by = %(u)s AND encounter_id = %(e)s AND ended_at IS NULL ORDER BY written_at"),
                              ("treatments", "treatments", "SELECT treatment_id AS id, concat_ws(' ', name, drug, eye) AS text FROM treatments WHERE patient_id = %(p)s AND recorded_by = %(u)s AND recorded_at >= %(t)s AND removed_at IS NULL ORDER BY recorded_at"),
                              ("target", "iop_targets", "SELECT DISTINCT ON (eye) target_id AS id, 'target pressure ' || eye || ' ' || coalesce(mmhg::text, 'taken away') AS text FROM iop_targets WHERE patient_id = %(p)s AND set_by = %(u)s AND set_at >= %(t)s ORDER BY eye, set_at DESC"),
+                             ("lens-plan", "lens_plans", "SELECT DISTINCT ON (eye) plan_id AS id, 'cataract lens plan ' || eye || ' ' || coalesce(model || ' ' || power, 'taken away') AS text FROM lens_plans WHERE patient_id = %(p)s AND set_by = %(u)s AND set_at >= %(t)s ORDER BY eye, set_at DESC"),
                              ("read", "imaging_reads", "SELECT r.read_id AS id, 'what you read on a scan: ' || left(coalesce(r.interpretation, r.reason), 80) AS text FROM imaging_reads r JOIN imaging_studies s USING (study_id, clinic_id) WHERE s.patient_id = %(p)s AND r.reviewed_by = %(u)s AND r.recorded_at >= %(t)s ORDER BY r.recorded_at"),
                              ("asked", "chart_reviews", "SELECT DISTINCT ON (list) review_id AS id, list || ' gone through with the patient' AS text FROM chart_reviews WHERE patient_id = %(p)s AND reviewed_by = %(u)s AND reviewed_at >= %(t)s ORDER BY list, reviewed_at DESC"),
                              ("lenses", "prescriptions", "SELECT rx_id AS id, 'a contact lens prescription' AS text FROM prescriptions WHERE encounter_id = %(e)s AND kind = 'contacts' ORDER BY created_at"),

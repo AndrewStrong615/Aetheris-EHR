@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, coding, config, db, glasses, imaging, join_charts, letters, logsafe, med_list, pressure, said_risks, storage, told_meds, told_meds_routes
+from . import audit, auth, coding, config, db, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -133,6 +133,8 @@ def gather(conn, pid, since: dt.date | None) -> dict:
             "earlier": [m for m in meds if m["status"] != "active" and new(of_day(m["stopped_at"])) and m["med_id"] not in slips], "slips": len(slips), "over_all": [{k: x[k] for k in ("code", "eye")} for x in problems if x["status"] in ("resolved", "replaced")],
             "problems": [x for x in problems if x["status"] == "active"], "over": [x for x in problems if x["status"] in ("resolved", "replaced") and new(of_day(x["ended_at"]))],
             "targets": audit.read(conn, "iop_targets", conn.execute("SELECT t.target_id, t.eye, t.mmhg, t.set_at, u.full_name AS by FROM iop_targets t JOIN users u ON u.user_id = t.set_by WHERE t.patient_id = %s ORDER BY t.eye, t.set_at DESC", (pid,)).fetchall(), "target_id"),
+            "lens_plans": lens_plan.told(conn, pid),
+            "lens_checks": audit.read(conn, "lens_checks", conn.execute("SELECT c.*, u.full_name AS by FROM lens_checks c JOIN users u ON u.user_id = c.checked_by WHERE c.patient_id = %s ORDER BY c.checked_at DESC", (pid,)).fetchall(), "check_id"),
             "treatments": [t for t in given if not t["removed_at"] and (ours(t) or any(map(new, (t["done_on"], of_day(t["recorded_at"]), of_day(t["filled_at"] or t["recorded_at"])))))], "taken_off": [t for t in given if t["removed_at"] and t["encounter_id"]],
             "prescriptions": [x for x in scripts if ours(x)],
             "studies": [x for x in studies if x["instances"] or x["words"] or x["withheld"]],      # a read with no picture ever stored (made on the machine itself) is a finding too; and one whose pictures are all gone is not left out in silence
@@ -409,6 +411,8 @@ def write(d: dict, paper: bool, keep):
                  "<h3>Earlier problems</h3>" + _table(("Problem", "Eye", "Code", "Ended"), [(x["description"], on_eye(x), x["code"], day(of_day(x["ended_at"])) + (", replaced by a new line" if x["status"] == "replaced" else "")) for x in d["over"]]) if d["over"] else ""),
         _section("Measurements", _table(("Visit", *(f"{label}, {side}" for k, label in PAIRS[:3] for side in ("right", "left"))), rows) if (rows := _numbers(d)) else "",
                  "<h3>Target pressure</h3>" + _lines(f"{day(of_day(t['set_at']))}, {EYES[t['eye']]}: " + (f"{t['mmhg']} mmHg" if t["mmhg"] is not None else "no target any more") + f", set by {t['by']}" for t in d["targets"]) if d["targets"] else ""),
+        _section("Lens planned for cataract surgery", _lines(f"{day(of_day(p['set_at']))}, {EYES[p['eye']]}: {p['words']}{'' if p['newest'] else ' (an earlier plan, not any more)'}, set by {p['by']}" for p in d["lens_plans"]) if d["lens_plans"] else "",
+                 "<h3>Lens boxes compared with the plan</h3>" + _lines(f"{day(of_day(c['checked_at']))}, {EYES[c['eye']]}: {lens_plan.label(c)}, {'the same as the plan' if c['result'] == 'same' else ' '.join(c['why'])} ({c['by']})" for c in d["lens_checks"]) if d["lens_checks"] else ""),
         _section("Visits", "".join(_visit(d, v) for v in d["visits"]) or "<p>No signed visit in this time.</p>"),
         _section("Treatments", _table(("Day", "Treatment", "Eye", "Drug", "Remark"), [(day(t["done_on"]), t["name"], on_eye(t), _drug(t), "" if t["encounter_id"] else ". ".join(x for x in (f"Written on the chart on {day(of_day(t['recorded_at']))}, not with a signed visit", t["note"]) if x)) for t in d["treatments"]]) if d["treatments"] else ""),
         _section("Glasses and contact lens prescriptions", _table(("Written on", "For", "Right eye", "Left eye", "Remark", "Good"), [_rx(r) for r in d["prescriptions"]]) if d["prescriptions"] else ""),
