@@ -10,6 +10,7 @@ import os
 import pathlib
 from dataclasses import dataclass, field
 
+from . import x12
 from .x12 import medicare
 
 
@@ -80,6 +81,49 @@ class StubClearinghouse:
             return "denied", None   # many plans want bevacizumab (Avastin) tried first
         return "approved", f"PA-STUB-{cpt_code}-{dt.date.today():%m%d}"
 
+    def can_ask(self, payer: str) -> bool:
+        """Does this insurer take requests for an approval electronically (278)? The pretend one does, whatever it is called."""
+        return True
+
+    def ask(self, trace: str, edi278: str, facts: str) -> str:
+        """Hand over a request and its sheet of facts; the insurer's answer (a 278) comes back at once, or says that it is being looked at. The same trace number twice is the same request."""
+        self.outbox.mkdir(parents=True, exist_ok=True)
+        (self.outbox / f"auth-{trace}.278").write_text(edi278)
+        (self.outbox / f"auth-{trace}.txt").write_text(facts)
+        return self._decide(trace)
+
+    def answer(self, trace: str) -> str | None:
+        """What the insurer says now. None: it never got a request with this number."""
+        return self._decide(trace, again=True) if (self.outbox / f"auth-{trace}.278").exists() else None
+
+    def _decide(self, trace: str, again=False) -> str:
+        """The pretend insurer's made-up rules, so that every answer can be seen. Member number missing or X...: not known. A Medicare number: no approval needed. W...: takes a while (approved when asked again).
+        S...: never answers. D...: wants the read of an OCT when the facts hold none. Eylea HD or Vabysmo without bevacizumab (Avastin) in the facts: refused, step therapy. Everything else: one year, 12 treatments."""
+        segs, facts = x12.segments((self.outbox / f"auth-{trace}.278").read_text()), (self.outbox / f"auth-{trace}.txt").read_text().lower()
+        nm1 = next(s for s in segs if s[:2] == ["NM1", "IL"])
+        member, lines = nm1[9] if len(nm1) > 9 else "", [s for s in segs if s[0] == "SV1"]
+        codes = {s[1].split(x12.COMP)[1] for s in lines}
+        today = dt.datetime.strptime(next(s for s in segs if s[:2] == ["DTP", "AAH"])[3], "%Y%m%d").date()
+        hcr, more, said = None, [], ""
+        if not member.strip() or member.upper().startswith("X"):
+            more, said = [["AAA", "N", "", "75", "C"]], "Member number not found. Check the number on the card and send the request again."      # 75: subscriber not found
+        elif medicare(member):
+            hcr, said = ["HCR", "NA"], "No approval is required for this service."
+        elif member.upper().startswith("S") or member.upper().startswith("W") and not again:
+            hcr, said = ["HCR", "A4", "", "0U"], "The request is being looked at."
+        elif codes & {"J0177", "J2777"} and not any(x in facts for x in ("bevacizumab", "avastin")):
+            hcr, said = ["HCR", "A3", "", "0M"], "Step therapy: bevacizumab (Avastin) has to be tried first, and the record sent shows no treatment with it."
+        elif member.upper().startswith("D") and "oct of the macula" not in facts:
+            hcr, more, said = ["HCR", "A4", "", "0U"], [["PWK", "77", "EL"]], "Please send the read of an OCT of the macula."
+        else:
+            hcr = ["HCR", "A1", f"PA-TEST-{trace[:8].upper()}"]
+            more = [["DTP", "472", "RD8", f"{today:%Y%m%d}-{today + dt.timedelta(days=364):%Y%m%d}"], ["HSD", "VS", "12"]]
+        body = [["BHT", "0007", "11", trace, f"{today:%Y%m%d}", "1200"], ["HL", "1", "", "20", "1"], next(s for s in segs if s[:2] == ["NM1", "X3"]), ["HL", "2", "1", "21", "1"],
+                next(s for s in segs if s[:2] == ["NM1", "1P"]), ["HL", "3", "2", "22", "1"], nm1, ["HL", "4", "3", "EV", "1"], ["TRN", "2", trace, "9AETHERISEHR"], hcr, *more, ["MSG", said] if said else None]
+        for i, s in enumerate(lines):
+            body += [["HL", str(5 + i), "4", "SS", "0"], s]
+        return x12._wrap("278", "HI", "005010X217", body, 1, "TESTINSURER", "AETHERISEHR", dt.datetime.now(dt.timezone.utc))
+
     def remit(self, claim: dict) -> Remittance:
         """Pretend 835: injections (67028) without an approved prior auth are denied CO-197
         (precertification absent); everything else pays 80% of charges minus the copay. Medicare forwards to the second
@@ -107,7 +151,10 @@ class WaystarClient:
     def submit(self, claim_id: str, edi: str) -> Result:
         raise NotImplementedError("Waystar needs a contract, BAA, payer enrolment and API credentials first")
 
-    eligibility = prior_auth = remit = submit
+    eligibility = prior_auth = remit = ask = answer = submit
+
+    def can_ask(self, payer: str) -> bool:
+        return False
 
 
 ADAPTERS = {"stub": StubClearinghouse, "waystar": WaystarClient}
@@ -123,6 +170,14 @@ def name():
 def environment():
     """'test' for the stub: its claims are files in an outbox, never a submission to a payer."""
     return "test" if name() == "stub" else "production"
+
+
+def can_ask(payer: str | None) -> bool:
+    """Can this insurer be asked for an approval electronically here? If not, the sheet of facts is printed, as before."""
+    try:
+        return bool(payer) and get().can_ask(payer)
+    except RuntimeError:                                       # no test insurer in production
+        return False
 
 
 def get():

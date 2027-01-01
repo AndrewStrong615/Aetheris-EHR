@@ -50,6 +50,7 @@ POLICY = {
     ("GET", "/papers/{paper_id}"): FRONT,                         # a note for work, or the facts for the insurer: test_papers
     ("POST", "/papers/{paper_id}/told"): FRONT,
     ("POST", "/papers/{paper_id}/given"): FRONT,
+    ("POST", "/papers/{paper_id}/send"): FRONT,                   # to the insurer electronically: test_ask_insurer
     ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
     ("POST", "/encounters/{encounter_id}/summary/printed"): FRONT,
     ("GET", "/patients/{patient_id}/record-copies"): FRONT,       # a copy of the record for the patient: test_record_copy
@@ -148,6 +149,7 @@ POLICY = {
     ("GET", "/approvals"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/approvals"): ALL,
     ("POST", "/patients/{patient_id}/approvals"): ALL,
+    ("POST", "/patients/{patient_id}/approvals/ask"): {"frontdesk", "biller", "admin", "provider"},
     ("POST", "/approvals/{auth_id}/asked"): {"frontdesk", "biller", "admin"},
     ("POST", "/approvals/{auth_id}/not-needed"): {"frontdesk", "biller", "admin"},
     ("POST", "/approvals/{auth_id}/remove"): ALL,
@@ -418,6 +420,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/appointments/{appointment_id}/keep"): {"keys": ["weekday"], "starts_at": "2030-01-05T09:00:00Z", "provider_id": str(uuid.uuid4())},
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/patients/{patient_id}/approvals"): {"drug": "Eylea", "eye": "OD", "auth_number": "PA-1", "valid_from": str(dt.date.today()), "valid_until": str(dt.date.today() + dt.timedelta(days=100))},
+        ("POST", "/patients/{patient_id}/approvals/ask"): {"drug": "Eylea", "eye": "OD"},
         ("POST", "/approvals/{auth_id}/remove"): {"reason": "entered in error"},
         ("POST", "/patients/{patient_id}/lens-plan"): {"eye": "OD", "was": None, "charts": "", "model": "SN60WF", "power": 21.5, "target": -0.25},
         ("POST", "/patients/{patient_id}/lens-check"): {"birthday": "1950-01-01", "eye": "OD", "model": "SN60WF", "power": 21.5},

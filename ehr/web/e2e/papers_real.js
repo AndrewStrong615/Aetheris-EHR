@@ -62,6 +62,8 @@ async function confirmAll(p) {
 
 (async () => {
   const browser = await chromium.launch();
+  // here the clinic wants to see everything before it leaves: the insurer's sheet is printed (that it goes by itself: approvals_real.js)
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', 'UPDATE clinics SET auto_submit_clean_claims = false']);
   const prov = await apiLogin('provider@demo.example'), desk = await apiLogin('frontdesk@demo.example');
   const shot = async (p, name) => { if (process.env.E2E_SHOTS) { require('fs').mkdirSync(process.env.E2E_SHOTS, { recursive: true }); await p.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.png`, fullPage: true }); } };
   const patient = () => api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Paula', last_name: 'Paper' + crypto.randomBytes(3).toString('hex'), dob: '1961-05-05', insurance_payer_id: 'DEMO1', insurance_member_id: 'M9' } });

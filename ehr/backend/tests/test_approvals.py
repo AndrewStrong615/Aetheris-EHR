@@ -392,7 +392,7 @@ def number(letters, shots, *lines, dos=0, second=None, keep=None):
 
     class Conn:
         def execute(self, q, args=()):
-            return _Rows(sorted(letters, key=lambda x: x["created_at"], reverse=True) if "FROM prior_auths" in q else [{**s, "encounter_id": "E" if s["done_on"] == D(dos) else None} for s in shots if s["done_on"] <= args[1]] if "FROM treatments" in q else [chart])
+            return _Rows([] if "FROM approval_requests" in q else sorted(letters, key=lambda x: x["created_at"], reverse=True) if "FROM prior_auths" in q else [{**s, "encounter_id": "E" if s["done_on"] == D(dos) else None} for s in shots if s["done_on"] <= args[1]] if "FROM treatments" in q else [chart])
     n, why = ap.for_claim(Conn(), 1, D(dos), [{"code": c, "modifiers": [m] if m else []} for c, m in lines], "E", keep=keep)
     return n, why or ""
 

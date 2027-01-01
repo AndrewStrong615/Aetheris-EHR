@@ -262,6 +262,9 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 /* who must not wait (lib/urgent.ts): the only red on the lists */
 .urgt { color: var(--bad); font-weight: 600; } .sdot.urg { background: var(--bad); }
 .qlist .grp.urg, .qlist .grp.urg em { color: var(--bad); }
+/* insurer approvals (components/Approvals.tsx): one line each, its next step on the right, everything else unfolds; the thin bar = treatments counted */
+.apline { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line2); font-size: 13.5px; } .apline > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; } .apline > button { flex: none; } .apline .warn { display: block; } .apline summary > span { flex: 1; min-width: 0; }
+.apmore { padding: 6px 0 4px; } .apmore p { margin: 0 0 8px; color: var(--muted); font-size: 13px; } .apmore .row { margin-top: 6px; } .meter { display: block; height: 4px; max-width: 180px; margin: 6px 0 2px; border-radius: 4px; background: var(--line); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 4px; background: var(--ink2); }
 /* the one patient list (app/patients, components/list/Rows.tsx): time | name | what is going on | state | one button and the three dots; what is unfolded stands below, the whole width.
    Each group is a surface of its own with its title above it. */
 .qlist.one { background: none; box-shadow: none; border-radius: 0; } .one [hidden] { display: none; }

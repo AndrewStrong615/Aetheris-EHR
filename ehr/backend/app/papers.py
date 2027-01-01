@@ -20,7 +20,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, spelling, told, told_meds
+from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, insured, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, spelling, told, told_meds
 from .main import FRONT, _task, app, conn_for
 
 log = logging.getLogger("ehr.papers")
@@ -310,6 +310,7 @@ def read(text: str | None, day) -> list[dict]:
 def wanted(conn, encounter, plan: str | None, follow_up: str | None, orders, draft) -> list[dict]:
     """The papers signing writes unless the physician takes them off. `need`: 'days' | 'eye' = nobody has said it, or something said afterwards may change it (`doubt`).
     `why` 'dictation': only the dictation asks for it, the note does not."""
+    from . import ask_insurer                                # it builds on this module
     day = encounter["date_of_service"]
     found = [{**p, "why": "note"} for p in read(plan, day)]
     for p in paper_words.read(follow_up, day) + [{**p, "eye": p["eye"] or (o.eye if p["kind"] == "insurer" and o.eye in EYES else None)} for o in orders for p in paper_words.read(o.title, day)]:
@@ -327,13 +328,20 @@ def wanted(conn, encounter, plan: str | None, follow_up: str | None, orders, dra
                     q["doubt"] = p["doubt"]
         else:                                                    # the physician took the words out of the note: only offered
             found.append({**p, "said": None, "why": "dictation", "off": any(paper_words.same(p, q) for q in drafted)})
+    plans = insured.plans(insured.chart(conn, encounter["patient_id"])) if any(p["kind"] == "insurer" for p in found) or orders else []
+    # a drug that is given here was ordered, and no approval is on file: the insurer is asked by itself, unless the physician takes the line off (ask_insurer.py)
+    by_itself = ask_insurer.by_itself(conn)
+    for p in ask_insurer.first_time(conn, encounter["patient_id"], orders, db.today(conn), encounter["encounter_id"]) if by_itself else []:
+        row = {"kind": "insurer", "whom": None, "days": None, "starts": None, "ends": None, "limits": [], "sure": True, "doubt": None, "why": "order", **p}
+        if not any(q["kind"] == "insurer" and ask_insurer.same(p, q) and q["eye"] in (p["eye"], "OU", None) for q in found):
+            found.append(row)
     shared = any(p["kind"] == "insurer" for p in found) and join_charts.mixed_up(conn, encounter["patient_id"], "provider")
     out = []
     for p in found:
         need = "eye" if p["kind"] == "insurer" and (p["doubt"] or not p["eye"]) else "days" if p["kind"] == "work" and (p["doubt"] or not (p["days"] and p["sure"])) else None
         row = {k: p[k] for k in ("kind", "whom", "days", "starts", "ends", "limits", "drug", "eye", "why")}
         row |= {"eye": None} if need == "eye" else {"days": None, "starts": None, "ends": None} if need == "days" else {}
-        out.append({**row, "key": _key({**row, "need": need, "doubt": p["doubt"]}), "label": label(row), "said": letters._words(p["said"])[:600] or None, "off": p.get("off", False), "need": need, "says": _says(row),
+        out.append({**row, "key": _key({**row, "need": need, "doubt": p["doubt"]}), "label": label(row), "said": letters._words(p["said"])[:600] or None, "off": p.get("off", False), "need": need, "says": _says(row) if p["kind"] != "insurer" or not (by_itself and ask_insurer.possible(plans, p["drug"], row["eye"] or "OU")) else f"{'no approval is on file: ' if p['why'] == 'order' else ''}goes to the insurer by itself",
                     "doubt": letters._words(p["doubt"])[:300] or None,
                     "urgent": p.get("urgent", False), "heard": need == "days" and not p["doubt"] and bool(p["said"] and paper_words._DAYS.search(p["said"])),      # a length was said, but not one that is sure: the window quotes `said`
                     "blocked": BLOCKED if shared and p["kind"] == "insurer" else None})
@@ -360,7 +368,7 @@ def _filled(p: dict, days, starts, ends, eye, visit) -> dict:
 def going(some: list[dict], seen: paper_words.Seen | None, visit) -> list[dict]:
     """What signing writes. 409 if the window showed other papers than the note asks for now. Without a window (`seen` None) what was asked for is written."""
     if seen is None:
-        return [p for p in some if not p["off"]]
+        return [p for p in some if not p["off"] and p["why"] != "order"]
     if set(seen.shown) != {p["key"] for p in some} or any(c.key not in seen.shown for c in seen.on):
         raise HTTPException(409, {"code": "medication_list_changed", "message": "The notes and papers for this visit changed while the signing window was open, so nothing was signed. Press Review & sign again."})
     on = {c.key: c for c in seen.on}
@@ -376,7 +384,7 @@ def write(conn, pid, encounter_id, p, corrects=None, ask: str | None = None, bec
         if p.get("said"):
             ask += f" The note says: \u201c{p['said']}\u201d"
     detail = ask or ("Something on it was corrected after the first one had gone. Print this one and give it to whoever has the first." if corrects else
-                     f"The note says: \u201c{p['said']}\u201d" if p.get("said") else "The physician asked for it when dictating the visit.")
+                     f"The note says: \u201c{p['said']}\u201d" if p.get("said") else p.get("asked") or "The physician asked for it when dictating the visit.")
     if p["kind"] == "insurer":
         detail += " Fill in the insurer's own form from it."
     task = _task(conn, pid, encounter_id, "letter", (ASK if ask else "") + ("Corrected: " if corrects else "") + label(p), p["eye"] if p["eye"] in ("OD", "OS", "OU") else None, "frontdesk", detail=detail, urgent=bool(p.get("urgent")))
@@ -609,6 +617,7 @@ def compose(conn, p) -> dict | None:
 
 
 ROWS = ("SELECT p.*, t.status AS task_status, t.resolution, t.title LIKE 'Ask the physician first: %%' AND t.status = 'open' AS ask, t.detail AS task_detail, u.full_name AS given_by_name, f.full_name AS filled_by_name, "
+        "EXISTS (SELECT 1 FROM approval_requests q WHERE q.paper_id = p.paper_id AND q.status IN ('ready', 'sending')) AS leaving, "
         "e.date_of_service, (SELECT g.given_at::date FROM papers g WHERE g.paper_id = p.corrects) AS corrects_given_on FROM papers p JOIN tasks t USING (task_id) JOIN encounters e ON e.encounter_id = p.encounter_id "
         "LEFT JOIN users u ON u.user_id = p.given_by LEFT JOIN users f ON f.user_id = p.filled_by ")
 
@@ -616,13 +625,14 @@ ROWS = ("SELECT p.*, t.status AS task_status, t.resolution, t.title LIKE 'Ask th
 def of_visit(conn, encounter_id) -> list[dict]:
     """For the signed visit: which papers there are and what became of them."""
     rows = audit.read(conn, "papers", conn.execute(ROWS + "WHERE p.encounter_id = %s ORDER BY p.created_at, p.paper_id", (encounter_id,)).fetchall(), "paper_id")
-    return [{"paper_id": r["paper_id"], "label": label(r), "says": _says(r), "how": r["how"], "corrects": r["corrects"], "task_status": r["task_status"], "resolution": r["resolution"], "ask": r["ask"],
+    return [{"paper_id": r["paper_id"], "label": label(r), "says": _says(r), "how": r["how"], "corrects": r["corrects"], "task_status": r["task_status"], "resolution": r["resolution"], "ask": r["ask"], "leaving": r["leaving"],
              "given_on": r["given_at"] and str(r["given_at"].date())} for r in rows]
 
 
 @app.get("/papers/{paper_id}", dependencies=[Depends(auth.require_role(*FRONT))])
 def get_paper(paper_id: UUID, conn=conn_for):
     """The paper to print. One that has gone reads as it went."""
+    from . import ask_insurer                                # it builds on this module
     r = conn.execute(ROWS + "WHERE p.paper_id = %s", (paper_id,)).fetchone()
     if not r:
         raise HTTPException(404, "paper not found")
@@ -630,7 +640,7 @@ def get_paper(paper_id: UUID, conn=conn_for):
     audit.read(conn, "patients", [r], "patient_id")
     who = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (r["patient_id"],)).fetchone()   # whose page this is, for the assistant's bar
     shared = not r["content"] and r["kind"] == "insurer" and join_charts.mixed_up(conn, r["patient_id"], "frontdesk")
-    return {**{k: v for k, v in r.items() if k not in ("clinic_id", "given_by", "filled_by")}, **who, "label": label(r), "content": r["content"] or compose(conn, r), "blocked": BLOCKED if shared else None}
+    return {**{k: v for k, v in r.items() if k not in ("clinic_id", "given_by", "filled_by")}, **who, "label": label(r), "content": r["content"] or compose(conn, r), "blocked": BLOCKED if shared else None, **ask_insurer.of_paper(conn, r)}
 
 
 class Told(BaseModel):
@@ -646,6 +656,7 @@ class Told(BaseModel):
 @app.post("/papers/{paper_id}/told", dependencies=[Depends(auth.require_role(*FRONT))])
 def paper_told(paper_id: UUID, body: Told, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """The physician was asked: their answer stands on the paper, with who wrote it down, and it can be printed."""
+    from . import ask_insurer                                # it builds on this module
     p = conn.execute("SELECT p.*, t.status AS task_status, t.title, e.date_of_service FROM papers p JOIN tasks t USING (task_id) JOIN encounters e ON e.encounter_id = p.encounter_id WHERE paper_id = %s FOR UPDATE OF p", (paper_id,)).fetchone()
     if not p:
         raise HTTPException(404, "paper not found")
@@ -660,6 +671,8 @@ def paper_told(paper_id: UUID, body: Told, user=Depends(auth.require_role(*FRONT
                  (n["days"], n["starts"], n["ends"], n["eye"], n["limits"] if body.limits else [], user["sub"], paper_id))
     conn.execute("UPDATE tasks SET title = left(%s::text || %s::text, 300), eye = %s, detail = concat_ws(E'\n', detail, %s::text) WHERE task_id = %s",
                  ("Corrected: " if p["corrects"] else "", label(n), n["eye"] if n["eye"] in ("OD", "OS", "OU") else None, f"The physician was asked: {_says({**n, 'limits': n['limits'] if body.limits else []}) or EYES[n['eye']]}", p["task_id"]))
+    if p["kind"] == "insurer" and not p["corrects"] and ask_insurer.by_itself(conn):
+        ask_insurer.start(conn, paper_id)                       # complete now: it goes by itself where that is possible, else it is printed
     return {"status": "written"}
 
 
@@ -672,6 +685,7 @@ class Given(BaseModel):
 @app.post("/papers/{paper_id}/given")
 def paper_given(paper_id: UUID, body: Given, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """The printed paper has gone: what it said stays on file and the task ends. An insurer's sheet leaves a new one: the insurer still has to answer."""
+    from . import ask_insurer                                # it builds on this module
     p = conn.execute("SELECT p.*, t.title FROM papers p JOIN tasks t USING (task_id) WHERE paper_id = %s FOR UPDATE OF p", (paper_id,)).fetchone()
     if not p:
         raise HTTPException(404, "paper not found")
@@ -679,6 +693,7 @@ def paper_given(paper_id: UUID, body: Given, user=Depends(auth.require_role(*FRO
         raise HTTPException(409, "this paper has already been recorded as given")
     if p["title"].startswith(ASK):
         raise HTTPException(409, "ask the physician first, and write down here what they said")
+    ask_insurer.by_hand(conn, paper_id)
     content = compose(conn, p)
     if not content or content["version"] != body.version:
         raise HTTPException(409, "this paper has changed since it was opened (something on the chart was corrected): print it again")
