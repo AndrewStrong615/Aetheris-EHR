@@ -240,8 +240,10 @@ async function apiLogin(seeded) {
     // ---- the session ends while something is unsaved: the chart goes at once, without a question, and the sign-in page says what happened
     leave = true; await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await box.fill(await box.inputValue() + ' One more word.'); await more.waitFor();
     leave = false; asked.length = 0; await api('/auth/logout-all', { method: 'POST', token: prov });
-    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); if (isNew) await page.fill('#f-plan_text', 'typed after the session ended'); else await page.locator('label:has-text("Plan") textarea').fill('typed after the session ended');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); // the page may be gone before this is typed (the look at the server on "focus" is enough to end it); "One more word" is unsaved either way
+    await page.locator(isNew ? '#f-plan_text' : 'label:has-text("Plan") textarea').fill('typed after the session ended', { timeout: 3000 }).catch(() => {});
     await page.waitForURL('**/?ended=1**');
+    await page.waitForSelector('text=Your session ended');   // written by the page's script, a moment after the address
     check(asked.length === 0 && /not saved yet is gone/.test(await page.innerText('body')) && !/Ada|cataract/.test(await page.innerText('body')), 'a session that ended: the chart leaves the screen without a question, and the sign-in page says that unsaved words are gone');
     leave = true;
     check(!errs.length, 'no page errors ' + errs.join(' | '));

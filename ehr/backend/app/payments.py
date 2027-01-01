@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth
-from .main import app, conn_for
+from .main import COPAY_DUE, app, conn_for
 from .second_claims import could_go_to
 from .textcheck import required_text
 
@@ -76,12 +76,19 @@ class PaymentIn(BaseModel):
     amount: Decimal = Money
     method: Literal["cash", "card", "check", "other"]
     note: required_text(3, 300) | None = None
+    copay_of: UUID | None = None   # the visit whose copay this is, taken with one press: only while exactly this is still due
 
 
 @app.post("/patients/{patient_id}/payments", status_code=201, dependencies=[Depends(auth.require_role(*DESK))])
 def record_payment(patient_id: UUID, body: PaymentIn, conn=conn_for):
     if body.kind == "refund" and not body.note:
         raise HTTPException(422, "a refund needs a reason")
+    if body.copay_of:      # two desks with the same patient on the screen: the second one hears of the first
+        conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,))
+        if not conn.execute("SELECT 1 FROM patient_payments WHERE payment_id = %s", (body.payment_id,)).fetchone():      # the same press again is answered below
+            due = conn.execute(f"SELECT {COPAY_DUE} AS due FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE e.encounter_id = %s AND p.patient_id = %s", (body.copay_of, patient_id)).fetchone()
+            if not due or due["due"] != body.amount:
+                raise HTTPException(409, "This copay is not open any more: somebody has taken it, or the insurance or the account has changed. Look at the payments of this patient.")
     return _record(conn, patient_id, body.payment_id, body.kind, body.amount if body.kind == "payment" else -body.amount,
                    body.method, body.note)
 

@@ -18,6 +18,7 @@ MAX_ATTEMPTS; then it too becomes 'error' for a person. Every step writes one CL
 """
 import json
 import os
+import threading
 import time
 
 from psycopg.types.json import Jsonb
@@ -385,13 +386,26 @@ def purge_saves(url=None) -> int:
         return conn.execute("SELECT saves_purge() AS n").fetchone()["n"]
 
 
+def desk_agent() -> None:
+    """The front desk agent (app/desk.py). Loaded here and not at the top: it is part of the API's code, and billing goes on when it cannot be loaded."""
+    if not config.DATABASE_URL:
+        return print("front desk agent: not running, it needs DATABASE_URL (role ehr_app) beside WORKER_DATABASE_URL")
+    try:
+        from . import main  # noqa: F401   # first: its parts import each other
+        from . import desk
+        if n := desk.run_due():
+            print("front desk agent: did", n, "things")
+    except Exception as exc:
+        print("front desk agent failed, will retry:", logsafe.error(exc))
+
+
 def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
     print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
     if not reads_charts():
         print("insurer approvals: DATABASE_URL (role ehr_app, not its development password in production) is not set here, so no request is sent; the sheets are printed by hand")
-    purged_at = saves_at = 0.0
+    purged_at, saves_at, desk_at, desk = 0.0, 0.0, 0.0, None
     while True:
         if time.time() - purged_at > PURGE_SECONDS:   # session retention (migration 012); never blocks billing
             try:
@@ -423,6 +437,9 @@ def run():
                 purge_saves()
             except Exception as exc:
                 print("saves purge failed, will retry:", type(exc).__name__)
+        if time.time() - desk_at > 60 and not (desk and desk.is_alive()):      # asks every minute which clinics are due; each is due every ten
+            desk_at, desk = time.time(), threading.Thread(target=desk_agent, daemon=True)      # beside the claims: a slow insurer must not hold them up
+            desk.start()
         try:
             done = run_once()
             files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)

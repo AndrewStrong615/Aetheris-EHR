@@ -10,6 +10,7 @@ import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/
 import { CallHistory, DoctorCalls } from "./Calls";
 import { ChartLists } from "./ChartLists";
 import { FollowUps, LastVisit } from "./encounter/Context";
+import { EXAM } from "@/lib/encounter/model";
 import { notPrinted, rxLine } from "./encounter/Glasses";
 import { EyeB, Measurements } from "./encounter/Header";
 import { ImagingPanel, KINDS } from "./Imaging";
@@ -51,7 +52,9 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
   const amendments = (eid: string) => p.notes.filter((n: any) => n.kind === "amendment" && n.encounter_id === eid).sort((a: any, b: any) => a.version - b.version).map((n: any) => ({ at: n.created_at, text: `${n.content.text}${n.content.billing_codes ? ` (confirmed for billing: ${n.content.billing_codes.join(", ")})` : ""}` }));
   // signed visits, newest first: dated by the visit, not by when it was signed
   const signed: any[] = p.encounters.flatMap((e: any) => { const n = p.notes.find((x: any) => x.kind === "signed" && x.encounter_id === e.encounter_id);
-    return n ? [{ ...n.content.findings, encounter_id: e.encounter_id, date_of_service: String(e.date_of_service).slice(0, 10), at: e.signed_at ?? n.created_at, amendments: amendments(e.encounter_id), amended: amendments(e.encounter_id).length > 0 }] : []; })
+    return n ? [{ ...n.content.findings, encounter_id: e.encounter_id, date_of_service: String(e.date_of_service).slice(0, 10), at: e.signed_at ?? n.created_at, amendments: amendments(e.encounter_id), amended: amendments(e.encounter_id).length > 0, since: n.content.unchanged ?? {},
+      // corrections of anything but glasses numbers: beside them the exam is words, no drawing (EyeDrawing.tsx)
+      corrected: p.notes.filter((x: any) => x.kind === "amendment" && x.encounter_id === e.encounter_id && !x.content.glasses).map((x: any) => x.content.text) }] : []; })
     .sort((a: any, b: any) => b.date_of_service.localeCompare(a.date_of_service) || String(b.at).localeCompare(String(a.at)));
   const last = signed[0], measured = signed.filter((v) => NUMBERS.some(([k]) => v[k + "_od"] != null || v[k + "_os"] != null)), now = measured[0];
   const tasks = p.tasks.filter((t: any) => t.status === "open" && !deskWork(t)), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
@@ -93,7 +96,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
           {measured.some((v) => v.amended) && <p className="muted small">* This visit&apos;s note was amended after signing: the numbers are as signed, read the amendment below.</p>}</details>
       </section> : <p className="muted">No signed measurements yet.</p>}
       <section className="ctx wide" aria-label="Where things stand">
-        {last && <LastVisit last={last} ago={daysBetween(last.date_of_service, today)} />}
+        {last && <LastVisit last={last} ago={daysBetween(last.date_of_service, today)} exam={EXAM.some(([k]) => last[`${k}_od`] || last[`${k}_os`]) && { on: last.date_of_service, provider: "", findings: last, since: last.since, amended: last.corrected }} />}
         <section data-testid="ctx-treatments"><Editable name="treatments">{(edit) => edit ? <TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider />
           : <><h3>Treatments</h3><TreatmentHistory rows={given} visit={{ encounter_id: "", date_of_service: today }} /></>}</Editable></section>
         {!DEMO && <LensLine pid={id} offer />}

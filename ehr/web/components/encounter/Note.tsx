@@ -23,6 +23,7 @@ import { sameDrops } from "@/lib/encounter/unchanged";
 import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
 import { Menu, MenuItem } from "./Menu";
 import { ExamDiffers } from "./ExamBeside";
+import { drawings, Numbers, SteadyDrawing } from "./EyeDrawing";
 import { EyeB } from "./Header";
 import { AskedLine, type Answers } from "./AskedLine";
 import "./signing.css";
@@ -80,6 +81,7 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
   if (!note) return null;
   const flagged = new Set(w.rows.filter((r) => r.state !== "confirmed" && r.field).map((r) => r.field!));
   const byTech = (k: string) => k === GLASSES && ["od", "os"].some((e) => w.enc?.findings?.[`${k}_${e}`]);      // measured before the doctor came in: signed as it stands, so it is shown
+  const drawn = drawings(note.findings);      // follows every letter that is corrected
   const exam = EXAM.filter(([k]) => all || note.findings[`${k}_od`] || note.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`) || byTech(k));
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
   // what the words added last brought in, while it stands there as it came
@@ -119,9 +121,10 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
             <tr><th scope="row">{lab}</th>
               {["od", "os"].map((e) => { const key = `${k}_${e}`, empty = isEmpty(note.findings[key]);
                 return <td key={e} className={empty ? "empty" : ""}><div className="val"><Line id={"f-" + key} value={note.findings[key] ?? ""} placeholder={k !== GLASSES ? "not examined" : tech[key] ? "as the technician measured" : "not measured"} disabled={!editable} aria-label={`${lab} ${e.toUpperCase()}`}
-                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onText={(v) => setField(key, v)} onBlur={w.flush} title={srcText(key)} />{then(key) && note.findings[key] && <span className="muted small since" data-testid={`since-${key}`}>since {dateWords(then(key))}</span>}</div>{came(key) && <New />}{k === GLASSES && besideGlasses(e)}
+                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onText={(v) => setField(key, v)} onBlur={w.flush} title={srcText(key)} />{then(key) && note.findings[key] && <span className="muted small since" data-testid={`since-${key}`}>since {dateWords(then(key))}</span>}<Numbers d={drawn} field={k} eye={e} /></div>{came(key) && <New />}{k === GLASSES && besideGlasses(e)}
                   {sources && (edited(key) || note.evidence.some((x) => x.field === key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
             </tr></Fragment>))}</tbody></table>}
+        <SteadyDrawing d={drawn} asked={(k) => flagged.has(k)} />
         {(all || note.findings.eom) && <div className="fu"><label htmlFor="f-eom" className="flabel">Motility</label>
           <Line id="f-eom" value={note.findings.eom ?? ""} placeholder="not examined" disabled={!editable} className={edited("eom") ? "edited" : ""} onText={(v) => setField("eom", v)} onBlur={w.flush} title={srcText("eom")} /></div>}
         {(all || note.findings[TESTS]) && <div className="fu"><label htmlFor={"f-" + TESTS} className="flabel">Tests</label>

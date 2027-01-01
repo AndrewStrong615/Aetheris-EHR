@@ -11,6 +11,7 @@ import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { SignedGlasses } from "./Glasses";
 import { dateWords } from "@/lib/time";
 import { EyeB } from "./Header";
+import { drawings, EyeDrawing, Said } from "./EyeDrawing";
 import "./signing.css";
 
 export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
@@ -19,13 +20,14 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   // an amendment still being typed is not lost by a wrong press: leaving asks first
   useEffect(() => askBeforeLeaving(() => amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : ""), [amend]);
   const note = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
-  const c = note?.content, measured = new Set(MEASURED.map(([k]) => k));
-  const val = (k: string, e: string) => isEmpty(f[`${k}_${e}`]) ? <span className="muted">{measured.has(k) ? "not recorded" : "not examined"}</span> : <>{f[`${k}_${e}`]}{k === "iop" && " mmHg"}{c?.unchanged?.[`${k}_${e}`] && <span className="muted small since">unchanged since {dateWords(c.unchanged[`${k}_${e}`])}</span>}</>;
+  const c = note?.content, measured = new Set(MEASURED.map(([k]) => k)), corrected = (enc.notes ?? []).some((n: any) => n.kind === "amendment" && !n.content?.glasses), drawn = drawings(f);
+  const val = (k: string, e: string) => isEmpty(f[`${k}_${e}`]) ? <span className="muted">{measured.has(k) ? "not recorded" : "not examined"}</span> : <><Said text={String(f[`${k}_${e}`])} d={corrected ? null : drawn} field={k} eye={e} />{k === "iop" && " mmHg"}{c?.unchanged?.[`${k}_${e}`] && <span className="muted small since">unchanged since {dateWords(c.unchanged[`${k}_${e}`])}</span>}</>;
   return (
     <section className="card" aria-label="Signed note" data-testid="signed-note">
       <h2>Signed note {note && <span className="muted">version {note.version} · {new Date(note.created_at).toLocaleString()}</span>}</h2>
       <table className="signedexam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>
         <tbody>{[...MEASURED, ...EXAM].map(([k, label]) => (!isEmpty(f[`${k}_od`]) || !isEmpty(f[`${k}_os`])) && <tr key={k}><th scope="row">{label}</th><td>{val(k, "od")}</td><td>{val(k, "os")}</td></tr>)}</tbody></table>
+      <EyeDrawing d={drawn} corrected={corrected} />
       {f.eom && <p><b>Motility:</b> {f.eom}</p>}
       {f.test_results && <p data-testid="signed-tests"><b>Tests:</b> {f.test_results}</p>}
       {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}

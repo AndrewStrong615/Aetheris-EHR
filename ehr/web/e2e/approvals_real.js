@@ -7,7 +7,7 @@
 // Asked for electronically (app/ask_insurer.py), with the real worker code and the pretend insurer: nothing leaves this computer
 //  B1 an ordered drug without an approval is one line in the signing window; signed, it goes by itself, nobody gets a task, and the approval stands on the patient's page
 //  B2 refused: the physician reads the insurer's words, the technician hears it before the needle; what was sent can be read
-//  B3 "Ask the insurer" on the patient list, and "Ask for one" on the patient's page; an insurer that does not know the patient is the front desk's, and "Ask again" ends that
+//  B3 "Ask the insurer" on the patient list, and "Add an approval" on the patient's page; an insurer that does not know the patient is the front desk's, and "Ask again" ends that
 // Run: E2E_SCRIPTS=approvals_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -54,12 +54,15 @@ async function api(p, { method, body, token } = {}) {
   };
   for (const r of ROLES) P[r] = await signIn(r);
   const desk = P.frontdesk, box = desk.getByTestId('approvals'), form = desk.getByTestId('approval-form'), shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/approvals_${name}.png` }); };
+  const letter_ = async () => { await box.getByRole('button', { name: 'Add an approval' }).click(); await form.getByRole('button', { name: 'I have its answer' }).click({ timeout: 1500 }).catch(() => {}); await form.getByLabel('Approval number').waitFor(); };   // no insurer asked electronically yet: the form is the letter's at once
+  const unfold = (x) => x.locator('summary').click();
+  const buttons = () => box.evaluate((e) => [...e.querySelectorAll('button')].filter((b) => b.checkVisibility() && !b.closest('details:not([open]) > :not(summary)')).map((b) => b.textContent));
   const type = async (f) => { for (const [label, v] of Object.entries(f)) { const at = form.getByLabel(label); if (label === 'Eye' || label === 'Which insurer') await at.selectOption(v); else await at.fill(v); } };
   const rows = (p, first) => p.locator('.one [data-testid=approval-row]').filter({ hasText: `${first[0]}appr${tag}, ${first}` });
 
   // ---- A1
   const ada = await someone('Ada');
-  await desk.goto(`${WEB}/patient?id=${ada}`); await box.getByText('None on file.').waitFor(); await box.getByRole('button', { name: 'Enter an approval' }).click();
+  await desk.goto(`${WEB}/patient?id=${ada}`); await box.getByText('None on file.').waitFor(); await letter_();
   check(await form.innerText().then((t) => t.includes('DEMO1')), 'A1 the form names the insurer on the chart');
   await type({ 'What was approved': 'Eylea', Eye: 'OS', 'Approval number': 'PA-4471', 'First day': day(-10), 'Last day': day(-20), 'How many treatments': '3' });
   await form.getByRole('button', { name: 'Save approval' }).click(); await form.getByRole('alert').filter({ hasText: 'before the first day' }).waitFor();
@@ -68,7 +71,8 @@ async function api(p, { method, body, token } = {}) {
   check(asked.includes('approval you are typing') && desk.url().includes('/patient?'), 'A1 leaving with a letter half typed in asks first');
   await type({ 'Last day': day(200) }); await shot(desk, 'form'); await form.getByRole('button', { name: 'Save approval' }).click();
   await box.getByTestId('approval').filter({ hasText: 'PA-4471' }).waitFor();
-  check(/Eylea, left eye · PA-4471/.test(await box.innerText()) && /0 of 3 treatments/.test(await box.innerText()) && !await form.count(), 'A1 it stands on the page with its days and how many are counted');
+  check(JSON.stringify(await buttons()) === '["Add"]', 'A1 at rest the box has one button'); await unfold(box.getByTestId('approval')); await shot(desk, 'one');
+  check(/Number PA-4471/.test(await box.innerText()) && /0 of 3 treatments/.test(await box.innerText()) && !await form.count(), 'A1 it stands on the page with its days and how many are counted');
 
   // ---- A2
   const claimOf = async (E) => (await api('/claims', { token: T.biller })).find((c) => c.encounter_id === E);
@@ -76,7 +80,7 @@ async function api(p, { method, body, token } = {}) {
   check((await claimOf(E)).prior_auth_number === 'PA-4471', 'A2 the claim of an Eylea injection carries the number');
   const bo = await someone('Bo'); await letter(bo, { auth_number: 'PA-BO' }); E = await inject(bo, 'faricimab (Vabysmo)');
   check(!(await claimOf(E)).prior_auth_number, 'A2 the claim of another drug does not');
-  await desk.reload(); await box.getByText('1 of 3 treatments').waitFor(); check(true, 'A2 the treatment is counted');
+  await desk.reload(); await box.getByRole('img', { name: '1 of 3 treatments' }).waitFor(); check(true, 'A2 the treatment is counted');
 
   // ---- A3
   const cy = await someone('Cy'); await letter(cy, { auth_number: 'PA-CY', valid_until: day(12) });
@@ -92,7 +96,7 @@ async function api(p, { method, body, token } = {}) {
   sql(`UPDATE prior_auths SET look_again_on = current_date WHERE auth_number = 'PA-CY'`); await desk.reload(); await rows(desk, 'Cy').getByText('insurer asked on').waitFor();
   await rows(desk, 'Cy').getByRole('button', { name: /Enter the new approval of/ }).click(); await form.waitFor();
   check(await form.getByLabel('What was approved').inputValue() === 'Eylea' && await form.getByLabel('Eye').inputValue() === 'OS' && await form.getByLabel('Approval number').evaluate((e) => e === document.activeElement), 'A3 "Enter the new one" opens the form with drug and eye, the cursor in the number');
-  await type({ 'Approval number': 'PA-CY2', 'First day': day(13), 'Last day': day(190) }); await form.getByRole('button', { name: 'Save approval' }).click(); await box.getByText('PA-CY2').waitFor();
+  await type({ 'Approval number': 'PA-CY2', 'First day': day(13), 'Last day': day(190) }); await form.getByRole('button', { name: 'Save approval' }).click(); await box.getByTestId('approval').filter({ hasText: 'PA-CY2' }).waitFor();
   check(!(await api('/approvals', { token: T.biller })).some((x) => x.patient_id === cy), 'A3 with the new one on file nobody is reminded any more');
 
   check(!desk.url().includes('renew'), 'A3 a reload does not ask for the same letter again');
@@ -111,12 +115,12 @@ async function api(p, { method, body, token } = {}) {
   check((await held.innerText()).includes(`the one for Eylea, left eye ended ${words(day(-3))}`), 'A4 a claim whose approval had ended waits for the biller and says why'); await shot(P.biller, 'claim');
 
   // ---- A5
-  const eve = await someone('Eve', { second_payer_id: 'DEMO2', second_member_id: 'S2' }); await desk.goto(`${WEB}/patient?id=${eve}`); await box.getByRole('button', { name: 'Enter an approval' }).click();
+  const eve = await someone('Eve', { second_payer_id: 'DEMO2', second_member_id: 'S2' }); await desk.goto(`${WEB}/patient?id=${eve}`); await letter_();
   await type({ 'What was approved': 'Vabysmo', Eye: 'none', 'Approval number': 'PA-EVE', 'First day': day(-3), 'Last day': day(9), 'Which insurer': '2' }); await form.getByRole('button', { name: 'Save approval' }).click();
-  const mine = box.getByTestId('approval').filter({ hasText: 'PA-EVE' }); await mine.waitFor(); check((await mine.innerText()).includes('DEMO2') && (await mine.innerText()).includes('either eye'), 'A5 with two insurers the one that gave it is chosen');
+  const mine = box.getByTestId('approval').filter({ hasText: 'PA-EVE' }); await mine.waitFor(); await unfold(mine); check((await mine.innerText()).includes('DEMO2') && (await mine.innerText()).includes('either eye'), 'A5 with two insurers the one that gave it is chosen');
   await mine.getByRole('button', { name: 'Entered by mistake' }).click(); await mine.getByLabel('What was wrong').fill('wrong patient'); await mine.getByRole('button', { name: 'Take it off' }).click(); await mine.waitFor({ state: 'detached' });
   await letter(eve, { auth_number: 'PA-EVE2', valid_until: day(9), plan: 1 }); await desk.reload(); const two = box.getByTestId('approval').filter({ hasText: 'PA-EVE2' });
-  desk.once('dialog', (d) => void d.accept()); await two.getByRole('button', { name: 'Not needed any more' }).click(); await box.getByText('Earlier ones (1)').click(); await two.getByText('no new one needed').waitFor();
+  await unfold(two); desk.once('dialog', (d) => void d.accept()); await two.getByRole('button', { name: 'Not needed any more' }).click(); await box.getByText('Earlier ones (1)').click(); await two.getByText('no new one needed').waitFor();
   check(true, 'A5 one entered by mistake is off the page, one that is not needed any more is folded away');
 
   // ---- B1
@@ -137,8 +141,7 @@ async function api(p, { method, body, token } = {}) {
   const deskTasks = async (pid) => (await api('/tasks', { token: T.frontdesk })).filter((t) => t.patient_id === pid && /nsurer/.test(t.title));
   check(!(await deskTasks(gus.pid)).length, 'B1 and the front desk has nothing to do');
   work(); await desk.goto(`${WEB}/patient?id=${gus.pid}`); await box.getByTestId('approval').filter({ hasText: 'PA-TEST-' }).waitFor(); await shot(desk, 'ask_approved');
-  check((await box.innerText()).includes('0 of 12 treatments') && !await requests.count() && !(await deskTasks(gus.pid)).length, "B1 the insurer's approval stands on the patient's page, without a task for anybody");
-  check((await box.innerText()).includes('Test insurer'), 'B1 and the page says that this is no real insurer');
+  await unfold(box.getByTestId('approval')); check((await box.innerText()).includes('0 of 12 treatments') && !await requests.count() && !(await deskTasks(gus.pid)).length, "B1 the insurer's approval stands on the patient's page, without a task for anybody");
 
   // ---- B2
   const hal = await seen('Hal', AMD + 'do a prior auth for Vabysmo, left eye. Return in 4 weeks.', 'M78'); await sign(hal); work();
@@ -147,7 +150,7 @@ async function api(p, { method, body, token } = {}) {
   await desk.goto(`${WEB}/patient?id=${hal.pid}`); await requests.getByText('the insurer refused it on').waitFor(); await shot(desk, 'ask_refused_desk');
   const V2 = (await api('/encounters', { token: T.provider, body: { patient_id: hal.pid } })).encounter_id;
   await P.technician.goto(`${WEB}/intake?id=${V2}`); await line(P.technician).waitFor(); check((await line(P.technician).innerText()).includes('Vabysmo, left eye: the insurer refused it'), 'B2 the technician reads it before the needle');
-  await requests.getByRole('link', { name: 'What was sent' }).click(); await desk.getByTestId('paper-state').getByText('Sent to the insurer electronically').waitFor(); await desk.getByTestId('paper').waitFor(); await shot(desk, 'ask_sent');
+  check((await buttons()).join() === 'Add,Ask again', 'B2 one next step beside it'); await unfold(requests); await requests.getByRole('link', { name: 'What was sent' }).click(); await desk.getByTestId('paper-state').getByText('Sent to the insurer electronically').waitFor(); await desk.getByTestId('paper').waitFor(); await shot(desk, 'ask_sent');
   check(true, 'B2 the sheet stays on file as it went');
 
   // ---- B3
@@ -157,15 +160,15 @@ async function api(p, { method, body, token } = {}) {
   await desk.goto(WEB + '/patients'); await desk.getByRole('button', { name: `Show Iappr${tag}, Ivy` }).click(); await ivys.waitFor(); await shot(desk, 'ask_list'); await ivys.getByRole('button', { name: /Ask the insurer for a new approval/ }).click();
   await desk.getByText('The insurer is being asked.').waitFor(); await ivys.waitFor({ state: 'detached' }); check(true, 'B3 one press asks the insurer, and the row is gone');
   work(); check((await api(`/patients/${ivy.pid}/approvals`, { token: T.biller })).approvals.some((a) => a.auth_number.startsWith('PA-TEST-')), 'B3 the new approval is on file');
-  const jo = await seen('Jo', AMD + 'return in 4 weeks.', 'X80'); await sign(jo); await desk.goto(`${WEB}/patient?id=${jo.pid}`); await box.getByRole('button', { name: 'Ask for one' }).click();
-  await form.getByLabel('For which drug or treatment').fill('Eylea'); await form.getByLabel('Eye').selectOption('OS'); check(!await form.getByLabel('Approval number').count(), 'B3 to ask, only the drug and the eye are needed'); await shot(desk, 'ask_form');
+  const jo = await seen('Jo', AMD + 'return in 4 weeks.', 'X80'); await sign(jo); await desk.goto(`${WEB}/patient?id=${jo.pid}`); await box.getByRole('button', { name: 'Add an approval' }).click();
+  await form.getByLabel('For which drug or treatment').fill('Eylea'); await form.getByLabel('Eye').selectOption('OS'); check(!await form.getByLabel('Approval number').count(), 'B3 to ask, only the drug and the eye are needed'); check((await form.innerText()).includes('Test insurer'), 'B3 and the form says that this is no real insurer'); await shot(desk, 'ask_form');
   await form.getByRole('button', { name: 'Ask the insurer' }).click(); await requests.getByText('is being sent to the insurer').waitFor(); work(); await desk.reload(); await requests.getByText('did not take the request').waitFor();
   check((await deskTasks(jo.pid)).length === 1 && (await deskTasks(jo.pid))[0].detail.includes('Member number not found'), 'B3 an insurer that does not know the patient is one task for the front desk, with its words'); await shot(desk, 'ask_unknown');
   await api(`/patients/${jo.pid}`, { method: 'PATCH', token: T.frontdesk, body: { insurance_member_id: 'M80' } }); await desk.reload(); await requests.getByRole('button', { name: 'Ask again' }).click(); await requests.getByText('is being sent to the insurer').waitFor();
   check(!(await deskTasks(jo.pid)).length, 'B3 "Ask again" ends that task'); work(); await desk.reload(); await box.getByTestId('approval').filter({ hasText: 'PA-TEST-' }).waitFor(); check(true, 'B3 with the right number it is approved');
   await desk.goto(`${WEB}/patient?id=${eve}`);
 
-  await desk.setViewportSize({ width: 390, height: 800 }); await box.getByRole('button', { name: 'Enter an approval' }).click(); await box.scrollIntoViewIfNeeded(); await shot(desk, 'phone');
+  await desk.setViewportSize({ width: 390, height: 800 }); await letter_(); await box.scrollIntoViewIfNeeded(); await shot(desk, 'phone');
   check(await box.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), 'A5 the form fits a narrow screen');
   check(!errs.length, 'no page errors ' + errs.join(' | '));
   await browser.close();

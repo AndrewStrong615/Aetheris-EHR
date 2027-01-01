@@ -8,6 +8,8 @@ import { handed, HANDED } from "@/lib/assistant/handover";
 import { booked } from "@/lib/assistant/thread";
 import { askBeforeLeaving } from "@/lib/keys";
 import { usd } from "@/components/Account";
+import { money } from "@/components/CheckOut";
+import { Receipt, usePaper } from "@/components/Paper";
 import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { clinicClosed, closedDay, doctorAway, type Hours } from "@/lib/hours";
 import { LanguageChip } from "@/components/Language";
@@ -19,7 +21,7 @@ import { TOLD } from "./useFollowUps";
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
 
 /** desk: whose work this is; then what is over goes to the end of the list. booked: something was booked, the follow-ups are read again. */
-export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; adding: boolean; move: (a: any, free?: boolean) => void; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
+export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean) => void; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
   const [date, setDate] = useState(local().slice(0, 10));
   const [got, setGot] = useState<{ day: string; rows: any[] }>({ day: "", rows: [] });
   const rows = got.day === date ? got.rows : [];   // never one day's list under another date
@@ -35,6 +37,8 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const begins = useRef(date);   // the day that was "today" when it was last looked at
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [lost, setLost] = useState(""), [noDoctors, setNoDoctors] = useState("");   // why the day, or the list of doctors, could not be loaded
+  const [taking, setTaking] = useState<{ of: string; id: string } | null>(null), [took, setTook] = useState<{ text: string; id: string } | null>(null);   // the copay of this booking is being taken; id: the payment's own number, so a second press is the same payment
+  const { print, paper } = usePaper();
   const [seen, setSeen] = useState<{ a: any; by: string } | null>(null);   // the doctor signed a visit today before this check-in: which visit is it?
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
@@ -118,10 +122,17 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
       const r = await api(`/appointments/${a.appointment_id}/check-in${was === undefined ? "" : `?seen=${was}`}`, { method: "POST" });
       const e = r.eligibility, to = r.joined ? `The visit was already ${r.encounter.status === "signed" || r.encounter.status === "billed" ? "seen and signed" : "open"}; this appointment now belongs to it.` : "Sent to the technician.";
       setMsg(!e ? { text: `${a.last_name} checked in, but the insurance could not be checked: it is on the task list. ${to}`, cls: "warn" }
-        : e.active ? { text: `${a.last_name} checked in. Insurance active (${e.plan_name}), ${a.second_payer ? `no copay now: ${a.second_payer} is asked for it first` : `copay $${Number(e.copay ?? 0).toFixed(2)}`}. ${to}`, cls: "ok" }
+        : e.active ? { text: `${a.last_name} checked in. ${a.second_payer ? `No copay now: ${a.second_payer} is asked for it first. ` : ""}${to}`, cls: "ok" }
         : { text: `${a.last_name} checked in, but insurance is NOT active: ${e.detail}. ${to} Collect payment details.`, cls: "warn" });
       load(); again();
     } catch (x: any) { if (x.detail?.seen_by) { setMsg(null); setSeen({ a, by: x.detail.seen_by }); } else { if (x.detail?.doctor_left) move(a); setMsg({ text: errText(x), cls: "bad" }); load(); } }
+  }
+  async function take(a: any, method: string) {
+    if (busy) return;
+    setBusy(true); setMsg(null);
+    try { await api(`/patients/${a.patient_id}/payments`, { body: { payment_id: taking!.id, amount: Number(a.copay_due), method, copay_of: a.encounter_id } }); setTook({ text: `Took ${money(a.copay_due)} from ${a.first_name} ${a.last_name}, ${method}.`, id: taking!.id }); setTaking(null); }
+    catch (x) { setMsg({ text: `${a.last_name}: ${errText(x)}`, cls: "bad" }); }
+    await load(); setBusy(false);
   }
   async function mark(a: any, status: string) {
     try { await api(`/appointments/${a.appointment_id}/status`, { body: { status } }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
@@ -134,27 +145,34 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const doctors = [...providers, ...rows.filter((a) => !providers.some((p) => p.user_id === a.provider_id)).map((a) => ({ user_id: a.provider_id, full_name: a.provider }))].filter((d, i, all) => all.findIndex((x) => x.user_id === d.user_id) === i);
   const shown = doctor ? rows.filter((a) => a.provider_id === doctor) : rows, several = doctors.length > 1;
   const shut = hours && date ? [clinicClosed(hours, date) || (hours.hours && closedDay(hours, date, "")), ...providers.filter((d) => !doctor || doctor === d.user_id).map((d) => doctorAway(hours, date, d.user_id))].filter(Boolean) : [];
+  const mayTake = !DEMO && ["frontdesk", "admin"].includes(role() ?? "");
   const seenBy = (a: any) => a.status === "checked-in" && ["signed", "billed"].includes(a.visit_status);
   const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? They go to the follow-ups to book. If anything was measured, the doctor still has the visit to finish or cancel.`)) mark(a, "left"); };
   const isToday = date === ymd(new Date()), first = shown.find((x) => x.status === "scheduled" && x.days_away === 0);
   const item = (a: any): Item => {
     const seen = seenBy(a), out = seen && (DEMO || a.checked_out), who = `${a.first_name} ${a.last_name}`, over = out || ["no-show", "cancelled", "left"].includes(a.status);
     const act: Act | undefined = a.status === "scheduled" && a.days_away === 0 ? { label: "Check in", aria: `Check in ${who}`, run: () => checkIn(a) } : a.status === "left" && a.days_away === 0 ? { label: "Still here", aria: `Still here: ${who}`, run: () => mark(a, "checked-in") }
-      : seen && !DEMO ? { label: out ? "Print summary" : "Check out", aria: `${out ? "Print summary for" : "Check out and print the summary for"} ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) } : undefined;
+      : seen && !DEMO && !out ? { label: "Check out", aria: `Check out and print the summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }
+      : mayTake && a.copay_due && a.status === "checked-in" && !seen ? { label: `Take ${money(a.copay_due)}`, aria: `Take the copay of ${who}, ${money(a.copay_due)}`, off: busy, open: taking?.of === a.appointment_id, run: () => { setTook(null); setTaking(taking?.of === a.appointment_id ? null : { of: a.appointment_id, id: crypto.randomUUID() }); } }
+      : mayTake && !a.copay_due && a.copay_open && a.status === "checked-in" && !seen ? { label: `Copay ${money(a.copay_open)}`, aria: `Copay of ${who}, ${money(a.copay_open)}: the account is not at zero, look at it first`, run: () => go(`/patient?id=${a.patient_id}#account`) } : undefined;
     // someone who comes on another day is moved to today first, then checked in
     const menu: Act[] = a.status === "scheduled" ? [...(a.days_away >= 0 ? [{ label: "Move", off: busy, run: () => move(a) }] : []), ...(a.days_away <= 0 ? [{ label: "No-show", run: () => mark(a, "no-show") }] : []), { label: "Cancel", run: () => mark(a, "cancelled") }]
-      : a.status === "checked-in" && !seen && !a.note_started ? [{ label: "Left", run: () => left(a) }] : [];
-    const pill: [string, string?] = a.status === "scheduled" ? (a.days_away === 0 ? ["not here yet"] : a.days_away > 0 ? ["booked"] : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
-      : seen ? [out ? "seen" : "seen, ready for checkout", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
+      : a.status === "checked-in" && !seen && !a.note_started ? [{ label: "Left", run: () => left(a) }] : out && !DEMO ? [{ label: "Print summary", aria: `Print summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }] : [];
+    // beside "Check in" nobody needs to read "not here yet"
+    const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? ["booked"] : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
+      : seen ? [out ? "seen" : "ready to leave", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
     return {
       key: `booking ${a.appointment_id}`, pid: a.patient_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
-      what: `${a.status === "scheduled" ? "booked" : pill[0]} ${clock(a.starts_at)}${isToday ? "" : `, ${dayName}`}`,
+      what: `${a.status === "scheduled" ? "booked" : pill?.[0]} ${clock(a.starts_at)}${isToday ? "" : `, ${dayName}`}`,
       line: <><span>{a.reason || "visit"}</span>
         {several && <span className="sub2">{a.provider}</span>}
         {a.insurance_active === false && <span className="bad sub3">Insurance not active: ask for a new card or self-pay before the doctor sees them.</span>}
-        {a.insurance_active && !over && <span className="sub2">Insurance active{a.second_payer ? `, then ${a.second_payer}` : Number(a.copay) > 0 && `, copay ${usd(a.copay)}`}</span>}
+        {a.insurance_active && !over && a.status === "checked-in" && a.second_payer && <span className="sub2">Insurance active, then {a.second_payer}</span>}
         {Number(a.balance) > 0 && <span className="sub2"><a className="warn" href={link(`/patient?id=${a.patient_id}`)}>Owes {usd(a.balance)}</a></span>}</>,
       pill,
+      form: taking?.of === a.appointment_id && a.copay_due && <div className="row picks" role="group" aria-label={`How did ${who} pay?`} data-testid="take">
+        <span>Copay <b>{money(a.copay_due)}</b>, paid by</span>{["card", "cash", "check"].map((m) => <button key={m} type="button" disabled={busy} onClick={() => void take(a, m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
+        <a className="btn mini" href={link(`/patient?id=${a.patient_id}#account`)}>Another amount</a><button type="button" className="mini" disabled={busy} onClick={() => setTaking(null)}>Not now</button></div>,
     };
   };
   const tools = <><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
@@ -166,10 +184,11 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const title = <span data-testid="day-title">{isToday ? "Today" : dayName}{got.day === date ? !shown.length && <span className="m"> · No appointments on this day{rows.length > 0 && " with this doctor"}</span> : !lost && <span className="m"> · Loading…</span>}
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
-    items: on ? shown.map(item) : [], rows, isToday, got, adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
+    items: on ? shown.map(item) : [], rows, isToday, got, load: () => load(), adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy || !!taking, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
     add: <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,
     head: on && <>
-      <Say m={msg} />
+      <Say m={msg} />{paper}
+      {took && <div className="callout ok" role="status" data-testid="took">{took.text} <button type="button" className="mini" onClick={() => void api(`/payments/${took.id}/receipt`).then((r) => print(<Receipt r={r} />)).catch((x) => setMsg({ text: errText(x), cls: "bad" }))}>Print receipt</button></div>}
       <TryAgain what="The appointments of this day could not be loaded." err={lost} again={() => load()} />
       <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} />
       <InSight of={seen}>{seen && <div className="callout" role="alert" style={{ marginBottom: 14 }}><b>{seen.by} has already seen {seen.a.first_name} {seen.a.last_name} today and signed the visit.</b>

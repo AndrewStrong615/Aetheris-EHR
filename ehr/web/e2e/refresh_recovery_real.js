@@ -122,7 +122,8 @@ async function applySetCookies(c, resp, like) {
 }
 async function expectEnded(tab, label) {
   await tab.waitForURL(/\/\?ended=1/, { timeout: 25000 });
-  check(await tab.isVisible('text=Your session ended'), `${label}: sent to sign-in`);
+  await tab.waitForSelector('text=Your session ended');   // written by the page's script, a moment after the address
+  check(true, `${label}: sent to sign-in`);
 }
 const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check your session', { timeout: 25000 });
 

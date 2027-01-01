@@ -148,7 +148,8 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     check(reason(otherSid) === 'revoked_by_user', 'the other device\'s session ended on the server');
     await otherPage.goto(WEB + '/patients');
     await otherPage.waitForURL(/\/\?ended=1/);
-    check(await otherPage.isVisible('text=Your session ended'), 'the other device is sent to sign-in with an explanation');
+    await otherPage.waitForSelector('text=Your session ended');   // written by the page's script, a moment after the address
+    check(true, 'the other device is sent to sign-in with an explanation');
     await page.screenshot({ path: SHOTS + '/sessions_page.png' });
 
     await page.getByTestId('me-menu').click(); await page.click('nav.side button:has-text("Sign out")');

@@ -151,3 +151,10 @@ stage included): one press takes a code, another press gives it back. Typing loo
   quotes the same words. Everything else the server noticed and does not ask about still gets one plain line.
 - The second half of a double click is no press, and nothing above the rows appears or goes when a code is taken ("Restore" stands below them): two reviewers filed a second, wrong code that way.
 - What a code says and nobody said (macular edema with a vein occlusion, which lid) stands under "More codes", never first as if it had been said.
+
+## The exam as a picture (2027-01-01, `EyeDrawing.tsx`, `lib/encounter/eyeDrawing.ts`)
+Below the exam table, in the same order (right eye on the left): at most two small pictures per eye, front and retina, and only when something is drawn there. No button and no drawing tool: the words make it, correcting them corrects it.
+- The number in the picture stands behind the words in the table. There is no list of findings beside the picture, so nothing is on the page twice.
+- Things look like what they are (blood, drusen, a scar) in quiet colours. Blue, violet and teal stay the eyes' colours and red / amber stay "how urgent": no mark uses them as a signal. Patterns differ, not only colours.
+- Dashed edge = the part that was named. Pale with "?" = a question about it is still open. "In words only" names every field that says more than is drawn; an eye without a picture says so, it never looks like a healthy eye.
+- It stands below the table and keeps its room while somebody types, so that nothing moves under a finger.
