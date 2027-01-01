@@ -336,7 +336,7 @@ REPLACED_MEANWHILE = ("the original image was removed or replaced by someone els
 
 def _record(conn, user, study_id, info, eye, iid, confirmation=(None, ""), replaces=None, known=None, sent_by=None):
     """Every check of one file against its study, patient and eye, then its row as 'uploading', all in the caller's transaction. known: (identity_check, detail) when the caller
-    has compared the patient already; sent_by: the machine it came from (machine_pictures.py), where user["sub"] may be empty."""
+    has compared the patient already; sent_by: the machine it came from (machine_pictures.py), where user["sub"] may be empty. Returns where the file and its preview belong in the storage."""
     from psycopg.types.json import Jsonb
     meta = info["metadata"]
     # the visit before the study, the order a cancellation takes them in: otherwise the two could deadlock
@@ -469,6 +469,7 @@ def _record(conn, user, study_id, info, eye, iid, confirmation=(None, ""), repla
             "identity_confirmed": True, "reason": ident_detail["confirmation"]["reason"], "sha256": info["sha256"],
             "patient_id": str(s["patient_id"]), "findings": {k: ident_detail[k] for k in ("conflict", "uncertain",
                                                                                           "missing")}})
+    return key, pkey
 
 
 def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
@@ -482,11 +483,9 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
     except storage.StorageError as exc:
         raise HTTPException(503, f"image storage unavailable: {exc}") from None
     iid = uuid.uuid4()
-    key = storage.key_for(user["clinic"], iid, "original")
-    pkey = storage.key_for(user["clinic"], iid, "preview") if info["preview"] else None
     with _db("record"), db.scoped(user["clinic"], user["sub"]) as conn:
         stale = sweep(conn)
-        _record(conn, user, study_id, info, eye, iid, confirmation, replaces)
+        key, pkey = _record(conn, user, study_id, info, eye, iid, confirmation, replaces)
     if stale:
         _cleanup_now(user["clinic"], user["sub"])
     try:   # the row is committed as 'uploading' first, so an interruption here leaves a visible, sweepable record
