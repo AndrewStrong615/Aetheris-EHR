@@ -18,8 +18,8 @@ export type Lenses = { patient: any; eyes: Record<LensEye, OneEye>; /** a mark o
 const Eye = ({ eye }: { eye: LensEye }) => <span className={"eye " + eye.toLowerCase()}>{SIDE[eye]}</span>;
 export const when = (t: string) => `${dateWords(t)}, ${clock(t)}`;
 /** What came of the newest comparison with the plan that counts now. */
-export const CheckedLine = ({ c }: { c: LensCheck | null }) => c && <span className={c.result === "same" ? "ok" : c.result === "stop" ? "bad" : "warn"} data-testid="lens-checked">
-  {c.result === "same" ? "Lens box compared: the same" : c.result === "backup" ? "Lens box compared: the BACKUP lens" : "Lens box compared: NOT this plan"} ({when(c.checked_at)}{c.by && `, ${c.by}`})</span>;
+export const CheckedLine = ({ c }: { c: LensCheck | null }) => c && <span className={c.result === "same" && !c.why.length ? "ok" : c.result === "stop" ? "bad" : "warn"} data-testid="lens-checked">
+  {c.result === "same" ? "Lens box compared: the same" + (c.why.length ? ". " + c.why.join(" ") : "") : c.result === "backup" ? "Lens box compared: the BACKUP lens" : "Lens box compared: NOT this plan"} ({when(c.checked_at)}{c.by && `, ${c.by}`})</span>;
 
 /** One line on the chart (`offer`: also for a patient with a cataract and no plan yet) and on the visit. Nothing for everybody else. */
 export function LensLine({ pid, offer }: { pid: string; offer?: boolean }) {
@@ -41,7 +41,7 @@ const EMPTY: F = { model: "", power: "", target: "", cylinder: "", axis: "", bac
 
 /** One eye: what is planned, and for the surgeon the form. */
 export function EyePlan({ pid, eye, d, charts, models, saved, other }: { pid: string; eye: LensEye; d: OneEye; charts: string; models: string[]; /** the new state, or null = read it again; answers what the page shows now */ saved: (x: Lenses | null) => Promise<Lenses | null>; /** the other eye's form is open: one at a time, so that no number goes into the wrong one */ other: [boolean, (on: boolean) => void] }) {
-  const [f, setF] = useState<F | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [look, setLook] = useState<string[] | null>(null);
+  const [f, setF] = useState<F | null>(null), [news, setNews] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [look, setLook] = useState<string[] | null>(null);
   const was = useRef<{ was: string | null; charts: string }>({ was: null, charts }), p = d.plan?.model ? d.plan : null, surgeon = role() === "provider", side = SIDE[eye];
   useEffect(() => askBeforeLeaving(() => (f && Object.values(f).some((x) => x.trim()) ? `The lens typed for the ${side} is not saved. Leave and lose it?` : "")), [f, side]);
   // always empty, and without example numbers in the boxes: a number that stands there already is not read again, or is taken for the patient's. What was planned before stays beside it.
@@ -57,7 +57,7 @@ export function EyePlan({ pid, eye, d, charts, models, saved, other }: { pid: st
     try { const x = await api(`/patients/${pid}/lens-plan`, { body: { eye, ...was.current, ...body } }); shut(); await saved(x); }
     catch (x: any) {
       if (x?.detail?.code === "look") setLook(x.detail.lines);
-      else { setErr(errText(x)); setLook(null); if (x?.detail?.code === "changed") { const now = await saved(null); if (now) was.current = { was: now.eyes[eye].plan?.plan_id ?? null, charts: now.charts }; } }   // the new plan stands above the form now: what was typed can be saved over it
+      else { setErr(errText(x)); setLook(null); if (x?.detail?.code === "changed") { const now = await saved(null); if (now) was.current = { was: now.eyes[eye].plan?.plan_id ?? null, charts: now.charts }; setNews(true); setTimeout(() => setNews(false), 1500); } }   // the new plan stands above the form now: what was typed can be saved over it, but not by the second half of a double click
     }
     setBusy(false);
   };
@@ -84,11 +84,11 @@ export function EyePlan({ pid, eye, d, charts, models, saved, other }: { pid: st
       {look && <div className="callout" role="alert" data-testid="lens-look"><b>Please read this again:</b>{look.map((x) => <div key={x}>{x}</div>)}</div>}
       <div className="acts" style={{ marginTop: 0 }}>
         {look ? <button type="button" key="yes" className="primary" disabled={busy} onClick={() => void save(look)}>It is right: save {says} for the {side.toUpperCase()}</button>
-          : <button key="save" className="primary" disabled={busy || !ok}>{ok ? `Save for the ${side.toUpperCase()}: ${says}` : "Save"}</button>}
+          : <button key="save" className="primary" disabled={busy || news || !ok}>{ok ? `Save for the ${side.toUpperCase()}: ${says}${p && !old ? `, instead of ${p.label}` : ""}` : "Save"}</button>}
         <button type="button" disabled={busy} onClick={shut}>Do not save</button></div></form>}
     {err && <p className="bad" role="alert">{err}</p>}
     {(d.earlier.length > 0 || d.checks.length > 0) && <details><summary>Earlier</summary>
-      {d.checks.map((c) => <p key={c.check_id}>{when(c.checked_at)}, {c.by}: lens box {c.label}. {c.result === "same" ? "The same as the plan of then." : c.why.join(" ")}</p>)}
+      {d.checks.map((c) => <p key={c.check_id}>{when(c.checked_at)}, {c.by}: lens box {c.label}. {c.result === "same" ? "The same as the plan of then." + c.why.map((x) => " " + x).join("") : c.why.join(" ")}</p>)}
       {d.earlier.map((x) => <p key={x.plan_id}>{when(x.set_at)}, {x.by}: {x.model ? `planned ${x.label}, target ${x.aim}${x.backup ? `, backup ${x.backup}` : ""}` : "took the plan away"}</p>)}</details>}
   </section>;
 }

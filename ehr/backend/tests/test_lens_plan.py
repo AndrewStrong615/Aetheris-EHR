@@ -24,7 +24,7 @@ BORN = "1950-01-01"
 BOXES = """SN60WF|SN60WF|21.5;sn60wf|SN60WF|21.5;SN 60 WF|SN60WF|21.5;SN6OWF|SN60WF|21.5;SN60WF.215|SN60WF|21.5;SN60WF.0215|SN60WF|21.5;SN60WF215|SN60WF|21.5;SN60WF 21.5|SN60WF|21.5;SN60WF +21.5|SN60WF|21.5;SN60WF+21.5|SN60WF|21.5
 AcrySof IQ SN60WF|SN60WF|21.5;AcrySof\u2122 IQ SN60WF|SN60WF|21.5;AcrySof\u00ae IQ SN60WF|SN60WF|21.5;SN60WF (AcrySof IQ)|SN60WF|21.5;REF SN60WF.215|SN60WF|21.5;Model: SN60WF|SN60WF|21.5;SN60WF 21.5 D|SN60WF|21.5;SN60WF 21.50|SN60WF|21.5
 SN60WF 21|SN60WF|21;SN60WF 21D|SN60WF|21;SN6AT4 21.0 SE|SN6AT4|21;DCB00V0215|DCB00V|21.5;ZCB000215|ZCB00|21.5;MX60E2100|MX60E|21;Tecnis 1-Piece ZCB00|ZCB00|21.5;Tecnis Toric ZCT225|ZCT225|20;Tecnis Symfony ZXR00|ZXR00|20;Tecnis Eyhance ICB00|ICB00|20
-AcrySof IQ PanOptix TFNT00|TFNT00|21;Clareon Vivity CNWET0|CNWET0|21;CNAOTO|CNA0T0|21;enVista Toric MX60ET|MX60ET|21;CT LUCIA 621P|621P|21;Hoya Vivinex XY1|XY1|21;iSert 250|250|21;Softec HD|SOFTEC HD|21;RxLAL|RXLAL|21;MA60MA -2.0|MA60MA|-2;MA60MA -2 D|MA60MA|-2"""
+AcrySof IQ PanOptix TFNT00|TFNT00|21;Clareon Vivity CNWET0|CNWET0|21;CNAOTO|CNA0T0|21;enVista Toric MX60ET|MX60ET|21;CT LUCIA 621P|621P|21;Hoya Vivinex XY1|XY1|21;iSert 250|250|21;Softec HD|SOFTEC HD|21;Softec HD 21.5|Softec HD|21.5;EA|EA|21;ETN|enVista ETN|21;FineVision POD F|FineVision POD F|21;Mini WELL|MINI WELL|21;AT-45|AT45|21;Clareon PanOptix Pro PXYAT0|PXYAT0|21;RxLAL|RXLAL|21;MA60MA -2.0|MA60MA|-2;MA60MA -2 D|MA60MA|-2"""
 
 
 @pytest.mark.parametrize("line", re.split(r"[;\n]", BOXES))
@@ -89,7 +89,7 @@ def test_what_the_chart_holds_against_it_stands_beside_the_answer():
 
 
 LENS = "Cataract surgery;CE/IOL;CEIOL;PCIOL;CE with PCIOL;Cat sx;Cataract removed;ECCE;RLE;FLACS;Cataract + iStent;Extraction of cataract;Lens removal;Secondary IOL;IOL exchange;Phaco OD (pseudophakic OS);Cataract surgery with anterior capsulotomy;YAG capsulotomy;toric lens implantation".split(";")
-OTHER = "Eylea;Avastin injection;SLT;YAG iridotomy;PRP laser;Trabeculectomy;Vitrectomy;Punctal plug;Chalazion removal;Phakic IOL injected;Blepharoplasty".split(";")
+OTHER = "RD repair;Retinopexy;ERM peel;YAG PI;Dextenza;Durysta;Suture removal;Bandage contact lens;Cimerli;Susvimo;FemtoLASIK;Cataract evaluation;Eylea HD 8 mg #3 right eye;DMEK;Vitrectomy with membrane peel;Eylea;Avastin injection;SLT;YAG iridotomy;PRP laser;Trabeculectomy;Vitrectomy;Punctal plug;Chalazion removal;Phakic IOL injected;Blepharoplasty".split(";")
 
 
 def test_an_operation_after_the_plan_ends_it():
@@ -102,6 +102,8 @@ def test_an_operation_after_the_plan_ends_it():
         assert (name, state(name), state(name, "OS"), state(name, "NA"), state(name, day=4)) == (name, "done", "stands", "doubt", "stands")
     for name in OTHER:
         assert (name, state(name)) == (name, "stands")
+    for name in "Cat/iStent;DMEK triple;Triple procedure with DSAEK;Combined trab;PPV/PPL;Vitrectomy with secondary lens;Yamane with vitrectomy;Anterior vitrectomy and sulcus lens;New lens and trabeculectomy;Surgery right eye;Implant OD;Operation;Lens + iStent;Catarct surgery + iStent".split(";"):
+        assert (name, state(name) != "stands") == (name, True)
     assert state("Triple procedure") == state("Operation in Mexico") == "doubt" and state("Procedure 66989", code="66989") == "done" and state("Procedure 12345", code="12345") == "stands"
     assert lens_plan.standing(p, [], "joined")["state"] == "doubt" and lens_plan.standing(p, given("Cataract surgery"), "joined")["state"] == "done"
 
@@ -112,6 +114,12 @@ def test_a_toric_lens_needs_its_cylinder():
     assert compare("OD", ("SN6AT4", "21.5"), od) == ("stop", ["Cylinder: no cylinder was typed from the box, the plan has cylinder 2.25."])
     assert compare("OD", ("SN6AT4", "21.5", "1.5"), od)[0] == "stop"
     assert compare("OD", ("SN60WF", "21.5", "1.5"), plan()) == ("stop", ["Cylinder: cylinder 1.5 was typed from the box, the plan has no cylinder."])
+
+
+def test_toric_on_the_box_is_not_lost():
+    assert compare("OD", ("SN60WF TORIC", "21.5"), plan()) == ("stop", ["The box says TORIC, the plan has no cylinder."])
+    assert compare("OD", ("SN60WF MULTIFOCAL", "21.5"), plan())[0] == "stop"
+    assert compare("OD", ("ACRYSOF IQ TORIC SN6AT4", "21.5", "2.25"), plan(model="SN6AT4", cylinder="2.25", axis=90))[0] == "same"
 
 
 def test_numbers_are_written_with_their_sign():
@@ -132,7 +140,7 @@ def test_random_boxes_are_the_same_only_if_every_part_is(seed):
         got, why = compare("OD", (lens_plan.tidy(r.choice(write)(box[0], box[1])), box[1], box[2]), od, plan("OS", *b[:2], cylinder=b[2], axis=b[2] and 5))
         want = "same" if box == a else "backup" if box == (*back[:2], None) else "stop"
         assert got == want, (box, a, back, why)
-        assert any("planned for the LEFT" in x for x in why) == (want == "stop" and box == b), (box, a, b, why)
+        assert any("planned for the LEFT" in x for x in why) == (want != "same" and box == b), (box, a, b, why)      # also when it is this eye's backup
 
 
 # ---------- the whole way ----------
@@ -325,6 +333,15 @@ def test_an_eye_that_is_done_is_not_to_be_planned_again_after_joining(env, h):
     assert eyes["OD"]["state"] == "done" and eyes["OS"]["state"] == "doubt"
     told = owner_rows(env, "SELECT detail FROM tasks WHERE patient_id = %s AND title = 'Cataract lens plan: make it again'", a)[0]["detail"]
     assert "left eye" in told and "right eye" not in told
+
+
+def test_an_old_operation_without_an_eye_does_not_hold_up_the_second_eye_for_good(env, h):
+    pid = chart(env, h)
+    assert env["client"].post(f"/patients/{pid}/treatments", headers=h["provider"], json={"name": "Cataract surgery", "eye": "NA", "done_on": "2019-01-05"}).status_code == 201
+    assert "an eye nobody wrote down" in lines(post(env, h, pid, "OS"))
+    put(env, h, pid, "OS")
+    c = check(env, h, pid, "OS")
+    assert c["result"] == "same" and "an eye nobody wrote down" in c["why"][0]
 
 
 def test_a_wrong_birthday_does_not_hide_the_comparison_before_it(env, h):

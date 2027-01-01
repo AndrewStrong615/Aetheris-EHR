@@ -5,12 +5,12 @@ CREATE TABLE lens_plans (
   clinic_id    uuid NOT NULL DEFAULT current_clinic(),
   patient_id   uuid NOT NULL,
   eye          text NOT NULL CHECK (eye IN ('OD', 'OS')),
-  model        text CHECK (length(btrim(model)) BETWEEN 3 AND 40),                  -- as it is printed on the box
+  model        text CHECK (length(btrim(model)) BETWEEN 2 AND 40),                  -- as it is printed on the box
   power        numeric(4,2) CHECK (power BETWEEN -20 AND 60 AND power % 0.25 = 0),
   cylinder     numeric(4,2) CHECK (cylinder BETWEEN 0.25 AND 15 AND cylinder % 0.25 = 0),   -- a toric lens: its strength and where it has to lie, always both
   axis         smallint CHECK (axis BETWEEN 1 AND 180),
   target       numeric(4,2) CHECK (target BETWEEN -10 AND 5),                       -- the glasses number the surgeon aims at
-  backup_model text CHECK (length(btrim(backup_model)) BETWEEN 3 AND 40),
+  backup_model text CHECK (length(btrim(backup_model)) BETWEEN 2 AND 40),
   backup_power numeric(4,2) CHECK (backup_power BETWEEN -20 AND 60 AND backup_power % 0.25 = 0),
   charts       text NOT NULL DEFAULT '',                                            -- lens_plan.charts() when it was set: joined or separated since then, it does not count
   set_by       uuid NOT NULL DEFAULT current_app_user() REFERENCES users,

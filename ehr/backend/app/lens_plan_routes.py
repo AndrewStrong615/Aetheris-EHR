@@ -60,7 +60,7 @@ def get_plan(patient_id: UUID, user=Depends(auth.require_role(*CLINICAL)), conn=
         p = now.get(eye)
         mine = [c for c in checks if c["eye"] == eye]
         last = next((c for c in mine if c["plan_id"]), None)      # a wrong birthday was compared with nothing
-        eyes[eye] = {**lens_plan.standing(p, rows["treatments"], rows["charts"]), "plan": p and _out(p), "facts": lens_plan.operated(eye, rows) + lens_plan.other_order(eye, rows["orders"]),
+        eyes[eye] = {**lens_plan.standing(p, rows["treatments"], rows["charts"]), "plan": p and _out(p), "facts": lens_plan.operated(eye, rows) + lens_plan.remarks(eye, rows),
                      "earlier": [_out(x) for x in past if x["eye"] == eye and (not p or x["plan_id"] != p["plan_id"])],
                      # the newest comparison, if it was made with the plan that counts now
                      "check": last and p and last["plan_id"] == p["plan_id"] and _checked(last) or None, "checks": [_checked(c) for c in mine]}
@@ -119,7 +119,7 @@ def set_plan(patient_id: UUID, body: PlanIn, user=Depends(auth.require_role("pro
         states = {e: lens_plan.standing(now.get(e), rows["treatments"], rows["charts"])["state"] for e in lens_plan.EYES}
         other = lens_plan.OTHER[body.eye]
         used = [r["model"] for r in conn.execute("SELECT DISTINCT model FROM lens_plans WHERE model IS NOT NULL UNION SELECT DISTINCT backup_model FROM lens_plans WHERE backup_model IS NOT NULL").fetchall()]
-        lines = lens_plan.look_again(body.eye, x, now.get(other) if states[other] in ("stands", "done") else None, used, lens_plan.operated(body.eye, rows) + lens_plan.other_order(body.eye, rows["orders"]))
+        lines = lens_plan.look_again(body.eye, x, now.get(other) if states[other] in ("stands", "done") else None, used, lens_plan.operated(body.eye, rows) + lens_plan.remarks(body.eye, rows))
         if set(lines) - set(body.seen):
             raise HTTPException(409, {"code": "look", "message": "Please read this again before it is saved.", "lines": lines})
     conn.execute("INSERT INTO lens_plans (patient_id, eye, model, power, cylinder, axis, target, backup_model, backup_power, charts) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (patient_id, body.eye, *x.values(), body.charts))
@@ -155,7 +155,7 @@ def check_lens(patient_id: UUID, body: CheckIn, user=Depends(auth.require_role(*
     else:
         rows = _rows(conn, patient_id)
         result, why = lens_plan.compare(body.eye, box, now, {e: lens_plan.standing(now.get(e), rows["treatments"], rows["charts"]) for e in lens_plan.EYES},
-                                        lens_plan.operated(body.eye, rows), lens_plan.other_order(body.eye, rows["orders"]))
+                                        lens_plan.operated(body.eye, rows), lens_plan.remarks(body.eye, rows))
     c = conn.execute("INSERT INTO lens_checks (patient_id, eye, model, power, cylinder, plan_id, result, why) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                      (patient_id, body.eye, box["model"], box["power"], box["cylinder"], p and p["plan_id"], result, Jsonb(why))).fetchone()
     return _checked({**c, "by": None}) | {"plan": _out(p) if p and p["model"] else None}
