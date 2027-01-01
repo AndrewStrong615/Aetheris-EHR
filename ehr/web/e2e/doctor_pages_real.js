@@ -50,10 +50,10 @@ async function signIn(browser, seeded) {
 }
 const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.insert(0,'.'); from tests.test_imaging import png; sys.stdout.buffer.write(png(${seed}, 320))`], { cwd: require('path').join(__dirname, '..', '..', 'backend') });
 
-// What looks like a button: an edge or a face of its own. Steps in words, lines that unfold, a row's answers in one tray, the top bar and what stands behind an open window are not counted.
+// What looks like a button: an edge or a face of its own. Steps in words, lines that unfold, a question's answers (one tray; the words offered for a scan), the top bar and what stands behind an open window are not counted.
 const boxed = (page, inside) => page.evaluate((within) => {
   const clear = (c) => c === 'transparent' || /^rgba\(.*, 0\)$/.test(c), root = within ? document.querySelector(within) : document;
-  return [...root.querySelectorAll('button, a.btn, a.primary')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0 && !e.closest('.side, .palette, .acts, .tray, .answers')).filter((e) => { const s = getComputedStyle(e);
+  return [...root.querySelectorAll('button, a.btn, a.primary')].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().width > 0 && !e.closest('.side, .palette, .acts, .tray, .answers, .offer')).filter((e) => { const s = getComputedStyle(e);
     return !clear(s.backgroundColor) || s.backgroundImage !== 'none' || parseFloat(s.borderTopWidth) > 0 && !clear(s.borderTopColor); }).map((e) => (e.innerText || e.getAttribute('aria-label') || '?').trim().replace(/\s+/g, ' ').slice(0, 50)); }, inside ?? null);
 const atMost = (list, n, where) => check(list.length <= n, `${where}: ${list.length} boxed (at most ${n})${list.length ? ': ' + list.join(' | ') : ''}`);
 
@@ -94,8 +94,8 @@ const atMost = (list, n, where) => check(list.length <= n, `${where}: ${list.len
   let presses = 0; const seen = [];
   for (; presses < 40 && await open().count() && await page.locator('.rv.now [data-testid=review-item], .rv.now.req, .rv.now[data-open=true]').count(); presses++) {
     for (const g of await page.locator('.rv.now .eyes:visible').all()) if (!await g.locator('[aria-pressed=true]').count()) await g.locator('button').first().click();      // an eye nobody said: chosen here
-    const b = page.locator('.rv.now .acts button:not([disabled]):visible, .rv.now .dxrow:visible').first(); if (!await b.count()) break;
-    const was = await name(); seen.push(was); await b.click(); await page.waitForTimeout(700);
+    const was = await name(), all = page.locator('.rv.now .acts button:not([disabled]):visible, .rv.now .dxrow:visible'), b = seen.at(-1) === was ? all.last() : all.first(); if (!await b.count()) break;      // pressed before and still asked ("Edit below" only goes to the field): then its last answer
+    seen.push(was); await b.click(); await page.waitForTimeout(700);
     check(await open().count() <= 1, `"${was.slice(0, 50)}" answered: at most one is open, and it came up by itself`);
     if (await page.getByTestId('ready').count() || presses > 25) break;
   }
