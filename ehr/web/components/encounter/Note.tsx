@@ -1,5 +1,5 @@
 "use client";
-import { shortcutBlocked } from "@/lib/keys";
+import { noRepeat, shortcutBlocked } from "@/lib/keys";
 // Centre column: the physician's documentation, in reading order.
 //  1. Before signing: ONE list of what is left (the server's review items, clinical and billing requirements, a refused signature),
 //     each with a direct way to fix it. It reads from the same readiness answer as the action bar, so the two never disagree.
@@ -259,15 +259,46 @@ function SidePick({ at, w }: { at: number; w: E }) {
   return !p ? null : <EyePick about={p.description || p.code} disabled={!w.editable} pick={(e) => { w.upd((n) => { const c = n.billing.procedures[at]; return c?.code !== p.code ? n : editProcedure(n, at, [...c.modifiers.filter((m) => !["RT", "LT", "50"].includes(m)), { OD: "RT", OS: "LT", OU: "50" }[e]!]); }); w.flush(); }} />;
 }
 
+// One question at a time. `cur` is the one that is unfolded: the first open one, then always the one behind the question just answered, or the line somebody pressed.
+// Every other question stays on the page as one line, a warning in full. `list` is what stands there now, in its order; `wants` = it still needs an answer.
+type Ask = { id: string; wants: boolean; /** comes up by itself the moment it appears */ first?: boolean };
+function useOneOpen() {
+  const at = useRef<{ cur: string | null; order: string[]; wish?: string }>({ cur: null, order: [] }), timer = useRef<ReturnType<typeof setTimeout>>(undefined), pressed = useRef(false), seen = useRef<string | null>(null), [, again] = useState(0), [hush, setHush] = useState<string | null>(null);
+  const pick = (list: Ask[], forced?: string | null): string | null => {
+    const { cur, order } = at.current, want = (id?: string | null) => !!id && list.some((x) => x.id === id && x.wants);
+    if (forced && list.some((x) => x.id === forced)) return forced;
+    const came = order.length ? list.find((x) => x.first && !order.includes(x.id)) : undefined;
+    if (came) return came.id;
+    if (want(at.current.wish)) return at.current.wish!;      // "Undo": it is open again only when the server has said so
+    if (want(cur)) return cur;
+    const i = cur ? order.indexOf(cur) : -1;
+    if (i >= 0 && !list.some((x) => x.id === cur) && list[i]?.wants && !order.includes(list[i].id)) return list[i].id;      // the same question in other words: the server numbered it anew
+    for (const id of i < 0 ? [] : order.slice(i + 1)) if (want(id)) return id;
+    return list.find((x) => x.wants)?.id ?? (list.some((x) => x.id === cur) ? cur : null);
+  };
+  // after the page has changed: what stood there; a question that came up by itself takes no press for a moment (the second half of a double click would answer it)
+  const settle = (cur: string | null, order: string[]) => {
+    const was = seen.current; at.current = { cur, order, wish: cur === at.current.wish ? undefined : at.current.wish }; seen.current = cur;
+    if (!cur || cur === was || was === null) return;
+    const byHand = pressed.current; pressed.current = false;
+    setHush(cur); clearTimeout(timer.current); timer.current = setTimeout(() => setHush(null), HUSH);
+    if (byHand && (document.activeElement === document.body || !document.activeElement)) document.querySelector<HTMLElement>("[data-testid=review] .rv.now")?.focus({ preventScroll: true });      // the pressed button is gone: the keyboard goes on from the next question
+  };
+  return { pick, settle, hush, pressed, open: (id: string) => { at.current.cur = id; at.current.wish = id; seen.current = id; again((n) => n + 1); setTimeout(() => document.querySelector<HTMLElement>("[data-testid=review] .rv.now")?.focus({ preventScroll: true })); } };
+}
+const HUSH = 400;
+/** The whole closed line is its button; the question's own words stand under it. */
+const Unfold = ({ title, onOpen }: { title: string; onOpen: () => void }) => <button className="rvline" aria-expanded={false} aria-label={`Open: ${title}`} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) onOpen(); }} data-testid="rv-open"><i className="tri" aria-hidden="true" /></button>;
+
 function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriting, answers }: Form & { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
-  // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
+  // keys 1, 2, 3 press the first, second, third button of the question that is unfolded (the hint is drawn next to each button)
   useEffect(() => {
     let last = 0;
     const key = (e: KeyboardEvent) => {
       if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
       if (e.repeat || e.timeStamp - last < 300) return;           // a key hit twice by mistake would answer the next card as well
       last = e.timeStamp;
-      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts:not(.writerx .acts) button')[Number(e.key) - 1];
+      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv.now[data-open=true] .acts:not(.writerx .acts) button')[Number(e.key) - 1];
       if (b && !b.disabled) { e.preventDefault(); b.click(); }
     };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
@@ -275,6 +306,16 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
   const [offRow, setOffRow] = useState<Record<string, boolean>>({});      // "same plan": a row the physician ticked or took out, by the question and the row
   const [eyeOf, setEyeOf] = useState<Record<string, string | undefined>>({});   // the eye picked for a dictated line, by its words
   const { note, baseline, rows, decide, undecide, restore, checking, mode, review, editable, readiness } = w;
+  const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state"), needDx = reqs.find((b) => b.fix === "add_diagnosis");
+  // still speaking, nothing written down yet: the button is there already, so one forgotten sentence is "speak, then add"
+  const speaking: Req[] = add.live && w.canAdd && !reqs.some((b) => b.fix === "dictation") ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: SPEAKING }] : [];
+  const others = [...speaking, ...reqs].filter((b) => b !== needDx && !(w.sign.status === "rejected" && b.group === "server"));
+  const [dxStays, setDxStays] = useState<unknown>(null);      // the codes stay after the first press, for a second one, until "Done" or the next question
+  useEffect(() => { if (needDx) setDxStays(note?.draft_version); }, [needDx, note?.draft_version]);
+  const dxHere = !!needDx || !!note && dxStays === note.draft_version && editable;
+  const one = useOneOpen(), list: Ask[] = !note ? [] : [...rows.map((r) => ({ id: r.id, wants: r.state === "open" || r.state === "reopened" })), ...others.map((b) => ({ id: b.id, wants: true, first: b.fix === "dictation" })), ...(dxHere ? [{ id: DX, wants: !!needDx }] : [])];
+  const at = one.pick(list, writing?.item ?? (answers.asked === needDx?.id ? needDx && DX : answers.asked)), ids = list.map((x) => x.id).join("\n");
+  useEffect(() => one.settle(at, ids ? ids.split("\n") : []), [at, ids]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!note) return null;
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
   const evidence = (f: string | null) => (f ? note.evidence.filter((e) => e.field === f).map((e) => e.quote).join(" | ") : "");
@@ -285,9 +326,6 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
     dispatchEvent(new Event(OPEN_EXAM));
     setTimeout(() => { if (l && (l.structure === "eom" || l.structure === TESTS)) focus(l.structure); else if (row && eye) focus(`${row}_${eye === "OS" ? "os" : "od"}`); else { b?.focus(); (row ? document.getElementById(`f-${row}_od`) : b)?.scrollIntoView({ block: row ? "center" : "start" }); } }, 30); };
   const left = w.openCount, total = rows.length;
-  const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state");
-  // still speaking, nothing written down yet: the button is there already, so one forgotten sentence is "speak, then add"
-  const speaking: Req[] = add.live && w.canAdd && !reqs.some((b) => b.fix === "dictation") ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: SPEAKING }] : [];
   const now = note.added && !w.saidMore && !add.live && stillAdded(note, baseline);      // while more is being said, the last addition is old news
   const came = now ? [...now.fields.map((k) => label(k.replace(/_text$/, ""))), ...now.lines] : [];
   // the form stands in the card it came from; one asked for in the signing window, or whose card is gone meanwhile, on top
@@ -296,13 +334,13 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
   const complete = !checking && left === 0 && mode !== "unknown";
   const rejected = w.sign.status === "rejected" ? w.sign : null;
   const title = checking ? "Review (checking your latest edit…)" : left ? <>Needs you <span className="n">{left}</span></> : reqs.length + speaking.length ? `Before signing: ${reqs.length + speaking.length} to fix` : total ? "Review complete" : "Nothing flagged";
-  const needDx = reqs.find((b) => b.fix === "add_diagnosis");
   const calm = !checking && !left && !reqs.length && !rejected && !readiness.recheck.length;
   return (
-    <section className={"sec review " + (left || reqs.length ? "need" : calm ? "calm" : "")} aria-labelledby="rv-h" data-testid="review" id="before-signing">
+    <section className={"sec review " + (left || reqs.length ? "need" : calm ? "calm" : "")} aria-labelledby="rv-h" data-testid="review" id="before-signing"
+      onClickCapture={(e) => { if (e.isTrusted && (e.target as HTMLElement).closest(".rv .acts, .dxpick")) one.pressed.current = true; }}>
       <div className="sechead"><h2 id="rv-h" data-testid="review-title">{title}</h2>
         <span className="src" title={"What produced this draft: " + (note.simulated ? "a keyword parser, not AI" : note.model)}>{note.simulated ? "Simulated draft · not AI" : "AI draft · from dictation"} · v{note.draft_version}</span></div>
-      {calm && !speaking.length && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
+      {calm && !speaking.length && at !== DX && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
       {(came.length > 0 || now && note.added!.nothing && w.justAdded) && <p className="came" role="status" data-testid="added">
         {came.length ? <><b>Added to the note:</b> {came.join(" · ")}</> : <>Nothing new in “{note.added!.words}”: the note says it already.</>}</p>}
       {!answers.asked && (answers.done || answers.say) && <AskedLine a={answers} open={left} />}
@@ -336,9 +374,10 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
         const edit = r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
                   : !drop && !rx && !write && !bill && !again && r.code !== PLAN_LINE && side < 0 && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (tests || testsOdd ? toExam({ structure: TESTS, eye: null, words: "" }) : r.field === UNCHANGED || r.field === TAKEN_OVER ? toExam() : glasses ? toExam({ structure: GLASSES, eye: lines[0]?.eye ?? "OD", words: "" }) : r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length || glasses || r.field === UNCHANGED ? "Write it yourself" : r.field === TAKEN_OVER ? "Edit the exam" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
+        const open = at === r.id, gist = lines.length + (r.rest?.length ?? 0) > 0 && !same ? [...lines.map((l) => l.words), ...(r.rest ?? [])].join(" · ") : r.code === PLAN_LINE && r.tasks ? jobs.map((t) => t.words).join(" · ") : r.code === NOT_IN_DRAFT ? [...r.message.matchAll(/"([^"]{6,})"/g)].map((m) => `“${m[1].replace(/^(?:assessment and plan|plan)[:,.]? +/i, "")}”`).join(" ") : "";
         return (
-          <div key={r.id} className={"rv " + (done ? "done" : answers.asked === r.id ? "asked" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
-            <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
+          <div key={r.id} className={"rv " + (done ? "done" : (open ? "now" : "shut") + (answers.asked === r.id ? " asked" : "") + (one.hush === r.id ? " hush" : ""))} tabIndex={open && !done ? -1 : undefined} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
+            <div className="rvbody" title={done ? r.message : undefined}><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
               {(() => { // a short title (what), then the reason in grey: "IOP OS" / "dictated 24, technician measured 21"
                 const k = r.message.indexOf(": "), head = k > 0 && k < 60 ? r.message.slice(0, k) : "", body = head ? r.message.slice(k + 2) : r.message;
                 const title = head && r.field && head.toLowerCase() === r.field.toLowerCase() ? label(r.field) : head || (r.field ? label(r.field) : "");
@@ -359,10 +398,12 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
                 : <EyePick about={r.message.split(":")[0]} on={eye} disabled={!canAct} pick={(e) => setEyeOf((m) => ({ ...m, [eyeKey]: m[eyeKey] === e ? undefined : e }))} />}</div>}
               {isF && !pick && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : r.kind === "alert" ? "seen, kept" : "as dictated"})` : ""}</div>}
+              {!done && !open && gist && <div className="gist">{gist}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
+            {!done && !open && <Unfold title={r.message.slice(0, 120)} onOpen={() => one.open(r.id)} />}
             {inCard(r) ? form(r) : <div className={r.code === NOT_IN_DRAFT && (/^procedures/.test(r.field ?? "") && !enough || rx || write) || bill || doubted ? "acts even" : "acts"}>
               {/* No answers before the server has read the words: they may be other ones, in another order, and "Prescribe" would come up where a finger is on its way to "Keep". */}
-              {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : (r.code === NOT_IN_DRAFT || r.code === PLAN_LINE) && mode !== "off" && !r.fingerprint ? <span className="muted small">Reading the words…</span> : <>
+              {done ? <button className="word" onClick={() => { one.open(r.id); undecide(r); }} disabled={!editable} data-testid="undo-confirm">Undo</button> : (r.code === NOT_IN_DRAFT || r.code === PLAN_LINE) && mode !== "off" && !r.fingerprint ? <span className="muted small">Reading the words…</span> : <>
                 {lines.length > 0 && <button className={doubted ? "" : "primary"} disabled={!canAct || !ready} onClick={() => { w.upd((n) => fileLines(n, lines, eyes)); w.flush(); setEyeOf({}); }} data-testid="file-lines">{ready === 0 ? "Choose the eye first" : `Put ${ready === 1 ? "1 line" : ready + " lines"} in the ${glasses || tests ? "note" : "exam"}`}</button>}
                 {!!again?.rows.length && <button className={doubted ? "" : "primary"} disabled={!canAct || !those.length} onClick={() => w.take(r, (n) => fileAgain(n, those))} data-testid="file-again">{sayAgain(those)}</button>}
                 {jobs.length > 0 && <button className="primary" disabled={!canAct} onClick={() => give(jobs)} data-testid="make-tasks">{jobs.length > 1 ? `Make all ${jobs.length} tasks` : `Make a task for the ${jobs[0].who}`}</button>}
@@ -386,9 +427,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
             </div>}
             {!done && answers.asked === r.id && <AskedLine a={answers} open={left} />}
           </div>); })}
-      {[...speaking, ...reqs].filter((b) => b !== needDx && !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} add={add} onCodes={onCodes} answers={answers}
+      {others.map((b, i, all) => <Requirement key={b.id} b={b} w={w} state={(at === b.id ? "now" : "shut") + (one.hush === b.id ? " hush" : "")} onOpen={() => one.open(b.id)} add={add} onCodes={onCodes} answers={answers}
         recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
-      <Diagnosis key={note.draft_version} need={needDx} w={w} problems={problems} missingBase={missingBase} />
+      {(needDx || at === DX) && <Diagnosis key={note.draft_version} need={needDx} w={w} problems={problems} missingBase={missingBase} now={at === DX} hush={one.hush === DX} onOpen={() => one.open(DX)} onDone={() => setDxStays(null)} />}
       {rejected && <div className="rejected" role="alert" data-testid="sign-rejected"><b>The server did not sign this note.</b>
         {rejected.code === "review_required" ? <span> {rejected.problems?.length ?? 0} review item{rejected.problems?.length === 1 ? " is" : "s are"} still open (listed above).</span>
           : <ul>{rejected.problems?.map((p) => <li key={p}>{p}</li>)}</ul>}
@@ -400,27 +441,26 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
     </section>);
 }
 
-// The one billing requirement that is fixed right here: the matches for today's assessment stand ready, one press takes one. The card stays after the first
-// press (ticked), so a second diagnosis is one press too and nothing jumps under the pointer; a new draft starts afresh.
-function Diagnosis({ need, w, problems, missingBase }: { need?: Req; w: E; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
-  const [open, setOpen] = useState(!!need);
-  useEffect(() => { if (need) setOpen(true); }, [need]);
-  if (!need && !(open && w.editable)) return null;
+// The one billing requirement that is fixed right here: the matches for today's assessment stand ready, one press takes one. It stays unfolded after the first
+// press (ticked), so a second diagnosis is one press too, unless another question waits; a new draft starts afresh.
+const DX = "the diagnosis";
+function Diagnosis({ need, w, problems, missingBase, now, hush, onOpen, onDone }: { need?: Req; w: E; problems: any[]; missingBase: { code: string; description: string; eye: string }[]; now: boolean; hush: boolean; onOpen: () => void; onDone: () => void }) {
   const said = w.note?.findings.assessment_text;
   return (
-    <div className="rv dxcard" data-testid={need ? "requirement" : "dx-card"} data-group="billing" data-fix="add_diagnosis">
-      <div className="rvbody">{need ? <><span className="kind billing">Billing</span><div className="msg">{need.message}</div></> : <div className="sechead"><b>Diagnosis codes</b><button className="link" onClick={() => setOpen(false)} data-testid="dx-close">Done</button></div>}
+    <div className={"rv dxcard " + (now ? "now" : "shut") + (hush ? " hush" : "")} tabIndex={now ? -1 : undefined} data-testid={need ? "requirement" : "dx-card"} data-group="billing" data-fix="add_diagnosis">
+      <div className="rvbody">{need ? <><span className="kind billing">Billing</span><div className="msg">{need.message}</div></> : <div className="sechead"><b>Diagnosis codes</b><button className="word" onClick={onDone} data-testid="dx-close">Done</button></div>}
         <div className="muted small" data-testid="today-assessment">Today's assessment: {said ? <q>{said}</q> : <i>not written yet</i>}</div>
         <DxPick w={w} id="dx-search" />
         {need && missingBase.length > 0 && <button className="primary" disabled={!w.editable} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
         {problems.length > 0 && <HistoryPicks problems={problems} w={w} />}</div>
+      {!now && <Unfold title={need?.message ?? "Diagnosis codes"} onOpen={onOpen} />}
     </div>);
 }
 
-function Requirement({ b, w, add, onCodes, recheckShown, answers }: { answers: Answers; b: Req; w: E; add: Adding; onCodes: (focus?: string) => void; recheckShown: boolean }) {
+function Requirement({ b, w, add, onCodes, recheckShown, answers, state, onOpen }: { state: string; onOpen: () => void; answers: Answers; b: Req; w: E; add: Adding; onCodes: (focus?: string) => void; recheckShown: boolean }) {
   const ed = w.editable;
   return (
-    <div className={"rv req" + (answers.asked === b.id ? " asked" : "")} data-item={b.id} data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
+    <div className={"rv req " + state + (answers.asked === b.id ? " asked" : "")} tabIndex={state.startsWith("now") ? -1 : undefined} data-item={b.id} data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
       <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
         {b.fix === "modifier" && b.field?.startsWith("procedure:") && <div className="which"><span className="small">Which eye?</span><SidePick at={+b.field.slice(10)} w={w} /></div>}
         {b.fix === "dictation" && w.addError && <div className="bad small" role="alert" data-testid="add-error">{w.addError}</div>}
@@ -436,6 +476,7 @@ function Requirement({ b, w, add, onCodes, recheckShown, answers }: { answers: A
         {b.fix === "modifier" && !b.field?.startsWith("procedure:") && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
         {b.fix === "recheck" && !recheckShown && <button disabled={!ed} onClick={w.recheckAtSign} data-testid="recheck">Dealt with: check again when I sign</button>}
       </div>
+      {state.startsWith("shut") && <Unfold title={b.message} onOpen={onOpen} />}
       {answers.asked === b.id && <AskedLine a={answers} open={w.openCount} />}
     </div>);
 }
@@ -449,7 +490,7 @@ const sideValue = (mods: string[]) => mods.length === 0 ? "" : mods.length === 1
 function HistoryPicks({ problems, w }: { problems: any[]; w: E }) {
   const [open, setOpen] = useState(false), [sel, setSel] = useState<any | null>(null);
   const ed = w.editable;
-  if (!open) return <button className="link small" disabled={!ed} onClick={() => setOpen(true)} data-testid="history-open" aria-expanded={false}>Choose from the problem list ({problems.length}, earlier visits)</button>;
+  if (!open) return <button className="word" disabled={!ed} onClick={() => setOpen(true)} data-testid="history-open" aria-expanded={false}>Choose from the problem list ({problems.length}, earlier visits)</button>;
   return (
     <div className="history" role="group" aria-label="Problem list diagnoses from earlier visits">
       <div className="muted small">Problem list · recorded at earlier visits, not today's assessment</div>
@@ -457,7 +498,7 @@ function HistoryPicks({ problems, w }: { problems: any[]; w: E }) {
         onClick={() => setSel(sel?.problem_id === p.problem_id ? null : p)} data-testid="pick-dx">{p.code} · {p.description}{p.eye && p.eye !== "NA" ? ` ${p.eye}` : ""} <span className="origin">· recorded {String(p.recorded_at ?? "").slice(0, 10) || "earlier"}</span></button></li>)}</ul>
       {sel && <div className="confirmh" data-testid="history-confirm"><span>Add <b>{sel.code}</b> only if today's assessment supports it.</span>
         <button className="primary" disabled={!ed} onClick={() => { w.addDiagnosis({ code: sel.code, description: sel.description, eye: sel.eye ?? "NA" }, "history"); setSel(null); setOpen(false); }} data-testid="confirm-history-dx">It applies today: add {sel.code}</button>
-        <button className="link" onClick={() => setSel(null)} data-testid="cancel-history-dx">Cancel</button></div>}
-      {!sel && <button className="link small" onClick={() => setOpen(false)}>Close</button>}
+        <button className="word" onClick={() => setSel(null)} data-testid="cancel-history-dx">Cancel</button></div>}
+      {!sel && <button className="word" onClick={() => setOpen(false)}>Close</button>}
     </div>);
 }
