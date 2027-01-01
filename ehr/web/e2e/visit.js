@@ -54,9 +54,10 @@ async function inMenu(page, name, item) {
   if (!await page.getByTestId(item).count()) await page.getByTestId(name).click();
   await page.getByTestId(item).click();
 }
-// The Claims page: one claim's row, and what stands behind its three dots.
+// The Claims page: one claim's row, and what it offers once it is open.
 const claimRow = (page, who, kind = 'claim-row') => page.getByTestId(kind).filter({ hasText: who }).first();
-async function claimMenu(row, item) { await row.getByTestId('claim-menu').click(); await row.getByRole('menuitem', { name: item, exact: true }).click(); }
+async function claimMenu(row, item) { await unrow(row); await row.getByTestId('choices').getByText(item, { exact: true }).click(); }
+async function claimItems(row) { await unrow(row); const all = await row.getByTestId('choices').getByRole('button').allInnerTexts(); await row.getByTestId('row-more').click(); return all.map((x) => x.trim()); }
 // what stands in a menu, without pressing any of it
 async function menuItems(page, name) { await page.getByTestId(name).click(); const all = await page.locator('[data-menu] [role^=menuitem]').evaluateAll((e) => e.map((x) => ({ id: x.dataset.testid, text: x.innerText, off: !!x.disabled, on: x.getAttribute('aria-checked') }))); await (page.keyboard ?? page.page().keyboard).press('Escape'); return all; }
 
@@ -68,14 +69,19 @@ async function entry(page, kind, who, words) {
   // stays), and whoever had looked once waited in the old place for good.
   const main = words ? row.and(page.getByTestId(kind)).filter({ hasText: words, hasNot: page.locator('.thing').filter({ hasText: words }) }) : row.and(page.getByTestId(kind));
   const at = main.or(words ? row.getByTestId(kind).filter({ hasText: words }) : row.getByTestId(kind)).first(); await at.waitFor({ state: 'attached' });
-  const shut = row.locator('[data-testid=row-show][aria-expanded=false]');
+  const shut = row.locator('[data-testid=row-more][aria-expanded=false]');
   for (let i = 0; i < 20 && !await at.isVisible(); i++) { if (await shut.count()) await shut.click({ timeout: 1000 }).catch(() => {}); await page.waitForTimeout(50); }      // it may have become the row itself just now: then there is nothing to unfold
   await at.waitFor(); return at;
 }
-// What an entry offers behind its three dots (or "What happened?"), and pressing one of them.
-async function offers(page, at) { const b = at.getByTestId('row-menu').first(); if (!await b.count()) return []; await b.click(); const all = await page.getByRole('menuitem').allInnerTexts(); await page.keyboard.press('Escape'); return all.map((x) => x.trim()); }
-async function more(page, at, label) { await at.getByTestId('row-menu').first().click(); await page.getByRole('menuitem', { name: label }).click(); }
+// What an entry offers once its row is open (its own steps, in words), and pressing one of them. `at`: what entry() gave back.
+async function choices(page, at) {
+  await unrow(at); const thing = await at.evaluate((e) => e.matches('.thing')); return thing ? at.locator(':scope > .choices') : at.locator(':scope > .more.things > .choices');
+}
+// opens the row an entry stands in, if it opens at all
+async function unrow(at) { await at.waitFor(); const shut = at.locator('xpath=ancestor-or-self::*[contains(concat(" ", @class, " "), " li ")][1]').locator('[data-testid=row-more][aria-expanded=false]'); if (await shut.count()) await shut.click(); }
+async function offers(page, at) { const c = await choices(page, at); return await c.count() ? (await c.getByRole('button').allInnerTexts()).map((x) => x.trim()) : []; }
+async function more(page, at, label) { await (await choices(page, at)).getByRole('button', { name: label }).click(); }
 // What is over for today is folded at the end of the list.
 async function over(page) { const b = page.locator('.one .fold1'); await b.waitFor(); if (await b.getAttribute('aria-expanded') === 'false') await b.click(); }
 
-module.exports = { entry, offers, more, over, visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, claimRow, claimMenu, menuItems, unfold };
+module.exports = { entry, offers, more, unrow, over, visitScreen, windowReady, noteSaved, pressSign, assistant, assistantOpen, micOff, inMenu, claimRow, claimMenu, claimItems, menuItems, unfold };

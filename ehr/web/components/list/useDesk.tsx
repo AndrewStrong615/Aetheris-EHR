@@ -47,11 +47,11 @@ export function useDesk(wanted: boolean, again: () => unknown): Source & { line:
       <Say m={said?.text ? said : null} />
       {missed.length > 0 && <><h3>Did not come</h3><p className="muted sm">Booked, never checked in, and not seen that day. They stand under the return visits to book.</p>
         <ul>{missed.map((x) => <li key={x.action_id}><span>{name(x)} <span className="muted">{when(x.starts_at)}</span>{x.over_at && <span className="muted"> · taken back by {x.over_by}</span>}</span>
-          {x.can_undo && <button type="button" className="mini" disabled={busy} aria-label={`Take back: ${nameOf(x)} did not come`} onClick={() => press(`/desk/actions/${x.action_id}/undo`, undefined, setSaid, `${nameOf(x)}: taken back. Say on the list what happened.`)}>Take back</button>}</li>)}</ul></>}
+          {x.can_undo && <button type="button" className="word" disabled={busy} aria-label={`Take back: ${nameOf(x)} did not come`} onClick={() => press(`/desk/actions/${x.action_id}/undo`, undefined, setSaid, `${nameOf(x)}: taken back. Say on the list what happened.`)}>Take back</button>}</li>)}</ul></>}
       {bad.length > 0 && <><h3>Insurance not active</h3><ul>{bad.map((x) => <li key={x.action_id}><span>{name(x)} <span className="muted">visit on {when(x.starts_at)}</span></span></li>)}</ul></>}
       {good.length > 0 && <><h3>Insurance active</h3><p>{good.map((x, i) => <span key={x.action_id}>{i > 0 && " · "}{name(x)}</span>)}</p></>}
       <p className="muted sm">By fixed rules: it asks the insurer up to three days before a visit, and marks who never came the day after. It books, cancels and charges nothing.</p>
-      {admin && <button type="button" className="mini" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}
+      {admin && <button type="button" className="word" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}
     </div>}
   </section>;
   return { items, line, busy: false, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Say m={msg?.text ? msg : null} /><TryAgain what="Could not check whose insurance is not active before their visit." err={lost} again={() => load()} /></> };

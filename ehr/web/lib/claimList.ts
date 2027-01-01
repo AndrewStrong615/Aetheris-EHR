@@ -1,5 +1,5 @@
-// The Claims page in plain words (app/claims/page.tsx): what one claim needs, said in a sentence, and the ONE button that is the next step. Everything else stands in the row's menu.
-// Pure: no request, no page. The server decides again at every press; this only chooses what is offered first. Every warning the server gives about a claim is in `say` or `also`, never only in the menu.
+// The Claims page in plain words (app/claims/page.tsx): what one claim needs, said in a sentence, and the ONE next step. Everything else stands in the row once it is open.
+// Pure: no request, no page. The server decides again at every press; this only chooses what is offered first. Every warning the server gives about a claim is in `say` or `also`, never only in the opened row.
 import { usd } from "@/components/Account";
 import { dateWords } from "@/lib/time";
 

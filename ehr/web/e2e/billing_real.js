@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
-const { claimMenu, claimRow, menuItems } = require('./visit');
+const { claimMenu, claimRow, claimItems } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', PASSWORD = 'demo-password-1234', SHOTS = process.env.E2E_SHOTS;
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
@@ -29,6 +29,7 @@ const py = (code) => execFileSync('python', ['-c', code], { cwd: __dirname + '/.
 const work = () => py('from app import db, worker; worker.run_once(); db.close_all()');
 // `odd`: this claim's answer does not add up
 const agent = (odd = '') => JSON.parse(py(`import json
+import app.main  # first, as in the worker: its parts import each other
 from app import bill_agent, clearinghouse, db
 real = clearinghouse.StubClearinghouse.remit
 def remit(self, c):
@@ -72,11 +73,11 @@ print(json.dumps(bill_agent.run(${JSON.stringify(clinic)}))); db.close_all()`).s
   check(await line.getByRole('button', { name: /Switch it/ }).count() === 0, 'a biller cannot switch it off'); await head.click();
 
   // ---- B3
-  const few = async (where) => { const n = await b.locator('[data-testid=claim-row], [data-testid=second-row]').evaluateAll((all) => all.map((r) => [...r.querySelectorAll('button')].filter((x) => x.offsetParent && x.dataset.testid !== 'claim-menu').map((x) => x.innerText)));
+  const few = async (where) => { const n = await b.locator('[data-testid=claim-row], [data-testid=second-row]').evaluateAll((all) => all.map((r) => [...r.querySelectorAll('button')].filter((x) => x.offsetParent && x.dataset.testid !== 'row-more').map((x) => x.innerText)));
     check(n.length > 0 && n.every((x) => x.length <= 1), `${where}: at most one button on a row beside its three dots (${n.length} rows, ${n.flat().length} buttons)`); };
-  await few('Needs you'); check(await on(wait).getByRole('button', { name: /^Answer/ }).count() === 1 && !(await menuItems(on(wait), 'claim-menu')).some((x) => /Approve/.test(x.text)), 'a claim with an open question cannot be approved, not from the menu either');
+  await few('Needs you'); check(await on(wait).getByRole('button', { name: /^Answer/ }).count() === 1 && !(await claimItems(on(wait))).some((x) => /Approve/.test(x)), 'a claim with an open question cannot be approved, not from the menu either');
   await tab(/^All claims/); await on(paid).waitFor(); await few('All claims'); await says(paid, /Paid \$.*patient owes \$/); await says(slow, /Looked at again on/); await shot(b, 'billing_all');
-  check((await menuItems(on(slow), 'claim-menu')).some((x) => /Read the insurer's answer/.test(x.text)), 'the answer can still be read by hand');
+  check((await claimItems(on(slow))).some((x) => /Read the insurer's answer/.test(x)), 'the answer can still be read by hand');
 
   // ---- B4
   await tab(/^Needs you/); await on(odd).waitFor(); await b.waitForTimeout(900); let posts = 0; b.on('request', (r) => { if (r.method() === 'POST' && /\/(remit|approve|resubmit)$/.test(r.url())) posts++; });

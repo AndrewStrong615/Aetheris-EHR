@@ -3,7 +3,7 @@
 // with a reason; and past appointments of which nobody said what happened. The server decides what is on it (GET /recalls, GET /appointments?unresolved=true).
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { clock } from "@/lib/time";
+import { clock, dateWords } from "@/lib/time";
 import { days } from "@/lib/hours";
 import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TryAgain } from "@/components/TryAgain";
@@ -59,7 +59,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
   }));
   const due = (rows ?? []).map((r): Item => ({
     key: `recall ${r.recall_id}`, pid: r.patient_id, p: r, testid: "follow-up", group: "away", rank: 1, at: r.due_on, what: `return visit to book${r.reason ? `, ${r.reason}` : ""}`,
-    line: <><span className="what">Return visit: {r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {r.due_on}</span></span>
+    line: <><span className="what">Return visit: {r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {dateWords(r.due_on)}</span></span>
       <span className="sub2">{r.phone ?? "no phone on file"}{r.last_status && ` · ${LAST[r.last_status] ?? r.last_status} ${when(r.last_starts_at)}`}
         {r.other_appointment_id && <> · already has {when(r.other_starts_at)} ({r.other_reason ?? "visit"}) <button className="mini" disabled={busy}
           onClick={() => act(`/recalls/${r.recall_id}/schedule`, { appointment_id: r.other_appointment_id }, `${name(r)}: that appointment now covers this follow-up.`)}>Use it for this</button>{late(r, ymd(new Date(r.other_starts_at))) && <span className="warn"> later than the doctor asked: the physicians will be told</span>}</>}</span></>,

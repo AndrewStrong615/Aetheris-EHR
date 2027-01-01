@@ -15,6 +15,7 @@ const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCa
 const is = (x: One, ...of: string[]) => of.includes(x.second ? x.r.status : x.r.clearinghouse_status), ended = (x: One) => (x.second ? settled(x.r) && !is(x, "paid") : !!x.r.closed_at && !is(x, "paid"));
 const KINDS: [string, (x: One) => boolean][] = [["Every status", () => true], ["Not sent yet", (x) => !ended(x) && is(x, "review", "pending", "queued", "submitting")], ["With the insurer", (x) => !ended(x) && is(x, "submitted", "accepted", "forwarded")],
   ["Paid", (x) => is(x, "paid")], ["Denied or not accepted", (x) => !ended(x) && is(x, "denied", "rejected", "error")], ["Closed or replaced", ended]];
+const CAREFUL = ["remit", "resubmit", "separate"];   // somebody has to be asked first: never the black button
 const STILL = 700;   // ms: after the list has moved by itself, a press was meant for the row that stood there before
 
 export default function Claims() {
@@ -44,8 +45,9 @@ export default function Claims() {
   useEffect(() => { if (order.current && order.current !== now && !own.current) moved.current = Date.now(); order.current = now; own.current = false; }, [now]);
   const held = () => { if (Date.now() - moved.current > STILL) return false; setMsg({ text: "The list has just changed. Please look again and press once more.", cls: "warn" }); return true; };
 
-  const row = (x: One) => x.second ? <SecondRow key={x.key} s={x.r} look={x.look} pills={all} held={held} tell={setMsg} again={() => load()} busyWith={setAsking} />
-    : <ClaimRow key={x.key} r={x.r} look={x.look} pills={all} open={open} setOpen={setOpen} held={held} tell={setMsg} again={() => load()} />;
+  const solid = !open && !asking ? yours[0] : undefined, main = solid && !CAREFUL.includes(solid.look.act ?? "") ? solid.key : "";      // the oldest one is next: the one real button of the page; an open form has its own
+  const row = (x: One) => x.second ? <SecondRow key={x.key} solid={!all && x.key === main} s={x.r} look={x.look} pills={all} held={held} tell={setMsg} again={() => load()} busyWith={setAsking} />
+    : <ClaimRow key={x.key} solid={!all && x.key === main} r={x.r} look={x.look} pills={all} open={open} setOpen={setOpen} held={held} tell={setMsg} again={() => load()} />;
   return (
     <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
       <div className="ph"><div><h1>Claims</h1><div className="sub">{known ? `${n} need${n === 1 ? "s" : ""} you · ${out} with the insurers` : !lost && "Loading..."}</div></div>{billing() && <a className="r btn" href={link("/claims/prices")}>Prices</a>}</div>

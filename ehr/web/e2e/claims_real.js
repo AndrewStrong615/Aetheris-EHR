@@ -6,7 +6,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { freshCode } = require('./totp');
-const { claimMenu, claimRow, entry, menuItems } = require('./visit');
+const { claimMenu, claimRow, entry, claimItems } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -69,13 +69,13 @@ async function apiLogin(email) {
     await page.click('button:has-text("Sign in")');
     await page.waitForURL('**/claims');
     const row = claimRow(page, last), all = () => page.click('[role=tab]:has-text("All claims")'), yours = () => page.click('[role=tab]:has-text("Needs you")'), answer = () => claimMenu(row, "Read the insurer's answer"),
-      canApprove = async () => await row.getByRole('button', { name: 'Approve and send' }).count() > 0 || (await menuItems(row, 'claim-menu')).some((x) => /Approve/.test(x.text)),
-      approveIt = async () => { await row.getByTestId('claim-menu').waitFor(); await page.waitForTimeout(800); const b = row.getByRole('button', { name: /^Approve and send/ }); return await b.count() ? b.click() : claimMenu(row, 'Approve and send'); };   // on the row, or behind its dots while a question comes first
+      canApprove = async () => await row.getByRole('button', { name: 'Approve and send' }).count() > 0 || (await claimItems(row)).some((x) => /Approve/.test(x)),
+      approveIt = async () => { await row.getByTestId('row-more').waitFor(); await page.waitForTimeout(800); const b = row.getByRole('button', { name: /^Approve and send/ }); return await b.count() ? b.click() : claimMenu(row, 'Approve and send'); };   // on the row, or in the open row while a question comes first
     await all(); await answer();
     await row.locator('.pill:has-text("denied")').waitFor(); await yours(); await row.locator('text=they wanted to approve it beforehand, and have no approval (CO-197)').waitFor();
     const denied = claims()[0];
     check(denied.denial_code === 'CO-197', 'the payer denied it: no prior authorization');
-    check(!(await menuItems(row, 'claim-menu')).some((x) => x.text.includes('Send again')), 'a denied claim offers no plain resend');
+    check(!(await claimItems(row)).some((x) => x.includes('Send again')), 'a denied claim offers no plain resend');
 
     const pa = await api(`/patients/${p.patient_id}/prior-auths`, { token: bill, body: { cpt_code: '67028', drug: 'Avastin', eye: 'OS' } });
     await row.locator('button:has-text("Correct")').click();

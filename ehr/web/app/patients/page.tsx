@@ -110,7 +110,10 @@ function List() {
   const TITLE: Record<Group, ReactNode> = { first: "First", here: "Here now", day: book.title, away: AWAY[me] ?? "Not here, needs you", none: "Tasks about nobody in particular",
     done: tech ? "Sent to the doctor today" : doctor ? "Signed today" : book.isToday ? "Checked out, missed or cancelled today" : "Over that day" };
   const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(errText(x)));
-  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} at={reached.current ? "" : came} />;
+  // one real button on the page: whoever must not wait, then whoever stands at the desk to leave, then the next one
+  const has = (f: (x: Item) => unknown) => rows.find((r) => r.items[0].act && !r.items[0].act.open && !r.items[0].gone && (["first", "here", "day"].includes(r.group) || r.items.length === 1) && f(r.items[0]));
+  const solid = has((x) => x.group === "first") ?? has((x) => x.strong) ?? has((x) => x.next);
+  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} solid={r === solid} at={reached.current ? "" : came} />;
   return <>
     <div className="ph"><div><h1>Patients</h1>
       <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && ["", ...(lost ? ["not everything could be loaded"] : sub)].join(" · ")}</div></div>

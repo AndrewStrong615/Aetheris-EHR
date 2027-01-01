@@ -108,7 +108,7 @@ const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0,
     const row = P.locator('.one .li').filter({ hasText: name + tag }), press = P.getByRole('button', { name: new RegExp(`^Answer the call of .*${name}${tag}$`) });
     await Promise.race([card(name).first().waitFor(), row.first().waitFor()]);
     if (await card(name).first().isVisible()) return;
-    const fold = row.locator('[data-testid=row-show][aria-expanded=false]'); if (await fold.count()) await fold.click();
+    const fold = row.locator('[data-testid=row-more][aria-expanded=false]'); if (await fold.count()) await fold.click();
     while (await press.count()) await press.first().click();
     await card(name).first().waitFor();
   };

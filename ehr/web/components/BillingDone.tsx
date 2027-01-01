@@ -32,9 +32,9 @@ export function BillingDone({ done, again }: { done: any; again: () => Promise<u
       <Say m={said} />
       {KINDS.map(([title, words, is, what]) => { const mine = rows.filter(is); return mine.length > 0 && <div key={title}><h3>{title} ({mine.length})</h3><p className="muted sm">{words}</p>
         <ul>{mine.map((x) => <li key={x.action_id}><span><a className="nmlink" href={link(`/patient?id=${x.patient_id}`)}>{x.last_name}, {x.first_name}</a> <span className="muted">visit of {dateWords(x.date_of_service)}{x.second && ", second insurer"}{!x.today && `, done ${dateWords(x.done_at.slice(0, 10))}`}</span></span><span>{what(x)}</span></li>)}</ul></div>; })}
-      {all.length > today.length && <p><button type="button" className="mini" onClick={() => setWeek(!week)}>{week ? "Only today" : "The last week"}</button></p>}
+      {all.length > today.length && <p><button type="button" className="word" onClick={() => setWeek(!week)}>{week ? "Only today" : "The last week"}</button></p>}
       <p className="muted sm">By fixed rules: it reads the insurers&apos; answers, asks about claims that got none for 30 days, and sends a claim once more when a wrong member number was corrected. It changes no code and no price, and bills no patient.</p>
-      {admin && <button type="button" className="mini" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}
+      {admin && <button type="button" className="word" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}
     </div>}
   </section>;
 }

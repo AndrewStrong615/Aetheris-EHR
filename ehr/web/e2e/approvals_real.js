@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
-const { visitScreen } = require('./visit');
+const { visitScreen, more } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', PASSWORD = 'demo-password-1234', SHOTS = process.env.E2E_SHOTS;
 const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
@@ -79,7 +79,7 @@ async function api(p, { method, body, token } = {}) {
   const said = await rows(desk, 'Cy').innerText();
   check(said.includes(`ends on ${words(day(12))}, in 12 days. Ask for a new one`) && said.includes('Next visit booked') && said.includes('PA-CY'), `A3 the front desk's row says what, until when and the next visit`);
   check(!await P.provider.getByText('Insurer approval for').count() && !await P.technician.getByText('Insurer approval for').count(), "A3 it is not on the doctor's or the technician's list");
-  await rows(desk, 'Cy').getByTestId('row-menu').click(); await desk.getByRole('menuitem', { name: /Asked the insurer/ }).click(); await desk.getByText(/Back on this list on/).waitFor(); await rows(desk, 'Cy').waitFor({ state: 'detached' });
+  await more(desk, rows(desk, 'Cy'), /Asked the insurer/); await desk.getByText(/Back on this list on/).waitFor(); await rows(desk, 'Cy').waitFor({ state: 'detached' });
   check(true, 'A3 "Asked the insurer" takes it off the list for a week and says so');
   await P.biller.evaluate(() => dispatchEvent(new Event('focus'))); await rows(P.biller, 'Cy').waitFor({ state: 'detached', timeout: 40000 }); check(true, "A3 the biller's open page hears of it by itself");
   sql(`UPDATE prior_auths SET look_again_on = current_date WHERE auth_number = 'PA-CY'`); await desk.reload(); await rows(desk, 'Cy').getByText('insurer asked on').waitFor();
