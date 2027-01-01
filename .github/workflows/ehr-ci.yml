@@ -232,9 +232,8 @@ jobs:
           # reader = the scripts whose API looks for a language model: reader_real.js plays that server; for the others named there nobody answers, and all must be as without it
           - { group: speech and the clinic, speech: '1', assistant: '1', reader: speech_real.js assistant_real.js listen_real.js recap_real.js leaving_real.js wrong_chart_real.js reader_real.js, scripts: speech_real.js assistant_real.js assistant_everywhere_real.js talk_real.js ask_clinic_real.js get_ready_real.js left_today_real.js listen_real.js recap_real.js leaving_real.js wrong_chart_real.js reader_real.js }
           - { group: assistant in a visit, speech: '1', assistant: '1', scripts: correct_note_real.js answers_real.js ask_voice_real.js look_up_real.js doing_real.js told_facts_real.js takes_real.js own_plans_real.js next_time_real.js injection_real.js exam_beside_real.js assistant_goes_real.js }
-          # the listening mode is switched on for these test builds only: the real API, then a server that has it off, then the page's own stand-in
-          - { group: listening, ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
-          - { group: listening off, ambient: '1', scripts: ambient_http_contract.js }
+          # the listening mode is switched on for these test builds only: the real API, a server that has it off (ambient_http_contract.js), then the page's own stand-in
+          - { group: listening, ambient: '1', api: ambient_stack_real.js chart_real.js treatments_real.js, scripts: ambient_stack_real.js chart_real.js treatments_real.js ambient_http_contract.js }
           - { group: listening screen, ambient: '1', adapter: test-mock, scripts: ambient_real.js }
     services:
       postgres:
@@ -249,7 +248,7 @@ jobs:
       NEXT_PUBLIC_AMBIENT: ${{ matrix.ambient }}
       NEXT_PUBLIC_ASSISTANT: ${{ matrix.assistant }}
       NEXT_PUBLIC_AMBIENT_ADAPTER: ${{ matrix.adapter }}
-      AMBIENT_ENABLED: ${{ matrix.api }}
+      E2E_AMBIENT: ${{ matrix.api }}
       E2E_READER: ${{ matrix.reader }}
       AMBIENT_SNAPSHOT_KEY: e2e-only-snapshot-key-0123456789abcdef
       E2E_SCRIPTS: ${{ matrix.scripts }}

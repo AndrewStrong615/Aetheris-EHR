@@ -7,6 +7,7 @@
 #   E2E_SCRIPTS="a.js b.js"  only these      E2E_LANES=3  so many scripts at the same time (default 1)
 #   E2E_REBUILD=1  build the web app anew    E2E_HOLD=1   one script; the stack stays up afterwards (debugging)
 #   E2E_READER="a.js"  scripts whose API looks for a language model (reader_real.js plays that server; for others nobody answers)
+#   E2E_AMBIENT="a.js"  scripts whose API has the listening mode on (AMBIENT_ENABLED=1 before the command: all of them)
 # Every script gets a database and an API of its OWN (a copy of the freshly seeded one), so it does not matter which
 # scripts ran before it or run beside it, and none of them shares the real limit of 30 sign-ins per address in 15 minutes
 # (the limit itself stays on; auth_real.js tests it). Scripts that fail do not stop the others; all are named at the end.
@@ -38,10 +39,11 @@ one() {   # one <lane> <script>: a fresh database, an API on it, then the script
   PGOPTIONS='-c client_min_messages=warning' psql "$ADMIN" -q -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" -c "CREATE DATABASE $db TEMPLATE ehr_e2e_seed" || return 1
   # the scripts get the API's signing key so refresh_real.js can make an EXPIRED access token for a real session
   E2E_JWT_SECRET="e2e-only-secret-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; export E2E_JWT_SECRET
-  local model=(ASSISTANT_MODEL_URL= ASSISTANT_MODEL_KEY=)
-  [[ " ${E2E_READER:-} " != *" $s "* ]] || model=("ASSISTANT_MODEL_URL=http://localhost:$((8099 + lane))" ASSISTANT_MODEL_KEY=e2e-key)
+  local flags=(AMBIENT_ENABLED=${AMBIENT_ENABLED:-} ASSISTANT_MODEL_URL= ASSISTANT_MODEL_KEY=)
+  [[ " ${E2E_READER:-} " != *" $s "* ]] || flags+=("ASSISTANT_MODEL_URL=http://localhost:$((8099 + lane))" ASSISTANT_MODEL_KEY=e2e-key)
+  [[ " ${E2E_AMBIENT:-} " != *" $s "* ]] || flags+=(AMBIENT_ENABLED=1)
   (cd ../backend && exec env APP_MODE=test DATABASE_URL="postgresql://ehr_app:ehr_app_dev@$HOST/$db" JWT_SECRET="$E2E_JWT_SECRET" \
-    "${model[@]}" setsid python -m uvicorn app.main:app --no-proxy-headers --port "$api" >"$logs/api.log" 2>&1) & echo $! >"$WORK/api$lane.pid"
+    "${flags[@]}" setsid python -m uvicorn app.main:app --no-proxy-headers --port "$api" >"$logs/api.log" 2>&1) & echo $! >"$WORK/api$lane.pid"
   up "http://localhost:$api/docs" "$logs/api.log" || return 1
   E2E_WEB="http://localhost:$((WEB_PORT + lane))" E2E_OWNER_URL="$(owner "$db")" E2E_LOGS="$logs" E2E_MODEL_PORT=$((8099 + lane)) \
     node "$WEB/e2e/$s" || { r=1; echo "--- the API's last lines:"; tail -n 25 "$logs/api.log"; }
