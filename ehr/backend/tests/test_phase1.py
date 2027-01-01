@@ -1,8 +1,10 @@
 """Phase 1 checks against a real Postgres (RLS, triggers and grants can't be mocked).
 
 EHR_TEST_ADMIN_URL=postgresql://postgres:postgres@localhost/postgres pytest -q
-The fixture drops and recreates the database `ehr_test` on that server.
+The fixture drops and recreates the database `ehr_test` on that server, for every test file: a copy of one that was migrated and
+seeded once per run (copying takes a tenth of a second, sixty migrations more than one).
 """
+import functools
 import os
 import re
 
@@ -17,15 +19,25 @@ ADMIN = os.environ.get("EHR_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(not ADMIN, reason="set EHR_TEST_ADMIN_URL to a Postgres superuser URL")
 
 
+@functools.cache
+def seeded():
+    """The database every test file starts with a copy of. Nothing may stay connected to it, or it cannot be copied."""
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("DROP DATABASE IF EXISTS ehr_test_seed WITH (FORCE)")
+        c.execute("CREATE DATABASE ehr_test_seed")
+    owner = re.sub(r"/[^/]*$", "/ehr_test_seed", ADMIN)
+    migrate.migrate(owner)
+    seed.seed(owner)
+    return "ehr_test_seed"
+
+
 @pytest.fixture(scope="module")
 def env():
     db.close_all()   # pooled connections to the old test database would die with it
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute("DROP DATABASE IF EXISTS ehr_test WITH (FORCE)")
-        c.execute("CREATE DATABASE ehr_test")
+        c.execute(f"CREATE DATABASE ehr_test TEMPLATE {seeded()}")
     owner = re.sub(r"/[^/]*$", "/ehr_test", ADMIN)
-    migrate.migrate(owner)
-    seed.seed(owner)
     host = re.search(r"@([^/]+)/", ADMIN).group(1)
     config.DATABASE_URL = f"postgresql://ehr_app:ehr_app_dev@{host}/ehr_test"
     config.WORKER_DATABASE_URL = f"postgresql://ehr_worker:ehr_worker_dev@{host}/ehr_test"
