@@ -93,8 +93,9 @@ async function confirmAll(p) {
   check(text.indexOf('What your doctor wrote') < text.indexOf('Your medicines') && /start timolol 0\.5% 1 drop twice a day right eye/i.test(text), "the doctor's own words stand above the list");
   check(/Age-related nuclear cataract, left eye/.test(text) && !/H25|92012|92014|99\d\d\d\b/.test(text), 'the diagnosis in words, no codes');
   check(/metformin/.test(text) && /Not booked yet: please book a visit for about/.test(text) && /Demo Eye Clinic/.test(text) && /\(214\) 555-0100/.test(text), 'other medicines, the visit to book, whom to call');
-  check(/A return visit is not booked yet/.test(await f.getByTestId('tell').innerText()), 'the desk is told what is still open');
-  await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByText(/Last printed on/).waitFor();
+  const out = f.getByTestId('checkout'), finish = async () => { const n = out.getByTestId('next-visit'); await out.getByRole('button', { name: /print/i }).waitFor(); if (await n.count() && await n.getByRole('button', { name: 'Not now' }).getAttribute('aria-pressed') !== 'true') await n.getByRole('button', { name: 'Not now' }).click(); const p = out.getByTestId('to-pay').getByRole('button', { name: 'Not today' }); if (await p.count() && await p.getAttribute('aria-pressed') !== 'true') await p.click(); await out.getByRole('button', { name: /^Print/ }).click(); };      // desk_real.js books and takes the copay here
+  await out.getByTestId('next-visit').waitFor(); check(/wanted by/.test(await out.getByTestId('next-visit').innerText()), 'the desk sees what is still open: the return visit, on the same card');
+  await finish(); await f.getByText(/Last printed on/).waitFor();
   check(await f.evaluate(() => window.printed) === 1, 'Print prints, and what the patient got is kept');
   await f.emulateMedia({ media: 'print' });
   check(await paper.isVisible() && !(await f.locator('.side').isVisible()) && !(await f.locator('.topbar').isVisible()) && !(await f.getByTestId('tell').isVisible()), 'only the page is on the paper');
@@ -127,13 +128,13 @@ async function confirmAll(p) {
 
   // ---- corrected while the page is open: the old words cannot be printed any more, and the desk hears that the patient has them
   await api(`/encounters/${E}/amend`, { token: prov, body: { text: 'Timolol is for the left eye, not the right.' } });
-  await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.locator('main .msg.bad').waitFor(); await f.getByTestId('fix').waitFor();
+  await finish(); await f.locator('main .msg.bad').waitFor(); await f.getByTestId('fix').waitFor();
   check(await f.evaluate(() => window.printed) === 1 && /Timolol is for the left eye/.test(await f.getByTestId('fix').innerText()), 'the old page is not printed again; the correction stands on top of the new one');
   check(/is out of date/.test(await f.getByTestId('out-of-date').innerText()), 'and the desk sees that the patient has an old one'); await shot(f, 'summary_corrected');
   check(!(await drops.count()) && /older sheet "Your eye drops" does not count any more/.test(await paper.innerText()), 'the corrected page has no times for the drops, and says that the older sheet does not count');
   await f.goto(`${WEB}/patients`); const task = await entry(f, 'pl-task', last, 'Take-home page is out of date'); await shot(f, 'summary_task');
   await task.getByRole('button', { name: /Open the take-home page/ }).click(); await f.getByTestId('fix').waitFor();
-  await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByTestId('out-of-date').waitFor({ state: 'detached' });
+  await finish(); await f.getByTestId('out-of-date').waitFor({ state: 'detached' });
   check(await f.evaluate(() => window.printed) === 1, 'the task opens the page, and the new one can be printed');
 
   // ---- from the patient's page, and printed with the browser's own menu
