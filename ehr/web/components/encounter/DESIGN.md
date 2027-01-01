@@ -48,6 +48,10 @@ per place: beside the patient's name (full chart, save and leave, cancel this vi
 "Review & sign" is not shown while something is open: "Go to first" stands in its place. "Make the note" is dark only while words wait, and the microphone steps back then. Warnings, differences from the chart, open
 questions and Stop are never folded away.
 
+**The new look (2027-01-01).** andrew asked for a "buttery", modern app and gave full freedom; the palette and the "no gradients" rule above are history, what each place must say is not. Soft white surfaces on a light blue grey, large radii, one
+floating bar, one dark bar for the next step, short movement. The eye cards carry a tint of their eye. The rules that stay: every fact once, one next step, no value broken or cut, warnings never folded away, colour means eye or urgency and nothing else.
+See "The look" in CLAUDE.md.
+
 **Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):
 
 | | before | after |
