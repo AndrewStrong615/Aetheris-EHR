@@ -10,30 +10,31 @@ model's billing output is a suggestion until the provider signs it.
 import datetime as dt
 import os
 import re
+from types import SimpleNamespace
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, model_serializer, model_validator, PrivateAttr, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, order_eye, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
+from . import agreement, claude_api, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, order_eye, plan_lines, redness, refraction, said_findings, scribe_review, spoken_headings, test_results, treatments
 
-PROMPT_VERSION = "scribe-prompt 2026-12-24.2"   # stored with every draft; bump when PROMPT changes
+PROMPT_VERSION = "scribe-prompt 2027-01-01.1"   # stored with every draft; bump when PROMPT changes
 
 PROMPT = """You are an expert Ophthalmic Scribe and Certified Medical Coder (COA/CPC). 
 Your task is to convert raw, unstructured physician dictation into a strictly validated JSON object containing the clinical findings and billing codes.
 
 RULES:
 1. OD = Right Eye, OS = Left Eye, OU = Both Eyes. Map findings to the correct lateral fields.
-2. If a specific anatomical structure is not mentioned, return null. Do not hallucinate normal findings. One sentence for many structures ("slit lamp exam normal both eyes except ...") names none of them: leave them null, the software fills them in. File every exception it names under its own structure and eye.
+2. Findings are a list: one entry per field, only for structures that are mentioned. If a structure is not mentioned, leave it out. Do not hallucinate normal findings. One sentence for many structures ("slit lamp exam normal both eyes except ...") names none of them: leave them out, the software fills them in. File every exception it names under its own structure and eye.
 3. Billing - Visit Code: suggest the E/M (992xx) or Eye Code (920xx) that the documented elements support. Never choose a code because it pays more; the clinic's coding rules re-check it in code.
 4. Billing - Procedures: Extract any minor procedures (e.g., Intravitreal injections 67028, lasers). You MUST append the correct -RT or -LT modifier based on the dictation. "Injection" or "injected" said of the conjunctiva or sclera, or with a grade ("3 plus injection"), is redness of the eye: an exam finding, never 67028.
 5. Billing - Diagnostics: Extract the imaging and tests done at this visit (e.g., OCT Retina 92134, Fundus Photo 92250) and flag mutually exclusive NCCI edits. Never bill a test that was made elsewhere, brought by the patient or done on another day.
 
 6. Evidence: for every finding you fill in, add an evidence item with the field name and the EXACT words from the dictation that support it. No quote, no finding.
 7. Review: list anything unclear (mumbled, hedged like "possibly"/"I think"/"rule out", or ambiguous eye) as kind "uncertain", anything contradicting the technician baseline as "contradiction", and anything a routine eye exam note normally needs but the dictation lacks (e.g. assessment, plan) as "missing". Never resolve these yourself.
-8. Orders: future tests, procedures and referrals the physician asks for (not ones done today). Medications: drugs the physician starts or continues, with eye and directions as dictated. Follow-up: the return interval as dictated.
-9. Glasses measurements (refraction): always leave refraction_od and refraction_os null and never put lens powers into another field. The software reads those numbers itself.
-10. Results of tests (gonioscopy, pachymetry, topography, ultrasound, OCT, Schirmer and others): always leave test_results null and never put them into an exam field. The software asks the physician about those words itself.
+8. Orders: future tests, procedures and referrals the physician asks for (not ones done today). Medications: drugs the physician starts or continues, with eye and directions as dictated. Follow-up: the return interval as dictated, empty if none was. The physician's assessment and plan go into assessment_text and plan_text of the findings. In a review item, field is the field it is about, or empty.
+9. Glasses measurements (refraction): there is no field for them; never put lens powers into another field. The software reads those numbers itself.
+10. Results of tests (gonioscopy, pachymetry, topography, ultrasound, OCT, Schirmer and others): there is no field for them; never put them into an exam field. The software asks the physician about those words itself.
 
 Return ONLY the JSON matching the Pydantic schema provided."""
 
@@ -161,6 +162,47 @@ class ScribeResult(BaseModel):
         for e in self.evidence:
             e.quote = mask(e.quote)
         return self
+
+
+# What Claude fills in. The API refuses a schema with many optional fields (at most 24, and 16 that may be null; ScribeResult has 39 and 35), so here the findings are a list, nothing is optional and
+# "" means "not said". What the model must never write (glasses measurements, test results, a refill, our own codes of a question) has no place in it at all.
+WIRE_FIELDS = tuple(k for k in Exam.model_fields if k not in ("refraction_od", "refraction_os", "test_results"))
+
+
+class WireFinding(BaseModel):
+    field: Literal[WIRE_FIELDS]
+    text: str
+
+
+class WireItem(BaseModel):
+    kind: Literal["uncertain", "missing", "contradiction", "unsupported", "laterality"]
+    field: str
+    message: str
+
+
+class WireMed(BaseModel):
+    name: str
+    eye: Literal["OD", "OS", "OU", "NA"]
+    sig: str
+
+
+class WireResult(BaseModel):
+    findings: list[WireFinding]
+    billing: Billing
+    evidence: list[Evidence]
+    review: list[WireItem]
+    orders: list[Order]
+    medications: list[WireMed]
+    follow_up: str
+
+    def result(self) -> ScribeResult:
+        """The same as a draft of ours. A field that was filled in twice keeps both texts: nothing is dropped in silence."""
+        exam: dict[str, str] = {}
+        for f in self.findings:
+            if (t := f.text.strip()) and t not in exam.get(f.field, "").split("; "):
+                exam[f.field] = f"{exam[f.field]}; {t}" if f.field in exam else t
+        return ScribeResult(findings=Exam(**exam), billing=self.billing, evidence=self.evidence, orders=self.orders, follow_up=self.follow_up.strip() or None,
+                            review=[ReviewItem(kind=i.kind, field=i.field.strip() or None, message=i.message) for i in self.review], medications=[MedDraft(**m.model_dump()) for m in self.medications])
 
 
 BLOCKING = {"uncertain", "contradiction", "unsupported", "laterality"}   # must be resolved before signing
@@ -419,9 +461,10 @@ def _claude(text, baseline):
     import anthropic  # only needed for this provider
 
     # The SDK retries connection errors, 429 and 5xx itself (max_retries); a timeout is per attempt.
-    client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=2)
     try:
-        response = _call(client, text, baseline)
+        response = _call(claude_api.client(TIMEOUT_S), text, baseline)
+    except claude_api.NoKey as exc:
+        raise ScribeError("unavailable", claude_api.why(exc)[0], False)
     except anthropic.RateLimitError as exc:
         raise ScribeError("rate_limited", f"AI service busy (429) after retries: {exc.message}", True)
     except anthropic.APITimeoutError:
@@ -431,7 +474,7 @@ def _claude(text, baseline):
     except anthropic.AuthenticationError:
         raise ScribeError("unavailable", "AI service rejected the credentials (server configuration)", False)
     except anthropic.APIStatusError as exc:
-        raise ScribeError("unavailable", f"AI service error {exc.status_code}", exc.status_code >= 500)
+        raise ScribeError("unavailable", f"AI service error {exc.status_code}. {claude_api.why(exc)[0]}", exc.status_code >= 500)
     except ValidationError as exc:   # reply did not match the clinical schema
         raise ScribeError("invalid_output", f"AI reply failed schema validation ({exc.error_count()} errors)", True)
     if response.stop_reason == "refusal":
@@ -446,17 +489,18 @@ def _claude(text, baseline):
 
 
 def _call(client, text, baseline):
-    return client.beta.messages.parse(
+    r = client.beta.messages.parse(
         model=MODEL,
         max_tokens=16000,
         system=PROMPT,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",       # a declined request is retried server-side on Anthropic's fallback model
-        output_format=ScribeResult,
+        **claude_api.FALLBACK,
+        output_format=WireResult,
         messages=[{"role": "user", "content":
                    f"Technician baseline (already recorded, do not repeat in findings): {baseline}\n\n"
                    f"Physician dictation (de-identified):\n{text}"}],
     )
+    whole = r.stop_reason == "end_turn" and r.parsed_output is not None      # cut off, or not held to the form: no half a note
+    return SimpleNamespace(stop_reason=r.stop_reason, model=r.model, parsed_output=r.parsed_output.result() if whole else None)
 
 
 # Order matters: the first label that matches a sentence wins (e.g. "vitreous" before "retina").

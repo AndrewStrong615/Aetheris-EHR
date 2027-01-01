@@ -121,7 +121,7 @@ export function refreshSession(): Promise<boolean | null> {
 
 // Nobody is signed in any more: the chart leaves the screen at once, whatever is unsaved, and the sign-in page says so when something was.
 export function sessionEnded(): Promise<never> {
-  for (const k of ["token", "aetheris.talk", "aetheris.handover"]) sessionStorage.removeItem(k);      // what was said to the assistant names patients
+  for (const k of ["token", "aetheris.talk", "aetheris.live", "aetheris.handover"]) sessionStorage.removeItem(k);      // what was said to the assistant names patients
   const lost = wouldLose() ? "&lost=1" : "";
   document.documentElement.dataset.covered = "Your session ended.";
   leaveAnyway();
@@ -162,7 +162,7 @@ type Opts = { method?: string; body?: unknown; auth?: string; background?: boole
 // Weak wireless. A READ that got no answer, or a server fault (5xx), is asked again by itself, twice within a few seconds; one that stays silent
 // is given up instead of hanging. 401, 403, 404, 409 ... are answers: asked once. Everything that is not surely a read is a save: see save() below.
 // These POST routes only look something up; backend/tests/test_asked_again.py proves for each that it changes nothing but the access log.
-const LOOKS_UP = /^\/(patients\/search|assistant\/read|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/(calls\/check|look-up)|encounters\/[^/]+\/(check-meds|medication-list|urgent-check|listen|told|whose|move-words|fact|said-meds|correct|look-up|keep-plan|use-plan))$/;
+const LOOKS_UP = /^\/(patients\/search|assistant\/read|assistant\/references|diagnosis-codes|imaging\/instances\/[^/]+\/links|patients\/[^/]+\/(calls\/check|look-up|record)|encounters\/[^/]+\/(check-meds|medication-list|urgent-check|listen|told|whose|move-words|fact|said-meds|correct|look-up|keep-plan|use-plan))$/;
 const AGAIN_MS = [600, 1800];     // the waits before the second and the third try
 const SILENCE_MS = [8000, 16000]; // nothing heard for so long, also in the middle of an answer: this try is over. The first is short (the request itself may have been
                                   // lost), any other long: a busy server may need its time, and must not be asked over and over
@@ -198,7 +198,7 @@ const hex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(
 // be true (a check-in that was taken back meanwhile): then the server is asked whether the first one arrived, and nothing is called saved that was not.
 // Saves of the same thing (`about`) go strictly one after the other, each until its answer or until it is given up: an older one can never land on a newer one.
 // Not for the paths below (one-time codes, recorded conversations, files, transactions of their own: the server's list is the same) nor for `own` saves.
-const NO_NUMBER = /^\/(auth|users|ambient|saves|imaging\/(instances|storage))\/|^\/users$|\/(instances|report|record-copies)$/;
+const NO_NUMBER = /^\/(auth|users|ambient|saves|imaging\/(instances|storage))\/|^\/users$|\/(instances|report|record-copies|assistant\/chat)$/;
 const SAVE_AGAIN_MS = [800, 2500, 5000], SAVE_START_MS = 20000;   // the waits before the next try; no new one after about 20 s (but always a second)
 const STILL_MS = 120000, STILL_WAIT_MS = 2500;                    // the server says that it is still at work on it (a note made by the AI): waited for
 const SAME_MS = 60000;                                            // for so long an answer nobody heard is taken for how things stand
@@ -355,4 +355,25 @@ async function ask<T>(path: string, opts: Opts, by?: { silence: number; read?: s
       { status: res.status, detail: d });
   }
   return data as T;
+}
+
+/** An answer that comes line by line while it is written (the conversation with Claude, backend/app/converse.py). Each line is one piece of JSON. It is asked once: nobody knows how much of it was paid for already.
+ *  Silence is given up: the server sends an empty line every few seconds while it waits. Ends when `signal` is aborted. */
+export async function lineByLine(path: string, body: unknown, on: (x: any) => void, signal: AbortSignal, retried = false): Promise<void> {
+  const bearer = token(), stop = new AbortController(), leave = () => stop.abort(); let timer: ReturnType<typeof setTimeout> | undefined; const alive = () => { clearTimeout(timer); timer = setTimeout(leave, 25000); };
+  if (signal.aborted) leave(); else signal.addEventListener("abort", leave); alive();
+  try {
+    const res = await fetch("/api" + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "aetheris", ...(bearer && { Authorization: `Bearer ${bearer}` }) }, body: JSON.stringify(body), signal: stop.signal });
+    if (res.status === 401) {
+      clearTimeout(timer); const fresh = retried ? false : (!!token() && token() !== bearer) || await refreshSession(); if (fresh) return await lineByLine(path, body, on, signal, true);
+      if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503 }); return sessionEnded();
+    }
+    if (!res.ok) { const d = await res.json().catch(() => null); throw Object.assign(new Error(detailText(d?.detail ?? FAULT)), { status: res.status }); }
+    let rest = ""; const from = res.body!.getReader(), words = new TextDecoder();
+    for (;;) {
+      const { done, value } = await from.read(); if (done) break; alive(); rest += words.decode(value, { stream: true });
+      for (let at; (at = rest.indexOf("\n")) >= 0;) { const line = rest.slice(0, at); rest = rest.slice(at + 1); if (line.trim()) on(JSON.parse(line)); }
+    }
+  } catch (x: any) { if (signal.aborted) throw signal.reason; throw x?.status ? x : new Error(NO_ANSWER); }
+  finally { clearTimeout(timer); signal.removeEventListener("abort", leave); stop.abort(); }
 }

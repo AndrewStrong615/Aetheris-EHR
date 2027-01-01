@@ -52,6 +52,6 @@ export function useClinic(here: string | null, page = false) {
 export function ClinicAnswer({ a, hide, own, close }: { a: ReturnType<typeof useClinic>; hide?: boolean; own?: { id: string; name: string; ask: () => void }; close: () => void }) {
   const { x } = a;
   return <><div className="sr" role="status" data-testid="clinic-said">{x ? x.c?.line ?? (x.err ? "" : "Looking for it…") : ""}</div>
-    {x && <div className="askdrop" data-testid="clinic-answer">{x.c && <p className="ans" aria-hidden="true" data-testid="clinic-line">{x.c.line}</p>}<p className="q small">You asked: “{x.words}”</p>
+    {x && <div className="askdrop clinic" data-testid="clinic-answer">{x.c && <p className="ans" aria-hidden="true" data-testid="clinic-line">{x.c.line}</p>}<p className="q small">You asked: “{x.words}”</p>
       <ClinicSheet key={x.n} c={x.c} err={x.err} hide={hide} own={own} again={() => a.ask(x.words, x.ask, true)} close={close} /></div>}</>;
 }

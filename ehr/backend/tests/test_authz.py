@@ -162,6 +162,8 @@ POLICY = {
     ("GET", "/ask-all"): {"provider"}, ("GET", "/get-ready"): {"provider"}, ("GET", "/missing-tests"): {"technician"},
     ("GET", "/encounters/{encounter_id}/missing-tests"): {"provider", "technician", "admin"},      # tested in test_missing_tests
     ("POST", "/assistant/read"): {"provider", "technician", "frontdesk", "biller", "admin"},   # tested in test_reader
+    ("GET", "/assistant/about"): {"provider", "technician", "frontdesk", "biller", "admin"}, ("POST", "/assistant/chat"): {"provider", "technician", "frontdesk", "biller", "admin"},   # tested in test_converse
+    ("POST", "/assistant/references"): {"provider", "technician", "frontdesk", "biller", "admin"}, ("POST", "/patients/{patient_id}/record"): {"provider", "technician", "frontdesk", "biller", "admin"},
     ("GET", "/encounters/{encounter_id}/scan-words"): {"provider"},  # dictated words offered as the read (app/scan_reads.py)
     ("GET", "/tasks/overlooked"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
@@ -382,7 +384,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("PUT", "/encounters/{encounter_id}/spoken-words"): {"words": "x"},
         ("POST", "/encounters/{encounter_id}/next-time"): {"next_id": "00000000-0000-4000-8000-000000000059", "words": "check the angle"},
         ("PUT", "/encounters/{encounter_id}/assistant-kept"): {"kind": "seen", "item": "0123456789abcdef"},
-        ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"},
+        ("POST", "/patients/{patient_id}/look-up"): {"question": "timolol?"}, ("POST", "/patients/{patient_id}/record"): {"words": "timolol"},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/fact"): {"words": "He is allergic to sulfa."},
         ("POST", "/encounters/{encounter_id}/said-meds"): {"transcript": "He takes tamsulosin."},

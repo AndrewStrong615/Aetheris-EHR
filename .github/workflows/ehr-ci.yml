@@ -137,6 +137,8 @@ jobs:
             e2e/commands_unit.mjs         # the assistant on every page: what is a command, and what it holds
             e2e/talk_unit.mjs             # answers in words, places to go to
             e2e/reader_unit.mjs           # what a language model wrote for free wording: only what was said gets through
+            e2e/live_unit.mjs             # Claude's conversation: what the page takes from it, which tools it may use
+            e2e/looks_unit.mjs            # how answers look: no word, number or sign lost or moved
             e2e/answers_unit.mjs          # the open questions of a note answered in words
             e2e/ask_clinic_unit.mjs       # questions about the doctor's day: which they are, 400 made-up days against a second count
             e2e/speech_unit.mjs           # dictated speech: where it is cut, lost passages, drug names
@@ -233,6 +235,8 @@ jobs:
           # reader = the scripts whose API looks for a language model: reader_real.js plays that server; for the others named there nobody answers, and all must be as without it
           - { group: speech and the clinic, speech: '1', assistant: '1', speaks: assistant_real.js listen_real.js, reader: assistant_real.js listen_real.js recap_real.js leaving_real.js wrong_chart_real.js reader_real.js, scripts: assistant_real.js listen_real.js talk_real.js assistant_everywhere_real.js ask_clinic_real.js left_today_real.js wrong_chart_real.js leaving_real.js recap_real.js reader_real.js get_ready_real.js }
           - { group: assistant in a visit, speech: '1', assistant: '1', speaks: ask_voice_real.js speech_real.js look_up_real.js, reader: speech_real.js, scripts: ask_voice_real.js speech_real.js look_up_real.js answers_real.js assistant_goes_real.js correct_note_real.js exam_beside_real.js told_facts_real.js own_plans_real.js next_time_real.js doing_real.js takes_real.js injection_real.js }
+          # the conversation with Claude: the real API, but its line to Anthropic ends in the test itself (tests/claude_stand_in.py). Never a real key, never a paid call
+          - { group: assistant with Claude, assistant: '1', app: 'tests.claude_stand_in:app', scripts: claude_real.js }
           # the listening mode is switched on for these test builds only: the real API, a server that has it off (ambient_http_contract.js), then the page's own stand-in
           - { group: listening, ambient: '1', api: ambient_stack_real.js chart_real.js treatments_real.js, scripts: ambient_stack_real.js chart_real.js treatments_real.js ambient_http_contract.js }
           - { group: listening screen, ambient: '1', adapter: test-mock, scripts: ambient_real.js }
@@ -252,6 +256,7 @@ jobs:
       E2E_AMBIENT: ${{ matrix.api }}
       E2E_READER: ${{ matrix.reader }}
       E2E_SPEAKS: ${{ matrix.speaks }}
+      E2E_APP: ${{ matrix.app }}
       AMBIENT_SNAPSHOT_KEY: e2e-only-snapshot-key-0123456789abcdef
       E2E_SCRIPTS: ${{ matrix.scripts }}
       E2E_LANES: 3   # scripts at the same time, each with its own database, API and web server; each keeps about one of the four cores busy

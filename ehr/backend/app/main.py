@@ -115,8 +115,8 @@ def _no_text(_request, exc):
 
 @app.exception_handler(RequestValidationError)
 def _invalid(request, exc):
-    """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code."""
-    hide = {"input", "ctx"} if request.url.path.startswith("/auth/") else set()
+    """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code. Nor is a whole conversation sent back."""
+    hide = {"input", "ctx"} if request.url.path.startswith(("/auth/", "/assistant/")) else set()
     return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
 
 
@@ -377,6 +377,7 @@ def status(user=Depends(auth.current_user)):
     return {"mode": config.mode(), "problems": config.problems(),
             "scribe": {"provider": scribe.provider(), "model": scribe.label(), "simulated": scribe.simulated(),
                        "prompt_version": scribe.PROMPT_VERSION},
+            "conversation": {"provider": converse.provider() or None, "model": converse.model() if converse.on() else None},
             "clearinghouse": {"name": clearinghouse.name(), "environment": clearinghouse.environment()},
             "erx": {"live": False, "detail": "not configured: prescriptions are printed or called in"},
             "coding": {"version": r["version"], "authoritative": r["authoritative"]},
@@ -1214,6 +1215,8 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     provisional, and nothing is stored, so it can never be signed. Otherwise it is stored as a note version with the
     original dictation; no clinical field changes until /sign."""
     all_written(body.transcript)
+    if provisional and not scribe.simulated():
+        raise HTTPException(409, "no previews while Claude makes the notes: each would be paid for, every few seconds")
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
     wrong_chart.before_a_note(conn, e, user, body.transcript, body.chart_ok, body.known)
     baseline = scribe_input(conn, e)
@@ -2801,6 +2804,9 @@ from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant:
 from . import over_time  # noqa: E402,F401   # The visit assistant: one eye over the years, with its drops and treatments: GET .../over-time
 from . import ask_chart  # noqa: E402,F401   # The visit assistant where no visit is open: GET /patients/{id}/ask, POST .../look-up, GET .../over-time
 from . import reader as reader_mod  # noqa: E402,F401   # Free wording read by a model on a server of the clinic, off by default: POST /assistant/read
+from . import references as references_mod  # noqa: E402,F401   # Medical references that may be used freely, for the assistant: POST /assistant/references
+from . import chart_sources  # noqa: E402,F401   # One patient's record in pieces with an address, for the assistant: POST /patients/{id}/record
+from . import converse  # noqa: E402   # The assistant's conversation with Claude, off by default: GET /assistant/about, POST /assistant/chat
 from . import ask_all as ask_all_mod  # noqa: E402,F401   # The visit assistant asked about all patients: GET /ask-all
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
 from . import get_ready  # noqa: E402,F401   # The visit assistant before the clinic day: one line per booked patient: GET /get-ready

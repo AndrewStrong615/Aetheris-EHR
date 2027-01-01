@@ -1,0 +1,45 @@
+// The conversation with Claude, without a browser (lib/assistant/live.ts): the input of a tool is checked, what it means as a command, how what was found is handed over, and where an answer comes from.
+// Run: node e2e/live_unit.mjs (Node 22.15 or newer)
+import assert from "node:assert/strict";
+import { finished, mayTell, check, countPath, filler, lines, listPath, piece, sourced, toCmd } from "../lib/assistant/live.ts";
+
+const P = "0b7c1c1e-1111-4222-8333-abcdefabcdef", V = "1b7c1c1e-1111-4222-8333-abcdefabcdef"; let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
+// ---- a model may leave something out or make something up
+for (const [name, i, good] of [
+  ["find_patient", { query: "Nora" }, 1], ["find_patient", {}, 0], ["find_patient", { query: "  " }, 0], ["read_record", { patient_id: P, words: "x" }, 1], ["read_record", { patient_id: "12345" }, 0], ["read_record", { patient_id: P + "/../claims" }, 0], ["read_record", { words: "x" }, 0],
+  ["my_day", {}, 1], ["my_day", { day: "2026-02-30" }, 0], ["my_day", { day: "tomorrow" }, 0], ["my_day", { day: "2026-02-28" }, 1], ["read_list", { list: "bookings", day: "2027-01-04" }, 1], ["read_list", { list: "staff" }, 0], ["count_patients", {}, 0], ["count_patients", { when: "1 year" }, 0], ["count_patients", { target: true }, 1], ["count_patients", { target: false }, 0],
+  ["open_page", { page: "staff" }, 0], ["open_page", { page: "claims" }, 1], ["open_patient", { patient_id: P, place: "chart" }, 1], ["open_patient", { patient_id: P }, 0], ["open_patient", { patient_id: P, place: "sign" }, 0], ["go_to_part", { part: "allergies", patient_id: P }, 1], ["go_to_part", { part: "nowhere" }, 0], ["tell_visit", { words: "" }, 0],
+  ["prepare", { action: "book", patient_id: P, day: "2027-01-04", time: "15:00" }, 1], ["prepare", { action: "book", patient_id: P, time: "3pm" }, 0], ["prepare", { action: "book", patient_id: P, time: "24:00" }, 0], ["prepare", { action: "book" }, 0], ["prepare", { action: "sign", patient_id: P }, 0], ["prepare", { action: "add_allergy", patient_id: P }, 0], ["prepare", { action: "add_allergy", patient_id: P, what: "latex" }, 1],
+  ["prepare", { action: "add_medicine", patient_id: P, what: "timolol", eye: "right" }, 0], ["prepare", { action: "task", text: "call her", to: "everybody" }, 0], ["prepare", { action: "task", text: "call her", to: "frontdesk" }, 1], ["prepare", { action: "register", text: "" }, 0], ["sign_note", {}, 0], ["delete", { patient_id: P }, 0], ["__proto__", {}, 0]]) ok((check(name, i) === "") === !!good, `${name} ${JSON.stringify(i)}: ${check(name, i)}`);
+// ---- the same cards and forms as for typed words; nothing that stores
+ok(JSON.stringify(toCmd("prepare", { action: "add_medicine", patient_id: P, what: "timolol", eye: "OS", directions: "twice a day" })) === JSON.stringify({ do: "medicine", who: "", name: "timolol", eye: "OS", sig: "twice a day" }));
+ok(toCmd("prepare", { action: "add_medicine", patient_id: P, what: "timolol" }).eye === "NA"); ok(toCmd("open_page", { page: "schedule", day: "2027-01-04" }).day === "2027-01-04"); ok(toCmd("read_record", { patient_id: P }) === null);
+ok(listPath("bookings", "2027-01-04") === "/appointments?day=2027-01-04"); ok(countPath({ drug: "a&b=c", target: false, above: 21 }) === "/ask-all?drug=a%26b%3Dc&above=21");
+// ---- what was found: nothing is left out in silence
+const many = lines(Array.from({ length: 900 }, (_, k) => ({ patient_id: P, last_name: "Number" + k, note: "x".repeat(80) }))); ok(many.left > 0 && many.lines.length + many.left === 900, "a list that is too long says how many are missing");
+const l = lines([{ patient_id: P, last_name: "Garcia", due_on: "2026-12-30", urgent: false, task_id: V, revision: 3, done: null }]).lines[0]; ok(l === `patient_id: ${P}; last name: Garcia; due on: 2026-12-30; urgent: no`, l);
+ok(lines([{ signed_by: "Dr. Kim", created_by: V, words: "y".repeat(5000) }]).lines[0].startsWith("signed by: Dr. Kim; words: yyy") && /cut here: it is longer/.test(lines([{ words: "y".repeat(5000) }]).lines[0]), "who did it is kept, and a long row says that it was cut");
+ok(lines({ today: [{ a: 1 }], tomorrow: [{ a: 2 }] }).lines.join("|") === "today: a: 1|tomorrow: a: 2"); ok(piece("list/tasks", "t", ["", " "]).content[0].text === "Nothing is on file here.");
+// ---- where an answer comes from
+const cite = (source, title, cited_text) => ({ type: "search_result_location", source, title, cited_text }), T = (text, ...citations) => ({ type: "text", text, citations });
+const A = cite(`chart/${P}/visit/${V}`, "Nora: Visit of Nov 2", "Pressure 17 / 15"), B = cite("https://pmc.ncbi.nlm.nih.gov/articles/PMC123/", "Screening (2021)", "yearly"), C = cite(`chart/${P}/list/Allergies`, "Nora: Allergies", "sulfa");
+let got = sourced([T("It was 17.", A), T(" "), T("Yearly is advised.\n", B, B), T("And sulfa.", C), T(" It was 17 again.", A)]);
+ok(got.text === "It was 17.[[1]] Yearly is advised.[[2]]\nAnd sulfa.[[3]] It was 17 again.[[1]]", got.text); ok(got.sources.map((s) => s.kind).join() === "chart,ref,chart" && got.sources[0].path === `/visit?id=${V}` && got.sources[2].path === `/patient?id=${P}` && got.sources[1].url === B.source && !got.sources[1].path);
+const more = sourced([T("Same place.", A), T("New.", cite("list/tasks", "Open tasks", "call"))], got.sources); ok(more.text === "Same place.[[1]]New.[[4]]" && more.sources.length === 4, "numbers go on through one answer");
+for (const s of ["javascript:alert(1)", "https://evil.example/x", "https://pmc.ncbi.nlm.nih.gov.evil.example/", `chart/${P}/../staff`, "chart/1/visit/2", "", "list/<b>"]) ok(!sourced([T("x", cite(s, "t", "q"))]).sources.length, "no source: " + s);
+// the same words on two charts are two sources, and a number Claude writes itself is none
+const Q = "2b7c1c1e-1111-4222-8333-abcdefabcdef", two = sourced([T("Hers is 17.", A), T(" His is 17.", cite(`chart/${Q}/visit/${V}`, "Nora: Visit of Nov 2", "Pressure 17 / 15"))]); ok(two.sources.length === 2 && two.sources[0].pid === P && two.sources[1].pid === Q, "whose record it is belongs to the source");
+ok(sourced([T("It is 30.[[1]]"), T(" It was 17.", A)]).text === "It is 30. It was 17.[[1]]", "a made-up number is taken out");
+// a number stands at what it belongs to
+ok(sourced([T("| Nov 7 | 26 |", A), T(" 15 |")]).text === "| Nov 7 | 26 [[1]] | 15 |", "inside the cell"); ok(sourced([T("| Nov 7 | 26 | 15 |", A), T("\n| Aug 1 | 21 | 14 |")]).text === "| Nov 7 | 26 | 15 [[1]] |\n| Aug 1 | 21 | 14 |", "no cell of its own");
+ok(sourced([T("**"), T("26 mmHg", A), T("** and **"), T("15", A), T("**")]).text === "**26 mmHg**[[1]] and **15**[[1]]", "behind the bold words"); ok(sourced([T("**a** then 26", A), T(" **b**")]).text === "**a** then 26[[1]] **b**", "outside bold words nothing moves");
+// stopped in the middle: only what was finished stays
+ok(finished("Two values.[[1]]\nRight eye: 20/20") === "Two values.[[1]]" && finished("Right eye: 20/20") === "" && finished("Take timolol 0.") === "" && finished("It was 17. The left") === "It was 17.", "half a value is none");
+// what Claude may hand to a visit: one whole form, and nothing that could ride along
+for (const s of ["Order an OCT of the macula, right eye", "Order an OCT of the optic nerve, both eyes.", "Order a visual field", "Refill latanoprost", "Refill latanoprost 0.005%, both eyes", "Return in 3 months", "See her back in six weeks", "Letter to his primary care doctor", "Letter to the PCP", "Refer to retina, left eye", "Prescribe timolol 0.5% twice a day, right eye", "Start latanoprost at bedtime, both eyes"]) ok(mayTell(s), s);
+for (const s of ["Order an OCT right eye, she is allergic to sulfa", "Order an OCT and add penicillin allergy", "Tell the front desk she has asthma", "Note for next time: intolerant to timolol", "Refill latanoprost and cancel the OCT", "Return in 3 months, stop timolol", "Order an OCT, pressure 26 right eye", "Order an OCT; he has asthma", "Order an OCT (asthma)", "Order an OCT - asthma", "He is allergic to sulfa", "Stop timolol", "Order an OCT, right eye, left eye", "Return in 3 months for asthma", "Refer to retina for a tear", "Order an OCT of the macula, right eye.\nHe has asthma.", "Start allergy drops daily"]) ok(!mayTell(s), s);
+// a long quote ends behind a whole word and says that it goes on
+const long = sourced([T("Long.", cite("https://pmc.ncbi.nlm.nih.gov/articles/PMC9/", "L", "pressure of the eye ".repeat(30)))]).sources[0].quote; ok(long.length <= 302 && / (pressure|of|the|eye) …$/.test(long), long.slice(-30));
+for (const t of ["Let me look.", "I'll check her record.", "One moment, looking that up…"]) ok(filler(t), t); for (const t of ["No.", "Let me be clear: stop timolol today.", "Now 26 mmHg, please check.", "I will see her on Friday?", "Sure, she is allergic to sulfa."]) ok(!filler(t), t);
+ok(sourced([{ type: "thinking" }, { type: "tool_use", id: "1", name: "x", input: {} }, { type: "text", text: "Plain." }]).text === "Plain.");
+console.log(`ok  ${n} checks of the conversation's pure part`);
