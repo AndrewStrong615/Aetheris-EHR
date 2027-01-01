@@ -2,7 +2,7 @@
 // The longitudinal chart: demographics, allergies / medications / problems, and one timeline of everything
 // that happened (appointments, visits with their signed note versions, imaging, prescriptions, claims).
 import { UseWords } from "@/components/UseWords";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { notPrinted } from "@/components/encounter/Glasses";
@@ -30,6 +30,7 @@ export default function Chart() {
   const [p, setP] = useState<any>(null);
   const [edit, setEdit] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const low = useRef<boolean | null>(null);
   const [lost, setLost] = useState("");   // why it could not be loaded
   useEffect(() => setId(qs("id")), []);
   const load = () => api(`/patients/${id}`).then((x) => { setP(x); setLost(""); }).catch((x) => { if (x.detail?.joined_into) return location.replace(link(`/patient?id=${x.detail.joined_into}`)); setLost(errText(x)); });   // an old number leads to the kept chart
@@ -92,6 +93,9 @@ export default function Chart() {
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
         {!DEMO && <Approvals pid={id} plans={[p.insurance_payer_id, p.insurance_member_id, p.second_payer_id, p.second_member_id].join("|")} changed={load} />}</>;
+  // the technician reads about the eyes first: writing down a phone call and the insurer's papers stand below, a call that waits for a doctor on top as for everybody
+  const tech = role() === "technician", below = low.current ??= tech && !p.calls?.some((c: any) => c.state !== "answered");   // decided once: a call just sent must not jump to the top
+  const takeCall = p.calls && takesCalls() && !DEMO && <TakeCall pid={id} phone={p.phone} calls={p.calls} onSaved={load} />;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
       right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{mayJoin() && <a className="btn mini" href={link(`/join?a=${id}`)}>Join with another chart</a>}{role() !== "biller" && !DEMO && <a className="btn mini" href={link(`/record?id=${id}`)}>Copy of the record</a>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>
@@ -109,7 +113,7 @@ export default function Chart() {
           {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}<UseWords m={x} /></span>)}
         </div>
         {both}
-        {p.calls && takesCalls() && !DEMO && <TakeCall pid={id} phone={p.phone} calls={p.calls} onSaved={load} />}
+        {!below && takeCall}
         {form || contact}
         <Msg m={msg} />{again}
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
@@ -126,17 +130,19 @@ export default function Chart() {
           <div style={{ overflowX: "auto" }}><table><thead><tr><th>Visit</th><th>OD without</th><th>OD corrected</th><th>OS without</th><th>OS corrected</th></tr></thead>
             <tbody>{vision.map((x: any) => <tr key={x.id}><td>{day(x.at)}{x.amended ? " *" : ""}</td>{F0.slice(2).map((k) => <td key={k}>{x[k] ?? <span className="muted">–</span>}</td>)}</tr>)}</tbody></table></div></div>}
         {[...iop, ...vision].some((x: any) => x.amended) && <p className="muted small">* This visit&apos;s note was amended after signing: the numbers are as signed, read the amendment in the timeline.</p>}
+        {below && takeCall}
         <h2 style={{ margin: "4px 0 10px" }}>Timeline</h2>
         {timeline}
       </div>
       <aside className="chartside">
         {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box" id="account"><Account pid={id} copay={ins?.active && !p.second_payer_id && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
         {p.calls?.some((c: any) => c.answers.length || c.state === "answered") && <div className="box"><CallHistory calls={p.calls} /></div>}
-        {boxes}
+        {!tech && boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
         {role() === "technician" && !DEMO && <LensLine pid={id} />}
         {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={false} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={role() === "technician"} canRemove={role() === "admin"} /></div>}
+        {tech && boxes}
         {role() === "admin" && <div className="box"><ChartAccess pid={id} /></div>}
       </aside></div>}
     </Shell>

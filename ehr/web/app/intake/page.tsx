@@ -1,5 +1,6 @@
 "use client";
-// Technician intake: measurements once, each tied to its eye; allergies and medications reconciled.
+// Technician intake in the order of the workup, one slip with a line for each step (components/list/DESIGN.md): reason, allergies and medicines, vision and pressure with the last ones beside
+// them, then what is often normal or not done, folded. What is still empty and the one button stand at the bottom, always in sight.
 // A value that differs from one already on file is not overwritten silently: both are shown.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs, role } from "@/lib/api";
@@ -7,7 +8,7 @@ import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { askBeforeLeaving } from "@/lib/keys";
 import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
-import { ChartLists } from "@/components/ChartLists";
+import { ChartLists, saidNone } from "@/components/ChartLists";
 import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
@@ -18,9 +19,10 @@ import { NextTime } from "@/components/encounter/NextTime";
 import { measured, say, whenFree } from "@/lib/urgent";
 import { Told } from "@/components/UrgentLine";
 import { TryAgain } from "@/components/TryAgain";
+import { dateWords } from "@/lib/time";
 
 const FIELDS: [string, string, string][] = [
-  ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
+  ["va_sc", "VA uncorrected", "20/25-2, CF"], ["va_cc", "VA corrected", "20/20-1 ..."],
   ["iop", "IOP (mmHg)", "e.g. 16"], ["pupils", "Pupils", "e.g. PERRL, no APD"],
   ["visual_fields", "Fields (confrontation)", "e.g. full"],
   ["refraction", "Glasses (refraction)", "-2.25 -0.50 x 090 add +2.00 20/20"],
@@ -30,6 +32,9 @@ const MEASURED = KEYS.filter((k) => k.startsWith("va_") || k.startsWith("iop"));
 // as typed: the server reads the number or refuses it by name (Number("16 ta") became null here and erased the pressure)
 const asTyped = (k: string, val: string) => (k.startsWith("iop") ? val.replace(/mm\s*hg/i, "") : val).trim() || null;
 const about = (field: string, k: string) => field.slice(0, 2) === k.slice(0, 2) && field.slice(-2) === k.slice(-2);   // the same measurement of the same eye
+// what "All three normal" writes, word for word as its line says it
+const NORMAL: Record<string, string> = { pupils_od: "round and reactive, no APD", pupils_os: "round and reactive, no APD", visual_fields_od: "full", visual_fields_os: "full", eom: "full OU" }, THREE = Object.keys(NORMAL);
+const both = (od = "", os = "") => (od.trim() === os.trim() ? od.trim() && `${od.trim()}, both eyes` : [od.trim() && `right ${od.trim()}`, os.trim() && `left ${os.trim()}`].filter(Boolean).join("; "));
 const UNKNOWN = "\0";   // never equal to what a box holds
 const EXTRA = ["eom", "chief_complaint", "dilation_time"];
 const clock = (s: string) => new Date(s.replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -86,6 +91,7 @@ export default function Intake() {
   const [card, setCard] = useState("");   // the pressure machine's file is being read ("reading") or waits for an answer ("card")
   const cardNow = useRef(card); cardNow.current = card;   // as it is when the save has come back
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
+  const [wide, setWide] = useState<string[]>([]), flip = (k: string) => setWide((w) => (w.includes(k) ? w.filter((x) => x !== k) : [...w, k]));   // the steps whose boxes stand open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
@@ -133,8 +139,9 @@ export default function Intake() {
     } catch (x: any) {
       unsure(x, body); fileRefused(x, v0);
       if (x.detail?.conflicts) setConflicts(x.detail.conflicts);
-      else if (Array.isArray(x.detail)) setMsg({ cls: "bad", text: "Not saved yet. " + x.detail.map((d: any) =>
-        `${labelOf(d.loc?.[1] ?? "")} "${d.input}": ${String(d.msg).replace(/^Value error, /, "")}`).join(" · ") });
+      else if (Array.isArray(x.detail)) { if (x.detail.some((d: any) => String(d.loc?.[1]).startsWith("refraction"))) setWide((w) => [...new Set([...w, "glasses"])]);   // the box that was refused must be in sight
+        setMsg({ cls: "bad", text: "Not saved yet. " + x.detail.map((d: any) =>
+        `${labelOf(d.loc?.[1] ?? "")} "${d.input}": ${String(d.msg).replace(/^Value error, /, "")}`).join(" · ") }); }
       else setMsg({ text: errText(x), cls: "bad" });
       return false;
     }
@@ -161,8 +168,6 @@ export default function Intake() {
   if (!enc) return <Shell>{!lost && <Loading />}{again}</Shell>;
   const locked = CLOSED.includes(enc.status);
   const orders = (enc.context.open_tasks ?? []).filter((t: any) => t.kind === "order");
-  const counted = KEYS.filter((k) => !k.startsWith("refraction"));   // not every visit needs glasses measured
-  const filled = counted.filter((k) => (v[k] ?? "").trim()).length;
   const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
   const lock = async (f: () => Promise<unknown>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };   // nothing can be typed while saving
@@ -174,7 +179,7 @@ export default function Intake() {
       if (news.length) return setMsg({ text: `Saved, not sent yet. Urgent: ${say({ reasons: news })}. Not sure? Measure again. If it is right, tell the doctor now and press "Save and send to doctor" again.`, cls: "bad" });
       if (cardNow.current) setMsg({ text: cardNow.current === "reading" ? "Not sent yet: the machine's file is still being read." : "Not sent yet: say below whether the numbers from the machine's file are used.", cls: "bad" });
       else if (waiting()) setMsg({ text: "Not sent yet: the numbers from the machine's file have just come. Look at them and press again.", cls: "bad" });
-      else if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
+      else if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems is not saved. Save or cancel it first.", cls: "bad" });
       else if (uploading) setMsg({ text: "Not sent yet: images below are not uploaded. Upload them or cancel the upload first.", cls: "bad" });
       else await done();
     }
@@ -188,17 +193,31 @@ export default function Intake() {
     }
     if (conflicts?.[k]) setConflicts(null);   // the question was about the value before: the next save asks again
   };
-  // one box per eye, the same four measurements in each (2 x 2), so the technician fills OD then OS without crossing
+  const ctx = enc.context, val = (k: string) => (v[k] ?? "").trim();
+  // the newest signed visit that measured this very thing (never the other kind of vision); none when the chart may hold two people
+  const before = (k: string) => { const t = !(ctx.mixed_up ?? []).length && (ctx.trend ?? []).find((x: any) => x[k] != null && x[k] !== ""); return t && <span className="src was">Last {t[k]} · {dateWords(String(t.date_of_service).slice(0, 10))}{t.amended ? ", note corrected later" : ""}</span>; };
+  const input = (k: string, label: string, ph: string, more: object = {}) => <input value={v[k] ?? ""} placeholder={ph} disabled={locked} aria-label={label} onChange={(ev) => type(k, ev.target.value)} {...more} />;
+  const field = (k: string) => FIELDS.find(([n]) => n === k)!, EYES = ["od", "os"] as const;
+  // one card per eye with what is measured at every visit, so the technician fills OD then OS without crossing
   const eyeBox = (e: "od" | "os") => (
     <div className={"box eyebox " + e + "box"}><h3><span className={e}>{e.toUpperCase()}</span> {e === "od" ? "Right eye" : "Left eye"}</h3>
-      <div className="grid2s">
-        {FIELDS.map(([k, label, ph]) => (
-          <label key={k} className="fld" style={k === "refraction" ? { gridColumn: "1 / -1" } : undefined}>{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
-            <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
-              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span>
-            {k === "iop" && <FromMachine m={mach.current[`iop_${e}`]?.m ?? null} k={`iop_${e}`} v={v[`iop_${e}`] ?? ""} f={enc.findings} />}
-            {k === "refraction" && enc.context.last_refraction?.[e] && <span className="src">Last time: {enc.context.last_refraction[e]} · {day(enc.context.last_refraction.on)}{enc.context.last_refraction.corrected ? `, ${enc.context.last_refraction.corrected}` : ""}{enc.context.last_refraction.amended ? ", note amended later" : ""}</span>}</label>))}
+      <div className="grid3s">
+        {(["va_sc", "va_cc", "iop"] as const).map((k) => { const [, label, ph] = field(k); return (
+          <label key={k} className="fld">{{ va_sc: "Vision uncorrected", va_cc: "Vision corrected", iop: "Pressure" }[k]}
+            <span className="inw">{input(`${k}_${e}`, `${label} ${e.toUpperCase()}`, ph, { inputMode: k === "iop" ? "numeric" : "text", onBlur: ask })}{k === "iop" && <span className="u">mmHg</span>}</span>
+            {before(`${k}_${e}`)}
+            {k === "iop" && <FromMachine m={mach.current[`iop_${e}`]?.m ?? null} k={`iop_${e}`} v={v[`iop_${e}`] ?? ""} f={enc.findings} />}</label>); })}
       </div></div>);
+  // the boxes of one test, right eye and left eye side by side
+  const pair = (k: string) => { const [, label, ph] = field(k); return EYES.map((e) => <label key={k + e} className="fld"><span className={"eye " + e}>{e.toUpperCase()}</span> {label.replace(" (confrontation)", " by confrontation").replace(" (refraction)", "")}{input(`${k}_${e}`, `${label} ${e.toUpperCase()}`, ph)}
+    {k === "refraction" && !(ctx.mixed_up ?? []).length && ctx.last_refraction?.[e] && <span className="src was">Last time: {ctx.last_refraction[e]} · {day(ctx.last_refraction.on)}{ctx.last_refraction.corrected ? `, ${ctx.last_refraction.corrected}` : ""}{ctx.last_refraction.amended ? ", note amended later" : ""}</span>}</label>); };
+  const word = (label: string, aria: string, run: () => void, more: object = {}) => !locked && <button type="button" className="word" aria-label={aria} onClick={run} {...more}>{label}</button>;
+  const fold = (k: string, of: string, any: boolean) => word(wide.includes(k) ? "Close" : any ? "Change" : "Write", `${wide.includes(k) ? "Close" : any ? "Change" : "Write"}: ${of}`, () => flip(k), { "aria-expanded": wide.includes(k) });
+  const three = THREE.some(val), pressed = three && THREE.every((k) => val(k) === NORMAL[k] && !(saved.current[k] ?? "")), glasses = both(v.refraction_od, v.refraction_os);
+  // what is still empty, said quietly beside the button; it holds nothing back
+  const missing = (name: string, keys: string[]) => { const no = EYES.filter((e) => !keys.some((k) => val(`${k}_${e}`))); return no.length === 2 ? name : no.length ? `${name} ${no[0] === "od" ? "right" : "left"} eye` : ""; };
+  const went = (list: "allergies" | "medications") => (ctx[list].length ? ctx.asked?.[list]?.holds : saidNone(ctx, list));
+  const empty = [missing("vision", ["va_sc", "va_cc"]), missing("pressure", ["iop"]), !went("allergies") && "allergies", !went("medications") && "medications"].filter(Boolean);
   const onFileNow = filed === say(hot);
   const words = (enc.urgent?.reasons ?? []).filter((r: any) => !measured(enc.urgent).includes(r));   // what they came with
   // said before the drops, never refused; after them the pressure can no longer be taken first
@@ -210,60 +229,64 @@ export default function Intake() {
       <div className="ph"><div className="who2p"><span className="pav" aria-hidden="true">{ini}</span>
         <div><h1 className="nm">{enc.last_name}, {enc.first_name}</h1>
           <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} <a href={link(`/patient?id=${enc.patient_id}`)}><LanguageChip p={enc} ask /></a></div></div></div>
-        <div className="r"><button onClick={() => lock(() => save())} disabled={locked || busy}>Save</button>
-          <button className="primary" onClick={() => lock(send)} disabled={locked || busy}>Save and send to doctor</button></div></div>
-      <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={counted.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / counted.length}%` }} /></div>
+        </div>
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
-      <Msg m={msg} />
+      <div className="heads">
       {/* "dilate him", "pressure before drops": the doctor's words from last time are often the technician's work */}
-      {(enc.context.next_time ?? []).length > 0 && <div className="ws askchart" style={{ marginBottom: 14 }}><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={false} off={locked} reload={load}
+      {(enc.context.next_time ?? []).length > 0 && <div className="ws askchart"><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={false} off={locked} reload={load}
         change={(rows) => { setEnc((old: any) => old && { ...old, context: { ...old.context, next_time: rows } }); void load(); }} /></div>}
       {orders.length > 0 && (
         <div className="callout" style={{ marginBottom: 14 }}><b>Orders still open from earlier visits. Check them while the patient is here.</b>
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}
-          <a className="btn" style={{ marginTop: 8 }} href={link("/patients")}>Mark it done on the patient list</a>
+          <a className="word" href={link("/patients")}>Mark it done on the patient list</a>
         </div>)}
       {!locked && <NotApproved rows={enc.context.approvals} />}
       {!locked && <MissingTests id={id} turn={turn} drops={!!v.dilation_time} />}
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-      {!locked && words.length > 0 && <div className="urgline" style={{ margin: "0 0 14px" }} data-testid="urgent-words"><b>Urgent: {say({ reasons: words })}</b><span>{enc.urgent.noted_by ? `${enc.urgent.noted_by} has seen this.` : "On top of the doctor's list until they begin."}</span></div>}
+      {!locked && words.length > 0 && <div className="urgline" data-testid="urgent-words"><b>Urgent: {say({ reasons: words })}</b><span>{enc.urgent.noted_by ? `${enc.urgent.noted_by} has seen this.` : "On top of the doctor's list until they begin."}</span></div>}
       {!locked && <Told e={enc} />}
-      <label className="fld" style={{ marginBottom: 14 }}>Reason for visit
-        <input value={v.chief_complaint ?? ""} maxLength={1000} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
-      <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
-      {!locked && role() !== "admin" && <MachineNumbers id={id} name={`${enc.first_name} ${enc.last_name}`} v={v} fill={fill} off={busy} onCard={setCard} />}
-      {!locked && hot.reasons.length > 0 && (
-        <div className="callout r urgnow" role="alert" data-testid="urgent">
-          <b>Urgent: {say(hot)}</b>
-          <div>{!onFileNow ? <>Not sure? Measure again. If it is right, tell the doctor now.<span className="more"> Once saved, this patient stands on top of the doctor's list.</span></>
-            : enc.urgent?.noted_by && say({ reasons: measured(enc.urgent) }) === filed ? `${enc.urgent.noted_by} has seen this.` : <>Tell the doctor now.<span className="more"> This patient stands on top of the doctor's list.</span></>}</div>
-          {!onFileNow && <div className="row" style={{ marginTop: 8 }}><button className="primary mini" onClick={() => lock(() => save())}>Save now</button></div>}
-        </div>)}
-      <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
-        <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => type("eom", ev.target.value)} /></label>
-      <div className="row" style={{ marginTop: 14, gap: 8 }}>
-        {v.dilation_time ? <><span role="status">Dilating drops given <b>{clock(v.dilation_time)}</b></span>
-          {!locked && <button className="link" aria-label="Dilating drops not given" onClick={() => type("dilation_time", "")}>Not given</button>}</>
-          : !locked && <button className="mini" onClick={() => type("dilation_time", new Date().toISOString())}>Dilating drops given now</button>}{!locked && noIop && <span className="src">Pressure first: not measured yet</span>}</div>
-      {!locked && noDrops.length > 0 && <p className="warn" style={{ margin: "6px 0 0" }} data-testid="before-drops">
-        {v.dilation_time ? "Drops were given. Tell the doctor: " : "Ask the doctor before dilating drops: "}<b>{noDrops.join(" · ")}</b></p>}
-      {conflicts && (
-        <div className="callout" role="alert" style={{ marginTop: 16 }}>
-          <b>Different from what is already on file:</b>
-          {Object.entries(conflicts).map(([k, c]) => <div key={k}>{labelOf(k)}: on file <b>{shown(k, c.on_file)}</b>, you entered <b>{shown(k, c.new) || "nothing (emptied)"}</b></div>)}
-          <div className="row" style={{ marginTop: 10, gap: 8 }}>
-            <button className="primary mini" disabled={busy} onClick={() => lock(() => answer(false))}>Keep what is on file</button>
-            <button className="mini" disabled={busy} onClick={() => lock(() => answer(true))}>Replace with my values (both kept in the audit log)</button>
-          </div>
-        </div>
-      )}
-      <div className="box" style={{ marginTop: 16 }}>
-        <h3>Reconcile with the patient <span className="r">allergies, medications, problems</span></h3>
-        <OtherChart pid={enc.patient_id} rows={enc.context.other_charts} mixed={enc.context.mixed_up} />
-        <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
+      <OtherChart pid={enc.patient_id} rows={ctx.other_charts} mixed={ctx.mixed_up} />
       </div>
+      <fieldset disabled={busy} className="slip card">
+      <div className="part"><label className="fld">Reason for visit
+        {input("chief_complaint", "Reason for visit", "Ask the patient: what brings you in today?", { maxLength: 1000 })}</label></div>
+      <ChartLists calm pid={enc.patient_id} lists={ctx} onChange={() => load()} onTyping={setAdding} />
+      <div className="part"><div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
+        {!locked && role() !== "admin" && <MachineNumbers id={id} name={`${enc.first_name} ${enc.last_name}`} v={v} fill={fill} off={busy} onCard={setCard} />}</div>
+      <div className="part" data-testid="three"><div className="line"><div className="what"><h3>Pupils, fields, motility</h3>
+          {!wide.includes("three") && (three ? <>{[["Pupils", both(v.pupils_od, v.pupils_os)], ["Fields", both(v.visual_fields_od, v.visual_fields_os)], ["Motility", val("eom")]].map(([k, x]) => <div key={k}>{k}: {x || <span className="muted">not written</span>}</div>)}</>
+            : <span className="muted">Normal = pupils round and reactive, no APD; fields full; motility full, both eyes.</span>)}</div>
+        <div className="steps">{!three && !wide.includes("three") && word("All three normal", "All three normal: pupils, fields, motility", () => THREE.forEach((k) => type(k, NORMAL[k])))}
+          {pressed && !wide.includes("three") && word("Undo", "Undo: all three normal", () => THREE.forEach((k) => type(k, "")))}
+          {fold("three", "pupils, fields, motility", three)}</div></div>
+        {wide.includes("three") && <div className="boxes2">{pair("pupils")}{pair("visual_fields")}<label className="fld whole">Motility (EOM), both eyes{input("eom", "EOM", "e.g. full OU")}</label></div>}</div>
+      <div className="part" data-testid="glasses"><div className="line"><div className="what"><h3>Glasses</h3>{!wide.includes("glasses") && <span className={glasses ? "" : "muted"}>{glasses || "Not measured today"}</span>}</div>
+        <div className="steps">{fold("glasses", "glasses", !!glasses)}</div></div>{wide.includes("glasses") && <div className="boxes2">{pair("refraction")}</div>}</div>
+      <div className="part"><div className="line"><div className="what"><h3>Dilating drops</h3>
+          {v.dilation_time ? <span role="status">Given <b>{clock(v.dilation_time)}</b></span> : <span className="muted">Not given{!locked && noIop && ". Pressure first: not measured yet"}</span>}</div>
+        <div className="steps">{v.dilation_time ? word("Take back", "Dilating drops not given", () => type("dilation_time", "")) : word("Given now", "Dilating drops given now", () => type("dilation_time", new Date().toISOString()))}</div></div>
+        {!locked && noDrops.length > 0 && <p className="warn" data-testid="before-drops">{v.dilation_time ? "Drops were given. Tell the doctor: " : "Ask the doctor before dilating drops: "}<b>{noDrops.join(" · ")}</b></p>}</div>
       </fieldset>
       <div className="box" id="images" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={(open) => { setUploading(open); if (!open) setTurn((k) => k + 1); }} changed={() => setTurn((k) => k + 1)} /></div>
+      {/* always in sight: what was said about the last press, what is urgent, what is still empty, and the one button */}
+      {(!locked || msg) && <div className="endbar">
+        <Msg m={msg} />
+        {conflicts && (
+          <div className="callout" role="alert">
+            <b>Different from what is already on file:</b>
+            {Object.entries(conflicts).map(([k, c]) => <div key={k}>{labelOf(k)}: on file <b>{shown(k, c.on_file)}</b>, you entered <b>{shown(k, c.new) || "nothing (emptied)"}</b></div>)}
+            <div className="choices"><button className="word" disabled={busy} onClick={() => lock(() => answer(false))}>Keep what is on file</button>
+              <button className="word" disabled={busy} onClick={() => lock(() => answer(true))}>Replace with my values (both kept in the audit log)</button></div>
+          </div>)}
+        {!locked && hot.reasons.length > 0 && (
+          <div className="callout r urgnow" role="alert" data-testid="urgent">
+            <b>Urgent: {say(hot)}</b>
+            <div>{!onFileNow ? <>Not sure? Measure again. If it is right, save and tell the doctor now.<span className="more"> Once saved, this patient stands on top of the doctor's list.</span></>
+              : enc.urgent?.noted_by && say({ reasons: measured(enc.urgent) }) === filed ? `${enc.urgent.noted_by} has seen this.` : <>Tell the doctor now.<span className="more"> This patient stands on top of the doctor's list.</span></>}</div>
+          </div>)}
+        {!locked && <div className="line"><span className="what muted" data-testid="still-empty">{empty.length > 0 && `Not done yet: ${empty.join(", ")}`}</span>
+          <button className="word" data-testid="intake-save" onClick={() => lock(() => save())} disabled={busy}>Save</button>
+          <button className="primary" onClick={() => lock(send)} disabled={busy}>Save and send to doctor</button></div>}
+      </div>}
     </Shell>
   );
 }

@@ -62,12 +62,12 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
       await page.goto(`${WEB}/intake?id=${visit}`); await page.getByRole('heading', { name: 'Allergies', exact: true }).waitFor();
       const n = (table, where = 'true') => Number(psql(`SELECT count(*) FROM ${table} WHERE patient_id = '${pid}' AND ${where}`));
       const box = (title) => page.locator('.lists section').filter({ has: page.getByRole('heading', { name: title, exact: true }) }), note = page.getByTestId('save-notice');
-      const fill = async (title, first, a) => { const s = box(title); if (await s.getByRole('button', { name: 'Add', exact: true }).count()) await s.getByRole('button', { name: 'Add', exact: true }).click(); await s.getByPlaceholder(first).fill(a); return s; };
+      const fill = async (title, first, a) => { const s = box(title); if (await s.getByRole('button', { name: /^Add: / }).count()) await s.getByRole('button', { name: /^Add: / }).click(); await s.getByPlaceholder(first).fill(a); return s; };
       const save = (s) => s.getByRole('button', { name: 'Save', exact: true });
 
       let s = await fill('Allergies', 'Substance', 'sulfa');
       page.lose(/^POST .*\/allergies$/, 'arrived', 1); await save(s).click();
-      await note.filter({ hasText: CHECKING }).waitFor(); check(await box('Medications').getByRole('button', { name: /Checked with the patient|Patient says/ }).isEnabled() && await box('Medications').getByRole('button', { name: 'Add', exact: true }).isDisabled(), 'an allergy whose answer got lost: the page says that it is checking, and the other lists can be used');
+      await note.filter({ hasText: CHECKING }).waitFor(); check(await box('Medications').getByRole('button', { name: /Checked with the patient|Patient says/ }).isEnabled() && await box('Medications').getByRole('button', { name: /^Add: / }).isDisabled(), 'an allergy whose answer got lost: the page says that it is checking, and the other lists can be used');
       await note.filter({ hasText: 'Saved.' }).waitFor(); await s.locator('.item', { hasText: 'sulfa' }).waitFor();
       check(n('allergies') === 1 && new Set(page.sent).size === 1 && page.sent.length === 2, 'then "Saved.", without a press, and the allergy stands there once');
       await note.waitFor({ state: 'detached' });
@@ -194,15 +194,15 @@ const CHECKING = 'No answer from the server. Checking whether it was saved', UNK
     async old() {      // an old number must not swallow a real, later save of the same thing
       const pid = await person('Olga'), visit = (await api('/encounters', { token: token.provider, body: { patient_id: pid } })).encounter_id, page = await signIn('technician', own('technician'));
       await page.goto(`${WEB}/intake?id=${visit}`); const a = page.locator('.lists section').filter({ has: page.getByRole('heading', { name: 'Allergies', exact: true }) }), item = a.locator('.item', { hasText: 'penicillin' });
-      const add = async () => { await a.getByRole('button', { name: 'Add', exact: true }).click(); await a.getByPlaceholder('Substance').fill('penicillin'); await a.getByRole('button', { name: 'Save', exact: true }).click(); };
-      page.lose(/^POST .*\/allergies$/, 'arrived'); await add(); await page.getByText(UNKNOWN).waitFor(); page.found(); await item.waitFor(); await a.getByRole('button', { name: 'Cancel' }).click();
-      await a.getByRole('button', { name: 'Entered by mistake' }).click(); await item.waitFor({ state: 'detached' });
+      const add = async () => { await a.getByRole('button', { name: /^Add: / }).click(); await a.getByPlaceholder('Substance').fill('penicillin'); await a.getByRole('button', { name: 'Save', exact: true }).click(); };
+      page.lose(/^POST .*\/allergies$/, 'arrived'); await add(); await page.getByText(UNKNOWN).waitFor(); page.found(); await item.waitFor(); await a.getByRole('button', { name: /^Cancel: / }).click();
+      await a.getByRole('button', { name: 'Open: Allergies' }).click(); await a.getByRole('button', { name: 'Entered by mistake' }).click(); await item.waitFor({ state: 'detached' });
       const n = () => psql(`SELECT count(*) FROM allergies WHERE patient_id = '${pid}' AND removed_at IS NULL`);
       await add(); await page.getByText(/arrived when you saved it the first time/).waitFor();
       check(n() === '0', 'an allergy saved without an answer, taken off, and entered again: the page does not say "saved" for the first one');
       await a.getByRole('button', { name: 'Save', exact: true }).click(); await item.waitFor(); check(n() === '1', 'and one more press puts it on the list');
       // the same when the answer of taking it off is lost, too
-      page.lose(/^POST .*\/(allergies|remove)$/, 'arrived'); await a.getByRole('button', { name: 'Add', exact: true }).click(); await a.getByPlaceholder('Substance').fill('latex'); await a.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByText(UNKNOWN).waitFor();
+      page.lose(/^POST .*\/(allergies|remove)$/, 'arrived'); await a.getByRole('button', { name: /^Add: / }).click(); await a.getByPlaceholder('Substance').fill('latex'); await a.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByText(UNKNOWN).waitFor();
       const latex = a.locator('.item', { hasText: 'latex' }); await latex.waitFor(); page.sent.length = 0; await latex.getByRole('button', { name: 'Entered by mistake' }).click(); await tries(page, 4); page.found();
       await a.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByText(/arrived when you saved it the first time/).waitFor();
       await a.getByRole('button', { name: 'Save', exact: true }).click(); await a.getByPlaceholder('Substance').waitFor({ state: 'detached' }); check(n() === '2', 'taken off without an answer and saved again at once: it is on the list in the end, not silently missing');

@@ -48,6 +48,7 @@ async function apiLogin(seeded) {
   await api(`/encounters/${E0}/sign`, { token: doc, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n0[k]])) });
   const file = async () => (await api(`/encounters/${E}`, { token: doc })).findings ?? {};
 
+  const sql0 = (q) => execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', q]);
   const page = await (await browser.newContext({ viewport: { width: 1536, height: 864 } })).newPage(); page.setDefaultTimeout(15000);
   page.on('pageerror', (e) => { throw e; });
   let asked = 0; page.on('dialog', (d) => { if (d.type() === 'prompt') return d.accept('typed on the wrong patient'); asked++; return d.dismiss().catch(() => {}); });   // "leave site?" -> stay
@@ -59,20 +60,35 @@ async function apiLogin(seeded) {
   await page.click('button:has-text("Sign in")');
   await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
   await page.goto(`${WEB}/intake?id=${E}`);
-  const box = (l) => page.locator(`[aria-label="${l}"]`), save = () => page.click('button:text-is("Save") >> nth=0');
+  const box = (l) => page.locator(`[aria-label="${l}"]`), save = () => page.click('[data-testid=intake-save]');
   const allergy = page.locator('section:has(h3:text-is("Allergies"))'), shown = (t) => page.waitForSelector(`:text(${JSON.stringify(t)}):not(.savenote)`);   // the page's own word: the notice about an earlier save stays for 5 s
 
   await box('Reason for visit').fill('Flashes in the left eye since Friday');
-  await page.click('button:has-text("Dilating drops given now")'); await box('Fields (confrontation) OS').fill('full');
+  const open = (what) => page.getByRole('button', { name: new RegExp('^(Write|Change): ' + what) }).click(), three = page.getByTestId('three'), still = page.getByTestId('still-empty');
+  const steps = (await page.locator('.slip').innerText()).replace(/\s+/g, ' '), at = ['Reason for visit', 'Allergies', 'Medications', 'Right eye', 'Pupils, fields', 'Glasses', 'Dilating drops'].map((x) => steps.indexOf(x));
+  check(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), 'the page stands in the order of the workup');
+  check(await page.locator('main button.primary:visible').count() === 1 && await page.locator('.slip input:visible').count() === 7, 'one black button, and seven boxes instead of fourteen');
+  check(await still.innerText() === 'Not done yet: vision, pressure, allergies, medications', 'what is still empty stands beside the button');
+  // normal in one press: exactly the words that its line says, and taken back as easily
+  check((await three.innerText()).includes('Normal = pupils round and reactive, no APD; fields full; motility full, both eyes.'), 'the line says what "All three normal" writes');
+  await three.getByRole('button', { name: /^All three normal/ }).click(); await page.click('[data-testid=intake-save]'); await shown('Saved'); let f0 = await file();
+  check(f0.pupils_od === 'round and reactive, no APD' && f0.pupils_os === f0.pupils_od && f0.visual_fields_od === 'full' && f0.visual_fields_os === 'full' && f0.eom === 'full OU', 'one press writes them for both eyes');
+  check(!await three.getByRole('button', { name: /^(All three normal|Undo)/ }).count() && (await three.innerText()).includes('Pupils: round and reactive, no APD, both eyes'), 'saved, its line says the words, and only "Change" is left');
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE clinical_findings SET pupils_od = NULL, pupils_os = NULL, visual_fields_od = NULL, visual_fields_os = NULL, eom = NULL WHERE encounter_id = ${lit(E)}`]); await page.reload();
+  await three.getByRole('button', { name: /^All three normal/ }).click(); await three.getByRole('button', { name: /^Undo/ }).click(); check(/Normal = /.test(await three.innerText()), 'a press by mistake is undone with one press');
+  await open('pupils'); await box('Pupils OD').fill('APD'); await page.getByRole('button', { name: /^Close: pupils/ }).click();
+  check((await three.innerText()).includes('Pupils: right APD') && !await three.getByRole('button', { name: /^All three normal/ }).count(), 'with one of them written by hand nothing can be called normal at once');
+  await open('pupils'); await box('Pupils OD').fill(''); await box('Reason for visit').fill('Flashes in the left eye since Friday');
+  await page.click('[aria-label="Dilating drops given now"]'); await box('Fields (confrontation) OS').fill('full');
   await box('VA corrected OD').fill('20/25-2'); await box('VA corrected OS').fill('cf 3ft');
   await box('IOP (mmHg) OD').fill('16 mmHg'); await box('IOP (mmHg) OS').fill('18');
   await shown('None recorded: ask the patient.');
-  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('NKDA'); await allergy.locator('button.primary').click();
-  await shown('if the patient has none, use the button'); await allergy.locator('button.link').first().click();
+  await allergy.getByTestId('add-allergies').click(); await box('Substance (e.g. sulfa)').fill('NKDA'); await allergy.locator('button.primary').click();
+  await shown('if the patient has none, use the button'); await allergy.getByTestId('add-allergies').click();
   await page.click('button:has-text("Patient says: no known allergies")'); await shown('No known allergies: asked');
   check((await api(`/encounters/${E}`, { token: doc })).context.asked.allergies.known_none && !(await allergy.locator('.chip.bad').count()),
     'no known allergies: recorded as asked, never as an allergy called "NKDA"');
-  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('sulfa');
+  await allergy.getByTestId('add-allergies').click(); await box('Substance (e.g. sulfa)').fill('sulfa');
   await page.click('button:has-text("Save and send to doctor")'); await shown('Not sent yet');
   check(!(await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'an allergy typed but not saved holds the hand-over');
   let f = await file();
@@ -112,7 +128,7 @@ async function apiLogin(seeded) {
   // slow network: the reload after an allergy answers after a later save, and a box is typed into while a save is under way
   let slow = 1; await page.route(`**/api/encounters/${E}`, async (r) => { if (slow-- > 0) { const a = await r.fetch(); await sleep(2500); await r.fulfill({ response: a }).catch(() => {}); } else await r.continue(); });
   await page.route(`**/api/encounters/${E}/findings`, async (r) => { await sleep(500); await r.continue(); });
-  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('penicillin'); await allergy.locator('button.primary').click(); await sleep(400);
+  await allergy.getByTestId('add-allergies').click(); await box('Substance (e.g. sulfa)').fill('penicillin'); await allergy.locator('button.primary').click(); await sleep(400);
   await box('EOM').fill('full OU'); await save(); await sleep(150);
   check(await box('EOM').isDisabled(), 'nothing can be typed while a save is under way'); await shown('Saved'); await sleep(2600);
   check(await box('EOM').inputValue() === 'full OU', 'a late answer never blanks a box');
@@ -124,17 +140,17 @@ async function apiLogin(seeded) {
   await page.click('button:has-text("Save and send to doctor")'); await shown('on file 20/60');
   check((await file()).va_sc_os === '20/60', 'a value whose save was never answered is asked about'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
 
-  await allergy.locator('.item:has-text("penicillin") button').click(); await allergy.locator('.item:has-text("penicillin")').waitFor({ state: 'detached' });
+  await allergy.getByRole('button', { name: 'Open: Allergies' }).click(); await allergy.locator('.item:has-text("penicillin") button').click(); await allergy.locator('.item:has-text("penicillin")').waitFor({ state: 'detached' });
   check((await api(`/encounters/${E}`, { token: doc })).context.allergies.map((x) => x.substance).join() === 'sulfa', 'an allergy entered by mistake comes off the list, the others stay');
 
   // someone else changed the reason meanwhile
   await api(`/encounters/${E}/findings`, { method: 'PUT', token: doc, body: { chief_complaint: 'Flashes OS, urgent', replaces: { chief_complaint: await cc() } } });
   await box('Reason for visit').fill('Flashes');
-  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('latex'); await allergy.locator('button.primary').click();   // reloads the visit
+  await allergy.getByTestId('add-allergies').click(); await box('Substance (e.g. sulfa)').fill('latex'); await allergy.locator('button.primary').click();   // reloads the visit
   await page.waitForSelector('.chip:has-text("latex")'); await sleep(500); await save(); await shown('on file Flashes OS, urgent');
   check(await cc() === 'Flashes OS, urgent', 'a reason changed by someone else is never overwritten unseen'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
-  await page.click('button:has-text("Not given")'); await save(); await shown('nothing (emptied)'); await page.click('button:has-text("Replace with my values")'); await shown('Saved');
-  const drops = (await file()).dilation_time, givenNow = await page.locator('button:has-text("Dilating drops given now")').count();
+  await page.click('[aria-label="Dilating drops not given"]'); await save(); await shown('nothing (emptied)'); await page.click('button:has-text("Replace with my values")'); await shown('Saved');
+  const drops = (await file()).dilation_time, givenNow = await page.locator('[aria-label="Dilating drops given now"]').count();
   check(drops == null && givenNow === 1, 'drops marked by mistake can be taken back' + (drops == null && givenNow === 1 ? '' : ` (on file: ${drops}; button: ${givenNow}; the page: ${(await page.innerText('main')).replace(/\s+/g, ' ').slice(0, 900)})`));
 
   // today's test, ordered last time, is filed on today's visit without leaving the page
@@ -156,6 +172,9 @@ async function apiLogin(seeded) {
   const G = await api('/patients?confirm_new=true', { token: doc, body: { first_name: 'Gunda', last_name: 'Test' + last.slice(6), dob: '1948-03-04' } });
   execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO problems (clinic_id, patient_id, code, description, source, recorded_at) SELECT clinic_id, patient_id, 'H40.1132', 'Primary open-angle glaucoma', 'technician', now() - interval '900 days' FROM patients WHERE patient_id = ${lit(G.patient_id)}`]);
   const EG = (await api('/encounters', { token: doc, body: { patient_id: G.patient_id, chief_complaint: 'pressure check' } })).encounter_id, tests = page.getByTestId('missing-tests'), SHOTS = process.env.E2E_SHOTS;
+  sql0(`INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service, status) SELECT clinic_id, patient_id, provider_id, date_of_service - 100, 'in-progress' FROM encounters WHERE encounter_id = ${lit(EG)}`);
+  sql0(`INSERT INTO clinical_findings (clinic_id, encounter_id, iop_od) SELECT clinic_id, encounter_id, 27 FROM encounters WHERE patient_id = ${lit(G.patient_id)} AND date_of_service < current_date - 50`);
+  sql0(`UPDATE encounters SET status = 'signed', signed_at = now() - interval '100 days' WHERE patient_id = ${lit(G.patient_id)} AND date_of_service < current_date - 50`);
   await page.goto(`${WEB}/patients`);
   const row = page.locator(`.one .li[data-patient="${G.patient_id}"]`); await row.getByTestId('wl-tests').waitFor();
   check((await row.innerText()).includes('Tests to ask the doctor about: Visual field: none stored or billed here'), 'the technician\'s list says which test this patient has had none of');
@@ -170,14 +189,18 @@ async function apiLogin(seeded) {
   await row.getByTestId('wl-tests').waitFor({ timeout: 30000 }); check(true, 'the order was not carried out: the line is back');
   await row.getByTestId('wl-act').or(row.getByRole('button', { name: 'Start intake' })).first().click(); await page.waitForURL(/intake/); await tests.waitFor();
   let said = await tests.innerText();
+  check((await page.locator('.odbox').innerText()).includes('Last 27 · ') && !(await page.locator('.osbox').innerText()).includes('Last'), 'the last pressure stands under the box of its own eye, the other one has none');
   check(/^No recent test here\. Ask the doctor whether to do it today, before dilating drops\./.test(said) && said.includes('Visual field: none stored or billed here') && said.includes('Glaucoma on the problem list at least since'), 'so does the intake page, with the reason: ' + said.replace(/\s+/g, ' '));
   check(!(await tests.locator('button, a').count()), 'and orders nothing');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/intake.png` });
-  await page.click('button:has-text("Dilating drops given now")'); check((await tests.innerText()).startsWith('No recent test here. Ask the doctor whether to do it today.'), 'once the drops are in, it no longer says "before dilating drops"');
+  await page.click('[aria-label="Dilating drops given now"]'); check((await tests.innerText()).startsWith('No recent test here. Ask the doctor whether to do it today.'), 'once the drops are in, it no longer says "before dilating drops"');
   await box('IOP (mmHg) OD').fill('17'); await im.locator('button:has-text("Add images")').click();
   await im.locator('label:has-text("Type") select').selectOption('visual_field'); await im.locator('label:has-text("Study eye") select').selectOption('OU'); await im.locator('input[type=file]').setInputFiles({ name: 'vf.png', mimeType: 'image/png', buffer: png });
   await im.locator('label:has-text("Which eye") select').selectOption('OU'); await im.locator('button:text-is("Upload")').click(); await shown('Image stored');
   await tests.waitFor({ state: 'detached' }); check(await box('IOP (mmHg) OD').inputValue() === '17', 'the field is done and stored: the line goes by itself, and what was typed stays');
+  if (SHOTS) { const was = page.viewportSize(); for (const [name, width, height] of [['desktop', 1280, 800], ['tablet', 820, 1180], ['phone', 390, 844]]) { await page.setViewportSize({ width, height }); await page.screenshot({ path: `${SHOTS}/intake_${name}.png`, fullPage: true }); } await page.setViewportSize(was); }
+  await page.click('[data-testid=intake-save]'); await shown('Saved'); await page.goto(`${WEB}/patients`); await row.getByTestId('dilating').waitFor();
+  check(/^Dilating drops \d+:\d\d [AP]M, .*ago$/.test(await row.getByTestId('dilating').innerText()), 'the list says who is dilating, and since when');
   await browser.close();
   console.log(`PASS intake_real (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });
