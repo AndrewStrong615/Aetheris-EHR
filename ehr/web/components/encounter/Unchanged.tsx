@@ -1,9 +1,9 @@
 "use client";
 // The patient who comes back unchanged: the last exam to read, and the lines of it that "exam unchanged" may bring into today's note.
-import { Fragment } from "react";
 import { dateWords } from "@/lib/time";
 import { EXAM, type Unchanged } from "@/lib/encounter/model";
 import { EyeB } from "./Header";
+import { drawings, EyeDrawing, Said } from "./EyeDrawing";
 import "./signing.css";
 
 const named = (k: string) => EXAM.find(([x]) => x === k)?.[1] ?? k.replace(/_/g, " ");
@@ -21,12 +21,13 @@ export function NotOffered({ out }: { out: NonNullable<Unchanged["out"]> }) {
 /** The last signed exam, as its note has it: to read, never a source for today's note by itself. */
 export function LastExam({ exam, open }: { open?: boolean; exam?: { on: string; provider: string; findings: Record<string, string>; since: Record<string, string>; amended: string[] } | null }) {
   if (!exam) return null;
-  const f = exam.findings, since = (k: string) => exam.since[k] && exam.since[k] !== exam.on ? <span className="muted small since">unchanged since {dateWords(exam.since[k])}</span> : null;
+  const f = exam.findings, corrected = exam.amended.length > 0, drawn = drawings(f), since = (k: string) => exam.since[k] && exam.since[k] !== exam.on ? <span className="muted small since">unchanged since {dateWords(exam.since[k])}</span> : null;
   return <details className="lastexam" open={open} data-testid="last-exam"><summary>Exam of {dateWords(exam.on)}</summary>
     {exam.amended.map((a) => <p key={a}><b>Corrected later:</b> {a}</p>)}
     <table className="signedexam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>
       <tbody>{EXAM.filter(([k]) => f[`${k}_od`] || f[`${k}_os`]).map(([k, label]) => <tr key={k}><th scope="row">{label}</th>
-        {["od", "os"].map((e) => <td key={e}>{f[`${k}_${e}`] ? <Fragment>{f[`${k}_${e}`]}{since(`${k}_${e}`)}</Fragment> : <span className="muted">not examined</span>}</td>)}</tr>)}</tbody></table>
+        {["od", "os"].map((e) => <td key={e}>{f[`${k}_${e}`] ? <><Said text={f[`${k}_${e}`]} d={corrected ? null : drawn} field={k} eye={e} />{since(`${k}_${e}`)}</> : <span className="muted">not examined</span>}</td>)}</tr>)}</tbody></table>
+    <EyeDrawing d={drawn} corrected={corrected} />
     {f.eom && <p><b>Motility:</b> {f.eom}</p>}
   </details>;
 }

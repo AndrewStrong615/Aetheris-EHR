@@ -73,3 +73,13 @@
 .ws table.beside { margin: 4px 0 10px; } .ws table.beside caption { text-align: left; font-weight: 650; padding: 4px 0; }
 .ws .lastexam h3 { font-size: 14px; margin: 10px 0 2px; text-transform: none; letter-spacing: 0; }
 .ws .lastexam ul { list-style: none; margin: 0; padding: 0; }
+
+/* the exam as a picture (EyeDrawing.tsx): right eye left, as in the table above it. Its numbers stand behind the words in the table */
+.ws .eyedraw { margin: 12px 0 4px; } .ws .eyedraw .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; align-items: start; }
+.ws .eyedraw .cap { font-size: 13px; font-weight: 600; margin-bottom: 2px; } .ws .eyedraw .cap .muted { font-weight: 400; }
+.ws .eyedraw .pics { display: flex; flex-wrap: wrap; gap: 4px 10px; } .ws .eyedraw svg { flex: 1 1 158px; min-width: 0; max-width: 196px; height: auto; display: block; }
+.ws .eyedraw p { margin: 2px 0 0; } .ws .eyedraw figcaption { margin-top: 6px; }
+.ws .eyedraw .edge { fill: none; stroke: #23272e; stroke-width: 1.3; stroke-dasharray: 4 3; } .ws .eyedraw .lead { fill: none; stroke: #23272e; stroke-width: 1; } .ws .eyedraw .lead.under { stroke: #fff; stroke-width: 3; opacity: .65; }
+.ws .eyedraw .badge { fill: #fff; stroke: #23272e; stroke-width: 1.3; } .ws .eyedraw .num { font-size: 15px; font-weight: 700; text-anchor: middle; fill: #23272e; } .ws .eyedraw .side { font-size: 14px; text-anchor: middle; fill: #6a6f78; }
+.ws .drawn-n { display: inline-block; flex: none; min-width: 17px; height: 17px; margin: 0 1px 0 3px; padding: 0 3px; border: 1px solid #23272e; border-radius: 9px; font-size: 11.5px; font-weight: 700; line-height: 15px; text-align: center; vertical-align: 1px; background: #fff; }
+@media print { .ws .eyedraw { break-inside: avoid; } .ws .eyedraw svg { print-color-adjust: exact; } }
