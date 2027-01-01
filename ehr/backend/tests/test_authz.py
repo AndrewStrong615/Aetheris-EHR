@@ -142,6 +142,9 @@ POLICY = {
     ("POST", "/appointments/{appointment_id}/status"): FRONT,
     ("POST", "/appointments/{appointment_id}/move"): FRONT,
     ("POST", "/patients/{patient_id}/prior-auths"): {"provider", "biller", "admin"},
+    ("GET", "/desk/done"): {"frontdesk", "admin"}, ("GET", "/desk/insurance"): {"frontdesk", "admin"},      # the front desk agent, all six: test_desk
+    ("POST", "/desk/insurance/{appointment_id}/known"): {"frontdesk", "admin"}, ("POST", "/desk/actions/{action_id}/undo"): {"frontdesk", "admin"},
+    ("PUT", "/desk/agent"): {"admin"}, ("GET", "/encounters/{encounter_id}/checkout"): {"frontdesk", "admin"},
     ("GET", "/approvals"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/approvals"): ALL,
     ("POST", "/patients/{patient_id}/approvals"): ALL,
@@ -240,7 +243,7 @@ def routes():
 def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
-                          ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
+                          ("patient_id", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
                            "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id")})
 
 
@@ -316,9 +319,11 @@ def other(env, heads):
                                   (s.json()["claim"]["claim_id"],)).fetchone()[0])
         approval = str(conn.execute("INSERT INTO prior_auths (clinic_id, patient_id, drug, eye, status, auth_number, valid_from, valid_until) SELECT clinic_id, patient_id, 'Eylea', 'OD', 'approved', 'PA-THEIRS', current_date - 90, current_date + 5 "
                                     "FROM patients WHERE patient_id = %s RETURNING auth_id", (pid,)).fetchone()[0])
+        action = str(conn.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'missed', 'no-show' FROM appointments "
+                                  "WHERE appointment_id = %s RETURNING action_id", (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
-    return {"bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),

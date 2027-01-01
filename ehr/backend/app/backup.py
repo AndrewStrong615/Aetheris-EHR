@@ -462,6 +462,7 @@ def _make_safe(conn, made_at, lost_images):
     conn.execute("UPDATE second_claims SET status = 'error', lease_until = NULL, sent_at = now(), status_detail = %s WHERE status IN ('pending', 'submitting')", (HELD,))      # on the Claims page
     # A visit signed after the copy was made is open again here, and signing it again would send its claim a second time.
     conn.execute("UPDATE clinics SET auto_submit_clean_claims = false")
+    conn.execute("UPDATE clinics SET desk_agent = false")      # who came since the copy is not known here: nobody is marked as missed before an administrator switches it on again
     # interchange control numbers used since the copy must not be used again: clearinghouses refuse repeats
     conn.execute("SELECT setval('x12_control_seq', nextval('x12_control_seq') + 1000000)")
     since = f"The records were restored from a copy made {made_at[:16].replace('T', ' ')} UTC. Everything entered or changed after that is missing. "
@@ -471,7 +472,8 @@ def _make_safe(conn, made_at, lost_images):
                  "Accounts closed or roles changed since then are back as they were, and so are images removed since then: repeat those changes. "
                  "Passwords and phones are the ones of that day: reset every sign-in again that was reset since then. "
                  "Visits, bookings and tasks since then have to be entered again. Until your biller is sure nothing is billed twice, every new claim "
-                 "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims)."
+                 "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims). The front desk agent is off: switch it on again under the patient list "
+                 "once the bookings are right."
                  + (" The eye machines' connection is switched off: make a new key for it (app/connect_machines.py), and send again what the machines took since then." if clinic in machines else "")
                  + (f" {lost_images} image file(s) could not be restored; the restore's output names them." if lost_images else "")),
                 ("biller", "Records restored: check before sending any claim",

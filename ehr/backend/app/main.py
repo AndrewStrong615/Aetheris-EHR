@@ -1896,6 +1896,17 @@ SEEN_WITHOUT_DESK = ("e.patient_id = a.patient_id AND e.provider_id = a.provider
                      "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id)")
 
 
+# The copay the insurer named today for patient p at visit e, and nobody has taken anything today. NULL: none, or not to be asked for now (a second insurer is asked first, the visit is billed with $0 such
+# as one after an operation, the insurer has answered already and the balance says it all).
+COPAY_OPEN = ("(SELECT k.copay FROM (SELECT active, copay, payer_id, member_id FROM eligibility_checks x WHERE x.patient_id = p.patient_id AND x.checked_at::date = current_date ORDER BY checked_at DESC LIMIT 1) k "
+              "JOIN patient_balances b ON b.patient_id = p.patient_id WHERE e.date_of_service = current_date AND e.status <> 'cancelled' AND k.active AND k.copay > 0 AND payer_key(p.second_payer_id) IS NULL "
+              "AND k.payer_id IS NOT DISTINCT FROM p.insurance_payer_id AND k.member_id IS NOT DISTINCT FROM p.insurance_member_id "
+              "AND NOT EXISTS (SELECT 1 FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at::date = current_date AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)) "
+              "AND NOT EXISTS (SELECT 1 FROM billing_claims c WHERE c.encounter_id = e.encounter_id AND c.superseded_at IS NULL AND (c.total_charges = 0 OR c.clearinghouse_status IN ('paid', 'denied'))))")
+# ... and nothing else is open between patient and clinic: exactly this may be taken with one press. Otherwise (money owed or paid ahead) a person looks at the account. The same rule as the form there (Account.tsx).
+COPAY_DUE = COPAY_OPEN[:-1] + " AND b.balance = 0 AND b.waiting = 0)"
+
+
 def _not_for_the_desk(user, rows: list[dict]) -> None:
     if user["role"] not in CLINICAL:
         for r in rows:
@@ -2317,7 +2328,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
         f"EXISTS (SELECT 1 FROM recalls r WHERE r.recall_id = a.recall_id AND {INJECTED}) AS injected, "
         f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
-        "el.active AS insurance_active, el.copay, payer_key(p.second_payer_id) AS second_payer, "
+        f"el.active AS insurance_active, el.copay, {COPAY_DUE} AS copay_due, {COPAY_OPEN} AS copay_open, payer_key(p.second_payer_id) AS second_payer, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id AND n.kind <> 'moved') AS note_started, "
         "e.intake_done_at IS NOT NULL AS intake_done, "   # with the technician, or ready for the doctor
@@ -2325,7 +2336,8 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id "
         "LEFT JOIN LATERAL (SELECT active, copay FROM eligibility_checks x WHERE x.patient_id = a.patient_id "
-        "  AND x.checked_at::date = current_date ORDER BY checked_at DESC LIMIT 1) el ON true "
+        "  AND (x.checked_at::date = current_date OR (a.status = 'scheduled' AND x.checked_at > now() - interval '4 days' "   # asked ahead by the front desk agent (desk.py)
+        "    AND x.payer_id IS NOT DISTINCT FROM p.insurance_payer_id AND x.member_id IS NOT DISTINCT FROM p.insurance_member_id)) ORDER BY checked_at DESC LIMIT 1) el ON true "
         "WHERE CASE WHEN %s THEN (a.status = 'scheduled' OR (a.status = 'checked-in' AND e.status NOT IN ('signed', "
         "  'billed'))) AND a.starts_at < now() - interval '12 hours' "
         "  ELSE a.starts_at::date = coalesce(%s, current_date) END ORDER BY a.starts_at", (unresolved, day)).fetchall()
@@ -2557,7 +2569,7 @@ FREE = ("NOT EXISTS (SELECT 1 FROM recalls x WHERE x.recall_id = a.recall_id AND
 
 
 @app.get("/recalls", dependencies=[Depends(auth.require_role(*FRONT))])
-def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", user=Depends(auth.current_user), conn=conn_for):
+def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", patient_id: UUID | None = None, user=Depends(auth.current_user), conn=conn_for):
     """status=due is the front desk's follow-up list: everything a signed plan or a missed appointment left to book.
     With what is needed to act: phone, the last booking and what became of it, and an upcoming appointment of the same
     patient that was booked without naming this follow-up."""
@@ -2573,7 +2585,7 @@ def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", 
         "LEFT JOIN LATERAL (SELECT appointment_id, starts_at, reason FROM appointments a WHERE a.patient_id = r.patient_id "
         f"  AND {FREE} AND a.status = 'scheduled' AND a.starts_at > now() ORDER BY a.starts_at LIMIT 1) nxt "
         "  ON r.status = 'due' "
-        "WHERE r.status = %s ORDER BY r.due_on, r.created_at", (status,)).fetchall()
+        "WHERE r.status = %s AND r.patient_id = coalesce(%s, r.patient_id) ORDER BY r.due_on, r.created_at", (status, patient_id)).fetchall()
     _not_for_the_desk(user, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "recalls", rows, "recall_id")
@@ -2811,6 +2823,7 @@ from . import converse  # noqa: E402   # The assistant's conversation with Claud
 from . import ask_all as ask_all_mod  # noqa: E402,F401   # The visit assistant asked about all patients: GET /ask-all
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
 from . import get_ready  # noqa: E402,F401   # The visit assistant before the clinic day: one line per booked patient: GET /get-ready
+from . import desk  # noqa: E402,F401   # The front desk agent and its record (migration 067), and what is left to do at check out: /desk/*, /encounters/{id}/checkout
 from . import missing_tests  # noqa: E402,F401   # Tests nobody has done for long, for the technician before the doctor comes in: GET .../missing-tests, /missing-tests
 from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans (migration 060): /own-plans, POST .../keep-plan, .../use-plan
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words

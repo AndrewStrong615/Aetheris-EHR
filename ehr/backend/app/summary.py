@@ -689,7 +689,7 @@ def get_summary(encounter_id: UUID, conn=conn_for):
     both = last and not page["newer_visit"] and not last["content"]["newer_visit"]
     said = glasses.pages(conn, e)                                            # against the paper alone, and against the paper after a "do not use it": the same numbers printed again are news then
     changed = any(glasses.news([r for r in said if r["kind"] == "printed" or stopped and (r["g"] or {}).get("state") == "withdrawn"], page["glasses"]) for stopped in (False, True))
-    return {"encounter_id": encounter_id, **{k: e[k] for k in ("patient_id", "first_name", "last_name", "dob")}, "content": page, "tell": tell,
+    return {"encounter_id": encounter_id, **{k: e[k] for k in ("patient_id", "first_name", "last_name", "dob")}, "today": e["date_of_service"] == db.today(conn), "content": page, "tell": tell,
             "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or changed}}
 
 
