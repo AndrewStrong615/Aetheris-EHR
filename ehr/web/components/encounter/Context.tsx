@@ -10,12 +10,12 @@ import { TreatmentHistory } from "@/components/Treatments";
 import { LastExam } from "./Unchanged";
 
 // this and the next are also on the full chart (DoctorChart.tsx)
-export const LastVisit = ({ last, ago, exam }: { last: any; ago: number; exam?: any }) => (
+export const LastVisit = ({ last, ago, exam, later }: { last: any; ago: number; exam?: any; later?: boolean }) => (
   <section aria-labelledby="ctx-last" className="last"><h3 id="ctx-last">Last visit<span className="when">{dateWords(last.date_of_service)} · {ago ? `${span(ago)} ago` : "earlier today"}</span></h3>
     <p className="as">{last.assessment_text || <span className="muted">No assessment on file.</span>}</p>
     {last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
     {(last.amendments ?? []).map((a: any) => <p key={a.at} data-testid="ctx-amended"><b>Amended {dateWords(a.at)}:</b> {a.text}</p>)}
-    <LastExam exam={exam} />
+    <LastExam exam={exam} later={later} />
     {last.provider && <p className="src">{last.provider}</p>}
   </section>);
 
@@ -37,7 +37,7 @@ export function Context({ enc, wide, recalls, top }: { enc: any; wide?: boolean;
   return (
     <section className={"ctx" + (wide ? " wide" : "")} aria-label="Before this visit" data-testid="context">
       {top}
-      {last && <LastVisit last={last} ago={ago} exam={ctx.last_exam} />}
+      {last && <LastVisit last={last} ago={ago} exam={ctx.last_exam} later={ctx.previous.some((p: any) => p.date_of_service >= ctx.last_exam?.on && (p.amendments ?? []).some((a: any) => !a.glasses))} />}
       {treated && <section aria-labelledby="ctx-tr" data-testid="ctx-treatments"><h3 id="ctx-tr">Treatments</h3><TreatmentHistory rows={ctx.treatments} visit={enc} /></section>}
       {/* once there is a note, "completed by this visit" sits next to its follow-up field (Note.tsx) */}
       {recalls && ctx.recalls.length > 0 && <FollowUps recalls={ctx.recalls} alerts={ctx.alerts} />}
