@@ -23,7 +23,7 @@ psql "$ADMIN" -q -c "DROP DATABASE IF EXISTS ehr_e2e WITH (FORCE)" -c "CREATE DA
 export E2E_JWT_SECRET="e2e-only-secret-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 (cd ../backend && exec env APP_MODE=test DATABASE_URL="postgresql://ehr_app:ehr_app_dev@$HOST/ehr_e2e" \
   JWT_SECRET="$E2E_JWT_SECRET" \
-  setsid python -m uvicorn app.main:app --no-proxy-headers --port "$API_PORT" >"$LOGS/api.log" 2>&1) & pids+=($!)
+  setsid python -m uvicorn "${E2E_APP:-app.main:app}" --no-proxy-headers --port "$API_PORT" >"$LOGS/api.log" 2>&1) & pids+=($!)
 
 if [ ! -f .next/BUILD_ID ] || [ -f out/index.html ] || [ "${E2E_REBUILD:-0}" = 1 ]; then
   rm -rf .next out && API_URL="http://localhost:$API_PORT" npx next build >"$LOGS/build.log" 2>&1

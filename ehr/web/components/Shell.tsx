@@ -213,7 +213,6 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
         {urgent && here !== "/patients" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
         {ringing && <a className="urgbar" href={link("/patients")} data-testid="call-bar"><b>{me === "provider" ? "Patient called" : "Call the patient"}: {ringing.last_name}, {ringing.first_name}</b> {ringing.say}{more > 0 && ` · and ${more} more`}</a>}
         {(trail || right || !(crumb || title)) && <div className="topbar">{trail && <span className="crumb">{trail}</span>}{right && <span className="tr">{right}</span>}</div>}{/* empty while a page loads: nothing jumps when its name arrives */}
-        {ASSISTANT_ENABLED && state === "ok" && me && !own && <div className={"barrow" + (wide ? " wide" : "")}><AssistantBar me={me} page={here} /></div>}
         <main className={wide ? "wide" : ""}>
           {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
             <Loading what="Checking your session…" />
@@ -225,6 +224,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
             </div>
           )}
         </main>
+        {ASSISTANT_ENABLED && state === "ok" && me && !own && <AssistantBar me={me} page={here} />}
       </div>
       <SaveNotice />
       {find && me && <Find me={me} close={() => setFind(false)} />}

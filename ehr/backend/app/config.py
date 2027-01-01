@@ -118,8 +118,8 @@ def problems() -> list[str]:
         out.append(f"imaging storage: {exc}")
     if not 1 <= IMAGING_LINK_SECONDS <= 900:
         out.append("IMAGING_LINK_SECONDS must be 1-900")
-    from . import reader
-    out += reader.problems()
+    from . import converse, reader
+    out += reader.problems() + converse.problems()
     if ambient_enabled():
         if len(ambient_snapshot_key()) < 32:
             out.append("AMBIENT_ENABLED=1 needs AMBIENT_SNAPSHOT_KEY (at least 32 characters) to encrypt stored sessions")

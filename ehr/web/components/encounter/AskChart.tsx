@@ -2,6 +2,7 @@
 // The assistant's question box where no visit is open: on the patient's chart, beside a phone call that waits for an answer, on a signed visit. The same questions and
 // the same answers as in the visit (lib/assistant/useAssistant.ts does the work), typed only: nothing is said aloud, nothing is written, there is no reminder here.
 // The record is read again for every question, so no answer comes from a page that has stood there for an hour. The patient's name stands in every answer.
+import { AnsLines } from "../assistant/Looks";
 import { useEffect, useRef, useState } from "react";
 import { errText, role } from "@/lib/api";
 import { forClinic, modeOf, useAssistant } from "@/lib/assistant/useAssistant";
@@ -69,8 +70,8 @@ export function Answer({ x, open, ask, close, read }: { x: Asked; open: boolean;
   return <div className="askdrop" role="region" aria-label={`The assistant’s answer about ${enc.first_name} ${enc.last_name}`} data-testid="ask-chart-answer" data-answers={enc.patient_id}>
     {!a.sheet && <Round d={CLOSE} name="Close" onClick={() => close(true)} data-testid="ask-chart-close" />}
     {!a.sheet && <p className="small whose"><b>{enc.last_name}, {enc.first_name}</b> <span className="muted">{born(enc.dob)}</span></p>}
-    {mine.slice(0, -1).map((q) => <div key={q.id} data-testid="ask-chart-also">{q.lines.map((l, i) => <p key={i} className="ans">{l}</p>)}<p className="q small">You asked: “{q.words}”{q.lines.some((l) => l.startsWith("Not opened")) && <> <button className="mini" onClick={() => ask(q.words)}>Open it</button></>}</p></div>)}
-    <div>{last.lines.map((l, i) => <p key={i} className={"ans" + (a.sheet && l.startsWith("On the screen") ? " sr" : "")} data-testid="ask-chart-line">{l}</p>)}<p className="q small">You asked: “{mine.length === 1 && x.said ? x.said : last.words}”</p></div>
+    {mine.slice(0, -1).map((q) => <div key={q.id} className="turn" data-testid="ask-chart-also"><AnsLines lines={q.lines} /><p className="q small">You asked: “{q.words}”{q.lines.some((l) => l.startsWith("Not opened")) && <> <button className="mini" onClick={() => ask(q.words)}>Open it</button></>}</p></div>)}
+    <div className="turn"><AnsLines lines={last.lines} id="ask-chart-line" hidden={(l) => !!a.sheet && l.startsWith("On the screen")} /><p className="q small">You asked: “{mine.length === 1 && x.said ? x.said : last.words}”</p></div>
     {a.note && <p className="small warn">{a.note}</p>}
     {enc.unsigned.length > 0 && <p className="small" data-testid="ask-chart-unsigned"><b>Not in this answer:</b> the visit of {enc.unsigned.map(dateWords).join(", ")}, which is not signed yet.</p>}
     {a.sheet && <RecordSheet a={{ ...a, type: ask }} enc={enc} close={() => { a.close(); close(true); }} />}

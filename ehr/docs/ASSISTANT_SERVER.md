@@ -4,7 +4,7 @@ The assistant understands its own wordings by rules, without any AI model. A mod
 ("book Nora on Friday at 3"). It never answers a question about a patient, sees no record, stores nothing, and everything it writes is checked against what was said
 (`web/lib/assistant/reader.ts`). A person still presses every button that stores something.
 
-It can run in three places. No AI company is involved in any of them.
+This model can run in three places, and no AI company is involved in any of them. (Something else is the conversation with Claude, which goes to Anthropic: `README.md`, "Connecting Claude". A server uses one or the other, not both.)
 
 | Where | What leaves the device | What it needs |
 | --- | --- | --- |

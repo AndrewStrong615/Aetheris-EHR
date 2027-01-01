@@ -62,12 +62,12 @@ says which parts are simulated; the visit screen labels a mock draft "Simulated 
 Claims page labels every stub claim "TEST claim: not sent to a payer".
 
 Scribe: `SCRIBE_PROVIDER=mock` (default) is an offline keyword parser for demos. `SCRIBE_PROVIDER=anthropic` sends the
-de-identified text to Claude (`SCRIBE_MODEL`, default `claude-sonnet-5-5`; needs `ANTHROPIC_API_KEY` or `ant auth login`)
+de-identified text to Claude (`SCRIBE_MODEL`, default `claude-sonnet-5-5`; needs `ANTHROPIC_API_KEY`, see "Connecting Claude")
 with the blueprint's prompt and a pydantic schema (structured outputs), and opts into Anthropic's server-side refusal
 fallback. Timeout `SCRIBE_TIMEOUT_S` (60), 2 SDK retries; every failure (timeout, rate limit, network, credentials,
 refusal, reply not matching the schema) is shown to the physician as a named error with the dictation kept on screen,
 and never answered with mock output. Each draft stores the model that served it, `scribe.PROMPT_VERSION` and whether it
-was simulated. While the physician talks, the screen asks for a provisional draft (`/process?provisional=true`): shown
+was simulated. While the physician talks, with the offline parser only (each look would cost money with Claude), the screen asks for a provisional draft (`/process?provisional=true`): shown
 as "Provisional", never stored, never signable; "Done" makes the stored draft that Sign must name (`draft_version`).
 Either way `scribe.check()` re-applies the coding rules in code (laterality modifier on lateral procedures,
 valid visit code, NCCI pairs) and `/sign` refuses a claim that fails them.
@@ -129,6 +129,26 @@ needs a build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`). `.github/workflows/ehr-
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
 untouched); to block merging on a failure they are required status checks of the default branch (branch protection).
 Speed: `python bench.py` (5,000 synthetic patients, 20 visits; medians per step).
+
+
+## Connecting Claude (off until somebody does this)
+
+Claude can do two things here: write the draft of the note (`SCRIBE_PROVIDER=anthropic`, `claude-sonnet-5-5`) and hold the assistant's conversation at the bottom of every page (`ASSISTANT_PROVIDER=anthropic`,
+`claude-opus-5-6`). To connect it on the computer where the backend runs:
+
+1. Make an account in the Claude Console (https://platform.claude.com), buy prepaid credit (from $5; leave automatic reloading off) and create an API key there.
+2. In `ehr/backend`: `python -m app.connect_claude`. It asks for the key without showing it, tries it at no cost and writes it into `.env`, which git ignores. Never put a key into a chat, the repository or the web app.
+3. Put `NEXT_PUBLIC_ASSISTANT=1` into `ehr/web/.env.local` and restart both. `python -m app.connect_claude --off` takes it out again.
+
+**What leaves the clinic.** For a note: the text with names, birthdays, phones and IDs masked. For the conversation: what the person types and what Claude looks up to answer it, WITH names, because it has to find patients.
+Both go to Anthropic, an outside company; Claude Opus 5.6 needs 30 days of data retention there. So: **made-up patients only** until a signed agreement (BAA) is in place. Production refuses to start without `AI_PHI_APPROVED=1`.
+
+**What it may do.** The server holds the key and the instructions (`app/converse.py`). Claude's tools are carried out by the page with the person's own sign-in, so it sees what that person may see, and each look is in
+the access log. It can read, open pages and prepare cards; nothing is stored, signed, billed or sent without a person's press. Every sentence that rests on something found carries a number: the patient's record
+or a clinic list, or a published article (`app/reference_library/`, 44 open access articles; general advice, never about the patient). An eye doctor must read that list before real use.
+
+**What it costs.** By list prices of December 2026, estimated and never measured with a real key: about 2 to 6 cents for a question with a few look-ups, about 2 to 5 cents for a note. `ASSISTANT_DOLLARS_A_DAY` (5) stops the
+conversation for the day; it counts in one server process, so the real limit is the prepaid credit.
 
 ## Public demo (GitHub Pages)
 

@@ -207,8 +207,11 @@ class ClaudeExtractor:
 
     def client(self):
         if self._client is None:
-            import anthropic
-            self._client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=2)
+            from .. import claude_api
+            try:
+                self._client = claude_api.client(TIMEOUT_S)
+            except claude_api.NoKey as exc:
+                raise AmbientError("not_authorized", claude_api.why(exc)[0]) from None
         return self._client
 
     def extract_many(self, todo: list[Utterance], all_utts: list[Utterance], usage: Usage, should_stop=None) -> dict[str, Extraction]:

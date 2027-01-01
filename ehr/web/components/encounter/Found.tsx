@@ -1,5 +1,6 @@
 // The answer to a question in the doctor's own words: the entries of this record that hold those words, each with its day and its place (backend/app/look_up.py).
 // It shows what is written and concludes nothing. A box of a note is shown whole, and a corrected note with its corrections.
+import { AnsLines } from "../assistant/Looks";
 import type { Entry, Kind, Look, May, Need, Short, Since as Changed, Story as Told, StoryPart } from "@/lib/encounter/adapter";
 import { DEMO } from "@/lib/api";
 import { EyeTag } from "@/components/Imaging";
@@ -14,7 +15,7 @@ function Marks({ e }: { e: Marked }) {
   for (const [a, b] of e.marks) { out.push(e.text.slice(at, a), <mark key={a}>{e.text.slice(a, b)}</mark>); at = b; }
   return <>{out}{e.text.slice(at)}</>;
 }
-const Row = ({ e, day }: { e: Entry; day?: boolean }) => <li data-testid="found-row" className={e.other ? "other" : undefined}>{day && e.on && <span className="day">{dateWords(e.on)}</span>} <b>{e.title}</b>{e.other && <span className="muted"> (the other eye)</span>}<br /><Marks e={e} /></li>;
+const Row = ({ e, day }: { e: Entry; day?: boolean }) => <li data-testid="found-row" className={"pair" + (e.other ? " other" : "")}><div>{day && e.on && <span className="day">{dateWords(e.on)}</span>} <b>{e.title}</b>{e.other && <span className="muted"> (the other eye)</span>}</div><div><Marks e={e} /></div></li>;
 /** What the chart and the labels say about a drug, or about each kind of pressure drug. A silent check is said as what it is: compared with these entries, and not with those. */
 const MayHave = ({ m, ask }: { m: May; ask: (q: string) => void }) => {
   const read = [m.compared.allergies.length && `allergies (${m.compared.allergies.join(", ")})`, m.compared.problems.length && `problems (${m.compared.problems.join(", ")})`].filter(Boolean), one = !m.kinds, saidAllergies = (m.said ?? []).filter((x) => x.startsWith("allergy to ")), only = m.rows.length > 0 && m.rows.every((r) => r.allergies_only) && saidAllergies.length < (m.said?.length ?? 0);
@@ -135,7 +136,7 @@ export function Found({ asked, look: l, now, ask, chart, above, outside, beside 
   </>;
   return (
     <div className="found" data-testid="found" data-asked={asked}>
-      {!above && <>{short?.lines.map((x, i) => <p key={i} className="ans">{x}</p>)}<p>You asked: “{asked}”</p></>}
+      {!above && <>{short && <AnsLines lines={short.lines} />}<p className="muted small">You asked: “{asked}”</p></>}
       {meant.map((p) => <p key={p.start} className="warn" data-testid="meant">“{p.heard}” may be a misheard drug. Ask with {p.options.map((o) => <button key={o} type="button" className="mini" onClick={() => ask(asked.slice(0, p.start) + o + asked.slice(p.end))}>{o}</button>)}</p>)}
       {l.read_as.map((r) => <p key={r.said} className="warn" data-testid="read-as">Read “{r.said}” as “{r.as}”.</p>)}
       {l.insurer && <Insurer n={l.insurer} ask={ask} now={now} write={!outside && !DEMO} />}

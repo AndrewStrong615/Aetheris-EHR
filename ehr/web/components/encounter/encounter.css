@@ -459,6 +459,7 @@
 @media (max-width: 1599px) { .ws .actions .codes, .ws .actions .g { display: none; } }
 @media (max-width: 1099px) { .ws .dict:not(.compact) .tx { min-height: 74px; } }
 @media (max-width: 900px) { .ws .paper { padding: 18px 16px 150px; } .ws .actions { bottom: calc(var(--navh) + 10px + env(safe-area-inset-bottom, 0px)); } }
+.ws:has(.helper) .actions { bottom: calc(var(--askb) + var(--askh)); } .ws:has(.helper:not(.off)) .paper { padding-bottom: 210px; }
 @media (max-width: 620px) { .ws .ctx.wide { grid-template-columns: 1fr; } .ws .eyecard { padding: 10px; } .ws .eyes { gap: 8px; } }
 @media (pointer: coarse) { .ws .ctx summary { min-height: 44px; } .ws .ctx .rest > span { line-height: 40px; } .ws .dict.compact .dctl button { min-height: 44px; } }
 
@@ -536,7 +537,7 @@
 .ws .over { container-type: inline-size; } .ws .over table { display: block; width: 100%; font-size: 13px; margin: 6px 0; } .ws .over :is(thead, tbody) { display: block; } .ws .over tr { display: grid; grid-template-columns: 94px 62px 84px minmax(0, 1fr); gap: 0 8px; padding: 5px 0; border-top: 1px solid var(--line2); }
 .ws .over :is(th, td) { display: block; text-align: left; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; } .ws .over th { font: 600 12px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink2); } .ws .over td.only { grid-column: 2 / -1; } .ws .over .plot b.first { left: 12px; transform: none; }
 @container (max-width: 460px) { .ws .over td.did { grid-column: 2 / -1; } .ws .over td.did:empty, .ws .over th:last-child { display: none; } }
-.ws .found h3 { margin: 16px 0 4px; font-size: 14.5px; } .ws .found h4 { margin: 12px 0 2px; font-size: 14.5px; } .ws .found ul { list-style: none; margin: 0; padding: 0; } .ws .found li { padding: 7px 0; border-top: 1px solid var(--line2); overflow-wrap: anywhere; } .ws .found li.other { color: var(--ink2, #5b6472); }
+.ws .found h3 { margin: 16px 0 4px; font-size: 14.5px; } .ws .found h4 { margin: 12px 0 2px; font-size: 14.5px; } .ws .found ul { list-style: none; margin: 0; padding: 0; } .ws .found li { padding: 7px 0; border-top: 1px solid var(--line2); overflow-wrap: anywhere; } .ws .found li.other { color: var(--ink2, #5b6472); } .ws .found li.pair { display: grid; grid-template-columns: minmax(140px, 30%) minmax(0, 1fr); gap: 2px 18px; } .ws .found li.pair b { font-weight: 600; color: var(--muted); } @media (max-width: 760px) { .ws .found li.pair { grid-template-columns: minmax(0, 1fr); } }
 .ws .found .worked { margin: 8px 0 14px; padding: 4px 0 8px; border-bottom: 1px solid var(--line); } .ws .found .sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 28px; } .ws .found .worked p { margin: 6px 0 0; } .ws .found .worked h3 { text-transform: none; letter-spacing: 0; }
 .ws .found .stands { margin-top: 8px; border-top: 1px solid var(--line2); } .ws .found .stands > summary { padding: 11px 0; font-weight: 600; } .ws .found section + .stands { border-top: 0; } .ws .found > .ans { margin: 0 0 4px; font: 600 24px/1.35 var(--sans); overflow-wrap: anywhere; }
 .ws .found .may p { margin: 4px 0 0; } .ws .found .may .stop { font-weight: 500; } .ws .found .may ul { margin-top: 6px; } .ws .found .may li { padding: 10px 0; }
@@ -553,9 +554,12 @@
 .ws .forpt .muted { font-size: 16px; } .ws .forpt .foot { position: sticky; bottom: -20px; margin: 0 -8px -20px; padding: 14px 8px 20px; background: #fff; z-index: 1; } .ws .forpt .yr i.from { transform: none; left: 0; } .ws .forpt .yr i.till { transform: none; right: 0; }
 .ws .shield { position: fixed; inset: 0; z-index: 80; }
 
-/* the assistant: one line with the question box, always in reach; answers open below it, over the page. The dictation is another thing: a card of its own with its own button (Dictation.tsx), and an answer never lies over it */
+/* the assistant: one line with the question box at the bottom of the screen, always in reach (--askh in globals.css = its room); answers and lines that wait for a press open above it, over the page.
+   Between the two stands the bar with Stop, Make the note and Sign (.actions): never under an answer. The dictation is another thing: a card of its own with its own button (Dictation.tsx), and an answer never lies over it */
 .ws .helper { display: contents; }
-.ws .askrow { margin-bottom: 14px; position: sticky; top: max(8px, calc(var(--top) - 8px)); z-index: 17; } .ws .askrow:has([data-menu]) { z-index: 19; } .ws .helper.off .askrow { position: relative; }
+.ws { --askmid: calc(50vw); --askw: min(860px, 100vw - 32px); --acth: 62px; } .ws:is(:has(.actions.none), :not(:has(.actions))) { --acth: 0px; }
+.ws .askrow { position: fixed; z-index: 17; left: var(--askmid); bottom: var(--askb); width: var(--askw); transform: translateX(-50%); } .ws .askrow:has([data-menu]) { z-index: 19; } .ws .helper.off .askrow { width: auto; }
+@media (min-width: 1100px) { .ws:has(.paperlay:not(.closed)) { --askmid: calc(28px + (100vw - 392px) / 2); --askw: min(860px, 100vw - 420px); } .ws[data-stage=before] { --acth: 0px; } }
 .ws .askbar { display: flex; align-items: center; gap: 4px; min-height: 60px; padding: 6px; background: #fff; border: 1.5px solid transparent; border-radius: 999px; box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s; }
 .ws .askbar.live { border-color: var(--bad-line); box-shadow: 0 0 0 4px var(--red-bg), var(--shadow); } .ws .askbar:has(input:focus):not(.live) { border-color: #6b7af0; box-shadow: 0 0 0 5px rgba(110, 120, 246, .14), var(--shadow); }
 .ws .askbar button { flex: none; min-height: 46px; border-radius: 999px; }
@@ -564,14 +568,15 @@
 .ws .askbox input { flex: 1; min-width: 40px; min-height: 46px; border: 0; background: none; font-size: 16.5px; padding: 0 8px; text-overflow: ellipsis; } .ws .askbox input:focus { outline: none; box-shadow: none; }
 .ws .round, .ws .askbar .round, .ws .dotsb { flex: none; display: inline-grid; place-items: center; width: 40px; min-height: 40px; height: 40px; padding: 0; border-radius: 50%; } .ws .dotsb[aria-expanded=true] { background: var(--btn-hover); }
 .ws .askbar .dotsb { margin: 0 4px; min-height: 40px; } .ws .round svg { width: 18px; height: 18px; }
-.ws .askbar { position: relative; } .ws .askbar .menu { position: static; }   /* the menu hangs from the whole line: on a phone it would leave the screen on the left */
+.ws .askbar { position: relative; } .ws .askbar .menu { position: static; } .ws :is(.askbar, .askbox) .menu .pop { top: auto; bottom: calc(100% + 8px); transform-origin: 90% 100%; max-height: 70dvh; overflow: auto; }   /* the menu hangs from the whole line: on a phone it would leave the screen on the left */
 .ws .sechead .dotsb, .ws .who2 .dotsb { width: 36px; height: 36px; min-height: 36px; } .ws .who2 .menu { align-self: flex-start; margin-left: -4px; } .ws .who2 .tmr { line-height: 36px; }
 @media (pointer: coarse) { .ws :is(.round, .askbar .round, .dotsb, .sechead .dotsb, .who2 .dotsb) { width: 44px; height: 44px; min-height: 44px; } .ws .who2 .tmr { line-height: 44px; } }
 /* the dictated words: one quiet line until there are some */
 .ws .askmore { font-size: 14.5px; } .ws .askmore .asst.facts { margin: 0 0 14px; padding: 6px 8px 6px 20px; border-radius: 20px; } .ws .askmore ul.facts li, .ws .askmore .facts ul li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 4px 0; } .ws .askmore .facts .say { flex: 1 1 0; min-width: 200px; } .ws .askmore .facts .acts { margin: 0 0 0 auto; align-items: center; } .ws .askmore .facts li:not(:has(.mini + .mini)) { flex-wrap: nowrap; } .ws .askmore .facts li > .acts { flex: 0 1 auto; }
 .ws .quick { display: flex; flex-wrap: wrap; gap: 8px; } .ws .quick button { min-height: 40px; padding: 0 16px; border-radius: 999px; font-size: 15px; white-space: nowrap; }
-.ws .askzone { position: sticky; top: max(78px, calc(var(--top) + 64px)); z-index: 16; height: 0; } .ws .askzone.beside .askdrop { right: 342px; }
-.ws .askdrop { position: absolute; top: 0; left: 0; right: 0; max-height: var(--room, 60dvh); overflow: auto; background: #fff; border-radius: 28px; box-shadow: var(--float); padding: 20px 26px 22px; animation: drop .32s var(--ease); font-size: 16px; } .ws .askdrop > .round { float: right; margin: -4px -8px 0 12px; }
+.ws .askzone { position: fixed; z-index: 16; left: var(--askmid); bottom: calc(var(--askb) + 72px + var(--acth)); width: var(--askw); transform: translateX(-50%); max-height: calc(100dvh - var(--top) - var(--askb) - 90px - var(--acth)); display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; pointer-events: none; } .ws .askzone > * { pointer-events: auto; } .ws .helper.off .askzone { bottom: calc(var(--askb) + 50px + var(--acth)); }
+.ws .askready { flex: 0 1 auto; min-height: 0; max-height: 62dvh; overflow: auto; border-radius: 24px; background: #fff; box-shadow: var(--float); } .ws .askzone:has(> .askdrop) > .askready { flex-shrink: 0; max-height: 40dvh; } .ws .askready:not(:has(> :not(.sr))) { box-shadow: none; } .ws .askready:has(> .unfold:only-child), .ws .askready:has(> .unfold + .sr:last-child) { background: none; box-shadow: none; } .ws .askready > .cmd { margin: 0; box-shadow: none; } .ws .askready > :is(.asst, .asst.facts, .asst.fixes) { margin: 0; background: none; padding: 12px 18px; } .ws .askready > p { margin: 0; padding: 10px 18px; }
+.ws .askdrop { flex: 0 1 auto; min-height: 120px; max-height: 74dvh; overflow: auto; background: #fff; border-radius: 28px; box-shadow: var(--float); padding: 20px 26px 22px; animation: drop .32s var(--ease); font-size: 16px; } .ws .askdrop > .round { float: right; margin: -4px -8px 0 12px; }
 .ws .askdrop .hearing { margin: 0; font-size: 18px; font-weight: 600; } .ws .askdrop .ans { margin: 0; font: 600 24px/1.35 var(--sans); overflow-wrap: anywhere; text-wrap: balance; } .ws .askdrop .quick + div .ans:first-child { margin-top: 14px; } .ws .askdrop .ans + .ans { margin-top: 4px; font-size: 20px; } .ws .askdrop:has(.asheet) .ans { font-size: 18px; } .ws .askdrop .q { margin: 6px 0 0; }
 .ws .askdrop details { margin-top: 10px; font-size: 14.5px; clear: both; } .ws .askdrop details li { margin: 4px 0; } .ws .askdrop .ready { margin: 6px 0 0; } .ws .askdrop .ready button { margin: 3px 2px; }
 .ws .asheet { margin-top: 14px; border-top: 1px solid var(--line); } .ws .asheet .head { position: sticky; top: -16px; z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; margin: 0 -26px 10px; padding: 10px 14px 10px 26px; background: #fff; border-bottom: 1px solid var(--line2); } .ws .asheet h2 { flex: 1 1 0; min-width: 150px; margin: 0; font: 650 18px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); } .ws .asheet .head .acts { display: flex; align-items: center; gap: 8px; }
@@ -585,16 +590,14 @@
 .ws .asst.fixes { margin: 0 0 14px; padding: 8px 14px; border-radius: 18px; background: var(--teal-tint); font-size: 14.5px; } .ws .asst.fixes p { margin: 4px 0; } .ws .asst.fixes ul { list-style: none; margin: 0; padding: 0; }
 .ws .asst.fixes li button + button { margin-left: 6px; } .ws .asst.fixes li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; padding: 6px 0; } .ws .asst.fixes .say { flex: 1 1 260px; overflow-wrap: anywhere; } .ws .asst.fixes .was, .ws .asst.fixes .gone { color: var(--muted); } .ws .asst.fixes .gone { text-decoration: line-through; }
 .ws:has(.helper) .actions { z-index: 18; }   /* Stop, Make the note and Sign are never under an answer */
-html:has(.helper:not(.off)) { scroll-padding-top: calc(var(--top) + 76px); } .ws:has(.helper:not(.off)) .margin { top: calc(var(--top) + 64px); max-height: calc(100vh - var(--top) - 64px); }
 /* one button at a time in the bar at the bottom, and no bar while it has nothing to say */
 .ws .actions.none, .ws .actions > button.later { display: none; } .ws .actions .why2 button.go, .ws .actions .why2 button.go:hover:not(:disabled) { flex: none; white-space: nowrap; min-height: 34px; padding: 0 14px; background: #f5f6fa; border-color: #f5f6fa; color: var(--brand); font-size: 13.5px; font-weight: 600; } .ws .actions:has(> .later) { padding-right: 7px; padding-left: 18px; }
 @media (pointer: coarse) { .ws .actions .why2 button.go { min-height: 42px; } }
 @media (max-width: 900px) { .ws .actions:has(> .later) .why2 { justify-content: space-between; } .ws .askdrop { padding: 12px 14px 14px; border-radius: 20px; } .ws .asheet .head { margin: 0 -14px 10px; padding: 8px 8px 8px 14px; top: -12px; } }
-@media (max-width: 1279px) { .ws .askzone.beside .askdrop { right: 308px; } }
 /* words are waiting: "Make the note" is the one dark button, the microphone steps back */
 @media (max-width: 760px) { .ws .who2 .tmr { display: none; } .ws .who2 { flex-wrap: wrap; } .ws .who2 .whom { flex: 1 1 calc(100% - 150px); } .ws .who2 .pill { order: 3; margin: -8px 0 0 62px; } .ws .askbox { padding-left: 12px; } .ws .askbox > svg { display: none; } .ws .askbox input { padding: 0 2px; } .ws .askbar .dotsb { margin: 0 2px; } .ws .helper.off .askbar { flex-wrap: wrap; border-radius: 30px; } .ws .helper.off .askbar .tell { order: 3; flex-basis: 100%; font-size: 14px; padding: 0 12px 6px; } .ws .helper.off .askbar > button { flex: 1 1 auto; white-space: nowrap; } .ws .askdrop .ans { font-size: 20px; } }
 /* a low window (a phone held sideways, the page enlarged to 200%): no room for a panel over the page, so it stands in the page */
-@media (max-height: 560px) { .ws .askzone { position: static; height: auto; } .ws .askdrop { position: static; max-height: none; margin: 0 0 12px; } .ws .asheet .head { position: static; } }
+@media (max-height: 560px) { .ws .askrow, .ws .askzone { position: static; transform: none; width: auto; max-height: none; margin: 0 0 12px; } .ws .askdrop, .ws .askready { max-height: none; } .ws .asheet .head { position: static; } }
 /* a phone: names stay in one piece, and while a question is heard only what belongs to it stands in the line */
 @media (max-width: 480px) { .ws .head h1 { font-size: clamp(18px, 5.4vw, 22px); } .ws .askbar.hears .menu { display: none; } .ws .askbar.hears .askbox input { min-width: 0; } .ws .askbar.hears > button { padding: 0 14px; } }
 /* The question box where no visit is open (AskChart.tsx): one quiet line; the answer stands in the page below it, so it covers nothing that has to be read. */
@@ -610,7 +613,7 @@ html:has(.helper:not(.off)) { scroll-padding-top: calc(var(--top) + 76px); } .ws
 .ws .clinic li.grp { padding: 14px 0 2px; border: 0; } .ws .clinic li.grp h3 { margin: 0; font-size: 14.5px; font-weight: 600; }
 /* "Get me ready for today" (GetReady.tsx): below each name what is new, open or not on file */
 .ws .clinic[data-kind=ready] li button { align-items: flex-start; padding: 10px 14px; } .ws .clinic .ready { display: block; margin-top: 4px; } .ws .clinic .ready .part { display: grid; grid-template-columns: 150px 1fr; gap: 12px; margin-top: 4px; } .ws .clinic .ready .part b { font-weight: 600; font-size: 13.5px; line-height: 20px; }
-.ws .clinic .ready .got { display: block; overflow-wrap: anywhere; } .ws.askchart .readybtn { margin: 8px 0 0; }
+.ws .clinic .ready .got { display: block; overflow-wrap: anywhere; }
 .ws .clinic .ready .part[data-label="Urgent or waiting"] b { color: var(--red); }
 @media (max-width: 700px) { .ws .clinic .ready .part { grid-template-columns: 1fr; gap: 0; } }
 
