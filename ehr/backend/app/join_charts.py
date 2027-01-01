@@ -62,13 +62,17 @@ FACES = ("(SELECT patient_id, first_name, last_name, dob, sex, phone FROM patien
          "FROM former_identities f JOIN patients p USING (patient_id) WHERE f.dob = p.dob OR plain_name(f.first_name) = plain_name(p.first_name) OR plain_name(f.last_name) = plain_name(p.last_name))")
 
 
-def others(conn, p: dict, role: str) -> list[dict]:
-    """Charts that look like the same person's, with what no check of this chart knows about. Read for one line: nobody has opened those charts (audit.a_line)."""
-    pid = p["patient_id"]
+def look_alikes(conn, pid) -> list:
+    """The numbers of the charts that look like this patient's own, and nobody has said that they are two people."""
     mine = conn.execute(f"SELECT * FROM {FACES} f WHERE patient_id = %s", (pid,)).fetchall()
     like = conn.execute(f"SELECT * FROM {FACES} f WHERE patient_id <> %(p)s AND dob = ANY(%(d)s) AND NOT {_apart('f.patient_id', '%(p)s::uuid')}",
                         {"p": pid, "d": list({d for m in mine for d in (m["dob"], *patients.slips(m["dob"]))})}).fetchall()
-    found = list({b["patient_id"] for b in like if any(patients.one_person(a, b) for a in mine)})
+    return list({b["patient_id"] for b in like if any(patients.one_person(a, b) for a in mine)})
+
+
+def others(conn, p: dict, role: str) -> list[dict]:
+    """Charts that look like the same person's, with what no check of this chart knows about. Read for one line: nobody has opened those charts (audit.a_line)."""
+    found = look_alikes(conn, p["patient_id"])
     if not found:
         return []
     now = lambda x: (patients.plain(x["first_name"]), patients.plain(x["last_name"]), x["dob"])      # noqa: E731

@@ -159,6 +159,10 @@ POLICY = {
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
+    ("GET", "/arrivals"): {"technician", "provider"},                       # these four: tested in test_machine_pictures
+    ("POST", "/arrivals/file"): {"technician", "provider"},
+    ("POST", "/arrivals/put-aside"): {"technician", "provider"},
+    ("GET", "/arrivals/news"): {"technician", "provider", "admin"},
     ("GET", "/ask-all"): {"provider"}, ("GET", "/get-ready"): {"provider"}, ("GET", "/missing-tests"): {"technician"},
     ("GET", "/encounters/{encounter_id}/missing-tests"): {"provider", "technician", "admin"},      # tested in test_missing_tests
     ("POST", "/assistant/read"): {"provider", "technician", "frontdesk", "biller", "admin"},   # tested in test_reader
@@ -221,6 +225,8 @@ SESSION = {("POST", "/auth/refresh"), ("POST", "/auth/logout"), ("POST", "/auth/
 PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify"), ("POST", "/auth/setup/finish")}
 # Image bytes: no bearer token (an <img> cannot send one); the signed link itself is checked. Tested in test_imaging.
 LINK = {("GET", "/imaging/content/{token}")}
+# An eye machine's own key, no person's sign-in. Tested in test_machine_pictures.
+MACHINE = {("POST", "/machine/pictures"), ("GET", "/machine/worklist")}
 
 
 def routes():
@@ -245,7 +251,7 @@ def heads(env):
 
 
 def test_policy_covers_every_route():
-    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION | LINK
+    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION | LINK | MACHINE
 
 
 def test_every_route_every_role(env, heads):
@@ -535,11 +541,11 @@ def test_rls_blocks_reads_writes_and_forged_rows(env, other):
         tables = [r[0] for r in owner.execute(
             "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' "
             "AND column_name = 'clinic_id'")]
-        # the sign-in counters (migration 010), the sessions (011) and the one-time codes (042) are not readable by the API role at all, not even
+        # the sign-in counters (migration 010), the sessions (011) and the one-time codes (042) and the machines' keys (070) are not readable by the API role at all, not even
         # its own clinic's rows
         hidden = {t for t in tables if not owner.execute("SELECT has_table_privilege('ehr_app', %s, 'SELECT')",
                                                          (t,)).fetchone()[0]}
-        assert hidden == {"auth_attempts", "auth_sessions", "signin_codes"}
+        assert hidden == {"auth_attempts", "auth_sessions", "signin_codes", "machine_keys"}
         tables = [t for t in tables if t not in hidden]
         theirs = {t: owner.execute(f"SELECT count(*) FROM {t} WHERE clinic_id = %s", (other["clinic"],)).fetchone()[0]
                   for t in tables}
