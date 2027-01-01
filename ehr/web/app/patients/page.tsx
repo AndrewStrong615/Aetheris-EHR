@@ -64,7 +64,7 @@ function List() {
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
 
   const met = useRef(false); met.current ||= !!came && all.some((x) => x.key === came); const over1 = !!came && settled && !lost && !met.current, reached = useRef(false);
-  useEffect(() => { reached.current = met.current; });      // brought into sight once, never again when a list is read anew
+  useEffect(() => { reached.current ||= come.current && met.current; });      // it stands on the page, not only in an answer; brought into sight once, never again when a list is read anew
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
   const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${day}`, [shown, show] = useState(0);
