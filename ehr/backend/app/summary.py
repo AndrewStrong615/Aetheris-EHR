@@ -402,8 +402,8 @@ def _drop_sheet(page: dict, plan: str | None, follow_up: str | None, assessment:
     lines = [{"name": m["name"], "eye": m["eye"], "how": m["how"], "drugs": _drugs(m["name"]), "on": m["status"] != "Stop", "new": m["status"] in drop_schedule.TODAY, "changed": m["status"] == "Changed"} for m in page["medicines"] if m["name"] in here]
     today, said = drop_plan.Plan(lines), lambda t: [plain(x, True) for x in _whole(t)]
     back = said(follow_up)                                                   # the box for it holds fragments: "4 months", "tomorrow"
-    loose = [x for x in said(plan) if not today.understands(x)] + [x for i, x in enumerate(back) if not any(today.understands(f"{lead}{x}") for lead in (("", "return ", "return in ") if not i else ("",)))] \
-        + [x for x in said(assessment) if not drop_plan.names_diseases(x) and not today.understands(x)]
+    loose = [x for i, x in enumerate(said(plan)) if not today.understands(x, first=not i)] + [x for i, x in enumerate(back) if not any(today.understands(f"{lead}{x}") for lead in (("", "return ", "return in ") if not i else ("",)))] \
+        + [x for x in said(assessment) if not today.assesses(x)]
     # "Skip the night dose." of an earlier visit still holds for a line that stood there then, until a later visit says its directions again
     earlier, restated = None, set(today.restated)
     for day, until, sentences in old:

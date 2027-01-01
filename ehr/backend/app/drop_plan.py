@@ -11,7 +11,7 @@ In one sentence an instruction may stand behind a state, never behind what is to
 import functools
 import re
 
-from app import cds, coding, drop_schedule
+from app import cds, coding, drop_schedule, med_list
 
 _BOTH = r"(?:, and |, | and | & | plus )"      # between medicines: "timolol or brimonidine" and "timolol/latanoprost" are not two of them
 _N = r"(?:\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a few)"
@@ -31,7 +31,7 @@ def _some(words: str) -> str:
 
 
 _TEST = r"(?:(?:new|baseline|repeat|serial|routine|full|complete|comprehensive|annual|yearly) )*" + _some("""oct, hvf, visual field, visual fields, field, fields, 24-2, 10-2, 30-2, macula, macular, optic nerve, nerve, nerves, rnfl, gcc, disc, fundus, photo, photos, photography, test, testing, tests, imaging, scan, scans, exam, eye exam, examination, dilated, undilated, dfe,
-slit lamp, iop, pressure, pressures, intraocular, eye pressure, check, gonioscopy, gonio, pachymetry, biometry, a-scan, b-scan, ultrasound, refraction, mrx, topography, tomography, fluorescein angiogram, angiogram, fa, icg, ffa, oct-a, octa, schirmer, tear osmolarity, specular microscopy, cell count, vision, acuity,
+slit lamp, iop, pressure, pressures, intraocular, eye pressure, check, gonioscopy, gonio, pachymetry, biometry, a-scan, b-scan, ultrasound, refraction, cycloplegic, dilation, axial length, mrx, topography, tomography, fluorescein angiogram, angiogram, fa, icg, ffa, oct-a, octa, schirmer, tear osmolarity, specular microscopy, cell count, vision, acuity,
 labs, lab, blood work, bloodwork, blood test, blood tests, cbc, esr, crp, ace, lysozyme, hla-b27, rpr, fta, quantiferon, ana, rf, a1c, hemoglobin, lyme, syphilis, tb, chest x-ray, oct mac, mac, vf, va, bcva, bp, ct, mri, mra, orbits, orbit, brain, head, culture, cultures, corneal, cornea, diabetic, retinal, retina, glaucoma, glasses, contact lens, contact lenses, fitting, evaluation, re-evaluation, reassessment, post-op, postop, post op, visit, results, result""")
 _DISEASE = _some("""glaucoma, poag, ntg, pacg, pxf, pxg, pds, ohtn, ocular hypertension, open angle, open-angle, primary, secondary, normal tension, narrow angle, narrow angles, angle closure, pseudoexfoliation, pigmentary, suspect, suspects, cataract, cataracts, nuclear sclerosis, nuclear, cortical, posterior subcapsular, psc, ns, sclerotic,
 dry eye, dry eyes, syndrome, disease, keratoconjunctivitis sicca, mgd, meibomian gland dysfunction, blepharitis, ocular rosacea, rosacea, conjunctivitis, allergic, bacterial, viral, giant papillary, keratitis, infectious, marginal, punctate, herpetic, herpes simplex, herpes zoster, zoster, corneal, conjunctival, cornea, abrasion, ulcer, erosion, recurrent, foreign body, keratoconus, fuchs,
@@ -40,8 +40,7 @@ amd, armd, dry, wet, exudative, nonexudative, non-exudative, neovascular, age-re
 refractive error, amblyopia, strabismus, esotropia, exotropia, esophoria, exophoria, diplopia, migraine, pseudophakia, pseudophakic, pco, posterior capsular opacity, capsular, opacity, opacification, hypertensive, optic neuropathy, optic, neuropathy, neuritis, papilledema, inflammation, postoperative, post-op, postop, mild, moderate, severe, early, advanced, mild stage, moderate stage, severe stage, stage, indeterminate, low risk, high risk,
 allergies, ocular allergies, seasonal, cell, cells, flare, lul, lll, rul, rll, acute, chronic, bilateral, unilateral, visually significant, type 1, type 2""") + r"(?:(?: with| without| and)(?: no)? (?:macular edema|neovascularization|retinopathy|blepharitis|dry eyes?|cataracts?|glaucoma|inflammation|edema|retinal tears?|tears?|detachment|hemorrhage))?"
 # What is watched, and what no drop on a list is for. "Ocular hypertension, observe." beside timolol may mean that the timolol is over.
-_WATCHED = r"(?:(?:mild|early|moderate|trace) )*" + _some("""cataract, cataracts, nuclear sclerosis, drusen, dry amd, pvd, vitreous detachment, posterior vitreous detachment, posterior, vitreous, floaters, erm, epiretinal membrane, lattice, lattice degeneration, ptosis, dermatochalasis, pinguecula, pingueculae, pterygium, nevus, choroidal nevus, pco, posterior capsular opacity, guttae,
-macular, chrpe, strabismus, myopia, presbyopia, refractive error""")
+_WATCHED = r"(?:(?:mild|early|moderate|trace) )*" + _some("""cataract, cataracts, nuclear sclerosis, drusen, dry amd, pvd, vitreous detachment, posterior vitreous detachment, posterior, vitreous, floaters, erm, epiretinal membrane, lattice, lattice degeneration, dermatochalasis, nevus, choroidal nevus, pco, posterior capsular opacity, macular, chrpe""")
 _STATUS = (r"(?:(?:is |are |remains? |looks? |was |were |still |now |currently |very |well |clinically |much |overall |mildly )*(?:stable|unchanged|normal|good|fine|excellent|great|better|controlled|well[- ]controlled|uncontrolled|above (?:goal|target)|not at (?:goal|target)|at goal|at target|on target|improv(?:ed|ing)|resolv(?:ed|ing)|healed|healing(?: well| nicely)?|quiet|doing (?:well|great)|not visually"
            r" significant|visually significant|within normal limits|inactive|no progression|without progression)(?: today| and (?:stable|unchanged|quiet|at goal))?)")
 _READ = r"(?:(?:is |are |was |were |look |looks )*(?:reviewed|done|obtained|reliable|full|pending|sent|drawn|negative)(?: today| and (?:stable|unchanged|normal|reliable|full))*)"      # of a test only: "done" beside a drop is the drop
@@ -60,10 +59,10 @@ _DONE = r"(?:(?:, )?(?:\d+ (?:spots|shots|burns)|no complications?)|(?:was |were
 _OFTEN = r"(?:(?:once|twice|(?:2|3|4|two|three|four) times) (?:a|per|each) day|(?:once |twice )?daily|every day|at bedtime|at night|nightly|every (?:night|morning|evening)|in the (?:morning|evening)|while sleeping|when sleeping|(?:for )?\d+ (?:minutes|min)|[1-6] ?x ?(?:/ ?|a |per )?(?:day|daily)|often|regularly|as needed|prn|full[- ]time|outdoors|at home|when outside)"
 _CARE = _some("""warm compresses, warm compress, hot compresses, cool compresses, cool compress, cold compresses, lid hygiene, eyelid hygiene, lid scrubs, eyelid scrubs, lid scrub, lid wipes, lid massage, baby shampoo, hypochlorous acid, eye shield, shield, amsler grid, amsler, areds 2, areds2, areds, areds vitamins, omega 3, omega-3, omega 3 fish oil, omega-3 fish oil, fish oil, fish oil supplements,
 sunglasses, uv protection, hat, protective eyewear, polycarbonate glasses, glasses, new glasses, reading glasses, readers, bifocals, humidifier, blink breaks, blinking, screen breaks, 20-20-20 rule, hydration, artificial tears as needed, preservative-free tears as needed, preservative free tears as needed, preservative-free artificial tears as needed, preservative free artificial tears as needed,
-pf tears as needed, lubricating drops as needed, tears as needed, tears prn, artificial tears prn, at prn, ats prn, at as needed, ats as needed, full time glasses, full-time glasses, glasses full time, preservative-free tears prn, pf tears prn, lubricating drops prn, omega 3s, omega-3s, blood sugar control, good blood sugar control, glucose control, blood pressure control, good control, smoking cessation, hand washing, handwashing, hand hygiene, leafy greens, healthy diet, head of bed elevated, sleep with head elevated, face down positioning""")
+pf tears as needed, lubricating drops as needed, tears as needed, tears prn, artificial tears prn, at prn, ats prn, at as needed, ats as needed, full time glasses, full-time glasses, glasses full time, preservative-free tears prn, pf tears prn, lubricating drops prn, omega 3s, omega-3s, omega 3 supplements, omega-3 supplements, blood sugar control, good blood sugar control, glucose control, blood pressure control, good control, smoking cessation, hand washing, handwashing, hand hygiene, leafy greens, healthy diet, head of bed elevated, sleep with head elevated, face down positioning""")
 _AVOID = _some("""heavy lifting, lifting, bending, straining, strenuous activity, strenuous exercise, exercise, eye rubbing, rubbing, rub, rubbing eyes, rubbing the eye, rubbing the eyes, rubbing eye, rub the eye, rub eyes, swimming, swim, pools, hot tubs, water in the eye, cl wear, cls, asthma, heart block, copd, makeup, make-up, eye makeup, mascara, contact lens wear, contact lens, contact lenses, contacts, lens wear, driving, drive, allergens, pets, dust, smoking, smoke,
 dr, npdr, dme, csme, cme, sharing towels, share towels, towels, touching the eye, touch the eye, dusty environments, wind, fans, air travel, flying, retinopathy, diabetic retinopathy, macular edema, neovascularization, holes, retinal tears, retinal tear, breaks, detachment, retinal detachment, holes or tears, surgery, surgery needed, infection, progression, complications, questions""")
-_TOPIC = _some("""risks, risk, benefits, benefit, alternatives, options, treatment options, precautions, warning signs, warnings, signs, symptoms, signs and symptoms, return, retinal detachment, rd, endophthalmitis, infection, glaucoma, cataract, cataracts, macular degeneration, diabetes, dry eye, disease, diagnosis, prognosis, natural history, findings, results, test results, photos, importance, compliance, adherence, follow-up, follow up, drop technique,
+_TOPIC = _some("""risks, risk, benefits, benefit, alternatives, options, treatment options, precautions, warning signs, warnings, signs, symptoms, signs and symptoms, return, retinal detachment, rd, endophthalmitis, infection, glaucoma, cataract, cataracts, macular degeneration, diabetes, dry eye, disease, diagnosis, prognosis, natural history, findings, results, test results, photos, importance, compliance, adherence, follow-up, follow up, flashes and floaters, drop technique,
 drop instillation technique, side effects, surgery, cataract surgery, laser, slt, procedure, injection, injections, vision loss, driving, glasses, contact lens hygiene, hygiene, hand washing, contagious nature, smoking cessation, blood sugar control, diet, in detail, at length, the, of, with, for, patient, family, the patient, daughter, son, wife, husband, mother, again, long-term, blindness, condition, plan, treatment plan,
 realistic expectations, risks of not treating, risks of steroids, bleeding, loss of vision, need for more surgery, need for additional surgery, questions, technique,
 importance of using drops every day, importance of using the drops every day, importance of taking drops every day, importance of daily drops, importance of drops, angle closure, all""")
@@ -74,7 +73,7 @@ _forms = lambda *forms: [re.compile(rf"(?:{form})[ .!;]*") for form in forms]
 _STATE = _forms(
     rf"{_TEST}(?: {_EYE})?(?: today)? (?:{_STATUS}|reviewed|full)(?: {_EYE})?",
     rf"(?:iops?|pressures?|eye pressures?|intraocular pressures?)(?: {_EYE})?(?:,? {_MMHG})?(?: {_STATUS})?(?: {_EYE})?",
-    rf"(?:history of |status post |s/p )?{_DISEASE}(?: {_EYE})?(?: (?:after|following|post) (?:{_LASER}|cataract))?(?:,? {_STATUS})?(?: {_EYE})?(?:,? (?:monitor|will monitor|follow)(?: {_WHEN})?)?",
+    rf"(?:history of |status post |s/p |stable )?{_DISEASE}(?: {_EYE})?(?: (?:after|following|post) (?:{_LASER}|cataract))?(?:,? {_STATUS})?(?: {_EYE})?(?:,? (?:monitor|will monitor|follow)(?: {_WHEN})?)?",
     rf"(?:observe |watch |monitor |follow )?{_WATCHED}(?: {_EYE})?(?:,? {_STATUS})?(?:(?:,|:| -)? (?:observe|observation|watch|no treatment needed|no treatment|no intervention)(?: {_WHEN})?)?",
     r"wound (?:is |looks )?(?:secure|closed|sealed|stable|intact)",
     rf"(?:no |mild |possible )?progression on {_TEST}(?: {_EYE})?",
@@ -95,8 +94,8 @@ _ASIDES = _forms(
     # care that is no medicine
     rf"(?:(?:start|continue|recommend|recommended|do|use|wear|begin|add|resume|try|consider|encouraged?|with|advised|update|updated) )?(?:an? |the |with )?{_CARE}(?: {_EYE})?(?: {_OFTEN})*(?: {_EYE})?(?: for {_SPAN})?",
     rf"(?:(?:new|updated?) )?(?:glasses|spectacles?|contact lens(?:es)?)(?: (?:rx|prescription))?(?: (?:was |were )?(?:given|updated|provided|released|today|dispensed))*|(?:updated?|new|gave|release) (?:glasses|spectacle|contact lens) (?:rx|prescription)",
-    rf"(?:no|avoid|do not|don't|stop|quit)(?: any)? {_AVOID}(?:{_JOIN}(?:no |avoid )?{_AVOID})*(?: {_EYE})?(?: (?:for {_SPAN}|until (?:healed|seen|the next visit|next visit|cleared|resolved)))?",
-    r"wash hands(?: (?:often|frequently|well))?|blink (?:often|more)|quit smoking|stop smoking|may (?:resume|return to) (?:normal activities|normal activity|work|school)|may sting(?: at first| a little)?|(?:it )?(?:takes|may take|can take) \d+(?: to \d+)? (?:weeks|months) to work|sleep with (?:the )?shield(?: on)?",
+    rf"(?:no|avoid|do not|don't|stop|quit|denies)(?: any)? {_AVOID}(?:{_JOIN}(?:no |avoid )?{_AVOID})*(?: {_EYE})?(?: (?:for {_SPAN}|until (?:healed|seen|the next visit|next visit|cleared|resolved)))?",
+    r"shake (?:the bottle |it )?well(?: before use)?|wash hands(?: (?:often|frequently|well))?|blink (?:often|more)|quit smoking|stop smoking|may (?:resume|return to) (?:normal activities|normal activity|work|school)|may sting(?: at first| a little)?|(?:it )?(?:takes|may take|can take) \d+(?: to \d+)? (?:weeks|months) to work|sleep with (?:the )?shield(?: on)?",
     # talk, letters, referrals
     rf"(?:{_TALKED}|went over|gave|talked about|counsel|educate)(?: on| about)? {_TOPIC}(?:{_JOIN}{_TOPIC})*(?: (?:today|{_TALKED}))*|{_TOPIC}(?:{_JOIN}{_TOPIC})* (?:was |were )?{_TALKED}(?: (?:today|again|with (?:the )?(?:patient|family)))*",
     r"(?:the )?(?:patient|pt|she|he|they|family|daughter|son|wife|husband)?(?: |^)?(?:understands?|understood|agrees?|agreed|voiced understanding|voices understanding|verbalized understanding|wishes to proceed|is aware|reassured|consents?|consented)(?: (?:and agrees|and understands|to|with))*(?: (?:the|this))?(?: plan)?|(?:all )?questions (?:were )?answered",
@@ -111,10 +110,18 @@ _ASIDES = _forms(
 # An operation that is still to come, beside drops prescribed today: nobody knows whether they begin before it or after it
 _OPERATION = re.compile(rf"(?:(?:plan|plan for|schedule|scheduled|scheduled for|proceed with|recommend|book|continue|needs|will schedule|will need|for|refer for) )?{_LASER}(?: {_EYE})?(?: (?:scheduled|planned))?(?: {_WHEN})?[ .!]*")
 
-_AHEAD = re.compile(r"\b(?:surgery|surgeon|phaco\w*|ceiol|ce/iol|cataract extraction|trabeculectomy|tube shunt|vitrectomy|migs|istent|post[- ]?op\w*|pod)\b")
-_BEHIND_US = re.compile(rf"\b(?:discussed|declines|declined|explained|risks|deferred|no|avoid|today|done|performed|well|stable|healing)\b|\b(?:day|week|month) \d|\b(?:pod|postop|post-op) ?#?\d|\bs/p\b|status post|after")
-_TEARS = re.compile(r"\b(?:tears|ats?|lubricat\w*|refresh|systane|gel|ointment)\b")
+# An operation, and a laser. Beside drops that are used around one, every sentence about it stops the sheet unless the operation is surely over or not wanted: do they begin before it or after it?
+_SURGERY = re.compile(r"\b(?:surger\w*|surgeon|surgical|proceed|phaco\w*|ceiol|ce/iol|extraction|trabeculectomy|tube shunt|vitrectomy|migs|istent|blepharoplasty|repair|excision|consent\w*|biometry|a-scan|axial|iol (?:calc\w*|master)|post[- ]?op\w*|pod)\b")
+_A_LASER = re.compile(r"\b(?:slt|alt|lpi|laser|iridotomy|yag|capsulotomy|prp|photocoagulation|retinopexy|injections?)\b")
+_OVER = re.compile(r"\b(?:declines?|declined|deferred?|performed|completed|tolerated|uncomplicated|stable|healing|healed|s/p|status post|after|following|doing (?:well|great)|no|not|avoid|no longer)\b|\bdone\b")
+_POSTOP = re.compile(r"\b(?:pod|post[- ]?op\w*)\b")
+_SOON = re.compile(rf"\b(?:next|tomorrow|today|tonight|in {_N}|this (?:week|month)|on|scheduled?|{_DAYNAME})\b")
+_AROUND = {"prednisolone", "difluprednate", "loteprednol", "fluorometholone", "dexamethasone", "rimexolone", "moxifloxacin", "ofloxacin", "gatifloxacin", "ciprofloxacin", "besifloxacin", "levofloxacin", "tobramycin", "gentamicin", "polymyxin", "trimethoprim",
+           "neomycin", "erythromycin", "bacitracin", "azithromycin", "ketorolac", "bromfenac", "nepafenac", "diclofenac", "flurbiprofen"}      # antibiotics, steroids, NSAIDs: for a course, and around an operation
+_TEARS = re.compile(r"tears\b|\b(?:ats?|lubric\w*|refresh\w*|systane\w*|gel|ointment|genteal|blink|optive|soothe|retaine|ivizia|oasis|carboxymethyl\w*|hypromellose|propylene|polyethylene|polyvinyl|glycerin|hyaluron\w*|dextran)\b")
 _HEADING = re.compile(rf"(?:next|follow[- ]?up|future)? ?(?:visit|appointment|exam)|back|{_WHEN}|later|then|if .*")      # alone on its line it is the heading of what follows
+_FOR_PRESSURE = r"(?:(?:primary )?open[- ]angle )?(?:glaucoma|poag|ntg|ohtn|ocular hypertension|eye pressure|pressure|iop)"
+_FOR = r"(?:dry eyes?|blepharitis|amblyopia|myopia|(?:anterior )?uveitis|iritis|(?:bacterial |allergic |viral )?conjunctivitis|(?:ocular |eye )?allergies|(?:corneal )?abrasion|cme|inflammation|infection)"
 _MEDS = r"(?:(?:eye ?)?drops?|eyedrops|gtts?|meds?|medications?|medicines?|agents?|bottles)"
 _KIND = r"(?:(?:the|his|her|their|your|current|present|same|existing|of|glaucoma|post-op|postop|eye|pressure|topical|prescribed) )*"
 _ALL = re.compile(rf"(?:(?:cont|continue|continues|continuing|keep|stay on|remain on|maintain|refill|refilled) )(?:with |on |using )?(?:all {_KIND}{_MEDS}|all|{_KIND}(?P<n>both|two|three|four|five|[2-5])? ?{_KIND}(?:{_MEDS}|regimen|treatment|management|therapy|plan|care))(?: (?P<side>{_EYE}))?(?: (?:as before|as prescribed|as directed|unchanged|the same|as is|for now|refilled))*[ .!]*"
@@ -137,9 +144,9 @@ _INJECTION = re.compile(rf"(?:(?:continue|plan|consider|schedule|repeat|monthly|
 # An assessment is not written in forms: it names diseases. It says nothing about drops only if every word is one of the official list of eye diseases or of these, and none is a word of time, amount or treatment ("Left is fine without.", "Mornings only", "peel back one agent").
 _MORE_WORDS = set("""glaucoma poag ntg pacg pxf pxg pds ohtn oht coag cataracts nsc psc ns cs csme dme cme mgd dry des amd armd erm pvd npdr pdr bdr dr crvo brvo crao brao csr vmt rd rrd pco pciol iol pseudophakic phakic aphakic keratoconus hzo hsv vzv gca mild moderate severe early advanced stage
 iop iops pressure pressures vision va bcva cct cdr c/d cup cupping disc discs nerve nerves rnfl gcc oct hvf vf field fields angle angles open narrow thin thinning edema fluid drusen scar scarring defect defects cell cells flare hemorrhage hemorrhages heme tear tears nevus guttae dystrophy
-is are was the a an and or of with in to due from at goal target stable controlled well-controlled well uncontrolled quiet improved improving improvement resolved resolving healed healing worse worsening progressing progression progressive visually significant symptomatic asymptomatic good excellent normal likely possible probable
-suspect suspected suspects risk high low hx s/p status post phaco ce/iol ceiol slt lpi yag prp ppv trabeculectomy tube shunt surgery right left both eye eyes each od os ou bilateral unilateral recent new old chronic acute recurrent type diabetes diabetic mellitus more than active healthy exam suspicious lesion lesions rule out basal""".split())
-_TELLS = set("""acting active affected after aftercare agents agonist all alternating also analogues apply artificial aspirin being by can change changes classified combined complete completed condition conditions current day decreased delayed different discomfort double drainage drug drugs during effect elsewhere encounter except failed failure
+is are was the a an and or of with in at goal target stable controlled well-controlled well uncontrolled quiet improved improving improvement resolved resolving healed healing worse worsening progressing progression progressive visually significant symptomatic asymptomatic good excellent normal likely possible probable
+suspect suspected suspects risk high low hx s/p status post phaco ce/iol ceiol slt lpi yag prp ppv trabeculectomy tube shunt surgery right left eye eyes od os ou bilateral unilateral recent new old chronic acute recurrent type diabetes diabetic mellitus more than active healthy exam suspicious lesion lesions basal""".split())
+_TELLS = set("""hypotony responder excess perforation acetate both each to from out break each acting active affected after aftercare agents agonist all alternating also analogues apply artificial aspirin being by can change changes classified combined complete completed condition conditions current day decreased delayed different discomfort double drainage drug drugs during effect elsewhere encounter except failed failure
 fitting follow following for fully hormone if increased induced inhaled initial injectable insulin intermittent light long management medical minor mild- need night not off on one only other part partial partially parts poisoning position procedure prolonged provided receptor regular releasing replacement requiring rejection round routine same screening selection selective
 should simple simultaneous single site spot steroid steroids glucocorticoids still storage subsequent surveillance swimming synthetic than that therapy these they third those toxic treated treatment triggered underdosing up use usa vitamin water who without testing test""".split())
 
@@ -151,7 +158,7 @@ def _disease_words() -> frozenset:
 
 def names_diseases(sentence: str) -> bool:
     """Does this sentence of an assessment hold nothing but the names of diseases and how they are?"""
-    words = re.findall(r"[^\s,.;:()]+(?:\.\d+)?", re.sub(r"^\W*\d{1,2}[.)]\s+|\btype [12]\b|[<>=]", " ", sentence.lower()))
+    words = re.findall(r"[^\s,.;:()]+(?:\.\d+)?", re.sub(r"^\W*\d{1,2}[.)]\s+|\btype [12]\b|[<>=]|\bboth eyes\b|\b(?:due|secondary) to (?=[a-z]{4})(?!both|each)|\brule out\b", " ", sentence.lower()))
     return all(w in _disease_words() or all(x in _disease_words() for x in w.split("-")) or re.fullmatch(r"[1-4]\+|[1-5]\d|20/\d{2,3}|0?\.\d{1,2}|[a-z]\d\d[\w.]*|[#-]", w) for w in words)
 
 
@@ -167,15 +174,17 @@ class Plan:
         self.restated = set()                                                # lines whose directions were said again in full
         self.names = {" ".join(m["words"]): m["drugs"] for m in self.lines}
 
-    def understands(self, sentence: str) -> bool:
-        """`sentence` with the doctors' shorthand written out (summary.plain)."""
+    def understands(self, sentence: str, first: bool = False) -> bool:
+        """`first`: it opens the plan. `sentence` with the doctors' shorthand written out (summary.plain)."""
         text = re.sub(r"\s+", " ", sentence.lower().replace("\u2019", "'")).strip()
         if len(text) > 400:
             return False
         heading = text.rstrip().endswith((":", "-"))
         text = _LEAD.sub("", text).strip(" .!;:-")
-        self.said = []
+        self.said, self.first, self.text, self.sides = [], first, text, set()
         text = self._with_drugs(text)
+        if not self.old and "<" not in text and re.search(r"\b(?:suspects?|ohtn|ocular hypertension|hypertensive)\b.*\b(?:monitor\w*|follow|watch)\b", text):
+            return False                                                     # "Ocular hypertension, monitor.": with the drops, or instead of them?
         cuts = [(0, 0)] + [(m.start(), m.end()) for m in _CUT.finditer(text)] + [(len(text), len(text))]
         if len(cuts) > 40:
             return False
@@ -210,7 +219,7 @@ class Plan:
                         elif m := _FORMS.match(text, end):
                             form, end = "ointment" if m[1] in ("oint", "ung") else m[1], m.end()
                     out.append(text[at:start] + f"<{len(self.said)}>")
-                    self.said.append((frozenset(drugs), strength, form))
+                    self.said.append((frozenset(drugs), strength, form, flat))
                     at = end
                     while i < len(words) and words[i].start() < end:
                         i += 1
@@ -227,24 +236,33 @@ class Plan:
             return None                                                      # only what goes on anyway may stand here: "Return in 4 months, continue latanoprost"
         drops = sum(m["on"] for m in self.lines)
         if (m := _ALL.fullmatch(x)) or (m := _ON.fullmatch(x)):
-            if m.re is _ALL and any(m["changed"] for m in self.lines):       # "Continue drops", and one of them was changed today: the plan or the prescription is wrong
+            if m.re is _ALL and any(l["changed"] or l["new"] and not self.old and re.match(r"(?:no|same)\b|.*\bunchanged\b", x) for l in self.lines):       # "Same drops", and one of them is new today: the plan or the prescription is wrong
                 return None
             if said := m.groupdict().get("drugs"):                           # "at goal on latanoprost", and there are two: is the other one over?
                 meant = {self._key(d) for d in re.findall(r"\d+", said)}
-                return "" if self.old or meant == {m["drugs"] for m in self.lines if m["on"]} else None
+                stood = {m["drugs"] for m in self.lines if m["on"] and not m["new"]}
+                return "" if self.old or meant <= {m["drugs"] for m in self.lines if m["on"]} and stood <= meant else None
             if m.re is _ALL and not self.old and (re.search(r"\b(?:drop|med|medication|medicine|agent)\b", x) and drops > 1 or m["side"] and any(l["on"] and l["eye"] != drop_schedule._SIDES.get(re.sub(r"^(?:(?:in|of|on|to|for) )?(?:the |her |his )?", "", m["side"]), "both eyes") for l in self.lines)):
                 return None                                                  # "his drop", and there are two; "in the right eye", and one is for both
             return "" if not m["n"] or self.old or _COUNT[m["n"]] == drops else None
         if "<" not in x:
             if kind := self._aside(x):
+                self.sides |= {drop_schedule._SIDES[m[1]] for m in re.finditer(r"\b((?:right|left|both|each) eyes?|o[dsu])\b", x) if m[1] in drop_schedule._SIDES}
                 return "" if kind == "state" and before != _LATER else _LATER
-            return before if before and before != _LATER and (m := _MORE.fullmatch(x)) and self._instruction(before, m["rest"], "on") else None
+            # "and twice a day left eye". An eye alone is not understood: "Stop prednisolone right eye and left eye."
+            return before if before and before != _LATER and (m := _MORE.fullmatch(x)) and drop_schedule.read(m["rest"], None) and self._instruction(before, m["rest"], "on") else None
         if (m := _INJECTION.fullmatch(x)) and self._key(re.search(r"\d+", m["drugs"])[0]) <= _INJECTED:
             return _LATER
         if not (m := _DO.fullmatch(x)):
             return None
         if before is not None and not (m["begin"] or m["on"] or m["move"] or m["end"] or m["swap"]) and drop_schedule.read(m["rest"].strip(" ,:"), None) is None:
             return None                                                      # "Stop Vigamox and Acular": the second one has no verb of its own
+        if self.sides and not self.old and not re.search(rf"\b{_EYE}\b", m["rest"]):      # "IOP 28 right eye, add timolol", and the line says left eye
+            named = {m["eye"] for d in re.findall(r"\d+", m["drugs"]) for m in self.lines if m["on"] and m["drugs"] == self._key(d)}
+            both = {"right eye", "left eye"}
+            wide = lambda sides: both if "both eyes" in sides else set(sides)
+            if not (wide(named) <= wide(self.sides) or m["on"] and wide(named) & wide(self.sides)):
+                return None
         verb = next((k for k in ("begin", "on", "move", "end", "swap") if m[k]), "on")
         if before == _LATER and not self.old and any(l["new"] and l["drugs"] == self._key(d) for d in re.findall(r"\d+", m["drugs"]) for l in self.lines):
             return None
@@ -253,12 +271,30 @@ class Plan:
     def _aside(self, x: str) -> str | None:
         if _TEARS.search(x) and any(m["on"] and _TEARS.search(m["name"].lower()) for m in self.lines):
             return None                                                      # "Tears as needed.", and the line says four times a day
-        new = not self.old and any(m["new"] for m in self.lines)
-        if new and _AHEAD.search(x) and not _BEHIND_US.search(x):
-            return None                                                      # do the new drops begin before the operation or after it?
+        if self._operation_ahead(x) or self._course_over(x):
+            return None
         if any(form.fullmatch(x) for form in _STATE):
             return "state"
-        return "aside" if any(form.fullmatch(x) for form in _ASIDES) or not new and _OPERATION.fullmatch(x) else None
+        return "aside" if any(form.fullmatch(x) for form in _ASIDES) or _OPERATION.fullmatch(x) else None
+
+    def _operation_ahead(self, x: str) -> bool:
+        """Do the drops begin before it or after it? Asked for a drop prescribed today, and for antibiotics, steroids and NSAIDs always."""
+        if self.old or not any(m["on"] and (m["new"] or m["drugs"] & _AROUND) for m in self.lines):
+            return False
+        if _SURGERY.search(x):
+            return not (_OVER.search(x) or self.first and _POSTOP.search(x) and re.search(r"\d", x))      # "Post-op day 1." opens the plan of that day; further on, or in the box for the next visit, it is still to come
+        return bool(_A_LASER.search(x) and _SOON.search(x) and not _OVER.search(x))
+
+    def _course_over(self, x: str) -> bool:
+        """"Iritis resolved.", and the steroid is still on the list: is it over, too?"""
+        if not self.old and re.search(r"\bhypertension (?:\w+ )?resolved\b", x):
+            return True
+        return not self.old and bool(re.search(r"(?<!until )(?<!when )(?<!once )(?<!if )(?<!not )\b(?:resolved|healed|inactive)\b", x)) and any(m["on"] and m["drugs"] & _AROUND for m in self.lines)
+
+    def assesses(self, sentence: str) -> bool:
+        """The same question about a sentence of the assessment, which may also be a mere list of diseases."""
+        x = sentence.lower()
+        return names_diseases(sentence) and not self._operation_ahead(x) and not self._course_over(x) or self.understands(sentence)
 
     def _key(self, number: str) -> frozenset:
         return self.said[int(number)][0]
@@ -266,14 +302,14 @@ class Plan:
     def _instruction(self, drugs: str, rest: str, verb: str) -> bool:
         return all(self._one(*self.said[int(d)], rest.strip(" ,:"), verb) for d in re.findall(r"\d+", drugs))
 
-    def _one(self, drugs, strength, form, rest, verb) -> bool:
+    def _one(self, drugs, strength, form, name, rest, verb) -> bool:
         """Do the lines say exactly this?"""
-        if not re.search(r"\bfor .*\b(?:acute|recurrent|erosion|chronic)\b", rest):      # "for recurrent erosion" may be "when it comes back"
-            rest = re.sub(rf"(?: |^)for (?:the |her |his )?{_DISEASE}$| ?\brefilled$", "", rest).strip()
+        # what it is for, only with directions beside it or for the pressure: "for flare", "for recurrent erosion" may be "when it comes back"
+        rest = re.sub(rf"(?: |^)for (?:the |her |his )?{_FOR_PRESSURE}$|(?<=.) for (?:the |her |his )?{_FOR}$| ?\brefilled$", "", rest).strip()
         if verb in ("end", "begin"):
             rest = re.sub(r"(?: |^)(?:today|now)$", "", rest)
-        mine = [m for m in self.lines if m["drugs"] == drugs and self._fits(m, strength, form)]
-        if not mine and any(m["drugs"] & drugs for m in self.lines):         # "timolol", and the list has Cosopt; another strength
+        mine = [m for m in self.lines if m["drugs"] == drugs and self._fits(m, strength, form) and self._same_bottle(m, name)]
+        if not mine and any(m["drugs"] & drugs for m in self.lines):         # "timolol", and the list has Cosopt; another strength; another brand
             return False
         side = next((drop_schedule._SIDES.get(m["side"]) for kind, rx in drop_schedule._TOKENS if kind == "eye" and (m := rx.fullmatch(rest))), None)
         if verb == "end":
@@ -287,7 +323,8 @@ class Plan:
         if verb == "swap" and not self.old and (not any(not m["on"] for m in self.lines) or any(m["on"] and not m["new"] for m in self.lines)):
             return False                                                     # "Switch to Durezol", and nothing was stopped for it, or nobody knows which one of several
         if side:
-            return verb != "move" and (any(m["eye"] == side for m in mine))
+            other = [m for m in self.lines if m["on"] and m["drugs"] == drugs and m["eye"] != side]      # "Continue timolol right eye.", and there is a line for the left eye: is that one over?
+            return verb != "move" and any(m["eye"] == side for m in mine) and (self.old or not other or all(re.search({"right eye": r"\bright|\bod\b", "left eye": r"\bleft|\bos\b"}.get(m["eye"], "$^"), self.text) for m in other))
         if (not rest or re.fullmatch(r"(?:as before|unchanged|the same|for now|as is)", rest)) and verb == "on" and any(m["changed"] for m in mine):
             return False                                                     # "Continue timolol unchanged", and it was changed today
         if not rest:
@@ -308,9 +345,16 @@ class Plan:
         return side == eye or "both eyes" in (side, eye) or not eye
 
     @staticmethod
+    def _same_bottle(m, name: str) -> bool:
+        """"Start Pataday", and the list has olopatadine 0.1% twice a day: another bottle with other directions. A brand counts for the line only when it stands in its name, or when there is only one product of that substance."""
+        spoken = set(name.split())
+        generic = {w for d in m["drugs"] for w in re.findall(r"[a-z]+", d)} | {"acetate", "maleate", "pred", "artificial", "tears", "sodium", "phosphate"}
+        return spoken <= generic or spoken <= set(m["words"]) or name in med_list._SAME_PRODUCT or name == "pred forte" and "mild" not in m["words"]
+
+    @staticmethod
     def _fits(m, strength, form) -> bool:
         has = [float(x) for x in re.findall(r"(\d*\.?\d+)\s?%", m["name"])]
-        return (strength is None or not has or strength in has) and (form not in ("ointment", "gel") or form in m["name"].lower())
+        return (strength is None or strength in has) and (form not in ("ointment", "gel") or form in m["name"].lower())
 
 
 def _same(a, b) -> bool:

@@ -53,6 +53,8 @@ def read(how: str, eye: str | None) -> list[dict] | None:
         if kind in ("then", "stop"):
             if now:
                 steps.append(now)
+            elif not steps:
+                return None                                                  # "then twice a day": what stood in front of it is lost
             now = {}
             if kind == "stop":
                 if not steps or not steps[-1].get("length") or text[at:].strip(" ."):
@@ -107,8 +109,8 @@ ASK = "Ask us before you leave"
 # A name may hold directions or a remark ("latanoprost (hold)", "Pred Forte weekends", "moxifloxacin - start after surgery"): every word of it has to be part of a name.
 _FORMS = set("""ophthalmic eye drop drops solution suspension emulsion ointment oint ung gel forming gel-forming xe gfs pf preservative free preservative-free p z u ls acetate phosphate sodium maleate hydrochloride hcl tartrate hemihydrate besylate etabonate
 mesylate dimesylate tromethamine fumarate sulfate and in ext extended generic otc brand percent sol soln susp opth ophth tears artificial lubricant lubricating lubricant sterile hydrate bromide nitrate nf usp mg ml g gram mcg per units iu""".split())
-_NO_DROP = set("lid lids scrub scrubs wipes shampoo compress compresses warm cold cool hygiene contact lens lenses shield patch plug plugs wash eyewash mask bruder grid amsler balanced salt areds vitamin vitamins omega".split())
-_NAMES = {w for n in [*cds.NAMES, *re.split(r",\s*", drug_labels.OTHER)] for w in re.findall(r"[a-z]+", n.lower())} - _NO_DROP
+_NO_DROP = set("lid lids scrub scrubs wipes shampoo compress compresses warm cold cool hygiene contact lens lenses shield patch plug plugs wash eyewash mask bruder grid amsler balanced salt areds vitamin vitamins omega fish baby".split())
+_NAMES = {w for n in [*cds.NAMES, *re.split(r",\s*", drug_labels.OTHER)] for w in re.findall(r"[a-z]{2,}", n.lower())} - _NO_DROP
 
 
 _NUMBERS = re.compile(r"\b\d*\.?\d+\s?%|\b128\b|\b\d*\.\d+\b|\b[\d,]+ units\b(?:\s?(?:/|per )\s?(?:g|gram|ml)\b)?|\b\d+(?:\.\d+)?\s?ml\b")
