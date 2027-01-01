@@ -92,7 +92,7 @@ async function apiLogin(seeded) {
   await api(`/encounters/${qe}/sign`, { token: docT, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
   await fd.reload(); const qr = fd.locator('.one .li', { hasText: last + 'q' }); await qr.locator('> .a button:text-is("Check in")').click();   // the reason also stands as a call for the doctor: one row, and still one press
   await fd.click('button:has-text("Yes, already seen")'); await fd.waitForSelector('text=seen and signed; this appointment');
-  await (await entry(fd, 'booking', last + 'q')).locator('text=seen, ready for checkout').waitFor();
+  await (await entry(fd, 'booking', last + 'q')).locator('text=ready to leave').waitFor();
   check((await api('/encounters', { token: tech })).filter((x) => x.patient_id === Q.patient_id).length === 1, 'a patient seen before check-in gets no second chart');
 
   // an interpreter asked for at registration is named wherever someone meets or books the patient

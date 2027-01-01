@@ -284,6 +284,14 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 .one .fold1 { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid var(--btn-line); border-radius: var(--r2); text-align: left; background: var(--btn); box-shadow: none; font-size: 14.5px; font-weight: 600; color: var(--ink2); padding: 13px 20px; min-height: 54px; } .tri { flex: none; width: 7px; height: 7px; margin: 0 7px 0 3px; border: solid var(--muted); border-width: 0 1.8px 1.8px 0; transform: rotate(-45deg); transition: transform .3s var(--ease); } [aria-expanded=true] > .tri { transform: translateY(-2px) rotate(45deg); } .one .fold1 em { font-style: normal; color: var(--faint); font-weight: 500; }
 .one .more .call { border: 0; box-shadow: none; padding: 0; margin: 0; } .one .more .call :is(header .nmlink, header .when, .said, .whyrow) { display: none; }   /* the row says that already; the number to call back stands only here */
 .listhead > p { margin: 0 0 10px; }
+/* what was done by itself: one quiet line under the list, its record below it */
+.didit { margin: 16px 0 0; } .didit .fold1 { display: flex; align-items: center; gap: 8px; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 13.5px; font-weight: 500; padding: 6px 4px; } .didit .card { margin-top: 6px; } .didit h3 { margin: 14px 0 2px; }
+.didit ul { list-style: none; margin: 4px 0; padding: 0; } .didit li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line2); }
+.picks { align-items: center; gap: 8px; }
+/* check out: what is left to do, one part below the other */
+.checkout { margin: 14px 0 8px; } .checkout .part { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 6px 20px; padding: 16px 0; border-bottom: 1px solid var(--line2); } .checkout .part:last-child { border-bottom: 0; padding-bottom: 4px; }
+.checkout h2 { margin: 2px 0 0; font-size: 14px; color: var(--muted); font-weight: 600; } .checkout p { margin: 0 0 8px; } .checkout .did { list-style: none; margin: 0 0 4px; padding: 0; } .checkout .did li { padding: 4px 0; } .checkout .picks { margin-top: 10px; }
+@media (max-width: 620px) { .checkout .part { grid-template-columns: 1fr; } }
 .newsbars { position: fixed; z-index: 40; left: 0; right: 0; bottom: calc(18px + var(--askh) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; } .newsbars .news { position: static; transform: none; pointer-events: auto; }
 @media (pointer: coarse) { .one .a button, .one .also button, .one .dotsb { min-height: 44px; } .one .dotsb { width: 44px; height: 44px; } .one .n :is(a, button) { display: inline-flex; align-items: center; min-height: 40px; } }
 @media (max-width: 900px) {

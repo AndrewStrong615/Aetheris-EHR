@@ -357,11 +357,18 @@ def purge_saves(url=None) -> int:
         return conn.execute("SELECT saves_purge() AS n").fetchone()["n"]
 
 
+def desk_agent() -> int:
+    """The front desk agent (app/desk.py). Loaded here and not at the top: it is part of the API's code, and billing goes on when it cannot be loaded."""
+    from . import main  # noqa: F401   # first: its parts import each other
+    from . import desk
+    return desk.run_due()
+
+
 def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
     print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
-    purged_at = saves_at = 0.0
+    purged_at = saves_at = desk_at = 0.0
     while True:
         if time.time() - purged_at > PURGE_SECONDS:   # session retention (migration 012); never blocks billing
             try:
@@ -389,6 +396,13 @@ def run():
                 purge_saves()
             except Exception as exc:
                 print("saves purge failed, will retry:", type(exc).__name__)
+        if time.time() - desk_at > 60:      # asks every minute which clinics are due; each is due every ten
+            desk_at = time.time()
+            try:
+                if n := desk_agent():
+                    print("front desk agent: did", n, "things")
+            except Exception as exc:
+                print("front desk agent failed, will retry:", logsafe.error(exc))
         try:
             done = run_once()
             files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)
