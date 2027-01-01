@@ -18,7 +18,7 @@ type Choice = "book" | "use" | "later";
 export function CheckOut({ id, name, print, printed, again }: { id: string; name: string; print: () => Promise<boolean>; printed: boolean; again: () => Promise<unknown> }) {
   const [x, setX] = useState<any>(null), [lost, setLost] = useState(""), [doctors, setDoctors] = useState<Doctor[]>([]), [noDoctors, setNoDoctors] = useState("");
   const [slots, setSlots] = useState<Record<string, Slot>>({}), [how, setHow] = useState<Record<string, Choice>>({});
-  const [pay, setPay] = useState<(typeof METHODS)[number] | "later" | "">("");
+  const [pay, setPay] = useState<(typeof METHODS)[number] | "later" | "">(printed ? "later" : "");
   const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [did, setDid] = useState<{ text: string; warn?: boolean; receipt?: string }[]>([]);
   const payment = useRef(""), { print: paper, paper: sheet } = usePaper();
   const load = () => api(`/encounters/${id}/checkout`).then((r) => {
@@ -61,7 +61,8 @@ export function CheckOut({ id, name, print, printed, again }: { id: string; name
     } catch (e) { setErr(at + errText(e)); }
     setDid((d) => [...d, ...now]);
     await load();
-    if (!at) { await again(); await print(); } else if (now.length) await again();      // the page on the screen shows the visit that was booked
+    if (now.length) await again();      // the page shows the visit that was booked. Not otherwise: a page corrected meanwhile must be seen before it is printed (print() says so)
+    if (!at) await print();
     setBusy(false);
   };
   const receipt = async (p: string) => { setBusy(true); setErr(""); await api(`/payments/${p}/receipt`).then((r) => paper(<Receipt r={r} />)).catch((e) => setErr(errText(e))); setBusy(false); };

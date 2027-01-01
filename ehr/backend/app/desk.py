@@ -82,6 +82,8 @@ def _never_came(conn) -> list[dict]:
         "AND NOT EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = a.patient_id AND e.date_of_service >= a.starts_at::date AND e.status <> 'cancelled') "
         "AND NOT EXISTS (SELECT 1 FROM appointments o WHERE o.patient_id = a.patient_id AND o.starts_at::date = a.starts_at::date AND o.status IN ('checked-in', 'left')) "
         "AND NOT EXISTS (SELECT 1 FROM patient_calls c WHERE c.patient_id = a.patient_id AND c.taken_at > a.starts_at - interval '30 days') "
+        # nobody was there to see them (asked here: hours.load knows only closures that are not over)
+        "AND NOT EXISTS (SELECT 1 FROM closures k WHERE k.removed_at IS NULL AND a.starts_at::date BETWEEN k.from_day AND k.to_day AND (k.provider_id IS NULL OR k.provider_id = a.provider_id)) "
         "ORDER BY a.starts_at", {"back": LOOK_BACK}).fetchall()
     known = hours.load(conn)
     return [a for a in rows if not hours.odd(known, a["at"], a["provider_id"])[0]]

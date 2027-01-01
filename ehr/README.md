@@ -90,6 +90,8 @@ biller task, never an automatic resend. Every step writes a CLAIM audit row. Run
 its own role `ehr_worker` (migration 009), the only role allowed to call `claim_jobs_due()` (which claims are due, in
 which clinic: ids only); `ehr_app` cannot. `ehr_worker` has only the column grants the worker uses (no password hashes,
 MFA seeds, notes or findings; no DELETE; cannot change claim codes) and reads/changes each claim under that clinic's RLS.
+The same process runs the front desk agent (`app/desk.py`: insurance checked before a visit, missed visits marked), which works through the API's own
+code and role: give the worker `DATABASE_URL` (role `ehr_app`) as well. Without it the worker says so and only bills.
 Deploying: migration 009 creates `ehr_worker` with the development password `ehr_worker_dev` (public in this repo).
 Before the worker runs anywhere real, set a generated password from your secret manager, as the owner:
 `ALTER ROLE ehr_worker PASSWORD '<from the secret store>';`, and give the worker process (only it, never the API) that

@@ -285,7 +285,7 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 .one .more .call { border: 0; box-shadow: none; padding: 0; margin: 0; } .one .more .call :is(header .nmlink, header .when, .said, .whyrow) { display: none; }   /* the row says that already; the number to call back stands only here */
 .listhead > p { margin: 0 0 10px; }
 /* what was done by itself: one quiet line under the list, its record below it */
-.didit { margin: 16px 0 0; } .didit .fold1 { display: flex; align-items: center; gap: 8px; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 13.5px; font-weight: 500; padding: 6px 4px; } .didit .card { margin-top: 6px; } .didit h3 { margin: 14px 0 2px; }
+.didit { margin: 16px 0 0; } .didit .fold1 { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 500; padding: 6px 14px 6px 10px; } .didit .card { margin-top: 6px; } .didit h3 { margin: 14px 0 2px; }
 .didit ul { list-style: none; margin: 4px 0; padding: 0; } .didit li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line2); }
 .picks { align-items: center; gap: 8px; }
 /* check out: what is left to do, one part below the other */

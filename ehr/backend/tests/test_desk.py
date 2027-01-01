@@ -198,7 +198,7 @@ def test_the_insurer_does_not_answer(env, h, monkeypatch):
 
 def test_the_worker_runs_it_and_another_clinic_sees_nothing(env, h):
     booking(env, h, 1)
-    assert worker.desk_agent() == 1 and worker.desk_agent() == 0      # due again in ten minutes
+    assert desk.run_due() == 1 and desk.run_due() == 0      # due again in ten minutes
     others = owner_rows(env, "SELECT count(*) AS n FROM desk_actions WHERE clinic_id <> %s", clinic(env))
     assert others == [{"n": 0}]
     import psycopg

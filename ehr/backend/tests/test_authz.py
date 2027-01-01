@@ -313,10 +313,10 @@ def other(env, heads):
                                   (s.json()["claim"]["claim_id"],)).fetchone()[0])
         approval = str(conn.execute("INSERT INTO prior_auths (clinic_id, patient_id, drug, eye, status, auth_number, valid_from, valid_until) SELECT clinic_id, patient_id, 'Eylea', 'OD', 'approved', 'PA-THEIRS', current_date - 90, current_date + 5 "
                                     "FROM patients WHERE patient_id = %s RETURNING auth_id", (pid,)).fetchone()[0])
+        action = str(conn.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'missed', 'no-show' FROM appointments "
+                                  "WHERE appointment_id = %s RETURNING action_id", (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
-    action = str(conn.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'missed', 'no-show' FROM appointments "
-                              "WHERE appointment_id = %s RETURNING action_id", (appt["appointment_id"],)).fetchone()[0])
     return {"action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
