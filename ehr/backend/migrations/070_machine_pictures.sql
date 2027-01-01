@@ -40,6 +40,7 @@ CREATE TABLE imaging_arrivals (
   said_chart  uuid,                                       -- our own number in it (from the machine's worklist), if it has one
   said        jsonb,                                      -- the same as the file writes it, every spelling of the name (dicom.inspect's "identity"): what a person's choice is compared with
   info        jsonb NOT NULL,                             -- what the image's row will need; no patient in it (dicom.inspect's "metadata", size, type)
+  named       uuid,                                       -- the chart the machine was set to (no key to patients on purpose: it says nothing about whose picture it is, and stays when the picture is filed elsewhere)
   why         text[] NOT NULL DEFAULT '{}',               -- why nobody but a person may file it (codes, machine_pictures.WHY)
   received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   decided_by  uuid REFERENCES users,                      -- who filed it or put it aside; NULL with 'filed': it was certain
@@ -51,6 +52,7 @@ CREATE TABLE imaging_arrivals (
 );
 CREATE UNIQUE INDEX imaging_arrivals_one ON imaging_arrivals (clinic_id, sop_uid, sha256) WHERE status <> 'filed';
 CREATE INDEX imaging_arrivals_held ON imaging_arrivals (clinic_id, received_at) WHERE status = 'held';
+CREATE INDEX imaging_arrivals_day ON imaging_arrivals (clinic_id, machine, taken_local);
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_arrivals FOR EACH ROW EXECUTE FUNCTION audit_write('arrival_id');
 ALTER TABLE imaging_arrivals ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON imaging_arrivals USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
@@ -81,7 +83,8 @@ ALTER TABLE imaging_instances ADD COLUMN sent_by text CHECK (length(sent_by) <= 
   ADD CONSTRAINT imaging_instances_identity_check_check CHECK (identity_check IN ('match', 'by_number', 'incomplete', 'mismatch_confirmed', 'not_in_file', 'not_applicable'));
 
 -- 4. One DICOM study holds both eyes, and an OCT both the macula and the nerve. Uploaded by hand it stays ONE study here, as before. What a machine sends is laid out by kind and eye, so that each
--- stands beside last time's: several studies may then carry the same number, but only of ONE patient. An index cannot say "never of two patients", so a trigger does, behind a lock on the number.
+-- stands beside last time's: several studies may then carry the same number. Of TWO patients, or beside a study of this patient that was uploaded by hand, only when a person has said whose the pictures are
+-- (imaging._record refuses it to a machine). A study uploaded by hand shares its number with no other patient, and takes none that is in use. An index cannot say that, so a trigger does, behind a lock on the number.
 DROP INDEX imaging_studies_uid;
 DROP INDEX imaging_series_uid;
 CREATE INDEX imaging_studies_uid_look ON imaging_studies (clinic_id, study_instance_uid) WHERE study_instance_uid IS NOT NULL AND NOT released;
@@ -93,11 +96,11 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(NEW.clinic_id || ' ' || uid, 0));      -- the query below begins after the lock: it sees what the one before has stored
   IF TG_TABLE_NAME = 'imaging_studies' THEN
     SELECT EXISTS (SELECT 1 FROM imaging_studies o JOIN imaging_studies n ON n.study_id = NEW.study_id WHERE o.clinic_id = NEW.clinic_id AND o.study_instance_uid = uid AND NOT o.released
-      AND o.study_id <> n.study_id AND (o.patient_id <> n.patient_id OR o.sent_by IS NULL OR n.sent_by IS NULL)) INTO bad;
+      AND o.study_id <> n.study_id AND (n.sent_by IS NULL OR o.sent_by IS NULL AND o.patient_id <> n.patient_id)) INTO bad;
   ELSE
     SELECT EXISTS (SELECT 1 FROM imaging_series x JOIN imaging_studies o ON o.study_id = x.study_id JOIN imaging_studies n ON n.study_id = NEW.study_id
       WHERE x.clinic_id = NEW.clinic_id AND x.series_instance_uid = uid AND NOT x.released AND x.series_id <> NEW.series_id
-      AND (o.study_id = n.study_id OR o.patient_id <> n.patient_id OR o.sent_by IS NULL OR n.sent_by IS NULL)) INTO bad;
+      AND (o.study_id = n.study_id OR n.sent_by IS NULL OR o.sent_by IS NULL AND o.patient_id <> n.patient_id)) INTO bad;
   END IF;
   IF bad THEN
     RAISE EXCEPTION 'this DICOM number is already filed elsewhere' USING ERRCODE = 'unique_violation', CONSTRAINT = TG_ARGV[1];

@@ -470,6 +470,12 @@ NOT implemented: DICOMweb (QIDO/WADO/STOW), DIMSE (C-STORE / C-FIND / modality w
 compressed transfer syntaxes other than baseline JPEG for previews, structured reports, a diagnostic viewer
 (windowing, measurements), provider reads of individual images. Full DICOM interoperability is not claimed.
 
+### Pictures from the machines, by themselves
+
+`ehr/bridge/` is a small program for the clinic's network: an eye machine sends it DICOM, it hands each file to `POST /machine/pictures`, and it gives the machine the list of who is here. Made-up machine only: in
+production these routes do not exist. A picture goes onto the visit by itself when patient, day, visit, eye and kind are all certain; every other one waits for a person. How to try it, and what is open before a
+real machine: `ehr/bridge/README.md`.
+
 ## Backups
 
 `python -m app.backup` (`backend/app/backup.py`) copies the whole database and every image file into one encrypted folder, and restores it.

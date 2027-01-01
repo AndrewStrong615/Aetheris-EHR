@@ -178,7 +178,7 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
 
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments", "/appointments/to-move",
-         "/recalls", "/calls", "/approvals", "/imaging/unread", "/arrivals", "/arrivals/news", "/machine/worklist", "/claims", "/second-claims", "/balances", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/encounters/{encounter_id}/move-words")
+         "/recalls", "/calls", "/approvals", "/imaging/unread", "/arrivals", "/arrivals/news", "/arrivals/likely", "/arrivals/aside", "/machine/worklist", "/claims", "/second-claims", "/balances", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/encounters/{encounter_id}/move-words")
 REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words", "/encounters/{encounter_id}/missing-tests")   # the worklist's "up next" card fetches its visit with every refresh
 
 

@@ -55,7 +55,7 @@ def test_from_the_list_to_the_chart(env, h, line):  # noqa: F811
     [w] = fm.worklist(line["to"], p["last"][:9].lower() + "*") if len(fm.worklist(line["to"], p["last"])) != 1 else fm.worklist(line["to"], p["last"])
     assert w["name"] == f"{p['last']}^Zoë" and mp.chart_of(w["number"]) == p["id"]
     for kind, (_, _, me) in fm.KINDS.items():
-        assert fm.send(line["to"], [fm.picture(kind, eye, w, seed=n) for n, eye in enumerate("RL")], me) == [0, 0], line["said"]
+        assert fm.send(line["to"], [fm.picture(kind, eye, w, study=w["study"], seed=n) for n, eye in enumerate("RL")], me) == [0, 0], line["said"]
     got = chart(env, h, p)
     assert sorted((s["kind"], s["eye"]) for s in got) == sorted((k, e_) for k in fm.KINDS for e_ in ("OD", "OS")) and {s["encounter_id"] for s in got} == {e} and not held(env, h, p)
     assert {s["sent_by"] for s in got} == {"OCT room 2", "Fundus camera", "Visual field room"}

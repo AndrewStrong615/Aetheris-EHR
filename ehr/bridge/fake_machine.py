@@ -119,7 +119,7 @@ def as_file(ds: Dataset) -> bytes:
 def _call(to, me, contexts):
     ae = AE(ae_title=me)
     for c in contexts:
-        ae.add_requested_context(c, None if c == WORKLIST else ExplicitVRLittleEndian) if c != WORKLIST else ae.add_requested_context(c)
+        ae.add_requested_context(c, ExplicitVRLittleEndian)
     return ae.associate(to[0], to[1], ae_title="AETHERIS")
 
 
@@ -164,7 +164,8 @@ if __name__ == "__main__":
         print("\n".join(f"{p['name']}  {p['dob']}" for p in here) or "Nobody is here.")
         raise SystemExit(0 if not o.patient else 1)
     who = {"name": o.typed[0], "dob": o.typed[1]} if o.typed else here[0]
+    study = who.get("study") or generate_uid()      # one sitting = one study, the one from the list when the patient was picked there
     for kind in [o.only] if o.only else KINDS:
         for n, eye in enumerate([o.eye] if o.eye else ["R", "L"]):
-            [status] = send(to, [picture(kind, eye, who, study=None, seed=n)], KINDS[kind][2])
+            [status] = send(to, [picture(kind, eye, who, study=study, seed=n)], KINDS[kind][2])
             print(f"{kind} {eye}: {'stored' if status == 0 else 'FAILED ' + (hex(status) if status else '(no connection)')}")

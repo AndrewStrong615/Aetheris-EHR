@@ -162,7 +162,9 @@ POLICY = {
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
-    ("GET", "/arrivals"): {"technician", "provider"},                       # these four: tested in test_machine_pictures
+    ("GET", "/arrivals"): {"technician", "provider"},                       # these six: tested in test_machine_pictures
+    ("GET", "/arrivals/likely"): {"technician", "provider"},
+    ("GET", "/arrivals/aside"): {"technician", "provider"},
     ("POST", "/arrivals/file"): {"technician", "provider"},
     ("POST", "/arrivals/put-aside"): {"technician", "provider"},
     ("GET", "/arrivals/news"): {"technician", "provider", "admin"},

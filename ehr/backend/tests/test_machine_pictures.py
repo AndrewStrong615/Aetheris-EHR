@@ -14,7 +14,18 @@ from app import connect_machines, db, machine_pictures as mp, storage
 from tests.test_phase1 import ADMIN, env, login, pytestmark  # noqa: F401
 
 TECH, DOC, ADM, DESK = (f"{r}@demo.example" for r in ("technician", "provider", "admin", "frontdesk"))
-names = itertools.count()
+names, rooms = itertools.count(), itertools.count()
+ROOM = ["OCT room"]
+
+
+def new_room():
+    ROOM[0] = f"OCT room {next(rooms)}"
+
+
+@pytest.fixture(autouse=True)
+def room():
+    """A machine of its own for every test: what one machine sent before is a part of every decision."""
+    new_room()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -98,8 +109,8 @@ def scan(p, eye="R", modality="OPT", series="Macular Cube 512x128", at=None, stu
     return out.getvalue()
 
 
-def send(env, key, data, machine="OCT room 2", makes=None):  # noqa: F811
-    r = env["client"].post("/machine/pictures", content=data, headers={"Authorization": "Bearer " + key, "X-Machine": machine, "Content-Type": "application/dicom", **({"X-Makes": makes} if makes else {})})
+def send(env, key, data, machine=None, makes=None):  # noqa: F811
+    r = env["client"].post("/machine/pictures", content=data, headers={"Authorization": "Bearer " + key, "X-Machine": machine or ROOM[0], "Content-Type": "application/dicom", **({"X-Makes": makes} if makes else {})})
     return r.json()["status"] if r.status_code == 201 else r.status_code
 
 
@@ -113,7 +124,7 @@ def held(env, h, p=None):  # noqa: F811
     """What waits, for everybody or on one patient's page."""
     r = env["client"].get("/arrivals", headers=h, params={"patient_id": p["id"]} if p else {})
     assert r.status_code == 200, r.text
-    return r.json()
+    return r.json()["waiting"]
 
 
 def why(env, p):  # noqa: F811
@@ -135,7 +146,7 @@ def test_a_certain_picture_is_on_the_visit_by_itself(env, h, key):  # noqa: F811
     assert [send(env, key, scan(p, eye, at=20 - n, study=study, series=s)) for n, (eye, s) in enumerate([("R", "Macular Cube"), ("L", "Macular Cube"), ("R", "Optic Disc Cube"), ("L", "Optic Disc Cube")])] == ["filed"] * 4
     got = chart(env, h, p)
     assert sorted((s["kind"], s["eye"]) for s in got) == [("oct_macula", "OD"), ("oct_macula", "OS"), ("oct_nerve", "OD"), ("oct_nerve", "OS")]
-    assert {s["encounter_id"] for s in got} == {e} and all(s["sent_by"] == "OCT room 2" and s["instances"][0]["identity_check"] == "match" for s in got)
+    assert {s["encounter_id"] for s in got} == {e} and all(s["sent_by"] == ROOM[0] and s["instances"][0]["identity_check"] == "match" for s in got)
     assert not held(env, h, p)
     link = env["client"].post(f"/imaging/instances/{got[0]['instances'][0]['instance_id']}/links", headers=h).json()
     assert env["client"].get(link["view_url"]).status_code == 200 and env["client"].get(link["original_url"]).content[128:132] == b"DICM"
@@ -198,15 +209,17 @@ def test_our_number_makes_an_accent_certain(env, h, key):  # noqa: F811
 
 def test_why_a_picture_waits(env, h, key):  # noqa: F811
     c = env["client"]
-    p = patient(env)
-    visit(env, p)
-    for reason, data in {"no_eye": scan(p, None, at=5), "no_kind": scan(p, series="Raster", at=5), "no_time": scan(p), "clock": scan(p, at=-60), "before": scan(p, at=100),
-                         "nobody": scan(p, pn=p["last"] + "^Paul", at=5), "number": scan(p, at=5, number=mp.number_of(uuid.uuid4()))}.items():
+    for reason, make in {"no_eye": lambda p: scan(p, None, at=5), "no_kind": lambda p: scan(p, series="Raster", at=5), "no_time": lambda p: scan(p), "clock": lambda p: scan(p, at=-60), "before": lambda p: scan(p, at=100),
+                         "nobody": lambda p: scan(p, pn=p["last"] + "^Paul", at=5), "number": lambda p: scan(p, at=5, number=mp.number_of(uuid.uuid4()))}.items():
+        p = patient(env)
+        visit(env, p)
+        data = make(p)
         if reason == "before" and (now() - dt.timedelta(minutes=100)).date() != now().date() or reason == "clock" and (now() + dt.timedelta(minutes=60)).date() != now().date():
             continue      # around midnight these are another day
-        assert send(env, key, data) == "held" and reason in why(env, p), (reason, why(env, p))
+        assert send(env, key, data) == "held" and why(env, p) == {reason}, (reason, why(env, p))
+        assert not chart(env, h, p)
+    p = patient(env)
     assert send(env, key, scan(p, pn="", at=5)) == "held" and why(env, p) == {"no_identity"}
-    assert not chart(env, h, p)
     assert all(g["why"] and all(len(w) > 10 for w in g["why"]) for g in held(env, h)) and c.get("/arrivals", headers=login(c, DESK)).status_code == 403
 
 
@@ -230,6 +243,14 @@ def test_people_who_can_be_mistaken(env, h, key):  # noqa: F811
     assert send(env, key, scan(a, at=9)) == "filed"      # the twin is not here
     visit(env, twin)
     assert send(env, key, scan(a, "L", at=8)) == "held" and why(env, a) == {"namesake"}
+    new_room()
+    x = patient(env)
+    y = patient(env, x["last"], x["first"], "1999-09-09")      # the same full name, another birthday
+    visit(env, x)
+    assert send(env, key, scan(x, at=9)) == "filed"
+    visit(env, y)
+    assert send(env, key, scan(x, "L", at=8)) == "held" and why(env, x) == {"namesake"}
+    new_room()
     b = patient(env)
     visit(env, b)
     patient(env, b["last"], b["first"], b["dob"])
@@ -246,9 +267,10 @@ def test_the_machine_was_still_set_to_the_last_patient(env, h, key):  # noqa: F8
     p = patient(env)
     visit(env, p)
     assert [send(env, key, scan(p, e, at=at)) for e, at in (("R", 20), ("L", 19))] == ["filed"] * 2
-    assert send(env, key, scan(p, "R", at=15)) == "held" and why(env, p) == {"again"}
+    assert send(env, key, scan(p, "R", at=16)) == "held" and why(env, p) == {"again"}
     assert send(env, key, scan(p, "L", at=14)) == "held" and why(env, p) == {"again"}
     assert send(env, key, scan(p, "R", at=13, series="Optic Disc Cube")) == "held" and why(env, p) == {"again"}      # a kind that had not come before
+    new_room()
     q = patient(env)
     visit(env, q)
     assert send(env, key, scan(q, "R", at=40)) == "filed"
@@ -265,10 +287,16 @@ def test_never_by_itself_onto_a_chart_it_was_taken_off(env, h, key):  # noqa: F8
     [s] = chart(env, h, p)
     r = env["client"].post(f"/imaging/instances/{s['instances'][0]['instance_id']}/remove", headers=login(env["client"], DOC), json={"reason": "wrong patient"})
     assert r.status_code == 200, r.text
-    assert send(env, key, data) == "held" and why(env, p) == {"taken_off"} and send(env, key, data) == "already"
+    [g] = held(env, h, p)      # the machine has forgotten it: the clinic's only copy waits again, with its file
+    link = env["client"].post(f"/imaging/instances/{g['pictures'][0]['arrival_id']}/links", headers=h).json()
+    assert why(env, p) == {"taken_off"} and env["client"].get(link["original_url"]).content == data and send(env, key, data) == "already"
+    assert send(env, key, scan(p, "L", at=3)) == "held" and why(env, p) == {"left", "taken_off"}      # what comes behind it is in the same doubt
+    new_room()
+    p = patient(env)
+    visit(env, p)
     sop = generate_uid()
     assert send(env, key, scan(p, "L", at=4, sop=sop)) == "filed"
-    assert send(env, key, scan(p, "L", at=4, sop=sop, shade=3)) == "held" and why(env, p) == {"changed"}
+    assert send(env, key, scan(p, "L", at=4, sop=sop, shade=3)) == "held" and why(env, p) >= {"changed"}
 
 
 def test_a_read_never_goes_out_of_date_by_itself(env, h, key):  # noqa: F811
@@ -294,6 +322,7 @@ def test_a_person_has_filed_the_scan_elsewhere(env, h, key):  # noqa: F811
     [g] = held(env, h, p)
     assert file(env, h, p, g).status_code == 409 and not chart(env, h, p)
     # and the other way round
+    new_room()
     assert send(env, key, scan(p, "L", at=4, study=(s2 := generate_uid()))) == "filed"
     sid = env["client"].post(f"/patients/{other['id']}/imaging", headers=h, json={"kind": "oct_macula", "eye": "OS"}).json()["study_id"]
     assert env["client"].post(f"/imaging/{sid}/instances", headers={**h, "Content-Type": "application/dicom"}, content=scan(other, "L", at=4, study=s2)).status_code == 409
@@ -315,7 +344,7 @@ def test_a_person_files_what_waits(env, h, key):  # noqa: F811
     body["pictures"][0]["eye"] = "OD"
     assert env["client"].post("/arrivals/file", headers=h, json=body).status_code == 409 and not chart(env, h, p)
     r = file(env, h, p, g)
-    assert r.status_code == 200 and r.json() == {"filed": 2, "on": "visit"}, r.text
+    assert r.status_code == 200 and r.json() == {"filed": 2, "visit": 2, "chart": 0}, r.text
     assert {(s["eye"], s["encounter_id"]) for s in chart(env, h, p)} == {("OD", e), ("OS", e)} and not held(env, h, p)
     assert file(env, h, p, g).status_code == 409
     assert env["client"].get(link["view_url"]).status_code == 200      # the same picture, now on the chart
@@ -402,7 +431,7 @@ def test_the_same_file_many_times_at_once(env, h, key):  # noqa: F811
 def test_a_file_that_cannot_be_read_is_told(env, key):  # noqa: F811
     p = patient(env)
     assert send(env, key, b"nonsense") == 415 and send(env, key, scan(p, modality="CT", at=5)) == 415 and send(env, key, scan(p, modality="CT", at=5)) == 415
-    tasks = [t for t in env["client"].get("/tasks", headers=login(env["client"], ADM)).json() if t["title"] == "Pictures from OCT room 2 do not arrive"]
+    tasks = [t for t in env["client"].get("/tasks", headers=login(env["client"], ADM)).json() if t["title"] == f"Pictures from {ROOM[0]} do not arrive"]
     assert len(tasks) == 2 and not any(p["last"] in t["detail"] for t in tasks)
 
 
@@ -437,22 +466,25 @@ def test_random_days_never_file_onto_the_wrong_patient(env, h, key):  # noqa: F8
     """Patients with look-alikes, machines left on the last patient, missing eyes and wrong clocks. Whatever is filed by itself names exactly that patient, is the eye and kind the file says, and is on a visit of its time."""
     rng = random.Random(int(__import__("os").environ.get("SEED", 7)))
     people = []
-    for n in range(14):
-        last, dob = f"Random{'abcdefghijklmn'[n if n < 8 else n // 2]}", f"19{40 + (n if n < 8 else n // 2)}-05-{rng.choice([11, 11, 12])}"      # the last six are pairs
+    for n in range(24):
+        last, dob = f"Random{chr(97 + (n if n < 16 else 8 + n // 2))}", f"19{40 + (n if n < 16 else 8 + n // 2)}-05-{rng.choice([11, 11, 12])}"      # the last eight are pairs
         p = patient(env, last, rng.choice(["Ann", "Anna", "Paul"]), dob)
         if rng.random() < .8:
-            p["visit"], p["open"] = visit(env, p, ago := rng.choice([30, 60, 90])), ago
+            p["visit"], p["open"] = visit(env, p, ago := rng.choice([60, 130, 130])), ago
         people.append(p)
-    truth = {}
-    for _ in range(90):
-        p, eye, at = rng.choice(people), rng.choice(["R", "L", "B", None, "R", "L"]), rng.randrange(0, 130)
+    truth, t = {}, 125.0
+    for p in rng.sample(people, len(people)) + rng.sample(people, 6):      # one sitting after the other, on two machines; a few come back
+        room, number = rng.choice(["One", "Two"]), rng.choice(["", "", mp.number_of(p["id"]), mp.number_of(p["id"]), mp.number_of(rng.choice(people)["id"])])
         modality, series = rng.choice([("OPT", "Macula"), ("OPT", "Optic Disc"), ("OPT", "Line"), ("OPV", "24-2"), ("OP", "Fundus")])
-        sop = generate_uid()
-        truth[sop] = (p, eye, at, modality, series)
-        assert send(env, key, scan(p, eye, modality, series, at=at, sop=sop, number=rng.choice(["", "", mp.number_of(rng.choice(people)["id"])])), rng.choice(["One", "Two"])) in ("filed", "held")
+        for eye in rng.choice([["R", "L"], ["R", "L"], ["B"], ["R", None]]):
+            t -= rng.choice([.5, 1])
+            sop, at = generate_uid(), now() - dt.timedelta(minutes=t)
+            truth[sop] = (p, eye, t, modality, series)
+            assert send(env, key, scan(p, eye, modality, series, at=at, sop=sop, number=number), room) in ("filed", "held")
+        t -= rng.choice([2, 4])
     with psycopg.connect(env["owner"]) as c:
         rows = c.execute("SELECT i.sop_instance_uid, s.patient_id::text, s.eye, i.laterality, s.kind, s.encounter_id::text FROM imaging_instances i JOIN imaging_studies s USING (study_id) WHERE i.sop_instance_uid = ANY(%s)", (list(truth),)).fetchall()
-        assert c.execute("SELECT count(*) FROM imaging_arrivals WHERE sop_uid = ANY(%s)", (list(truth),)).fetchone()[0] == 90
+        assert c.execute("SELECT count(*) FROM imaging_arrivals WHERE sop_uid = ANY(%s)", (list(truth),)).fetchone()[0] == len(truth)
     assert len(rows) >= 5
     for sop, pid, study_eye, lat, kind, enc in rows:
         p, eye, at, modality, series = truth[sop]

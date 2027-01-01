@@ -402,9 +402,10 @@ def _record(conn, user, study_id, info, eye, iid, confirmation=(None, ""), repla
         uid = meta["StudyInstanceUID"]
         if s["study_instance_uid"] and s["study_instance_uid"] != uid:
             raise HTTPException(409, "this file belongs to a different DICOM study than this one")
+        alone = not user["sub"]      # two sittings under one study number, because the machine was still set to the last patient: a person may tell them apart, the machine's pictures by themselves may not
         # a study whose images, or whose scan's images, were all removed or withdrawn no longer holds its identifiers (released, migration 030)
         if conn.execute("SELECT 1 FROM imaging_studies WHERE study_instance_uid = %s AND study_id <> %s AND NOT released "
-                        "AND (patient_id <> %s OR sent_by IS NULL OR %s::text IS NULL)", (uid, study_id, s["patient_id"], sent_by)).fetchone():
+                        "AND (patient_id <> %s AND (%s OR sent_by IS NULL) OR %s AND sent_by IS NULL OR %s::text IS NULL)", (uid, study_id, s["patient_id"], alone, alone, sent_by)).fetchone():
             raise HTTPException(409, "this file's DICOM study is already filed as another study (if that was a mistake, its "
                                      "images have to be removed there first)")
         if not s["study_instance_uid"]:
@@ -423,8 +424,8 @@ def _record(conn, user, study_id, info, eye, iid, confirmation=(None, ""), repla
             except psycopg.errors.UniqueViolation:   # filed elsewhere at the same moment
                 raise HTTPException(409, "this file's DICOM study was just filed as another study") from None
         ser = conn.execute("SELECT x.series_id, x.study_id FROM imaging_series x JOIN imaging_studies o USING (study_id) WHERE x.series_instance_uid = %s AND "
-                           "(x.study_id = %s OR (NOT x.released AND (o.patient_id <> %s OR o.sent_by IS NULL OR %s::text IS NULL))) ORDER BY x.study_id <> %s, x.released",
-                           (meta["SeriesInstanceUID"], study_id, s["patient_id"], sent_by, study_id)).fetchone()
+                           "(x.study_id = %s OR (NOT x.released AND (o.patient_id <> %s AND (%s OR o.sent_by IS NULL) OR %s AND o.sent_by IS NULL OR %s::text IS NULL))) ORDER BY x.study_id <> %s, x.released",
+                           (meta["SeriesInstanceUID"], study_id, s["patient_id"], alone, alone, sent_by, study_id)).fetchone()
         if ser and ser["study_id"] != study_id:
             raise HTTPException(409, "this file's DICOM series is already filed in another study")
         if not ser:
@@ -717,12 +718,15 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
             signed = bool(visit) and visit["status"] in ("signed", "billed")
             if signed and user["role"] != "provider":
                 raise HTTPException(403, "this visit is signed: only a provider can withdraw its images")
-            i = conn.execute("SELECT status, study_id FROM imaging_instances WHERE instance_id = %s FOR NO KEY UPDATE",
+            i = conn.execute("SELECT instance_id, status, study_id, sent_by, object_key FROM imaging_instances WHERE instance_id = %s FOR NO KEY UPDATE",
                              (instance_id,)).fetchone()   # not FOR UPDATE: a replacement being uploaded refers to this row while it holds the study
             if not i:
                 raise HTTPException(404, "image not found")
             if i["status"] not in ("stored", "replaced"):
                 raise HTTPException(409, f"only a stored image can be removed (this one is {i['status']})")
+            pid = conn.execute("SELECT patient_id FROM imaging_studies WHERE study_id = %s", (i["study_id"],)).fetchone()["patient_id"]
+            from . import machine_pictures      # late: it reads this module first
+            again = machine_pictures.back_to_waiting(conn, user["clinic"], user["sub"], i, pid) if i["sent_by"] else ""
             conn.execute("UPDATE imaging_instances SET status = %s, removed_reason = %s, removed_by = %s, "
                          "removed_at = now(), updated_at = now() WHERE instance_id = %s",
                          ("withdrawn" if signed else "deleted", body.reason, user["sub"], instance_id))
@@ -731,7 +735,6 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
                          "' the report was removed from the chart, get it again: ', %s::text)) WHERE report_study_id = %s AND status = 'done' "
                          "AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = %s AND status = 'stored')",
                          (" ".join(body.reason.split()), i["study_id"], i["study_id"]))
-            pid = conn.execute("SELECT patient_id FROM imaging_studies WHERE study_id = %s", (i["study_id"],)).fetchone()["patient_id"]
             scan_orders.settle(conn, pid, user["sub"])   # an order that this scan had closed opens again too
             jobs = [r["cleanup_id"] for r in conn.execute(
                 "SELECT cleanup_id FROM imaging_object_cleanup WHERE instance_id = %s", (instance_id,)).fetchall()]
@@ -746,13 +749,13 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
     if signed:
         return {"instance_id": instance_id, "status": "withdrawn", "file_deletion": None,
                 "message": "Withdrawn: nobody can open this image any more. The file and your reason are kept with the signed visit. "
-                           "The signed note has not changed; if it relied on this image, add an amendment."}
+                           "The signed note has not changed; if it relied on this image, add an amendment." + again}
     done = _cleanup_now(user["clinic"], user["sub"], ids=jobs)
     state = _deletion([done.get(j, "pending") for j in jobs])
     return {"instance_id": instance_id, "status": "deleted", "file_deletion": state,
             "message": "Removed from the record. " + (
                 "The file was deleted from image storage." if state == "done" else
-                "Deleting the file from image storage did not succeed yet; it is queued and retried automatically.")}
+                "Deleting the file from image storage did not succeed yet; it is queued and retried automatically.") + again}
 
 
 # ---------- storage cleanup queue (admins) ----------
