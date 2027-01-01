@@ -92,7 +92,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.click('button:has-text("Review & Sign")'); await page.waitForSelector('text=Signed. Your active time');
   // biller
   await login('biller'); await page.waitForSelector('[data-testid=needs-you] [data-testid=claim-row]'); await shot('11_claims_review');
-  await page.click('button:has-text("It was separate")').catch(() => {}); await page.click('button:has-text("Approve and send")'); await page.waitForTimeout(5500); await page.reload(); await page.click('[role=tab]:has-text("All claims")');
+  await page.click('button:has-text("It was separate")'); await page.waitForTimeout(800); await page.click('button:visible:has-text("Approve and send")'); await page.waitForTimeout(5500); await page.reload(); await page.click('[role=tab]:has-text("All claims")');
   await page.locator('[data-testid=claim-row]:has(.pill:text("with the insurer")) [data-testid=row-more]').first().click(); await page.locator('.choices button:visible:has-text("History and codes")').first().click(); await page.waitForSelector('text=999: A (stub)');
   await page.waitForSelector('text=TEST claim: not sent to a payer'); await shot('12_claims_acks');
   // a role cannot open another role's queue by changing the URL
