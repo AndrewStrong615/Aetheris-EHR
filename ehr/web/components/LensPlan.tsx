@@ -13,7 +13,7 @@ export const SIDE: Record<LensEye, string> = { OD: "right eye", OS: "left eye" }
 export type LensCheck = { check_id: string; eye: LensEye; result: "same" | "backup" | "stop"; why: string[]; checked_at: string; by: string | null; label: string };
 export type OnePlan = { plan_id: string; model: string | null; power: number; cylinder: number | null; axis: number | null; target: number; backup_model: string | null; backup_power: number | null; set_at: string; by: string; label: string | null; aim: string | null; backup: string | null };
 export type OneEye = { state: "none" | "stands" | "done" | "doubt"; why: string | null; plan: OnePlan | null; facts: string[]; earlier: OnePlan[]; check: LensCheck | null; checks: LensCheck[] };
-export type Lenses = { patient: any; eyes: Record<LensEye, OneEye>; words: { on: string; by: string; words: string; corrected: string[] }[]; offer: boolean; models: string[] };
+export type Lenses = { patient: any; eyes: Record<LensEye, OneEye>; /** a mark of every join and separation of this chart */ charts: string; words: { on: string; by: string; words: string; corrected: string[] }[]; offer: boolean; models: string[] };
 
 const Eye = ({ eye }: { eye: LensEye }) => <span className={"eye " + eye.toLowerCase()}>{SIDE[eye]}</span>;
 export const when = (t: string) => `${dateWords(t)}, ${clock(t)}`;
@@ -40,12 +40,12 @@ type F = { model: string; power: string; target: string; cylinder: string; axis:
 const EMPTY: F = { model: "", power: "", target: "", cylinder: "", axis: "", backup_model: "", backup_power: "" };
 
 /** One eye: what is planned, and for the surgeon the form. */
-export function EyePlan({ pid, eye, d, models, saved, other }: { pid: string; eye: LensEye; d: OneEye; models: string[]; saved: (x: Lenses | null) => unknown; /** the other eye's form is open: one at a time, so that no number goes into the wrong one */ other: [boolean, (on: boolean) => void] }) {
+export function EyePlan({ pid, eye, d, charts, models, saved, other }: { pid: string; eye: LensEye; d: OneEye; charts: string; models: string[]; /** the new state, or null = read it again; answers what the page shows now */ saved: (x: Lenses | null) => Promise<Lenses | null>; /** the other eye's form is open: one at a time, so that no number goes into the wrong one */ other: [boolean, (on: boolean) => void] }) {
   const [f, setF] = useState<F | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState(""), [look, setLook] = useState<string[] | null>(null);
-  const was = useRef<string | null>(null), p = d.plan?.model ? d.plan : null, surgeon = role() === "provider", side = SIDE[eye];
+  const was = useRef<{ was: string | null; charts: string }>({ was: null, charts }), p = d.plan?.model ? d.plan : null, surgeon = role() === "provider", side = SIDE[eye];
   useEffect(() => askBeforeLeaving(() => (f && Object.values(f).some((x) => x.trim()) ? `The lens typed for the ${side} is not saved. Leave and lose it?` : "")), [f, side]);
   // always empty, and without example numbers in the boxes: a number that stands there already is not read again, or is taken for the patient's. What was planned before stays beside it.
-  const open = () => { was.current = d.plan?.plan_id ?? null; setErr(""); setLook(null); setF(EMPTY); other[1](true); };
+  const open = () => { was.current = { was: d.plan?.plan_id ?? null, charts }; setErr(""); setLook(null); setF(EMPTY); other[1](true); };
   const shut = () => { setF(null); setLook(null); setErr(""); other[1](false); };
   const n = f && { power: power(f.power), target: target(f.target), cylinder: cylinder(f.cylinder), axis: axis(f.axis), backup_power: power(f.backup_power) };
   const wrong = n ? Object.fromEntries(Object.entries(n).filter(([, v]) => typeof v === "string")) as Partial<Record<keyof F, string>> : {};
@@ -54,15 +54,15 @@ export function EyePlan({ pid, eye, d, models, saved, other }: { pid: string; ey
   const send = async (body: object) => {
     if (busy) return;
     setBusy(true); setErr("");
-    try { const x = await api(`/patients/${pid}/lens-plan`, { body: { eye, was: was.current, ...body } }); shut(); await saved(x); }
+    try { const x = await api(`/patients/${pid}/lens-plan`, { body: { eye, ...was.current, ...body } }); shut(); await saved(x); }
     catch (x: any) {
       if (x?.detail?.code === "look") setLook(x.detail.lines);
-      else { setErr(errText(x)); setLook(null); if (x?.detail?.code === "changed") { await saved(null); } }
+      else { setErr(errText(x)); setLook(null); if (x?.detail?.code === "changed") { const now = await saved(null); if (now) was.current = { was: now.eyes[eye].plan?.plan_id ?? null, charts: now.charts }; } }   // the new plan stands above the form now: what was typed can be saved over it
     }
     setBusy(false);
   };
   const save = (seen: string[] = []) => ok && send({ model: f!.model, ...n, backup_model: f!.backup_model.trim() || null, seen });
-  const away = () => { was.current = d.plan!.plan_id; if (confirm(`Take the plan away: ${side}, ${p!.label}? It stays under "Earlier".`)) void send({ take_away: true }); };
+  const away = () => { was.current = { was: d.plan!.plan_id, charts }; if (confirm(`Take the plan away: ${side}, ${p!.label}? It stays under "Earlier".`)) void send({ take_away: true }); };
   const edit = (k: keyof F, v: string) => { setF({ ...f!, [k]: v }); setLook(null); setErr(""); };
   const field = (k: keyof F, label: string, more: object = {}) => <label>{label}<input value={f![k]} autoComplete="off" autoCapitalize="characters" aria-invalid={!!wrong[k] && f![k] !== ""} onChange={(e) => edit(k, e.target.value)} {...more} />{wrong[k] && f![k].trim() && <small className="warn">{wrong[k]}</small>}</label>;
   const old = d.state !== "stands";
@@ -107,10 +107,10 @@ export function LensBox({ pid, name, done }: { pid: string; name: string; done: 
     try { setR(await api(`/patients/${pid}/lens-check`, { body: { birthday: f.birthday, eye: f.eye, model: f.model, power: n.power, cylinder: n.cylinder } })); void done(); } catch (x) { setErr(errText(x)); }
     setBusy(false);
   };
-  if (r) return <><div className={"result " + r.result} role="alert" data-testid="lens-result">
-    <h2 tabIndex={-1} ref={head}>{r.result === "same" ? "The same as the plan" : r.result === "backup" ? "This is the backup lens" : "Stop"}</h2>
+  if (r) return <><div className={"result " + (r.result === "same" && r.why.length ? "backup" : r.result)} role="alert" data-testid="lens-result">
+    <h2 tabIndex={-1} ref={head}>{r.result === "same" ? (r.why.length ? "The same as the plan, but read this" : "The same as the plan") : r.result === "backup" ? "This is the backup lens" : "Stop"}</h2>
     {r.result !== "same" && <p><b>Ask the surgeon before this lens is opened.</b></p>}
-    {r.why.map((x) => <p key={x}>{x}</p>)}
+    {r.why.map((x) => <p key={x}>{r.result === "same" ? <b>{x}</b> : x}</p>)}
     <p>Typed from the box: <b>{r.label}</b>, for the <b>{SIDE[r.eye].toUpperCase()}</b> of {name}.</p>
     {r.plan && <p>Planned: <b>{r.plan.label}</b>, target {r.plan.aim}.</p>}
     {r.result === "same" && r.plan!.axis && <p>It has to lie at <b>{r.plan!.axis}°</b>.</p>}

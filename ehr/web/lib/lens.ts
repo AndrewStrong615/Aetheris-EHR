@@ -1,12 +1,12 @@
 // What is typed about a cataract lens (components/LensPlan.tsx). A number is taken only in a form that cannot mean two things; the server checks everything again (backend/app/lens_plan.py).
-const NUM = /^([+-])?(\d{1,2})(?:[.,](\d{1,2}))?$/;
+const NUM = /^([+-])?(\d{1,2}|(?=[.,]))(?:[.,](\d{1,2}))?$/;
 const plain = (s: string) => s.trim().replace(/[−–]/g, "-").replace(/\s*D$/i, "").replace(/^([+-])\s+/, "$1");
 
 /** "21.5" -> 21.5, "+21,5" -> 21.5, "-2" -> -2; "" -> null; a string = what is wrong with it. */
 export function power(s: string): number | null | string {
   const t = plain(s), m = NUM.exec(t);
   if (!t) return null;
-  return m ? Number(`${m[1] ?? ""}${m[2]}.${m[3] ?? 0}`) : "Write the power as it is on the box, for example 21.5.";
+  return m ? Number(`${m[1] ?? ""}${m[2] || 0}.${m[3] ?? 0}`) : "Write the power as it is on the box, for example 21.5.";
 }
 /** The target: a sign is needed, because +0.5 and -0.5 are the mix-up. "0" and "plano" are 0. */
 export function target(s: string): number | null | string {

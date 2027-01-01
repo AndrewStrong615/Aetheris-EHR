@@ -24,7 +24,7 @@ def _rows(conn, pid) -> dict:
     orders = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, eye FROM tasks WHERE patient_id = %s AND status = 'open' AND kind IN ('order', 'referral') ORDER BY created_at DESC", (pid,)).fetchall(), "task_id")
     return {"treatments": treatments.history(conn, pid), "orders": [o for o in orders if each_eye.SURGERY.search(o["title"])],
             "lens": {eye: next(({"words": x[k], "on": x["on"]} for x in exams if x[k]), None) for eye, k in (("OD", "lens_od"), ("OS", "lens_os"))},
-            "joins": lens_plan.joins(conn, pid)}
+            "charts": lens_plan.charts(conn, pid)}
 
 
 def _words(conn, pid) -> list[dict]:
@@ -59,12 +59,12 @@ def get_plan(patient_id: UUID, user=Depends(auth.require_role(*CLINICAL)), conn=
     for eye in lens_plan.EYES:
         p = now.get(eye)
         mine = [c for c in checks if c["eye"] == eye]
-        last = next(iter(mine), None)
-        eyes[eye] = {**lens_plan.standing(p, rows["treatments"], rows["joins"]), "plan": p and _out(p), "facts": lens_plan.operated(eye, rows),
+        last = next((c for c in mine if c["plan_id"]), None)      # a wrong birthday was compared with nothing
+        eyes[eye] = {**lens_plan.standing(p, rows["treatments"], rows["charts"]), "plan": p and _out(p), "facts": lens_plan.operated(eye, rows) + lens_plan.other_order(eye, rows["orders"]),
                      "earlier": [_out(x) for x in past if x["eye"] == eye and (not p or x["plan_id"] != p["plan_id"])],
                      # the newest comparison, if it was made with the plan that counts now
                      "check": last and p and last["plan_id"] == p["plan_id"] and _checked(last) or None, "checks": [_checked(c) for c in mine]}
-    return {"patient": who, "eyes": eyes, "words": _words(conn, patient_id) if user["role"] == "provider" else [], "offer": bool(cataract or rows["orders"] or past or checks),
+    return {"patient": who, "eyes": eyes, "charts": rows["charts"], "words": _words(conn, patient_id) if user["role"] == "provider" else [], "offer": bool(cataract or rows["orders"] or past or checks),
             "models": [r["model"] for r in conn.execute("SELECT model FROM lens_plans WHERE model IS NOT NULL GROUP BY model ORDER BY count(*) DESC, model LIMIT 100").fetchall()] if user["role"] == "provider" else []}
 
 
@@ -81,6 +81,7 @@ class PlanIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     eye: Eye
     was: UUID | None                                   # the newest row of this eye that stood on the screen
+    charts: str = Field(max_length=32)                 # lens_plan.charts() of that screen: joined or separated since then, it may have shown another patient's words
     take_away: Literal[True] | None = None
     model: str | None = Field(None, max_length=60)
     power: Number | None = None
@@ -99,6 +100,8 @@ def set_plan(patient_id: UUID, body: PlanIn, user=Depends(auth.require_role("pro
     now = lens_plan.current(conn, patient_id)
     if (now[body.eye]["plan_id"] if body.eye in now else None) != body.was:
         raise HTTPException(409, {"code": "changed", "message": f"The plan for the {lens_plan.EYES[body.eye]} was changed meanwhile: look at the new one first."})
+    if lens_plan.charts(conn, patient_id) != body.charts:
+        raise HTTPException(409, {"code": "changed", "message": "Two charts of this patient were joined or separated meanwhile: read the page again and make sure whose lens this is."})
     x = {k: getattr(body, k) for k in ("model", "power", "cylinder", "axis", "target", "backup_model", "backup_power")}
     if body.take_away:
         if any(v is not None for v in x.values()) or body.eye not in now or now[body.eye]["model"] is None:
@@ -107,19 +110,19 @@ def set_plan(patient_id: UUID, body: PlanIn, user=Depends(auth.require_role("pro
         if None in (x["model"], x["power"], x["target"]):
             raise HTTPException(422, "A plan needs the model, the power and the target.")
         try:
-            x["model"], x["backup_model"] = lens_plan.tidy(x["model"]), x["backup_model"] and lens_plan.tidy(x["backup_model"])
+            x["model"], x["backup_model"] = lens_plan.tidy(x["model"]), lens_plan.tidy(x["backup_model"]) if (x["backup_model"] or "").strip() else None
         except ValueError as wrong:
             raise HTTPException(422, str(wrong))
         if wrong := lens_plan.problems(x):
             raise HTTPException(422, " ".join(wrong))
         rows = _rows(conn, patient_id)
-        states = {e: lens_plan.standing(now.get(e), rows["treatments"], rows["joins"])["state"] for e in lens_plan.EYES}
+        states = {e: lens_plan.standing(now.get(e), rows["treatments"], rows["charts"])["state"] for e in lens_plan.EYES}
         other = lens_plan.OTHER[body.eye]
         used = [r["model"] for r in conn.execute("SELECT DISTINCT model FROM lens_plans WHERE model IS NOT NULL UNION SELECT DISTINCT backup_model FROM lens_plans WHERE backup_model IS NOT NULL").fetchall()]
-        lines = lens_plan.look_again(body.eye, x, now.get(other) if states[other] in ("stands", "done") else None, used, lens_plan.operated(body.eye, rows))
+        lines = lens_plan.look_again(body.eye, x, now.get(other) if states[other] in ("stands", "done") else None, used, lens_plan.operated(body.eye, rows) + lens_plan.other_order(body.eye, rows["orders"]))
         if set(lines) - set(body.seen):
             raise HTTPException(409, {"code": "look", "message": "Please read this again before it is saved.", "lines": lines})
-    conn.execute("INSERT INTO lens_plans (patient_id, eye, model, power, cylinder, axis, target, backup_model, backup_power) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (patient_id, body.eye, *x.values()))
+    conn.execute("INSERT INTO lens_plans (patient_id, eye, model, power, cylinder, axis, target, backup_model, backup_power, charts) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (patient_id, body.eye, *x.values(), body.charts))
     return get_plan(patient_id, user, conn)
 
 
@@ -151,7 +154,8 @@ def check_lens(patient_id: UUID, body: CheckIn, user=Depends(auth.require_role(*
         result, why, p = "stop", ["The birthday from the wristband is not the one of this chart. This may be another patient's chart, so the lens was not compared."], None
     else:
         rows = _rows(conn, patient_id)
-        result, why = lens_plan.compare(body.eye, box, now, {e: lens_plan.standing(now.get(e), rows["treatments"], rows["joins"]) for e in lens_plan.EYES})
+        result, why = lens_plan.compare(body.eye, box, now, {e: lens_plan.standing(now.get(e), rows["treatments"], rows["charts"]) for e in lens_plan.EYES},
+                                        lens_plan.operated(body.eye, rows), lens_plan.other_order(body.eye, rows["orders"]))
     c = conn.execute("INSERT INTO lens_checks (patient_id, eye, model, power, cylinder, plan_id, result, why) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                      (patient_id, body.eye, box["model"], box["power"], box["cylinder"], p and p["plan_id"], result, Jsonb(why))).fetchone()
     return _checked({**c, "by": None}) | {"plan": _out(p) if p and p["model"] else None}

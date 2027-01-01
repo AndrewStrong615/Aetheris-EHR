@@ -12,6 +12,7 @@ CREATE TABLE lens_plans (
   target       numeric(4,2) CHECK (target BETWEEN -10 AND 5),                       -- the glasses number the surgeon aims at
   backup_model text CHECK (length(btrim(backup_model)) BETWEEN 3 AND 40),
   backup_power numeric(4,2) CHECK (backup_power BETWEEN -20 AND 60 AND backup_power % 0.25 = 0),
+  charts       text NOT NULL DEFAULT '',                                            -- lens_plan.charts() when it was set: joined or separated since then, it does not count
   set_by       uuid NOT NULL DEFAULT current_app_user() REFERENCES users,
   set_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
   CHECK (num_nonnulls(model, power, target) IN (0, 3)),

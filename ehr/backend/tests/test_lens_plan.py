@@ -2,6 +2,7 @@
 import datetime as dt
 import os
 import random
+import re
 import uuid
 from decimal import Decimal as D
 
@@ -19,9 +20,25 @@ BORN = "1950-01-01"
 
 # ---------- the rules, without a database ----------
 
-@pytest.mark.parametrize("box, power", [("SN60WF", 21.5), ("sn60wf", 21.5), ("SN 60 WF", 21.5), ("SN60WF.215", 21.5), ("SN60WF 21.5", 21.5), ("SN60WF +21.5", 21.5), ("SN6OWF", 21.5), ("AcrySof IQ SN60WF", 21.5), ("SN60WF.0215", 21.5), ("SN60WF215", 21.5)])
-def test_one_model_however_it_is_written(box, power):
-    assert lens_plan.same_model(lens_plan.tidy(box), D(str(power)), "SN60WF", D("21.5")) or box == "SN60WF215"
+# box | the model of the plan | the power on both
+BOXES = """SN60WF|SN60WF|21.5;sn60wf|SN60WF|21.5;SN 60 WF|SN60WF|21.5;SN6OWF|SN60WF|21.5;SN60WF.215|SN60WF|21.5;SN60WF.0215|SN60WF|21.5;SN60WF215|SN60WF|21.5;SN60WF 21.5|SN60WF|21.5;SN60WF +21.5|SN60WF|21.5;SN60WF+21.5|SN60WF|21.5
+AcrySof IQ SN60WF|SN60WF|21.5;AcrySof\u2122 IQ SN60WF|SN60WF|21.5;AcrySof\u00ae IQ SN60WF|SN60WF|21.5;SN60WF (AcrySof IQ)|SN60WF|21.5;REF SN60WF.215|SN60WF|21.5;Model: SN60WF|SN60WF|21.5;SN60WF 21.5 D|SN60WF|21.5;SN60WF 21.50|SN60WF|21.5
+SN60WF 21|SN60WF|21;SN60WF 21D|SN60WF|21;SN6AT4 21.0 SE|SN6AT4|21;DCB00V0215|DCB00V|21.5;ZCB000215|ZCB00|21.5;MX60E2100|MX60E|21;Tecnis 1-Piece ZCB00|ZCB00|21.5;Tecnis Toric ZCT225|ZCT225|20;Tecnis Symfony ZXR00|ZXR00|20;Tecnis Eyhance ICB00|ICB00|20
+AcrySof IQ PanOptix TFNT00|TFNT00|21;Clareon Vivity CNWET0|CNWET0|21;CNAOTO|CNA0T0|21;enVista Toric MX60ET|MX60ET|21;CT LUCIA 621P|621P|21;Hoya Vivinex XY1|XY1|21;iSert 250|250|21;Softec HD|SOFTEC HD|21;RxLAL|RXLAL|21;MA60MA -2.0|MA60MA|-2;MA60MA -2 D|MA60MA|-2"""
+
+
+@pytest.mark.parametrize("line", re.split(r"[;\n]", BOXES))
+def test_one_model_however_it_is_written(line):
+    box, model, power = line.split("|")
+    assert lens_plan.same_model(lens_plan.tidy(box), D(power), lens_plan.tidy(model), D(power)) and not lens_plan.power_in(lens_plan.tidy(box), D(power))
+
+
+@pytest.mark.parametrize("model, power", [("SN60WF -21.5", "21.5"), ("MA60MA -2.0", "2"), ("MA60MA.-2.0", "2"), ("SN60WF 21.2", "21.25"), ("SN60WF.225", "21.5"), ("SN6AD1 +3.0", "21.5"), ("SN60WF 22.5 D", "21.5"), ("SN60WF +2", "20")])
+def test_another_power_behind_the_model_is_asked_about(model, power):
+    """Nobody knows then which of the two is meant; the sign was once dropped without a word."""
+    x = {"model": lens_plan.tidy(model), "power": D(power), "target": 0}
+    assert any("Behind the model stands" in w for w in lens_plan.problems(x))
+    assert any("backup lens" in w for w in lens_plan.problems({"model": "SN60WF", "power": D(20), "target": 0, "backup_model": x["model"], "backup_power": D(power)}))
 
 
 @pytest.mark.parametrize("a, b", [("SN6AT3", "SN6AT4"), ("ZCB00", "ZCB00V"), ("SN60WF", "SA60WF"), ("SN60WF", "SN60AT"), ("ZCT150", "ZCT225"), ("DIB00", "DCB00"), ("MX60E", "MX60ET"), ("SN60WF.210", "SN60WF.215"),
@@ -39,14 +56,14 @@ def test_what_is_no_model(model):
 
 def plan(eye="OD", model="SN60WF", power="21.5", cylinder=None, axis=None, backup_model=None, backup_power=None, target="-0.25"):
     n = lambda x: None if x is None else D(x)      # noqa: E731
-    return {"plan_id": uuid.uuid4(), "eye": eye, "model": model, "power": n(power), "cylinder": n(cylinder), "axis": axis, "target": n(target), "backup_model": backup_model, "backup_power": n(backup_power), "set_at": dt.datetime(2026, 12, 1, tzinfo=dt.UTC)}
+    return {"plan_id": uuid.uuid4(), "eye": eye, "model": model, "power": n(power), "cylinder": n(cylinder), "axis": axis, "target": n(target), "backup_model": backup_model, "backup_power": n(backup_power), "charts": "", "set_at": dt.datetime(2026, 12, 1, tzinfo=dt.UTC)}
 
 
 def compare(eye, box, od=None, os=None, **states):
     box = dict(zip(("model", "power", "cylinder"), (*box, None)[:3]))
     box |= {"power": D(box["power"]), "cylinder": box["cylinder"] and D(box["cylinder"])}
     plans = {k: v for k, v in (("OD", od), ("OS", os)) if v}
-    return lens_plan.compare(eye, box, plans, {e: states.get(e) or lens_plan.standing(plans.get(e), [], []) for e in ("OD", "OS")})
+    return lens_plan.compare(eye, box, plans, {e: states.get(e) or lens_plan.standing(plans.get(e), [], "") for e in ("OD", "OS")})
 
 
 def test_the_box_against_the_plan():
@@ -58,6 +75,35 @@ def test_the_box_against_the_plan():
     assert compare("OD", ("MA60MA", "21.5"), od, os)[0] == "stop"
     assert compare("OS", ("SN60WF", "21.5"), od) == ("stop", ["This is the lens planned for the RIGHT EYE.", "No lens is planned for the left eye."])
     assert compare("OD", ("SN60WF", "-21.5"), od)[1] == ["Power: the box says -21.5 D, the plan says +21.5 D."]
+
+
+def test_what_the_chart_holds_against_it_stands_beside_the_answer():
+    od, os = plan(backup_model="SN60WF", backup_power="22.5"), plan("OS", power="22.5")
+    assert compare("OD", ("SN60WF", "22.5"), od, os) == ("backup", ["This is the lens planned for the LEFT EYE.", "This is the BACKUP lens for the right eye. The first choice is SN60WF +21.5 D."])
+    both = lambda **x: lens_plan.compare("OD", {"model": "SN60WF", "power": D("21.5"), "cylinder": None}, {"OD": od}, {"OD": {"state": "stands", "why": None}, "OS": {"state": "none", "why": None}}, **x)      # noqa: E731
+    assert both(against=["It has a lens already."]) == ("stop", ["It has a lens already."])
+    assert both(notes=["The order is for the other eye."]) == ("same", ["The order is for the other eye."])
+    assert compare("OD", ("SN60WF", "21.5"), plan(), plan("OS"))[1] == ["The same lens is planned for the left eye too: this cannot tell the two eyes apart."]
+    over = compare("OD", ("SN60WF", "22.5"), od, plan("OS", power="22.5"), OS={"state": "done", "why": "x"})
+    assert over[1][0] == "This was the lens planned for the LEFT EYE, which was operated on since."
+
+
+LENS = "Cataract surgery;CE/IOL;CEIOL;PCIOL;CE with PCIOL;Cat sx;Cataract removed;ECCE;RLE;FLACS;Cataract + iStent;Extraction of cataract;Lens removal;Secondary IOL;IOL exchange;Phaco OD (pseudophakic OS);Cataract surgery with anterior capsulotomy;YAG capsulotomy;toric lens implantation".split(";")
+OTHER = "Eylea;Avastin injection;SLT;YAG iridotomy;PRP laser;Trabeculectomy;Vitrectomy;Punctal plug;Chalazion removal;Phakic IOL injected;Blepharoplasty".split(";")
+
+
+def test_an_operation_after_the_plan_ends_it():
+    """Missing one would leave "the same" for an eye that has its lens already. A name that is in no list makes the plan doubtful."""
+    import datetime as dt
+    p = plan() | {"set_at": dt.datetime(2026, 1, 5, tzinfo=dt.timezone.utc)}
+    given = lambda name, eye="OD", code=None, day=6: [{"name": name, "eye": eye, "code": code, "done_on": dt.date(2026, 1, 4), "recorded_at": dt.datetime(2026, 1, day, tzinfo=dt.timezone.utc)}]      # noqa: E731
+    state = lambda *a, **x: lens_plan.standing(p, given(*a, **x), "")["state"]      # noqa: E731
+    for name in LENS:
+        assert (name, state(name), state(name, "OS"), state(name, "NA"), state(name, day=4)) == (name, "done", "stands", "doubt", "stands")
+    for name in OTHER:
+        assert (name, state(name)) == (name, "stands")
+    assert state("Triple procedure") == state("Operation in Mexico") == "doubt" and state("Procedure 66989", code="66989") == "done" and state("Procedure 12345", code="12345") == "stands"
+    assert lens_plan.standing(p, [], "joined")["state"] == "doubt" and lens_plan.standing(p, given("Cataract surgery"), "joined")["state"] == "done"
 
 
 def test_a_toric_lens_needs_its_cylinder():
@@ -102,7 +148,8 @@ def get(env, h, pid, role="provider"):
 
 
 def post(env, h, pid, eye="OD", was="now", role="provider", **x):
-    was = (get(env, h, pid)["eyes"][eye]["plan"] or {}).get("plan_id") if was == "now" else was
+    now = get(env, h, pid)
+    was, x = (now["eyes"][eye]["plan"] or {}).get("plan_id") if was == "now" else was, {"charts": now["charts"], **x}
     return env["client"].post(f"/patients/{pid}/lens-plan", headers=h[role], json={"eye": eye, "was": was, **({"model": "SN60WF", "power": 21.5, "target": -0.25} if "take_away" not in x else {}), **x})
 
 
@@ -191,7 +238,9 @@ def test_an_eye_that_was_operated_and_an_order_for_the_other_one(env, h):
     assert check(env, h, pid)["result"] == "stop"                                   # the very lens of the plan, and the eye has one
     assert "on file already for the right eye" in lines(post(env, h, pid))
     put(env, h, pid)                                                                # the surgeon knows: an exchange
-    assert get(env, h, pid)["eyes"]["OD"]["state"] == "stands" and check(env, h, pid)["result"] == "same"
+    assert get(env, h, pid)["eyes"]["OD"]["state"] == "stands"
+    c_ = check(env, h, pid)                                                         # and who holds the box asks once more: the chart says that this eye has a lens
+    assert c_["result"] == "stop" and "on file already for the right eye" in c_["why"][0]
     # an order with its eye
     pid, _ = visit(env, h, plan="Cataract surgery left eye. Aim for plano with a SN60WF.")
     owner_exec(env, "INSERT INTO tasks (clinic_id, patient_id, kind, title, eye, role) SELECT clinic_id, patient_id, 'order', 'Cataract surgery', 'OS', 'technician' FROM patients WHERE patient_id = %s", pid)
@@ -248,3 +297,39 @@ def test_rows_never_change(env, h):
     for sql in ("UPDATE lens_plans SET power = 10", "DELETE FROM lens_plans", "UPDATE lens_checks SET result = 'same'"):
         with psycopg.connect(config.DATABASE_URL) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(sql)
+
+
+def test_a_page_from_before_a_join_or_a_separation_saves_nothing(env, h):
+    """The screen may have shown the other person's notes: `was` alone did not notice."""
+    a, b = two(env, h)
+    put(env, h, a)
+    old = get(env, h, a)["charts"]
+    join = joined(env, h, a, b)
+    assert post(env, h, a, charts=old).status_code == 409
+    during = get(env, h, a)["charts"]
+    assert put(env, h, a)["eyes"]["OD"]["state"] == "stands"
+    separate(env, h, join)
+    r = post(env, h, a, charts=during)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "changed" and "separated" in r.text
+    assert get(env, h, a)["eyes"]["OD"]["state"] == "doubt" and check(env, h, a, birthday=str(owner_rows(env, "SELECT dob FROM patients WHERE patient_id = %s", a)[0]["dob"]))["result"] == "stop"
+    assert put(env, h, a)["eyes"]["OD"]["state"] == "stands"
+
+
+def test_an_eye_that_is_done_is_not_to_be_planned_again_after_joining(env, h):
+    a, b = two(env, h)
+    put(env, h, a)
+    put(env, h, a, "OS")
+    assert env["client"].post(f"/patients/{a}/treatments", headers=h["provider"], json={"name": "CEIOL", "eye": "OD", "done_on": "2026-01-05"}).status_code == 201
+    joined(env, h, a, b)
+    eyes = get(env, h, a)["eyes"]
+    assert eyes["OD"]["state"] == "done" and eyes["OS"]["state"] == "doubt"
+    told = owner_rows(env, "SELECT detail FROM tasks WHERE patient_id = %s AND title = 'Cataract lens plan: make it again'", a)[0]["detail"]
+    assert "left eye" in told and "right eye" not in told
+
+
+def test_a_wrong_birthday_does_not_hide_the_comparison_before_it(env, h):
+    pid = chart(env, h)
+    put(env, h, pid)
+    assert check(env, h, pid, power=22)["result"] == "stop" and check(env, h, pid, birthday="1950-01-10")["result"] == "stop"
+    eye = get(env, h, pid)["eyes"]["OD"]
+    assert "Power" in eye["check"]["why"][0] and len(eye["checks"]) == 2
