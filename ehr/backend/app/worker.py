@@ -310,16 +310,44 @@ def run_once(house=None, limit=50):
     the database went away mid-step) is logged and left for the next pass: the claim is still in the database."""
     with db.connect(_db()) as conn, conn.transaction():
         jobs = [(process, j["clinic_id"], j["claim_id"]) for j in conn.execute("SELECT * FROM claim_jobs_due(%s)", (limit,)).fetchall()] + \
-               [(process_second, j["clinic_id"], j["second_id"]) for j in conn.execute("SELECT * FROM second_jobs_due(%s)", (limit,)).fetchall()]
+               [(process_second, j["clinic_id"], j["second_id"]) for j in conn.execute("SELECT * FROM second_jobs_due(%s)", (limit,)).fetchall()] + \
+               [(ask_insurer, j["clinic_id"], j["request_id"]) for j in (conn.execute("SELECT * FROM approval_jobs_due(%s)", (limit,)).fetchall() if reads_charts() else [])]
     out = []
     for work, clinic, claim in jobs:
         try:
             out.append((str(claim), work(clinic, claim, house)))
         except Exception as exc:
             print("retry later:", claim, logsafe.error(exc))
-            system_task(clinic, f"Billing job for claim {claim} failed, retrying", str(exc))
+            system_task(clinic, f"Request for an insurer approval {claim} failed, retrying" if work is ask_insurer else f"Billing job for claim {claim} failed, retrying", logsafe.error(exc) if work is ask_insurer else str(exc))
             out.append((str(claim), None))
     return out
+
+
+def reads_charts() -> bool:
+    """ehr_worker sees no notes, diagnoses or treatments, and that stays so. A request for an approval is made of them, so that one job runs as the API's own role (ehr_app, bound to one clinic by RLS like every request
+    of a page): only where this process is given DATABASE_URL as well. Without it requests stay where they are, and the front desk prints the sheet (ask_insurer.QUIET shows it again after 15 minutes)."""
+    return bool(config.DATABASE_URL) and not (config.mode() == "production" and config.dev_credentials(config.DATABASE_URL))
+
+
+def ask_insurer(clinic_id, request_id, house=None):
+    """One step of a request for an approval (ask_insurer.py)."""
+    from . import ask_insurer as a     # it needs the whole API (main.py), which imports this module
+    try:
+        return a.process(clinic_id, request_id, house)
+    except Exception:                  # a fault of ours: not again at every pass; the front desk has the sheet to print meanwhile
+        with db.scoped(clinic_id, "") as conn:
+            conn.execute("UPDATE approval_requests SET next_at = now() + interval '10 minutes' WHERE request_id = %s AND status IN ('ready', 'waiting')", (request_id,))
+        raise
+
+
+def renew_approvals() -> int:
+    """Ask for the next approval before one runs out (ask_insurer.renew), clinic by clinic."""
+    if not reads_charts():
+        return 0
+    from . import ask_insurer as a
+    with db.connect(_db()) as conn, conn.transaction():
+        clinics = [r["clinic_id"] for r in conn.execute("SELECT * FROM approval_clinics()").fetchall()]
+    return sum(a.renew(c) for c in clinics)
 
 
 def wait_for_nudge(r):
@@ -379,6 +407,8 @@ def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
     print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
+    if not reads_charts():
+        print("insurer approvals: DATABASE_URL (role ehr_app, not its development password in production) is not set here, so no request is sent; the sheets are printed by hand")
     purged_at, saves_at, desk_at, desk = 0.0, 0.0, 0.0, None
     while True:
         if time.time() - purged_at > PURGE_SECONDS:   # session retention (migration 012); never blocks billing
@@ -401,6 +431,10 @@ def run():
                 print("assistant purge: erased", purge_assistant_kept(), "reminders and seen lines older than a day")
             except Exception as exc:
                 print("assistant purge failed, will retry:", type(exc).__name__)
+            try:
+                print("approvals: asked for", renew_approvals(), "new ones before the old ones run out")
+            except Exception as exc:
+                print("approvals could not be renewed, will retry:", type(exc).__name__)
         if time.time() - saves_at > SAVES_SECONDS:
             saves_at = time.time()
             try:

@@ -17,7 +17,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, charges, db, insured, join_charts, papers, treatments as tr
+from . import audit, auth, cds, charges, clearinghouse, db, insured, join_charts, papers, treatments as tr
 from .main import _task, app, conn_for
 from .textcheck import required_text
 
@@ -210,6 +210,10 @@ def for_claim(conn, patient_id, dos, lines, encounter_id=None, payer=None, keep=
         said = " and ".join(f"{a['auth_number']} ({label(a)})" for a in ([best] if best else []) + list(others.values()))
         return number, f"this visit has more than one approval, {said}, and a claim carries one number: ask the insurer how it wants them"
     open_ -= {p for a, takes, _, _ in good for p in takes}
+    # what the insurer was asked about electronically, and wants no approval for, or has not approved (ask_insurer.py)
+    none, asked = ask_insurer.on_claim(conn, patient_id, {p: [g for g in here if (g["code"], g["eye"]) == p[1:]] or [{"code": p[1], "name": None, "eye": p[2], "drug": None}] for p in open_}, payer, dos) if open_ else (set(), [])
+    open_ -= none
+    wrong += [(p, 0, why) for p, why in asked]
     # what is not covered, the nearest approval first
     left = [(k, why) for p, k, why in wrong if p in open_]
     if not left and not best and others:                       # a line for both eyes, and the letter names one
@@ -287,6 +291,8 @@ def watch(rows, today: dt.date, now: bool = False) -> list[dict]:
     out = {}
     for a in live:
         for eye in ("OD", "OS") if a["eye"] == "OU" else (a["eye"],):
+            if not ask_insurer.seconds(rows, a) and any(ask_insurer.stopped(r, rows, eye, today) and ask_insurer.same(r, a) for r in rows.get("requests", ())):
+                continue
             same = [b for b in live if _instead(b, a) and _covers(b, eye)]
             # on the day of a visit one treatment that is left is enough; and at the end of the next 30 days one must still hold that is not nearly used up
             at = lambda d: any(_holds(b, d) and (not (x := state[b["auth_id"]]) or x[0] == "one left") for b in same)       # noqa: E731
@@ -302,7 +308,7 @@ def watch(rows, today: dt.date, now: bool = False) -> list[dict]:
         left = (a["valid_until"] - today).days
         kind, words = ("ended", f"ended {day(a['valid_until'])}") if left < 0 else state[a["auth_id"]] or (
             ("begins", f"begins only on {day(start(a))}") if start(a) > today else ("ends", f"ends {'today' if not left else 'tomorrow' if left == 1 else f'on {day(a['valid_until'])}, in {left} days'}"))
-        found.append({"auth_id": a["auth_id"], "patient_id": a["patient_id"], "for": label(a, eyes), "kind": kind, "text": words, "number": a["auth_number"], "until": a["valid_until"], "next_visit": ahead,
+        found.append({"auth_id": a["auth_id"], "patient_id": a["patient_id"], "drug": name_of(a), "eye": eyes[0] if len(eyes) == 1 else "OU", "for": label(a, eyes), "kind": kind, "text": words, "number": a["auth_number"], "until": a["valid_until"], "next_visit": ahead, "second": ask_insurer.seconds(rows, a),
                       "too_late": bool(ahead) and not all(f(ahead) for f in at), "asked_on": a["asked_on"], "look_again_on": a["look_again_on"]})
     return sorted(found, key=lambda f: (f["until"], f["for"], str(f["auth_id"])))
 
@@ -311,7 +317,7 @@ def load(conn, ids=None) -> dict:
     """Per patient the rows that `watch` needs. ids: these patients; None: everybody with an approval that may have to be renewed."""
     if ids is None:
         ids = [r["patient_id"] for r in conn.execute("SELECT DISTINCT patient_id FROM prior_auths WHERE status = 'approved' AND removed_at IS NULL AND closed_at IS NULL AND valid_until IS NOT NULL").fetchall()]
-    out = {i: {"approvals": [], "treatments": [], "meds": [], "visits": [], "plans": []} for i in ids}
+    out = {i: {"approvals": [], "treatments": [], "meds": [], "visits": [], "plans": [], "requests": [], "last_visit": None} for i in ids}
     for key, q in (("approvals", f"{_APPROVED} AND a.patient_id = ANY(%s) ORDER BY a.valid_until DESC, a.created_at DESC, a.auth_id"), ("treatments", f"{_GIVEN} AND patient_id = ANY(%s) ORDER BY done_on, treatment_id"),
                    ("meds", "SELECT patient_id, name, eye, status FROM medications WHERE patient_id = ANY(%s) ORDER BY med_id"),
                    ("visits", "SELECT patient_id, starts_at::date AS day FROM appointments WHERE patient_id = ANY(%s) AND status = 'scheduled' AND starts_at >= current_date ORDER BY starts_at")):
@@ -319,25 +325,34 @@ def load(conn, ids=None) -> dict:
             out[r["patient_id"]][key].append(r["day"] if key == "visits" else r)
     for r in conn.execute(f"SELECT patient_id, {', '.join(insured.FIELDS)} FROM patients WHERE patient_id = ANY(%s)", (list(ids),)).fetchall():
         out[r["patient_id"]]["plans"] = insured.plans(r)
+    for r in ask_insurer.requests(conn, list(ids)):
+        out[r["patient_id"]]["requests"].append(r)
+    for r in conn.execute("SELECT DISTINCT ON (e.patient_id) e.patient_id, e.encounter_id, e.date_of_service AS day FROM encounters e WHERE e.patient_id = ANY(%s) "
+                          "AND e.status IN ('signed', 'billed') ORDER BY e.patient_id, e.date_of_service DESC, e.signed_at DESC", (list(ids),)).fetchall():
+        out[r["patient_id"]]["last_visit"] = r
     return out
 
 
 def of_visit(conn, e, today: dt.date) -> list[dict]:
     """For the technician and the physician, before the needle: what is given in the clinic and whose approval does not hold today."""
-    if e["status"] not in ("queued", "in-progress") or not conn.execute("SELECT 1 FROM prior_auths WHERE patient_id = %s AND status = 'approved' LIMIT 1", (e["patient_id"],)).fetchone():
+    if e["status"] not in ("queued", "in-progress") or not conn.execute("SELECT 1 FROM prior_auths WHERE patient_id = %(p)s AND status = 'approved' UNION ALL SELECT 1 FROM approval_requests WHERE patient_id = %(p)s LIMIT 1", {"p": e["patient_id"]}).fetchone():
         return []
     rows = load(conn, [e["patient_id"]])[e["patient_id"]]
     here = {a["auth_id"] for a in rows["approvals"] if not (d := _drug(a)) or injected(d)}
     found = [f for f in watch(rows, today, now=True) if f["auth_id"] in here]
+    asked = ask_insurer.of_visit(rows, found, today)
     # a chart that may hold two people: whose approval it is, nobody knows (join_charts.py)
-    return audit.read(conn, "prior_auths", [] if found and join_charts.mixed_up(conn, e["patient_id"], "provider") else found, "auth_id")
+    if (found or asked) and join_charts.mixed_up(conn, e["patient_id"], "provider"):
+        return []
+    return audit.read(conn, "prior_auths", found, "auth_id") + audit.read(conn, "approval_requests", asked, "auth_id")
 
 
 @app.get("/approvals", dependencies=[Depends(auth.require_role(*DESK))])
 def approvals_running_out(conn=conn_for):
     today, found = db.today(conn), []
     for rows in load(conn).values():
-        found += [f for f in watch(rows, today) if not f["look_again_on"] or f["look_again_on"] <= today]
+        found += [{**f, "can_ask": ask_insurer.can_ask(rows, f["drug"], f["eye"]) and not f["second"]} for f in watch(rows, today)
+                  if (not f["look_again_on"] or f["look_again_on"] <= today) and (f["second"] or not ask_insurer.under_way(rows, f["drug"], f["eye"], today))]
     who = {p["patient_id"]: p for p in conn.execute("SELECT patient_id, first_name, last_name, dob, phone FROM patients WHERE patient_id = ANY(%s)", ([f["patient_id"] for f in found],)).fetchall()}
     audit.read(conn, "patients", list(who.values()), "patient_id")
     return audit.read(conn, "prior_auths", [{**who[f["patient_id"]], **f} for f in sorted(found, key=lambda f: (f["until"], str(f["auth_id"])))], "auth_id")
@@ -370,12 +385,15 @@ def patient_approvals(patient_id: UUID, conn=conn_for):
         sure, maybe = used(a, rows["treatments"])
         drug = _drug(a)
         out.append({k: a[k] for k in ("auth_id", "auth_number", "eye", "valid_from", "valid_until", "treatments_allowed", "payer_id", "asked_on", "look_again_on", "closed_at")}
-                   | {"name": name_of(a), "for": label(a), "used": sure, "perhaps": maybe, "over": a["valid_until"] < today, "needs": needs.get(a["auth_id"]),
+                   | {"name": name_of(a), "for": label(a), "used": sure, "perhaps": maybe, "over": a["valid_until"] < today, "needs": (f := needs.get(a["auth_id"])),
+                      "can_ask": bool(f) and not f["second"] and not ask_insurer.under_way(rows, f["drug"], f["eye"], today) and ask_insurer.can_ask(rows, f["drug"], f["eye"]),
                       # neither a drug we know nor one of our treatments: nothing can be counted, only the last day is watched
                       "unknown": bool(drug and not product(drug)[0] or not drug and a["cpt_code"] not in tr.NAMES)})
     audit.read(conn, "prior_auths", out, "auth_id")
-    return {"approvals": out, "plans": [{"payer": x["payer"], "member": x["member"]} for x in insured.plans(p)],
-            "awaited": [{"drug": _asked_for(t), "eye": t["eye"]} for t in audit.read(conn, "tasks", _awaited(conn, patient_id), "task_id")]}
+    asked = ask_insurer.shown(conn, rows, today)
+    waits = {r["task_id"] for r in rows["requests"] if r["task_id"] and r["status"] != "stopped"}      # one that an approval ended, and that was opened again when this was a mistake, is awaited like any other
+    return {"approvals": out, "requests": asked, "electronic": bool(rows["plans"] and rows["last_visit"]) and clearinghouse.can_ask(rows["plans"][0]["payer"]), "test": clearinghouse.environment() == "test", "plans": [{"payer": x["payer"], "member": x["member"]} for x in insured.plans(p)],
+            "awaited": [{"drug": _asked_for(t), "eye": t["eye"]} for t in audit.read(conn, "tasks", _awaited(conn, patient_id), "task_id") if t["task_id"] not in waits]}
 
 
 class ApprovalIn(BaseModel):
@@ -417,6 +435,7 @@ def enter_approval(patient_id: UUID, body: ApprovalIn, user=Depends(auth.require
         raise HTTPException(422, "the last day is before the first day")
     if (body.valid_until - body.valid_from).days > 3 * 366 or abs((body.valid_from - db.today(conn)).days) > 3 * 366:
         raise HTTPException(422, "check the years: these days are more than three years apart, or away from today")
+    ask_insurer.hold(conn, patient_id)                         # the insurer's own answer may be arriving at this moment
     name, code = _read_name(body.drug)
     plan = plans[(body.plan or 1) - 1]
     if body.payer is not None and insured.key(body.payer) != plan["payer"]:
@@ -428,14 +447,21 @@ def enter_approval(patient_id: UUID, body: ApprovalIn, user=Depends(auth.require
     row = conn.execute("INSERT INTO prior_auths (clinic_id, patient_id, cpt_code, drug, eye, status, auth_number, valid_from, valid_until, treatments_allowed, payer_id, member_id, entered_by) "
                        "VALUES (current_clinic(), %s, %s, %s, %s, 'approved', %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                        (patient_id, code, name, body.eye, body.auth_number, body.valid_from, body.valid_until, body.treatments_allowed, plan["payer"], plan["member"], user["sub"])).fetchone()
+    arrived(conn, user["sub"], patient_id, row)
+    return row
+
+
+def arrived(conn, who, patient_id, row) -> None:
+    """A new approval is on file, typed in or from the insurer itself (ask_insurer.py; who None): what waited for it goes on."""
+    ask_insurer.arrived(conn, who, patient_id, row)
     mine = conn.execute(f"{_APPROVED} AND a.patient_id = %s", (patient_id,)).fetchall()
-    for t in _awaited(conn, patient_id):                       # what the front desk was waiting for has come: asked for both eyes, the answer may be two letters
+    theirs = {r["task_id"] for r in ask_insurer.requests(conn, [patient_id])}      # these were looked at by ask_insurer.arrived
+    for t in [t for t in _awaited(conn, patient_id) if t["task_id"] not in theirs]:      # what the front desk was waiting for has come: asked for both eyes, the answer may be two letters
         asked = {"drug": _asked_for(t), "cpt_code": procedure(_asked_for(t))}
         eyes = {b["eye"] for b in mine if b["entered"] >= t["since"] and _same(b, asked)}
         if _same(row, asked) and (not t["eye"] or eyes & {None, "OU", t["eye"]} or t["eye"] == "OU" and eyes >= {"OD", "OS"}):
-            conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = %s", (user["sub"], f"Approved, number {body.auth_number}, until {day(body.valid_until)}", t["task_id"]))
+            conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = %s", (who, f"Approved, number {row['auth_number']}, until {day(row['valid_until'])}", t["task_id"]))
     _follow(conn, patient_id)
-    return row
 
 
 def _one(conn, auth_id):
@@ -463,12 +489,14 @@ def asked_insurer(auth_id: UUID, body: AskedIn, user=Depends(auth.require_role(*
 @app.post("/approvals/{auth_id}/not-needed")
 def not_needed(auth_id: UUID, user=Depends(auth.require_role(*DESK)), conn=conn_for):
     """No new one is wanted (the drug was stopped, the insurer asks for none any more). Also the older ones for the same, or each would come up in turn. They still count for the visits of their time."""
+    ask_insurer.hold(conn, auth_id=auth_id)
     a = _one(conn, auth_id)
     if start(a) > db.today(conn):                              # the row was about the days before it begins
         raise HTTPException(409, f"this approval begins only on {day(start(a))}: nobody would hear when it ends. If it is wrong, take it off")
     both = [b["auth_id"] for b in conn.execute(f"{_APPROVED} AND a.patient_id = %s AND a.closed_at IS NULL", (a["patient_id"],)).fetchall()
             if _same(a, b) and (a["eye"] in (None, "OU") or b["eye"] == a["eye"]) and b["valid_until"] <= a["valid_until"]]
     conn.execute("UPDATE prior_auths SET closed_at = now(), closed_by = %s WHERE auth_id = ANY(%s)", (user["sub"], both))
+    ask_insurer.unwanted(conn, user["sub"], both, "Not needed any more.")
     return {"closed": both}
 
 
@@ -480,8 +508,11 @@ class RemoveIn(BaseModel):
 @app.post("/approvals/{auth_id}/remove")
 def remove_approval(auth_id: UUID, body: RemoveIn, user=Depends(auth.require_role(*EVERYBODY)), conn=conn_for):
     """Entered by mistake. The row stays on file; it counts for nothing, and a claim that waits loses its number. One that went out with it is the biller's to look at."""
+    ask_insurer.hold(conn, auth_id=auth_id)
     a = _one(conn, auth_id)
     conn.execute("UPDATE prior_auths SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE auth_id = %s", (user["sub"], body.reason, auth_id))
+    ask_insurer.unwanted(conn, user["sub"], [auth_id], "The approval it was about was entered by mistake.")
+    ask_insurer.open_again(conn, a)
     _follow(conn, a["patient_id"])
     # one that waits or was not sent yet follows (worker.py looks again before sending); of what went out the biller hears, unless another approval with this number covers it
     for c in conn.execute("SELECT b.*, e.date_of_service AS dos FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s AND b.prior_auth_number = %s AND b.superseded_at IS NULL "
@@ -490,3 +521,6 @@ def remove_approval(auth_id: UUID, body: RemoveIn, user=Depends(auth.require_rol
             _task(conn, a["patient_id"], c["encounter_id"], "claim-review", "This claim has an approval number that was entered by mistake", None, "biller",
                   detail=f"Visit of {day(c['dos'])}, approval {a['auth_number']} ({label(a)}): {body.reason}. Correct the claim if it needs another number.")
     return {"auth_id": auth_id}
+
+
+from . import ask_insurer  # noqa: E402   # the requests to the insurer (migration 068); it builds on this module

@@ -164,3 +164,110 @@ def build_270(p: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id
            ["GS", "HS", sender_id, receiver_id, d8, t4, str(control), "X", "005010X279A1"]]
     segs = env + body + [["GE", "1", str(control)], ["IEA", "1", ctl]]
     return SEG.join(ELEM.join("" if v is None else str(v) for v in s) for s in segs) + SEG
+
+
+# ---------- asking for an approval: 278, 005010X217 ----------
+
+def _wrap(kind: str, group: str, guide: str, body: list, control: int, sender: str, receiver: str, now: dt.datetime) -> str:
+    d8, t4, ctl = now.strftime("%Y%m%d"), now.strftime("%H%M"), f"{control:09d}"
+    body = [["ST", kind, "0001", guide], *[s for s in body if s]]
+    body.append(["SE", str(len(body) + 1), "0001"])
+    segs = [["ISA", "00", " " * 10, "00", " " * 10, "ZZ", sender.ljust(15), "ZZ", receiver.ljust(15), d8[2:], t4, "^", "00501", ctl, "0", "T", COMP],      # T = test, never P here
+            ["GS", group, sender, receiver, d8, t4, str(control), "X", guide], *body, ["GE", "1", str(control)], ["IEA", "1", ctl]]
+    return SEG.join(ELEM.join("" if v is None else str(v) for v in s) for s in segs) + SEG
+
+
+EYE_MODIFIER = {"OD": "RT", "OS": "LT", "OU": "50"}
+
+
+def build_278(r: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id: str = "CLEARINGHOUSE", now: dt.datetime | None = None) -> str:
+    """Ask for an approval. r: trace (ours; the answer must carry it), payer, member, holder, patient (last, first, dob, sex), clinic {name, npi}, physician {name, npi}, diagnoses [codes],
+    codes [(code, units)], eye, urgent, renews (the number that runs out, or None), day (from when). The facts travel beside it as a document (PWK names it)."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    p, holder = r["patient"], r["holder"]
+    given, _, last = r["physician"]["name"].partition(" ")
+    born = lambda x, sex: ["DMG", "D8", str(x["dob"])[:10].replace("-", ""), sex or "U"]                    # noqa: E731
+    who = [["HL", "3", "2", "22", "1"], _name("IL", *((holder or p)[k] for k in ("last_name", "first_name")), r["member"]), born(holder or p, None if holder else p["sex"])]
+    if holder:
+        who += [["HL", "4", "3", "23", "1"], _name("QC", p["last_name"], p["first_name"]), born(p, p["sex"]), ["INS", "N", RELATION[holder["relation"]]]]
+    n = 4 + bool(holder)
+    body = [["BHT", "0007", "13", r["trace"], now.strftime("%Y%m%d"), now.strftime("%H%M")],
+            ["HL", "1", "", "20", "1"], ["NM1", "X3", "2", _clean(r["payer"]), "", "", "", "", "PI", _clean(r["payer"])],
+            ["HL", "2", "1", "21", "1"], ["NM1", "1P", "2", _clean(r["clinic"]["name"]), "", "", "", "", "XX", r["clinic"]["npi"]],
+            *who,
+            ["HL", str(n), str(n - 1), "EV", "1"], ["TRN", "1", r["trace"], f"9{sender_id}"],
+            # HS: a treatment; I the first time, R again. 11: in the office. U: the physician said it is urgent
+            ["UM", "HS", "R" if r["renews"] else "I", "1", f"11{COMP}B", "", "U" if r["urgent"] else ""],
+            ["REF", "BB", _clean(r["renews"])] if r["renews"] else None,
+            ["DTP", "AAH", "D8", str(r["day"])[:10].replace("-", "")],
+            ["HI", *[f"{'ABK' if i == 0 else 'ABF'}{COMP}{_clean(c).replace('.', '')}" for i, c in enumerate(r["diagnoses"][:12])]],
+            ["PWK", "77", "EL", "", "", "AC", r["trace"]],                    # 77: support data for verification; EL: sent electronically beside this
+            ["NM1", "SJ", "1", _clean(last or given), _clean(given), "", "", "", "XX", r["physician"]["npi"]]]
+    for i, (code, units) in enumerate(r["codes"]):
+        body += [["HL", str(n + 1 + i), str(n), "SS", "0"], ["SV1", COMP.join(["HC", code, EYE_MODIFIER[r["eye"]]]), "", "UN", str(units)]]
+    return _wrap("278", "HI", "005010X217", body, control, sender_id, receiver_id, now)
+
+
+def segments(edi: str) -> list[list[str]]:
+    """The segments of a message, read with the separators that its own first segment names. ValueError: it is none."""
+    edi = (edi or "").strip()
+    if not edi.startswith("ISA") or len(edi) < 107:
+        raise ValueError("not an X12 message")
+    elem, seg = edi[3], edi[105]
+    return [s.strip("\r\n").split(elem) for s in edi.split(seg) if s.strip()]
+
+
+def parse_278(edi: str) -> dict:
+    """An insurer's answer to one request. ValueError when it cannot be read, or decides only a part of it: then a person looks. {trace, member, codes, eyes, actions (HCR01, all that are in it), number, reasons [(code, words)],
+    starts, ends, count, words, wants}. Nothing is decided here (ask_insurer.py)."""
+    comp, segs = (edi or "").strip()[104:105], segments(edi)
+    if next((s for s in segs if s[0] == "ST"), ["", ""])[1] != "278" or sum(s[0] == "ST" for s in segs) != 1:
+        raise ValueError("not one answer to a request (278)")
+    at = lambda s, n: re.sub(r"[\x00-\x1f\x7f]", " ", s[n]).encode("utf-8", "replace").decode().strip() if len(s) > n else ""        # noqa: E731   # what Postgres cannot hold never gets further
+    day = lambda v: dt.datetime.strptime(v, "%Y%m%d").date()                           
+    out = {"trace": None, "member": None, "codes": [], "eyes": set(), "actions": [], "numbers": [], "reasons": [], "starts": None, "ends": None, "count": None, "words": [], "wants": False}
+    traces, days, counts = set(), set(), set()
+    line, decided, dated = 0, set(), set()                       # 0: the whole request; 1, 2, ...: one service of it. Which of them a decision and a period stand under
+    for s in segs:
+        k = s[0]
+        if k == "HL" and at(s, 3) == "SS":
+            line += 1
+        decided |= {line} if k == "HCR" else set()
+        if k == "TRN" and at(s, 1) == "2":                       # 2: the number of the request it answers
+            traces.add(at(s, 2))
+        elif k == "NM1" and at(s, 1) == "IL":
+            out["member"] = at(s, 9) or None
+        elif k == "HCR":
+            out["actions"].append(at(s, 1))
+            out["numbers"] += [at(s, 2)] if at(s, 2) else []
+            out["reasons"] += [("HCR", at(s, 3))] if at(s, 3) else []
+        elif k == "AAA":
+            out["reasons"].append(("AAA", at(s, 3)))
+        elif k == "DTP" and at(s, 1) in ("472", "AAH", "007"):
+            dated.add(line)
+            days.add(tuple(day(x) for x in at(s, 3).split("-")) if at(s, 2) == "RD8" else (day(at(s, 3)), None))
+        elif k == "HSD" and at(s, 1) == "VS":
+            counts.add(int(at(s, 2)))
+        elif k == "HSD":                                         # so many units, or so many a month: not something we count
+            out["reasons"].append(("HSD", ELEM.join(s[1:])))
+        elif k == "SV1":
+            code = at(s, 1).split(comp)
+            out["codes"].append(code[1] if len(code) > 1 else "")
+            out["eyes"] |= {e for e, m in EYE_MODIFIER.items() if m in code[2:]}
+        elif k == "PWK":
+            out["wants"] = True
+        elif k == "MSG":
+            out["words"].append(at(s, 1))
+    if len(traces) != 1:
+        raise ValueError("it does not say which request it answers")
+    for where in (decided, dated):
+        if where and 0 not in where and where != set(range(1, line + 1)):
+            raise ValueError("it decides only a part of what was asked for")
+    if len(days) > 1 or len(counts) > 1:
+        raise ValueError("it names more than one period or number of treatments")
+    [out["trace"]] = traces
+    if days:
+        [(out["starts"], out["ends"])] = days
+    out["count"] = next(iter(counts), None)
+    out["numbers"] = sorted(set(out["numbers"]))
+    return out

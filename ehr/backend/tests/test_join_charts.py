@@ -128,6 +128,8 @@ def full(env, h):
     [paper] = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["papers"]
     sheet = c.get(f"/papers/{paper['paper_id']}", headers=h["frontdesk"]).json()["content"]
     assert c.post(f"/papers/{paper['paper_id']}/given", headers=h["frontdesk"], json={"how": "given to the patient", "version": sheet["version"]}).status_code == 200
+    r = c.post(f"/patients/{pid}/approvals/ask", headers=h["frontdesk"], json={"drug": "Eylea", "eye": "OD"})       # the insurer is asked for an approval
+    assert r.status_code == 200, r.text
     page = c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
     assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": page["content"]["version"]}).status_code == 201
     copy = c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"})
