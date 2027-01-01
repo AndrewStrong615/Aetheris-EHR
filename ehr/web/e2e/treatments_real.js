@@ -173,12 +173,14 @@ async function confirmAll(p) {
   for (let i = 0; i < 4; i++) await doc.keyboard.down('Enter'); await doc.keyboard.up('Enter');
   check(await os.getAttribute('aria-pressed') === 'true' && /1 without an answer/.test(await asksBox.innerText()), 'a held Enter is one answer');
   // the save cannot be sent: the window says so and offers to try again; then a typed name, and Sign straight after it while a slow save runs
-  await doc.route('**/physician-draft**', (r) => (r.request().method() === 'GET' ? r.continue() : r.abort()));
+  // (the page tries again by itself after a few seconds, which took the button away under a slow press: so nothing gets through before "Try again" was pressed)
+  await doc.evaluate(() => document.addEventListener('click', (e) => { if (e.target.textContent === 'Try again') window.pressedAgain = true; }, true));
+  await doc.route('**/physician-draft**', async (r) => (r.request().method() === 'GET' || await doc.evaluate(() => !!window.pressedAgain) ? r.continue() : r.abort()));
   await ask.locator('input').fill('ranibizumab (Lucentis)'); await ask.locator('input').press('Enter');
   await dialog.locator('button', { hasText: 'Try again' }).waitFor();
   check(/could not be saved/.test(await dialog.locator('[data-testid=dialog-blocked]').innerText()) && await doc.isDisabled('[data-testid=confirm-sign]'), 'a failed save is said in the window, and Sign waits');
   await shot(doc, 'treatments_sign_failed');
-  await doc.unroute('**/physician-draft**'); await dialog.locator('button', { hasText: 'Try again' }).click(); await doc.locator('[data-testid=confirm-sign]:not([disabled])').waitFor();
+  await dialog.locator('button', { hasText: 'Try again' }).click(); await doc.locator('[data-testid=confirm-sign]:not([disabled])').waitFor(); await doc.unroute('**/physician-draft**');
   await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await drugsOf(E5)) === JSON.stringify(['OD ranibizumab (Lucentis)', 'OS aflibercept (Eylea)']), 'each eye has the drug that was answered for it');
 
