@@ -1,12 +1,14 @@
 """The large sheet "Your eye drops" behind the take-home page: which bottle, which eye, morning, midday, evening, bedtime.
 
-It says nothing that the list of medicines on the page does not say: it is made from that list and from nothing else. A mark under "Morning" is a promise that the doctor meant the morning, so it is
+It says nothing that the list of medicines on the page does not say: it is made from that list and from nothing else, and only beside a plan that says nothing else either (drop_plan.py). A mark under "Morning" is a promise that the doctor meant the morning, so it is
 set only when EVERY word of the directions is known (`read`). Whatever else the directions say is printed in the doctor's own words, without a mark; whatever is open, missing or said twice is "ask us before
 you leave". To understand more wordings add a whole form to `_TOKENS`; never let an unknown word pass: "four times a day until Friday" is not "four times a day".
 
 OURS, AND AN EYE DOCTOR MUST CONFIRM THEM BEFORE REAL USE: which times of the day stand for "twice", "three times" and "four times a day" (`_TIMES`), and the minutes between two drops (on the sheet itself).
 """
 import re
+
+from app import cds, drug_labels
 
 TIMES = ("Morning", "Midday", "Evening", "Bedtime")
 _TIMES = {2: (0, 2), 3: (0, 1, 3), 4: (0, 1, 2, 3)}      # three times: about eight hours apart
@@ -95,16 +97,27 @@ def read(how: str, eye: str | None) -> list[dict] | None:
     return out
 
 
-_BODY = re.compile(r"(?:\b|\d)(?:mg(?!\s*/\s*ml)|mcg)\b|\b(?:oral\w*|po|by mouth|tab(?:let)?s?|cap(?:sule)?s?|pills?|inhaler|puffs?|injections?|areds|vitamins?|omega|fish oil|supplements?)\b", re.I)
-_SAYS_MORE = re.compile(r"\b(?:right|left|both|o[dsu]|taper\w*|stop|daily|bid|tid|qid|qhs|qd|prn|once|twice|times|hours?|days?|weeks?)\b(?! tears)", re.I)      # a name that holds directions: "Pred Forte taper"
+_PER_ML = re.compile(r"(?:\d[\d.,]*\s*(?:mg|mcg)\b[\s-]*(?:[a-z]+[\s-]+){0,2})*\d[\d.,]*\s*(?:mg|mcg)\s*(?:/|per )\s*[\d.]*\s*(?:ml|gm?|gram)\b", re.I)      # a strength of drops or ointment: "3.5 mg/g", "22.3 mg-timolol 6.8 mg/mL"
+_BODY = re.compile(r"(?:\b|\d)(?:mg|mcg)\b|\b(?:oral\w*|po|by mouth|tab(?:let)?s?|cap(?:sule)?s?|pills?|inhaler|puffs?|injections?|areds|vitamins?|omega|fish oil|supplements?)\b", re.I)
+_SWALLOWED = re.compile(r"\b(?:by mouth|orally|tablets?|tabs?|capsules?|pills?|puffs?)\b", re.I)
 _LAST = re.compile(r"\b(?:ointment|oint|ung|xe|gfs|gel)\b", re.I)
+_OINTMENT = re.compile(r"\b(?:ointment|oint|ung)\b", re.I)
 TODAY = ("New", "Prescribed today", "Changed")
 ASK = "Ask us before you leave"
+# A name may hold directions or a remark ("latanoprost (hold)", "Pred Forte weekends", "moxifloxacin - start after surgery"): every word of it has to be part of a name.
+_FORMS = set("""ophthalmic eye drop drops solution suspension emulsion ointment oint ung gel forming gel-forming xe gfs pf preservative free preservative-free p z u x ls acetate phosphate sodium maleate hydrochloride hcl tartrate hemihydrate besylate etabonate
+mesylate dimesylate tromethamine fumarate sulfate and in ext extended generic otc brand percent sol soln susp opth ophth tears artificial lubricant lubricating lubricant sterile hydrate bromide nitrate nf usp mg ml g gram mcg per units iu""".split())
+_NO_DROP = set("lid lids scrub scrubs wipes shampoo compress compresses warm cold cool hygiene contact lens lenses shield patch plug plugs wash eyewash mask bruder grid amsler balanced salt areds vitamin vitamins omega".split())
+_NAMES = {w for n in [*cds.NAMES, *re.split(r",\s*", drug_labels.OTHER)] for w in re.findall(r"[a-z]+", n.lower())} - _NO_DROP
 
 
-def sheet(medicines: list[dict], named: list[str], says, twice, elsewhere_, unsure=frozenset()) -> tuple[dict | None, list[str]]:
-    """(the sheet or None, what the desk has to know). `medicines`: the page's table. `named`: drugs the plan names and no line has. `says(m, steps)`: what the plan says about this medicine and the line does
-    not. `twice(a, b)`: do both bottles hold the same drug? `elsewhere_(name, eye)`: no drop for home (a tablet, an injection of the clinic). `unsure`: lines the patient uses differently than the list says."""
+def plain_name(name: str) -> bool:
+    return all(w in _NAMES or w in _FORMS for w in re.findall(r"[a-z]+", name.lower())) and not re.search(r"[:;?!]", name)
+
+
+def sheet(medicines: list[dict], twice, elsewhere_, unsure=frozenset(), others=()) -> tuple[dict | None, list[str]]:
+    """(the sheet or None, what the desk has to know). `medicines`: the page's table. `twice(a, b)`: do both bottles hold the same drug, or two of one kind? `elsewhere_(name, eye)`: no drop for home (a tablet, an injection of the clinic).
+    `unsure`: names of lines the patient uses differently than the list says. `others`: what the page lists without a table ("Artificial tears"): named, so that nobody takes the sheet for all they have."""
     rows, stop, elsewhere, tell = [], [], [], []
     for m in medicines:
         name, eye = m["name"], m["eye"]
@@ -112,10 +125,10 @@ def sheet(medicines: list[dict], named: list[str], says, twice, elsewhere_, unsu
             stop.append(name + (f", {eye}" if eye else ""))
             continue
         open_ = m["status"] in ("Ask us", "Read this")
-        if _BODY.search(f"{name} {m['how']}") or elsewhere_(name, eye) or not eye and not open_:
+        if _BODY.search(_PER_ML.sub(" ", name)) or _SWALLOWED.search(m["how"]) or elsewhere_(name, eye) or not eye and not open_:
             elsewhere.append(name)                                           # a tablet stays a tablet, also when it was written down for "both eyes"
             continue
-        row = {"name": name, "eye": eye if eye in _SIDES.values() else "", "how": m["how"], "said": [], "ask": None, "since": None, "steps": None}
+        row = {"name": name, "eye": eye if eye in _SIDES.values() else "", "how": m["how"], "ask": None, "since": None, "steps": None}
         rows.append(row)
         if open_:
             row["ask"] = None if "ask us" in m["how"].lower() else ASK
@@ -123,36 +136,35 @@ def sheet(medicines: list[dict], named: list[str], says, twice, elsewhere_, unsu
             row["ask"] = f"Which eye? {ASK}"
         elif "ask us" in m["how"]:
             pass                                                             # no directions on file: the line itself says so
-        elif (name, eye) in unsure:
+        elif name in unsure:
             row["ask"] = f"You told us that you use it differently. {ASK}"
+        elif not plain_name(name):
+            row["ask"] = ASK
+            tell.append(f"{name}: the name on the list holds more than a name, so the eye drop sheet sets no times for it. Ask the physician how it is used, and correct the line.")
         elif re.search(r"\btaper", m["how"], re.I):
             row["ask"] = f"{ASK} on which day to use fewer drops"
             tell.append(f"{name}: the directions say \u201ctaper\u201d and not when. Ask the physician for the steps and write them on the eye drop sheet.")
-        elif not _SAYS_MORE.search(name):
+        else:
             steps = read(m["how"], eye)
-            if said := says(m, steps):
-                row["said"] = said
-                tell.append(f"{name}: the plan (\u201c{' '.join(said)}\u201d) and the prescription (\u201c{m['how']}\u201d) are not the same words, so the eye drop sheet sets no times. Explain it, or ask the physician.")
-            elif steps and len(steps) > 1 and m["status"] not in TODAY:
+            if steps and len(steps) > 1 and m["status"] not in TODAY:
                 row["ask"] = f"{ASK} at which step you are now"
                 tell.append(f"{name}: a course in steps that began before this visit ({m['how']}). Ask the physician at which step the patient is, and write it on the eye drop sheet.")
             else:
                 row["steps"] = steps
                 row["since"] = m["was"] if steps and steps[0]["when"] and m["status"] not in TODAY else None
-    form = lambda r: bool(_LAST.search(r["name"]))
+    form, ointment = lambda r: bool(_LAST.search(r["name"])), lambda r: bool(_OINTMENT.search(r["name"]))
     sides = lambda r: {"right eye", "left eye"} if r["eye"] in ("both eyes", "") else {r["eye"]}
     for i, a in enumerate(rows):
         for b in rows[i + 1:]:
-            if sides(a) & sides(b) and form(a) == form(b) and twice(a["name"], b["name"]) and (a["steps"] or b["steps"]):
-                tell.append(f"{a['name']} and {b['name']} hold the same medicine for the same eye, so the eye drop sheet sets no times for them. Ask the physician whether the patient uses both.")
+            if sides(a) & sides(b) and ointment(a) == ointment(b) and twice(a["name"], b["name"]) and (a["steps"] or b["steps"]):
+                tell.append(f"{a['name']} and {b['name']} are the same medicine, or two of one kind, for the same eye, so the eye drop sheet sets no times for them. Ask the physician whether the patient uses both.")
                 for r in (a, b):
                     r["steps"] = None
                     if "ask us" not in r["how"].lower():
-                        r["ask"] = r["ask"] or f"Two bottles of the same medicine. {ASK} whether to use both"
-    if not any(s["times"] for r in rows for s in r["steps"] or []):
-        return None, []                                                      # nothing that the first page does not say better
-    rows += [{"name": x, "eye": "", "how": "", "said": [], "ask": f"Your doctor spoke of it, and it is not on your list. {ASK}", "since": None, "steps": None} for x in named]
+                        r["ask"] = r["ask"] or f"Two bottles of one kind of medicine. {ASK} whether to use both"
+    if not any(s["times"] for r in rows for s in r["steps"] or []) and not any("step" in (r["ask"] or "") or "fewer" in (r["ask"] or "") for r in rows):
+        return None, []                                                      # nothing that the first page does not say better. A course under way has its row all the same: the step is written in by hand
     rows.sort(key=form)                                                      # drops first, ointments and gels last: the order of use
     if any(len(r["steps"] or []) > 1 for r in rows):
         tell.append("Write the dates of each step on the eye drop sheet: the page does not know on which day the patient begins.")
-    return {"times": list(TIMES), "rows": rows, "stop": stop, "elsewhere": elsewhere, "last": [r["name"] for r in rows if form(r)]}, tell
+    return {"times": list(TIMES), "rows": rows, "stop": stop, "elsewhere": [*elsewhere, *others], "last": [r["name"] for r in rows if form(r)]}, tell

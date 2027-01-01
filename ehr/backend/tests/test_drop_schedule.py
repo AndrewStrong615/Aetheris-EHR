@@ -1,5 +1,9 @@
 """The sheet "Your eye drops" (app/drop_schedule.py, hooked into app/summary.py). A mark under a time of day stands only where every word is certain; all else is the doctor's own words, or "ask us"."""
+import itertools
+import json
+import pathlib
 import random
+import re
 
 import pytest
 
@@ -115,7 +119,7 @@ def test_what_the_plan_says_counts(env, h, plan, rx, want):
 @pytest.mark.parametrize("beside", [
     "Same for the other eye.", "Half of that in the left.", "Use them every 2 hours today.", "Stop both on Friday.", "Every 2 hours for the first day.", "Only the left eye from Monday.", "Skip the night dose.", "Taper over 3 weeks.", "Nothing in the right eye.",
     "Then twice a day for a week.", "Hold all drops on the day of surgery.", "Return in 1 week, until then hourly.", "Cataract surgery left eye in two weeks, stop the drops the day before.", "From tomorrow three times.", "For one week.", "Double it if red.", "Until the eye is white.",
-    "Alternate days.", "No more than a week.", "The left eye as well.", "Left eye: twice."])
+    "Alternate days.", "Cataract surgery right eye next month.", "No more than a week.", "The left eye as well.", "Left eye: twice."])
 def test_a_sentence_that_may_be_about_the_drops_leaves_no_times(env, h, beside):
     c = env["client"]
     eid, _ = visit(c, h, rx=[("moxifloxacin", "OS", "qid")], plan="Start moxifloxacin four times a day left eye. " + beside)
@@ -123,7 +127,7 @@ def test_a_sentence_that_may_be_about_the_drops_leaves_no_times(env, h, beside):
     assert s["content"]["schedule"] is None and [x for x in about(s) if "not printed" in x], s["tell"]
 
 
-@pytest.mark.parametrize("beside", ["Return in 1 week.", "Warm compresses twice a day.", "Shield at night.", "No contact lens wear.", "Return in 4 weeks, sooner if worse.", "Order OCT nerve both eyes.", "Refer to cornea.", "Follow up only if it comes back.", "Cataract surgery right eye next month.",
+@pytest.mark.parametrize("beside", ["Return in 1 week.", "Warm compresses twice a day.", "Shield at night.", "No contact lens wear.", "Return in 4 weeks, sooner if worse.", "Order OCT nerve both eyes.", "Refer to cornea.", "Follow up only if it comes back.", "Cataract surgery discussed.",
                                     "Retinal detachment warnings given.", "Labs: HLA-B27, RPR, chest x-ray.", "SLT performed left eye today, 100 spots, no complications."])
 def test_an_ordinary_sentence_beside_it_does_not_cost_the_sheet(env, h, beside):
     c = env["client"]
@@ -139,7 +143,7 @@ def test_what_is_open_is_never_marked(env, h):
     r = rows(s)
     assert {k for k, v in marks(s).items() if v} == {"moxifloxacin"}
     assert "which step" in r["prednisolone acetate 1%"]["ask"] and "Which eye?" in r["brimonidine"]["ask"] and "ask us" in r["dorzolamide"]["how"] and "fewer drops" in r["ketorolac"]["ask"]
-    assert "Two bottles" in r["timolol 0.5%"]["ask"] and "Two bottles" in r["dorzolamide-timolol"]["ask"] and [x for x in s["tell"] if "hold the same medicine" in x]
+    assert "Two bottles" in r["timolol 0.5%"]["ask"] and "Two bottles" in r["dorzolamide-timolol"]["ask"] and [x for x in s["tell"] if "two of one kind" in x]
 
 
 def test_no_sheet_without_a_certain_time_or_drop(env, h):
@@ -183,3 +187,82 @@ def test_used_in_another_way(env, h):
     assert c.post(f"/medications/{med}/use", headers=h["provider"], json={"kind": "differently", "words": "only in the morning"}).status_code == 200
     s = page(c, h, eid)
     assert marks(s) == {"timolol 0.5%": None, "latanoprost": [[3]]} and "differently" in rows(s)["timolol 0.5%"]["ask"]
+
+
+# ---------- drop_plan: every sentence has to be understood whole ----------
+
+def sheet_of(meds, plan, follow_up=None, assessment=None, old=(), corrections=()):
+    """The sheet beside this plan, without a database. `meds`: [(name, eye, directions, status)]."""
+    from app import summary
+    page = {"medicines": [{"name": n, "eye": summary.EYES[e], "how": "" if s == "Stop" else summary.plain(how, True), "status": s, "was": None, "corrected": False} for n, e, how, s in meds], "other_medicines": [],
+            "also_named": [], "more_in_plan": [], "which_stops": False, "corrections": list(corrections)}
+    return summary._drop_sheet(page, plan, follow_up, assessment, list(old), {n: 1 for n, *_ in meds}, set(), [])
+
+
+def marked(sheet):
+    return {r["name"] for r in (sheet or {"rows": []})["rows"] if any(s["times"] for s in r["steps"] or [])}
+
+
+def test_the_reviewers_plans():
+    """353 plans that must not get a mark, 104 ordinary ones that should."""
+    cases = json.loads((pathlib.Path(__file__).parent / "drop_plan_sentences.json").read_text())["cases"]
+    wrong = [(x["plan"], x["follow_up"]) for x in cases if x["never"] and x["never"] in marked(sheet_of(x["meds"], x["plan"], x["follow_up"])[0])]
+    lost = [(x["plan"], x["follow_up"]) for x in cases if not x["never"] and not marked(sheet_of(x["meds"], x["plan"], x["follow_up"])[0])]
+    assert not wrong, wrong
+    assert len(lost) <= 1, lost                                              # may only shrink
+
+
+ASIDE = """Return in 1 week|Recheck 2 weeks|OCT today|IOP 14|Cataract stable|Warm compresses twice a day|Shield at night|No contact lenses|SLT done today|Risks discussed|Refer to cornea|Patient understands|Glaucoma suspect both eyes|Post-op day 1|Doing well|
+Call for pain|Observe|Continue latanoprost|Stop moxifloxacin|Continue timolol twice a day right eye|Start prednisolone four times a day left eye""".replace("\n", "").split("|")
+TOUCH = """wean weekly|three times a day|twice daily|once a day left eye|4-3-2-1|hourly|one fewer|left eye too|right eye as well|left eye alone|the other eye|nothing tonight|first one tomorrow|off on Friday|then stop|mornings only|hold timolol|no latanoprost|without timolol|timolol once a day|
+latanoprost in the morning|prednisolone both eyes|both of them|every other day|half|two drops|from Monday|now bid|today only|stop prednisolone|skip weekends|same|none|later|off|finished|weekly|left eye|two weeks|done|until the redness is gone|switch eyes""".replace("\n", "").split("|")
+
+
+def test_a_harmless_beginning_never_speaks_for_the_rest():
+    """Each harmless clause with something about the drops behind it, joined in every way people join them."""
+    meds = [("latanoprost 0.005%", "OU", "qhs", "On your list"), ("timolol 0.5%", "OD", "bid", "On your list"), ("prednisolone acetate 1%", "OS", "qid", "On your list"), ("moxifloxacin", "OS", "qid", "Stop")]
+    assert all(marked(sheet_of(meds, a + ".")[0]) == {"latanoprost 0.005%", "timolol 0.5%", "prednisolone acetate 1%"} for a in ASIDE), [a for a in ASIDE if not sheet_of(meds, a + ".")[0]]
+    got = [f"{a}{join}{b}." for a, b, join in itertools.product(ASIDE, TOUCH, (", ", ". ", "; ", ": ", " - ", ", then ", ", now ", " but ")) if sheet_of(meds, f"{a}{join}{b}.")[0]]
+    assert not [x for x in got if not x.startswith("SLT done today") and not re.search(r"(?:^Stop moxifloxacin|left eye)[,:;] left eye\.$|left eye - left eye", x)], got      # "done" is the laser's, and the left eye is that line's own
+
+
+def test_what_the_last_visit_said_still_holds():
+    line = [("prednisolone acetate 1%", "OS", "qid", "On your list")]
+    for x in ("Taper over 3 weeks.", "Skip the night dose.", "The right eye, not the left.", "Wean weekly.", "Start prednisolone acetate twice a day left eye."):
+        sheet, tell = sheet_of(line, "Return in 1 week.", old=[("December 1, 2026", 2, x)])
+        assert sheet is None and "December 1, 2026" in tell[0], x
+        assert sheet_of(line, "Return in 1 week.", old=[("December 1, 2026", 1, x)])[0]                                            # the line was written down after that
+        assert sheet_of(line, "Continue prednisolone acetate. Return in 1 week.", old=[("December 1, 2026", 2, x)])[0] is None       # "continue": as before, with what was said then
+        assert sheet_of(line, "Continue prednisolone acetate four times a day left eye.", old=[("December 1, 2026", 2, x)])[0]      # said again in full
+    assert sheet_of(line, "Return in 1 week.", old=[("December 1, 2026", 2, x) for x in ("Start prednisolone acetate four times a day left eye.", "Stop ofloxacin.", "Continue both drops.", "Start ofloxacin twice a day right eye.", "Cataract surgery right eye next month.")])[0]
+
+
+def test_the_assessment_is_read_where_it_speaks_of_medicines():
+    line = [("prednisolone acetate 1%", "OS", "qid", "On your list")]
+    assert sheet_of(line, "Return in 1 week.", assessment="Uveitis improving, cut prednisolone acetate to twice a day.")[0] is None
+    assert sheet_of(line, "Return in 1 week.", assessment="Iritis left eye, wean the drops.")[0] is None
+    assert sheet_of(line, "Return in 1 week.", assessment="Some rare thing nobody has a word for. Iritis left eye, improving on prednisolone acetate.")[0]
+
+
+@pytest.mark.parametrize("name", ["timolol 0.5% - discontinued", "latanoprost (hold)", "Pred Forte weekends", "moxifloxacin - start after surgery", "artificial tears hourly", "Tyrvaya nasal spray", "contact lens solution", "warm compress", "latanoprost?"])
+def test_a_name_that_says_more_gets_no_mark(name):
+    assert name not in marked(sheet_of([(name, "OU", "bid", "On your list"), ("ketorolac", "OS", "qid", "On your list")], "Return in 1 week.")[0])
+
+
+def test_strengths_of_drops_are_no_tablets():
+    for name in ("erythromycin 5 mg/gram (0.5 %) ophthalmic ointment", "erythromycin ointment 3.5 mg/g", "dorzolamide 22.3 mg-timolol 6.8 mg/mL eye drops", "timolol 5 mg per mL", "brimonidine 2 mg/mL"):
+        assert marked(sheet_of([(name, "OU", "bid", "On your list")], "Return in 1 week.")[0]) == {name}, name
+    s, _ = sheet_of([("acetazolamide 250 mg", "OU", "po bid", "On your list"), ("timolol", "OU", "bid", "On your list")], "Return in 1 week.")
+    assert s["elsewhere"] == ["acetazolamide 250 mg"]
+
+
+def test_two_of_one_kind():
+    for a, b in (("timolol XE 0.5%", "Cosopt"), ("latanoprost", "Vyzulta"), ("Pred Forte", "Durezol"), ("prednisolone acetate", "Tobradex")):
+        assert not marked(sheet_of([(a, "OU", "bid", "On your list"), (b, "OU", "bid", "New")], "Return in 1 week.")[0]), (a, b)
+    assert len(marked(sheet_of([("erythromycin", "OU", "bid", "On your list"), ("erythromycin ointment", "OU", "qhs", "New")], "Return in 1 week.")[0])) == 2
+
+
+def test_a_course_under_way_keeps_its_row():
+    """Nobody knows at which step the patient is: the sheet comes all the same, with the row to fill in, and the desk is told."""
+    sheet, tell = sheet_of([("prednisolone acetate", "OS", "qid x 1 week, then bid x 1 week", "On your list")], "Return in 1 week.")
+    assert sheet["rows"][0]["ask"] and not marked(sheet) and [x for x in tell if "at which step" in x]
