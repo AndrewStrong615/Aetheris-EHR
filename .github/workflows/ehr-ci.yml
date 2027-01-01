@@ -45,8 +45,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20   # a hang must fail, not run for hours; the suite itself takes 9 to 14 minutes, by machine and by how the files are dealt
-    services:   # three servers: run_tests.sh runs a third of the test files on each, at the same time
+    timeout-minutes: 30   # a hang must fail, not run for hours; the suite itself takes 15 to 20 minutes, by machine
+    services:   # four servers: run_tests.sh runs a quarter of the test files on each, at the same time (there are four cores)
       postgres:
         image: postgres:16
         env: { POSTGRES_PASSWORD: postgres }
@@ -62,12 +62,18 @@ jobs:
         env: { POSTGRES_PASSWORD: postgres }
         ports: ['5442:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      postgres4:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5443:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults: { run: { working-directory: ehr/backend } }
     env:
       EHR_TEST_ADMIN_URLS: >-
         postgresql://postgres:postgres@localhost:5432/postgres
         postgresql://postgres:postgres@localhost:5441/postgres
         postgresql://postgres:postgres@localhost:5442/postgres
+        postgresql://postgres:postgres@localhost:5443/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -198,7 +204,7 @@ jobs:
       matrix:            # groups of about equal length; within a group the order matters
         include:
           - { group: sign-in, scripts: auth_real.js sessions_real.js staff_real.js lost_answer_real.js join_charts_real.js }
-          - { group: refresh and letters, scripts: refresh_real.js refresh_recovery_real.js letters_real.js papers_real.js summary_real.js record_real.js }
+          - { group: refresh and letters, scripts: refresh_real.js refresh_recovery_real.js letters_real.js papers_real.js summary_real.js record_real.js approvals_real.js }
           - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js statements_real.js prices_real.js second_insurer_real.js patient_list_real.js }
           - { group: records, scripts: front_desk_real.js hours_real.js imaging_real.js visit_words_real.js words_saved_real.js new_tab_real.js speech_questions_real.js exam_lines_real.js privacy_real.js access_real.js urgent_real.js calls_real.js buttons_real.js bring_real.js }
           - { group: old visit screen, screen: old, scripts: recalls_real.js imaging_real.js lost_answer_real.js unsigned_real.js arrivals_real.js visit_words_real.js words_saved_real.js new_tab_real.js speech_questions_real.js encounter_real.js }

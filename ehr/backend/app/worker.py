@@ -139,6 +139,15 @@ def process(clinic_id, claim_id, house=None):
             _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="insurer changed")
             _task(conn, c, "Claim not sent: insurer changed", why)
             return to
+        # approved with a number that has gone meanwhile: the letter was taken off as a mistake, or the claim now goes to another insurer than the one that gave it
+        gone = conn.execute("SELECT claim_approval_gone(b, %s) AS x FROM billing_claims b WHERE claim_id = %s", (c["insurance_payer_id"], claim_id)).fetchone()["x"]
+        if gone:
+            to = "error" if c["last_attempt_at"] else "review"
+            why = "Not sent: the approval number on this claim " + ("was taken off the chart as a mistake." if gone == "removed" else "is from another insurer than the patient has now.") + " Look at the claim again."
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, status_detail = %s WHERE claim_id = %s", (to, why, claim_id))
+            _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="approval gone")
+            _task(conn, c, "Claim not sent: its approval number", why)
+            return to
         # the last check before sending, asked after CLAIM_SQL has the lock: the payer's answer may just have been recorded
         if conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"] \
                 or c["paid_amount"] is not None:   # decided, then resent before migration 017

@@ -45,6 +45,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (role === 'provider') { add(await g('/encounters/unsigned'), 'a visit not signed', (x) => [x.note_started ? 'note not signed' : x.left_unseen ? 'left before being seen' : 'no note yet']); add(await g('/imaging/unread'), 'an unread scan', () => []); add(await g('/tasks/overlooked'), 'work past its time', (x) => [x.title]); add(await g('/calls'), 'a call', (x) => [x.said]); }
     if (role === 'technician') add(await g('/missing-tests'), 'tests to ask about', (x) => ['Tests to ask the doctor about', ...x.tests.map((t) => t.text)]);
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
+    if (['frontdesk', 'biller', 'admin'].includes(role)) add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
       add(await g('/appointments/to-move'), 'booked on a closed day', () => ['call and move']); add(await g('/recalls'), 'a return visit to book', (x) => [x.due_on]);

@@ -129,6 +129,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
         one("unsigned", r === "provider", "/encounters/unsigned", keep("unsigned"));
         one("unread", r === "provider", "/imaging/unread", keep("unread"));
         one("overlooked", r === "provider", "/tasks/overlooked", keep("overlooked"));
+        one("approvals", (desk || r === "biller") && !DEMO, "/approvals", keep("approvals"));
         one("claims", has("/claims"), "/claims/count", (x) => setClaims(x.attention));
       };
       load();

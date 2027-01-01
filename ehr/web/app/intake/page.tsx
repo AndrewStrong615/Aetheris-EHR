@@ -12,6 +12,7 @@ import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
 import { MissingTests } from "@/components/MissingTests";
+import { NotApproved } from "@/components/Approvals";
 import { NextTime } from "@/components/encounter/NextTime";
 import { measured, say, whenFree } from "@/lib/urgent";
 import { Told } from "@/components/UrgentLine";
@@ -198,6 +199,7 @@ export default function Intake() {
           {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}
           <a className="btn" style={{ marginTop: 8 }} href={link("/patients")}>Mark it done on the patient list</a>
         </div>)}
+      {!locked && <NotApproved rows={enc.context.approvals} />}
       {!locked && <MissingTests id={id} turn={turn} drops={!!v.dilation_time} />}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       {!locked && words.length > 0 && <div className="urgline" style={{ margin: "0 0 14px" }} data-testid="urgent-words"><b>Urgent: {say({ reasons: words })}</b><span>{enc.urgent.noted_by ? `${enc.urgent.noted_by} has seen this.` : "On top of the doctor's list until they begin."}</span></div>}

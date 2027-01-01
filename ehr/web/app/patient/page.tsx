@@ -8,6 +8,7 @@ import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { notPrinted } from "@/components/encounter/Glasses";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
+import { Approvals } from "@/components/Approvals";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
 import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
@@ -88,7 +89,8 @@ export default function Chart() {
         {recalls.length > 0 && <div className="box"><h3>Recalls</h3>
           {recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
-          <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}</>;
+          <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
+        {!DEMO && <Approvals pid={id} plans={[p.insurance_payer_id, p.insurance_member_id, p.second_payer_id, p.second_member_id].join("|")} changed={load} />}</>;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
       right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{mayJoin() && <a className="btn mini" href={link(`/join?a=${id}`)}>Join with another chart</a>}{role() !== "biller" && !DEMO && <a className="btn mini" href={link(`/record?id=${id}`)}>Copy of the record</a>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>

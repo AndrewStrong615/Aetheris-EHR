@@ -11,7 +11,7 @@ LOGS=$(mktemp -d); export APP_MODE=test PYTHONPATH=. PYTHONUNBUFFERED=1
 # Which file goes to which server: the longest first, each to the group that has the least so far. A file counts by its lines (about 30 a second);
 # a few short files run far longer than that and say here how much more they count, else one group takes twice as long as the rest (on
 # GitHub it ran into the time limit). A file that is not named here still runs: this only spreads the work.
-MORE="tests/test_demo_assistant.py=10000 tests/test_drug_resend.py=2000 tests/test_ask_all.py=1300 tests/test_clean_claims.py=1000 tests/test_listen_sentences.py=1000 tests/test_asked_again.py=800"
+MORE="tests/test_demo_assistant.py=12000 tests/test_wrong_chart.py=2400 tests/test_drug_resend.py=2400 tests/test_clean_claims.py=1400 tests/test_ask_all.py=1300 tests/test_listen_sentences.py=1000 tests/test_second_insurer.py=900 tests/test_demo_engine.py=900 tests/test_kept.py=900 tests/test_asked_again.py=800 tests/test_statements.py=700"
 find tests -name 'test_*.py' -print0 | xargs -0 wc -l | awk -v more="$MORE" 'BEGIN { n = split(more, m, " "); for (i = 1; i <= n; i++) { split(m[i], x, "="); extra[x[1]] = x[2] } } $2 != "total" { print $1 + extra[$2], $2 }' \
   | sort -k1,1nr -k2 | awk -v n="${#URLS[@]}" '{ g = 0; for (i = 1; i < n; i++) if (has[i] < has[g]) g = i; has[g] += $1; print g, $2 }' >"$LOGS/files"
 # the tests that time the code run alone, once the groups are done: beside them they would time how busy the machine is

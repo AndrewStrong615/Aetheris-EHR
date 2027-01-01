@@ -214,7 +214,7 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
     for y in since("patient_payments", "payment_id"):
         desk.append(f"{y['kind'].capitalize()} of ${abs(y['amount'])} ({y['method']}) on {_on(conn, y['taken_at'])}: stands on {{kept}}. If it belongs to {{other}}, take it back on {{kept}} and enter it on {{other}}.")
     for x in since("prior_auths", "auth_id"):
-        desk.append(f"Prior authorization for {x['cpt_code']}{_eye(x)} ({x['status']}{f', number {x['auth_number']}' if x['auth_number'] else ''}): stands on {{kept}}.")
+        desk.append(f"Prior authorization for {x['drug'] or x['cpt_code']}{_eye(x)} ({x['status']}{f', number {x['auth_number']}' if x['auth_number'] else ''}): stands on {{kept}}.")
     was = {**j["kept_details"], **{k: v[1] for k, v in j["filled"].items()}}
     words = lambda v: f"{v['first_name']} {v['last_name']}, born {v['dob']} (the patient is their {v['relation']})" if isinstance(v, dict) else v or "nothing"      # noqa: E731
     for k in ("first_name", "last_name", "dob", *(k for g in GROUPS for k in g)):

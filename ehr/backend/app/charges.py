@@ -392,16 +392,29 @@ def _answers(c) -> list[dict]:
     return [x for x in _drugs(c) if x.get("by") or "reason" in x or x.get("again")]
 
 
+def _approval(conn, c, new) -> dict:
+    """The insurer's approval of a waiting claim, worked out anew: the drug was recorded, or the letter typed in, after the visit was signed. What a person should look at stands in `to_do` (kind approval: said, it holds
+    nothing up). Not on a corrected claim: a person wrote that number. Nor is another patient's number replaced: a person has to look."""
+    if c["replaces_claim_id"] is not None or claims.anothers_authorization(conn, c):
+        return {**new, "prior_auth_number": c["prior_auth_number"]}
+    number, why = approvals.for_claim(conn, c["patient_id"], c["dos"], new["cpt_codes"], c["encounter_id"], c["payer_id"], c["prior_auth_number"])
+    return {**new, "prior_auth_number": number, "to_do": new["to_do"] + approval_note(why)}
+
+
+def approval_note(why) -> list[dict]:
+    return [{"kind": "approval", "words": why}] if why else []
+
+
 def refresh(conn, claim_id) -> dict | None:
     """Bring a claim that waits for the biller up to date with the price list and the chart. None: it is not (or no longer) such a claim, and stays as it is."""
     steady(conn)
-    c = conn.execute("SELECT b.*, e.date_of_service AS dos FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
+    c = conn.execute("SELECT b.*, e.date_of_service AS dos, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not c or c["clearinghouse_status"] != "review" or c["superseded_at"] or c["closed_at"] or c["last_attempt_at"] or c["submitted_at"] or c["paid_amount"] is not None:
         return None
-    new = settle(conn, c, c["dos"])
+    new = _approval(conn, c, settle(conn, c, c["dos"]))
     if any(new[k] != c[k] for k in new):
-        conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s, total_charges = %s, drugs_unbilled = %s, to_do = %s WHERE claim_id = %s",
-                     (Jsonb(new["cpt_codes"]), Jsonb(new["modifiers"]), new["total_charges"], Jsonb(new["drugs_unbilled"]), Jsonb(new["to_do"]), claim_id))
+        conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s, total_charges = %s, drugs_unbilled = %s, to_do = %s, prior_auth_number = %s WHERE claim_id = %s",
+                     (Jsonb(new["cpt_codes"]), Jsonb(new["modifiers"]), new["total_charges"], Jsonb(new["drugs_unbilled"]), Jsonb(new["to_do"]), new["prior_auth_number"], claim_id))
     ask_admin(conn, new["to_do"])
     return {**c, **new}
 
@@ -442,7 +455,7 @@ CHANGED = "this claim changed while you were looking at it: look at it again"
 
 def state(c) -> str | None:
     """What a person sees of a claim, as one short word: an answer or an approval names it, so that nobody approves what they have not seen."""
-    return c and hashlib.md5(json.dumps([c[k] for k in ("cpt_codes", "icd10_codes", "to_do", "drugs_unbilled", "total_charges", "clearinghouse_status")], sort_keys=True, default=str).encode()).hexdigest()
+    return c and hashlib.md5(json.dumps([c[k] for k in ("cpt_codes", "icd10_codes", "to_do", "drugs_unbilled", "total_charges", "prior_auth_number", "clearinghouse_status")], sort_keys=True, default=str).encode()).hexdigest()
 
 
 def changed_since_sent(conn, c) -> str | None:
@@ -469,7 +482,7 @@ def changed_since_sent(conn, c) -> str | None:
 def open_questions(c) -> str | None:
     """Why this claim cannot go yet, in a sentence, or None."""
     said = [f"there is no price for {x['code']} ({x['words']}): an administrator enters it under Claims, Prices" if x["kind"] == "price" else
-            f"say how {x['given'] or 'the injected drug'} is billed: {x['why']}" for x in c["to_do"]]
+            f"say how {x['given'] or 'the injected drug'} is billed: {x['why']}" for x in c["to_do"] if x["kind"] != "approval"]
     return "; ".join(said) or None
 
 
@@ -622,9 +635,9 @@ def answer_drug(claim_id: UUID, body: DrugIn, user=Depends(auth.require_role("bi
         lines.append(_line(g, body.code, body.units, ["JZ"] if body.single_dose and not body.wasted else [], g["given"], user["sub"]))
         if body.wasted:
             lines.append(_line(g, body.code, body.wasted, ["JW"], f"{g['given']}, thrown away", user["sub"]))
-    new = settle(conn, {**c, "cpt_codes": lines, "drugs_unbilled": unbilled}, c["dos"])
-    conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s, total_charges = %s, drugs_unbilled = %s, to_do = %s WHERE claim_id = %s",
-                 (Jsonb(new["cpt_codes"]), Jsonb(new["modifiers"]), new["total_charges"], Jsonb(new["drugs_unbilled"]), Jsonb(new["to_do"]), claim_id))
+    new = _approval(conn, c, settle(conn, {**c, "cpt_codes": lines, "drugs_unbilled": unbilled}, c["dos"]))
+    conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s, total_charges = %s, drugs_unbilled = %s, to_do = %s, prior_auth_number = %s WHERE claim_id = %s",
+                 (Jsonb(new["cpt_codes"]), Jsonb(new["modifiers"]), new["total_charges"], Jsonb(new["drugs_unbilled"]), Jsonb(new["to_do"]), new["prior_auth_number"], claim_id))
     ask_admin(conn, new["to_do"])
     asked_enough(conn, user, "no waiting claim needs it any more")
     if body.not_billed:
@@ -671,3 +684,6 @@ def drug_box(conn, c) -> list[dict]:
                     "not_billed": next((x["reason"] for x in c["drugs_unbilled"] if _holds(x, g)), None),
                     "last_time": last and {"code": last["x"]["code"], "units": last["x"]["units"] // last["n"] * len(ids), "wasted": last["wasted"] // last["n"] * len(ids), "single_dose": "JZ" in last["x"]["modifiers"] or last["wasted"] > 0}})
     return out
+
+
+from . import approvals, claims  # noqa: E402   # both need what is above
