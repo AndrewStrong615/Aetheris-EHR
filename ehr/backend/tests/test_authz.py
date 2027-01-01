@@ -87,6 +87,7 @@ POLICY = {
     ("GET", "/encounters/unsigned"): {"provider"},
     ("GET", "/encounters/{encounter_id}"): CLIN,
     ("PUT", "/encounters/{encounter_id}/findings"): {"provider", "technician"},
+    ("POST", "/encounters/{encounter_id}/machine-file"): {"provider", "technician"},   # the pressure machine's file: test_machine_files
     ("POST", "/encounters/{encounter_id}/urgent-check"): {"provider", "technician"},   # both tested in test_urgent
     ("POST", "/encounters/{encounter_id}/urgent-noted"): {"provider"},
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},

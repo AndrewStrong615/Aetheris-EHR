@@ -20,6 +20,7 @@ export const SCANS_CHANGED = "aetheris:scans";   // unreadScans has a new count:
 const within = (ms: number, p: Promise<any>): Promise<any> => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("the server did not answer"), { late: true })), ms))]);
 export const getScanWords = (encounterId: string) => api<Scans>(`/encounters/${encounterId}/scan-words`);
 const stored = (s: any) => s.instances.filter((i: any) => i.status === "stored");
+const FILE = "Numbers from the file";
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const kind = (k: string) => KINDS[k] ?? k;
 
@@ -94,6 +95,9 @@ export function useReads({ words, studies, encounterId, live, treated, reload, s
   const rows = inOrder(words.studies.map((w) => ({ ...w, study: studies.find((s) => s.study_id === w.study_id) })).filter((r) => r.study && r.study.read_status === "none" && stored(r.study).length && done.get(r.study_id) !== r.study.image_revision), treated ?? words.treated)
     .map((r) => {
       const o = stale ? { text: "", from: "", chips: [], note: "" } : offer(r, live, words.mine), k = kept.get(r.study_id) ?? {}, chips = [...(o.text ? [{ from: o.from, text: o.text }] : []), ...o.chips, ...(k.was ? [{ from: "You typed", text: k.was }] : [])], imgs = stored(r.study);
+      // the machine's numbers of a visual field, to begin a read with: pressed, they stand in the box as the physician's own typed words (the signing window has no box)
+      const nums = imgs.filter((i: any) => i.metadata?.VisualField).map((i: any) => (imgs.length > 1 ? `${i.laterality}: ` : "") + i.metadata.VisualField).join(" ").slice(0, 2000);
+      if (nums && !signing) chips.push({ from: FILE, text: nums });
       // a picked button whose words are no longer offered, or whose finding or note was corrected since: the box goes back to what is offered now
       const beside = JSON.stringify([words.note, r.exam.map((x) => (live ? live[x.field] || null : x.text))]);
       const gone = k.from !== undefined && (k.beside !== beside || k.text !== o.text && !chips.some((c) => c.text === k.text));
@@ -180,7 +184,7 @@ export function ScanReads(props: ReadsProps) {
               <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} aria-label={`Your read: ${r.name}`} onChange={(e) => put(r.key, { text: e.target.value, from: undefined, refused: "", name: r.name })} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
             {r.gone && !stale && <p className="warn sm">The note was changed after you picked these words. Choose again.</p>}
             {r.o.note && r.text === r.o.text && <p className="warn sm">{r.o.note}</p>}
-            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from === "You typed" ? undefined : c.from, beside: r.beside, was: typed(r.k) ? r.k.text : r.k.was, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
+            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from === "You typed" || c.from === FILE ? undefined : c.from, beside: r.beside, was: typed(r.k) ? r.k.text : r.k.was, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
           {r.moved && <p className="bad sm" role="alert">{r.k.revision === -1 ? "Not saved: the" : "The"} pictures of this scan changed while you were reading. {r.k.old === r.now ? <>The new ones could not be loaded. <button onClick={() => void reload()} disabled={busy}>Try again</button></>
             : <>These are the new ones. {r.shown && <button onClick={() => put(r.key, { revision: r.now })} disabled={busy}>I looked at the new pictures</button>}</>}</p>}
           {r.k.refused && <p className="bad sm" role="alert">{r.k.refused}</p>}

@@ -72,6 +72,8 @@ async function apiLogin(seeded) {
       const E = await visit(), open = async () => { await page.goto(`${WEB}/visit?id=${E}`); check(await visitScreen(page) === 'workspace', 'the new visit screen'); };
       const t = (id) => page.getByTestId(id), box = page.locator('#tx'), add = t('more-add'), sign = t('review-sign'), item = (text) => page.locator('[data-testid=review-item]', { hasText: text });
       const signable = () => page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; });
+      // the server has judged the latest edit: until then the page shows the earlier questions, says "Checking your latest edit" and lets nobody press their buttons
+      const judged = async () => { await page.waitForTimeout(1500); await page.waitForFunction(() => !/Checking your latest edit/.test(document.querySelector('[data-testid=review]')?.textContent ?? '')); };
       const say = async (words) => { await box.fill((await box.inputValue()) + ' ' + words); await add.waitFor(); };
       const added = async (n) => { for (let i = 0; i < 60 && notes(E) < n; i++) await page.waitForTimeout(150); await page.waitForFunction((v) => document.querySelector('[data-testid=review]')?.textContent.includes('v' + v), n); };
       const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
@@ -146,10 +148,10 @@ async function apiLogin(seeded) {
       check(await item('Stop the drops').getByTestId('into-plan').count() === 0 && await item('Stop the drops').getByTestId('open-lists').count() === 1, 'words that change something are never only put into the plan');
       await item('Stop the drops').getByTestId('open-lists').click(); check(await page.getByLabel('Directions').first().isVisible(), 'the prescriptions open');
       await item('Stop the drops').getByTestId('confirm-item').click(); await signable();
-      await say('Start timolol OD three times daily.'); await add.click(); await added(11); await item('three times daily').last().waitFor(); await page.getByLabel('Directions').first().fill('four times daily'); await page.waitForTimeout(1500);
+      await say('Start timolol OD three times daily.'); await add.click(); await added(11); await item('three times daily').last().waitFor(); await page.getByLabel('Directions').first().fill('four times daily'); await judged();
       check(await t('use-new').count() === 0 && !/Keep “timolol/.test(await t('review').innerText()), 'the old directions are gone: no button names them');
       const settle = async () => { for (let i = 0; i < 4; i++) { await page.waitForTimeout(1200); const o = page.locator('[data-testid=review-item][data-open=true]'); if (await o.count()) await o.first().getByTestId('confirm-item').click(); } await signable(); };
-      await settle(); await page.getByLabel('Directions').first().fill('OD once daily'); await page.waitForTimeout(1500);
+      await settle(); await page.getByLabel('Directions').first().fill('OD once daily'); await judged();
       check(await t('use-new').count() === 0 && await t('keep-both').count() === 0, 'another question about that line does not get the buttons of an earlier one'); await settle();
 
       // ---- 5. failures
