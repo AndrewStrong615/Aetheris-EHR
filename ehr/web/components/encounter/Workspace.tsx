@@ -4,7 +4,7 @@
 // scans, then the note with the scans under it. Beside it (below it on an upright tablet) the dictation, then what needs an answer.
 // Nothing is behind a drawer. All server decisions stay on the server (review items, laterality, coding, signing); this file only arranges what it returns.
 import { useEffect, useRef, useState } from "react";
-import { claim, leaveTo, link } from "@/lib/api";
+import { claim, DEMO, leaveTo, link } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { useEncounter } from "@/lib/encounter/useEncounter";
 import { Shell } from "@/components/Shell";
@@ -37,6 +37,7 @@ import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
 import { NextTime } from "./NextTime";
 import { NotApproved } from "@/components/Approvals";
+import { LensLine } from "@/components/LensPlan";
 import { Recap } from "./Recap";
 import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
@@ -188,7 +189,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
-  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NotApproved rows={enc.context.approvals} /><NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} />
+  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NotApproved rows={enc.context.approvals} />{w.open && !DEMO && <LensLine pid={enc.patient_id} />}<NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} />
     {!draft && helper.can && helper.mode !== "off" && enc.provider_id === claim("sub") && <Recap enc={enc} />}</>} />;
   // why nothing that was said may stand as the read of a scan right now (components/ScanReads.tsx notCurrent)
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."
@@ -208,6 +209,7 @@ function Inner({ id }: { id: string }) {
   const off = phase === "processing" || w.sign.status === "submitting", waits = dict.pending || w.gen.status === "processing" || w.sign.status === "submitting";
   const menu = <Menu label="More for this visit" testId="visit-menu">
     <MenuLink href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</MenuLink>
+    {!DEMO && <MenuLink href={link(`/lens?id=${enc.patient_id}`)}>Cataract lens plan</MenuLink>}
     {draft && <SaveExit w={w} />}
     {w.open && w.provider && <MenuItem onClick={() => setCancelling(true)} disabled={waits} hint="Opened by mistake, or the patient was not seen" data-testid="cancel-open">Cancel this visit</MenuItem>}
     <MenuLink href={link(`/visit?id=${id}&view=classic`)}>Use the old visit screen</MenuLink></Menu>;

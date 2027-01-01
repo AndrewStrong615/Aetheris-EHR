@@ -135,6 +135,7 @@ def _rows(chart: dict, today: dt.date, days: dict) -> list[tuple]:
             for text in ([f": {' '.join(str(c['text']).split())}"] if c.get("text") else []) + ([", the codes of its bill"] if c.get("billing_codes") else []):
                 out.append((_day(n["created_at"]), 7, f"The note of {_on(of)} was corrected{text}"))
     out += [(_day(t["set_at"]), 8, f"Target pressure{_eye(t['eye'])}: {str(t['mmhg']) + ' mmHg' if t['mmhg'] else 'none any more'}") for t in chart.get("targets") or []]
+    out += [(_day(p["set_at"]), 8, f"Cataract lens plan{_eye(p['eye'])}{'' if p['newest'] else ', not any more'}: {p['words']}") for p in chart.get("lens_plans") or []]
     # only the newest row of a visit is on the chart; one with a reason stands in the place of the one written at the visit
     of = lambda r: f" of the visit of {_on(r['date_of_service'])}" if r.get("reason") and r.get("date_of_service") else ""      # noqa: E731
     what = lambda r: "withdrawn" if r.get("withdrawn") else "corrected or confirmed" if r.get("reason") else "written"      # noqa: E731

@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, med_list, patients, pressure, said_risks, summary, told_meds
+from . import audit, auth, db, lens_plan, med_list, patients, pressure, said_risks, summary, told_meds
 from .main import app, chart_list, check_eligibility, conn_for
 from .textcheck import required_text, trim
 
@@ -333,6 +333,7 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
             raise HTTPException(409, {"code": "insurer", "message": "Not joined yet: choose which insurance is right now."})
         claims = _unsent(conn, patient_id, body.other)
         targets = [{eye: t["mmhg"] for eye, t in pressure.current(conn, x).items()} for x in (patient_id, body.other)]
+        lenses = [lens_plan.live(conn, x) for x in (patient_id, body.other)]
         crossed, differ = _crossed(conn, patient_id, body.other), []
         filled = _filled(now["kept"], now["other"], body.insurer if now["two_insurers"] else None)
         join_id = conn.execute("SELECT chart_join(%s, %s, %s, %s::jsonb) AS id", (patient_id, body.other, body.reason, json.dumps(filled))).fetchone()["id"]
@@ -352,6 +353,8 @@ def join(patient_id: UUID, body: Join, background: BackgroundTasks, user=Depends
         raise HTTPException(409, BUSY)
     if two := [f"{eye} {targets[0][eye] or 'taken away'} and {targets[1][eye] or 'taken away'}" for eye in ("OD", "OS") if eye in targets[0] and eye in targets[1] and targets[0][eye] != targets[1][eye]]:
         _task(conn, patient_id, "provider", "Target pressure: two charts said different things", f"Two charts of this patient were joined. Targets: {'; '.join(two)} mmHg. The newer one counts until you set another.")
+    if lenses := [f"{lens_plan.EYES[eye]} {lens_plan.label(p)}" for x in lenses for eye, p in x.items()]:
+        _task(conn, patient_id, "provider", "Cataract lens plan: make it again", f"Two charts of this patient were joined. The lens plans from before ({'; '.join(lenses)}) do not count until you make them again.")
     if crossed:
         _task(conn, patient_id, "technician", "Two charts were joined: ask the patient about these", "On one chart it is on the list, on the other it was taken off. It is on the list now. " + " ".join(crossed))
     if differ:

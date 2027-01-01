@@ -2782,6 +2782,7 @@ from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn gla
 from . import calls  # noqa: E402   # Patients' phone calls and the doctors' answers (migration 051): /patients/{id}/calls, /calls
 from . import machine_routes  # noqa: E402   # Eye pressure out of the machine's own file (migration 065): POST .../machine-file
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
+from . import lens_plan_routes  # noqa: E402,F401   # The lens chosen for a cataract operation, and the lens box compared with it (migration 066): /patients/{id}/lens-plan, .../lens-check
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
