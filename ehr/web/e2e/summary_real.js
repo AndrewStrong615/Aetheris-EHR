@@ -98,16 +98,39 @@ async function confirmAll(p) {
   check(await f.evaluate(() => window.printed) === 1, 'Print prints, and what the patient got is kept');
   await f.emulateMedia({ media: 'print' });
   check(await paper.isVisible() && !(await f.locator('.side').isVisible()) && !(await f.locator('.topbar').isVisible()) && !(await f.getByTestId('tell').isVisible()), 'only the page is on the paper');
+  check(await f.evaluate(() => { const w = document.querySelector('.summary').clientWidth; return [...document.querySelectorAll('.summary > section, .summary > header')].every((x) => x.offsetWidth >= w - 1); }), 'each part of the page has the whole width of the paper');
   const pdf = await f.pdf({ format: 'Letter', preferCSSPageSize: false });
-  check((pdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length === 1, 'it is one sheet');
+  check((pdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length === 2, 'it is two sheets: the page, and "Your eye drops"');
   if (process.env.E2E_SHOTS) require('fs').writeFileSync(`${process.env.E2E_SHOTS}/summary.pdf`, pdf);
   await f.emulateMedia({ media: 'screen' }); await shot(f, 'summary_page');
+
+  // ---- the large sheet behind it: which bottle, which eye, which time of the day (app/drop_schedule.py)
+  const drops = f.getByTestId('drop-schedule'), marks = async (drug) => (await drops.locator('tbody', { hasText: drug }).locator('svg').evaluateAll((x) => x.map((y) => y.getAttribute('aria-label')))).join();
+  check(await marks('timolol') === 'yes, Morning,yes, Evening' && await marks('latanoprost') === 'yes, Bedtime', 'twice a day = morning and evening, at bedtime = bedtime');
+  check(/RIGHT EYE/.test(await drops.locator('tbody', { hasText: 'timolol' }).innerText()) && /BOTH EYES/.test(await drops.locator('tbody', { hasText: 'latanoprost' }).innerText()) && /Wait at least 5 minutes/.test(await drops.innerText()), 'the eye in large letters, and how long to wait between two drops');
+  // ---- what the server can send besides: a course in steps, words without a time, an open question, a stopped bottle
+  await f.route('**/summary', async (r) => { const x = await (await r.fetch()).json(); const step = (when, times, how) => ({ when, times, how }), line = (name, eye, how, more) => ({ name, eye, how, said: [], ask: null, since: null, steps: null, ...more });
+    x.content.schedule = { times: ['Morning', 'Midday', 'Evening', 'Bedtime'], stop: ['moxifloxacin 0.5%, left eye'], elsewhere: ['acetazolamide 250 mg'], last: ['erythromycin ointment'], rows: [
+      line('prednisolone acetate 1%', 'left eye', 'four times a day for 1 week, then twice a day for 1 week, then once a day for 1 week, then stop', { steps: [step('First, for 1 week', [0, 1, 2, 3], 'four times a day'), step('Then, for 1 week', [0, 2], 'twice a day'), step('Then, for 1 week', null, 'once a day'), step('Then stop', [], '')] }),
+      line('ketorolac 0.5%', 'left eye', 'three times a day', { steps: [step(null, [0, 1, 3], 'three times a day')] }), line('brimonidine 0.2%', 'right eye', 'twice a day as needed'),
+      line('dorzolamide 2%', '', 'which one?', { ask: 'Which eye? Ask us before you leave' }), line('erythromycin ointment', 'left eye', 'at bedtime', { steps: [step(null, [3], 'at bedtime')] })] };
+    await r.fulfill({ json: x }); });
+  await f.reload(); await drops.waitFor(); await shot(f, 'drops_screen');
+  check(await marks('prednisolone') === 'yes, Morning,yes, Midday,yes, Evening,yes, Bedtime,yes, Morning,yes, Evening' && /Then stop/.test(await drops.innerText()), 'a course: one line for each step, with room for the dates');
+  check(await marks('brimonidine') === '' && /twice a day as needed/.test(await drops.innerText()) && await marks('dorzolamide') === '' && /Which eye\? Ask us before you leave/.test(await drops.innerText()), 'what is not certain has words and no mark');
+  await f.evaluate(() => document.querySelector('.summary').classList.add('ready')); await f.emulateMedia({ media: 'print' });
+  const five = await f.pdf({ format: 'Letter', preferCSSPageSize: false }); if (process.env.E2E_SHOTS) require('fs').writeFileSync(`${process.env.E2E_SHOTS}/drops.pdf`, five);
+  check((five.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length === 2, 'five bottles fit one sheet');
+  await f.emulateMedia({ media: 'screen' }); await f.setViewportSize({ width: 390, height: 800 });
+  check(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the sheet does not push a phone sideways'); await shot(f, 'drops_phone');
+  await f.setViewportSize({ width: 1440, height: 900 }); await f.unroute('**/summary'); await f.reload(); await drops.waitFor(); await f.evaluate(() => { window.printed = 1; });      // a reload starts the count anew
 
   // ---- corrected while the page is open: the old words cannot be printed any more, and the desk hears that the patient has them
   await api(`/encounters/${E}/amend`, { token: prov, body: { text: 'Timolol is for the left eye, not the right.' } });
   await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.locator('main .msg.bad').waitFor(); await f.getByTestId('fix').waitFor();
   check(await f.evaluate(() => window.printed) === 1 && /Timolol is for the left eye/.test(await f.getByTestId('fix').innerText()), 'the old page is not printed again; the correction stands on top of the new one');
   check(/is out of date/.test(await f.getByTestId('out-of-date').innerText()), 'and the desk sees that the patient has an old one'); await shot(f, 'summary_corrected');
+  check(!(await drops.count()) && /older sheet "Your eye drops" does not count any more/.test(await paper.innerText()), 'the corrected page has no times for the drops, and says that the older sheet does not count');
   await f.goto(`${WEB}/patients`); const task = await entry(f, 'pl-task', last, 'Take-home page is out of date'); await shot(f, 'summary_task');
   await task.getByRole('button', { name: /Open the take-home page/ }).click(); await f.getByTestId('fix').waitFor();
   await f.getByRole('button', { name: 'Print', exact: true }).click(); await f.getByTestId('out-of-date').waitFor({ state: 'detached' });

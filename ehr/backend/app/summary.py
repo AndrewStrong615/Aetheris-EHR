@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import audit, auth, cds, coding, db, glasses, letters, logsafe, med_list, own_words, told_meds, treatments
+from . import audit, auth, cds, coding, db, drop_plan, drop_schedule, drug_labels, glasses, letters, logsafe, med_list, own_words, told_meds, treatments
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -44,7 +44,7 @@ def plain(text: str | None, directions=False) -> str:
     def lasting(m):
         unit = _UNITS.get(m[2].lower(), m[2].lower().rstrip("s"))
         return f"for {m[1]} {unit}{'' if m[1] == '1' else 's'}"
-    t = _DOTTED.sub(lambda m: re.sub(r"[.\s]", "", m[0]), re.sub(r"\s*\u00d7\s*(?=\d)", " x ", trim(text or "")))
+    t = _DOTTED.sub(lambda m: re.sub(r"[.\s]", "", m[0]), re.sub(r"\s*\u00d7\s*(?=\d)", " x ", re.sub(r"[ \t]+", " ", trim(text or ""))))
     t = _EVERY.sub(lambda m: "every hour" if m[1] == "1" and not m[2] else f"every {m[1]}{f' to {m[2]}' if m[2] else ''} hours", t)
     if directions:      # in a plan "x 3 months", "po" and "hs" can be something else
         t = re.sub(r"\b(\d+)(gtts?)\b", r"\1 \2", _FOR.sub(lasting, t), flags=re.I)
@@ -379,6 +379,61 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
     return sorted(table, key=lambda x: order.index(x["status"])), other, tell
 
 
+# ---------- the sheet "Your eye drops" (drop_schedule.py) ----------
+
+# What speaks of medicines in the assessment ("Uveitis improving, cut prednisolone to twice a day."). The rest of an assessment is about diseases, and no sentence of it has to be understood for the sheet.
+# What a sentence of two or more visits ago must hold to count against the sheet today; of this visit and the one before every sentence counts that is not understood
+_TREATS = re.compile(r"\b(?:drops?|gtts?|bottles?|meds?|medic\w*|treat\w*|therapy|regimen|taper\w*|wean\w*|dos(?:e|es|ing)|steroids?|antibiotics?|blockers?|ointments?|gel|hourly|(?:once|twice|times) (?:a|per|each) day|every (?:\d+|one|two|three|four|six|other|few) (?:hours?|days?)|daily|stop\w*|discontinu\w*|d/c|hold|skip\w*|"
+                     r"pause|off|only|alone|enough|no longer|without|(?:week)?(?:morning|evening|night|end)(?:s|ly)?|bedtime|start\w*|continu\w*|resum\w*|restart\w*|increas\w*|decreas\w*|reduc\w*|cut|switch\w*|chang\w*|instead)\b", re.I)
+_STEROIDS = {"prednisolone", "difluprednate", "loteprednol", "fluorometholone", "dexamethasone", "rimexolone"}
+_ONE_KIND = [_STEROIDS, *({x.strip() for x in drug_labels.KINDS[k].split(",")} for k, *_ in drug_labels.TWICE if k.endswith("drop"))]
+
+
+def _drop_sheet(page: dict, plan: str | None, follow_up: str | None, assessment: str | None, old: list[tuple], since: dict, unsure: set, said_since: list[str]) -> tuple[dict | None, list[str]]:
+    """Only beside a page that is sure of its medicines, and a plan of which every sentence is understood (drop_plan): with one open, no time of day is printed for any. `old`: what was said at earlier visits, the newest first, [(day, until when it counts, sentences)];
+    `since`: name of a line -> since when it stands on the list; `unsure`: names the patient uses differently than the list says."""
+    drop = lambda names: bool(_EYE_DRUGS & {w for x in names for w in x.split()})
+    elsewhere = lambda name, eye: bool(_named(name)) and (not eye and not drop(_named(name)) or _named(name) <= frozenset().union(*map(_named, treatments.heard(name))) - _ALSO_DROPS)
+    twice = lambda a, b: bool(_drugs(a) & _drugs(b)) or any(_drugs(a) & kind and _drugs(b) & kind for kind in _ONE_KIND)
+    sheet, tell = drop_schedule.sheet(page["medicines"], twice, elsewhere, unsure, page["other_medicines"], page.get("visit"))
+    if not sheet:
+        return None, []
+    here = {r["name"] for r in sheet["rows"]} | {m["name"] for m in page["medicines"] if m["status"] == "Stop"}
+    lines = [{"name": m["name"], "eye": m["eye"], "how": m["how"], "drugs": _drugs(m["name"]), "on": m["status"] != "Stop", "new": m["status"] in drop_schedule.TODAY, "changed": m["status"] == "Changed"} for m in page["medicines"] if m["name"] in here]
+    today, said = drop_plan.Plan(lines), lambda t: [plain(x, True) for x in _whole(t)]
+    back = said(follow_up)                                                   # the box for it holds fragments: "4 months", "tomorrow"
+    loose = [x for i, x in enumerate(said(plan)) if not today.understands(x, first=not i)] + [x for i, x in enumerate(back) if not any(today.understands(f"{lead}{x}") for lead in (("", "return ", "return in ") if not i else ("",)))] \
+        + [x for x in said(assessment) if not today.assesses(x)]
+    # "Skip the night dose." of an earlier visit still holds for a line that stood there then, until a later visit says its directions again
+    earlier, restated = None, set(today.restated)
+    for day, until, sentences in old:
+        before = [m for m in lines if m["on"] and (m["name"], m["eye"]) not in restated and since.get(m["name"], until) < until]
+        then = drop_plan.Plan(before, old=True)
+        over = frozenset().union(*(m["drugs"] for m in lines if (m["name"], m["eye"]) in restated)) - frozenset().union(*(m["drugs"] for m in before))
+        against = [x for x in sentences if not then.understands(plain(x, True)) and not (_named(x) and _named(x) <= over and not re.search(r",|\band\b|\bother\b|\bboth\b|\ball\b", x, re.I))]      # of a medicine whose directions were said again since
+        if before and against and not earlier:
+            earlier = f"at the visit of {day} the doctor wrote \u201c{against[0].rstrip('.')}\u201d"
+        restated |= then.restated
+    unlisted = [x for x in page["also_named"] if drop([x])]
+    listed = frozenset().union(*(_named(r["name"]) for r in sheet["rows"]))
+    why = ("the doctor corrected the note" if page["corrections"] else "a medicine is stopped and nobody has said which one" if page["which_stops"] else
+           f"the doctor also wrote \u201c{loose[0].rstrip('.')}\u201d" if loose else f"the doctor spoke of {unlisted[0]}, and it is not on the list" if unlisted else earlier or
+           ("what was said about the medicines has not been checked against the list" if any(not _named(x) or _named(x) & (listed | _EYE_DRUGS) for x in said_since) else None))
+    return (None, [f"The eye drop sheet is not printed with this page: {why}, and the sheet must not say anything else. Once the physician has said what the patient does, write the times on the paper."]) if why else (sheet, tell)
+
+
+def _whole(text) -> list[str]:
+    """Its sentences. "Consider SLT in 3 months; latanoprost at bedtime" is one: what stands in front may say when, or whether."""
+    return letters._sentences((text or "").replace(";", ","))
+
+
+def _said_then(c: dict, last: bool) -> list[str]:
+    """What a note or a correction of an earlier visit may say about the drops. `last`: of the visit before this one."""
+    f = c.get("findings") or {}
+    told = [x for t in (f.get("plan_text"), c.get("follow_up"), c.get("text")) for x in _whole(t)] + [x for x in _whole(f.get("assessment_text")) if not drop_plan.names_diseases(plain(x, True))]
+    return told if last else [x for x in told if _named(x) or _TREATS.search(x)]
+
+
 # ---------- the page ----------
 
 def _day(d) -> str:
@@ -445,7 +500,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
              and not all(letters._correction(x) in ("ask", "refuse") for x in letters._sentences(n["content"].get("text")) or [""])]
 
     planned = planned_in(note)
-    meds, other, missing, also, more, which = [], [], [], [], [], None
+    meds, other, missing, also, more, which, rows, old, spoken, days = [], [], [], [], [], None, [], [], [], {eid: set()}
     if not newer:
         visits = _before(conn, e)
         signed_at, ids = {v["encounter_id"]: v["signed_at"] for v in visits}, [eid, *(v["encounter_id"] for v in visits)]
@@ -454,6 +509,11 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
                           "ORDER BY v.date_of_service, n.created_at", v=ids[1:], s=e["signed_at"], since=min(signed_at.values(), default=e["signed_at"]))      # an older visit's note may have been corrected since the last one
         old = [(_day(n["date_of_service"]), signed_at[n["encounter_id"]] if n["kind"] == "signed" else n["created_at"], x) for n in said_before
                for x in (planned_in(n["content"]) if n["kind"] == "signed" else sentences(n["content"].get("text")))]
+        # for the eye drop sheet: also the visits before that one, as long as a line of today stood on the list
+        begun = conn.execute("SELECT min(recorded_at) AS at FROM medications WHERE patient_id = %s AND status = 'active'", (pid,)).fetchone()["at"]
+        older = [] if begun is None or begun > e["signed_at"] else get("notes", "note_id", "SELECT n.note_id, n.kind, n.content, n.encounter_id, n.created_at, v.date_of_service, v.signed_at FROM notes n JOIN encounters v USING (encounter_id, clinic_id) WHERE v.patient_id = %(p)s AND v.signed_at < %(s)s AND n.created_at > %(b)s "
+                    "AND (n.kind = 'signed' OR n.kind = 'amendment' AND NOT n.content ?| ARRAY['billing_codes', 'glasses']) AND n.created_at <= %(s)s AND NOT n.note_id = ANY(%(n)s)", s=e["signed_at"], b=begun, n=[n["note_id"] for n in said_before])
+        spoken = sorted(((_day(n["date_of_service"]), signed_at.get(n["encounter_id"]) or n["signed_at"] if n["kind"] == "signed" else n["created_at"], _said_then(n["content"], n["encounter_id"] in signed_at)) for n in [*said_before, *older]), key=lambda x: x[1], reverse=True)
         lines = lambda c: {(m["name"], m.get("eye"), m.get("sig") or "") for m in c.get("medications") or []}
         days = {eid: lines(note), **{n["encounter_id"]: lines(n["content"]) for n in said_before if n["kind"] == "signed" and n["date_of_service"] == e["date_of_service"]}}
         everything = conn.execute("SELECT name, recorded_at FROM medications WHERE patient_id = %s", (pid,)).fetchall()
@@ -502,6 +562,16 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
             "visits": [f"{v['at']}, with {v['physician']}" for v in visits],
             "to_book": [f"Not booked yet: please book a visit for about {_day(r['due_on'])}." if r["due_on"] >= today else f"Not booked yet: this visit was due on {_day(r['due_on'])}. Please book it now." for r in due],
             "orders": [("Soon: " if t["urgent"] else "") + named(t) for t in orders]}
+    unchecked = [] if newer else told_meds.unchecked(get("tasks", "task_id", "SELECT task_id, title, detail, status, created_at FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND title = ANY(%(t)s) ORDER BY created_at", t=[told_meds.TASK, told_meds.NOT_DONE]))
+    differently = [m for m in rows if m["status"] == "active" and m["use_kind"] == "differently" and (m["name"], m["eye"], m["sig"] or "") not in days[eid]]
+    since = {}
+    for r in rows:
+        since[r["name"]] = min(since.get(r["name"], r["recorded_at"]), r["recorded_at"])
+    page["schedule"], about_drops = _drop_sheet(page, findings.get("plan_text"), note.get("follow_up"), findings.get("assessment_text"), spoken, since, {m["name"] for m in differently}, [x for _, x in unchecked])
+    # the sheet of an earlier visit says what to do morning by morning, and hangs on the refrigerator
+    page["old_schedule"] = not page["schedule"] and not newer and bool(conn.execute(
+        "SELECT 1 FROM visit_summaries s WHERE patient_id = %(p)s AND kind = 'printed' AND jsonb_typeof(content->'schedule') = 'object' AND (encounter_id = %(e)s OR NOT EXISTS (SELECT 1 FROM visit_summaries x "
+        "WHERE x.patient_id = s.patient_id AND x.kind = 'printed' AND x.encounter_id <> %(e)s AND x.content->>'newer_visit' IS NULL AND x.made_at > s.made_at)) LIMIT 1", {"p": pid, "e": eid}).fetchone())      # a page printed since has said it already
     page["glasses"], about_glasses = glasses.sheet(conn, e, _day, today, shown)
     if newer:
         tell.append(f"There is a newer signed visit ({follow}). Its page has the medicines as they are now: give the patient that one.")
@@ -518,13 +588,16 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         tell.append(f"The plan also says: \u201c{' '.join(x.rstrip('.') + '.' for x in more)}\u201d Make sure the patient knows which medicine is meant.")
     tell += missing
     if meds or other:
-        tell += [f"{m['name']}: {told_meds.used(m)}. The page prints what the list says: ask the physician which is right, before the patient leaves." for m in rows if m["status"] == "active" and m["use_kind"] == "differently" and (m["name"], m["eye"], m["sig"] or "") not in days[eid]]
-    if not newer and (open_ := get("tasks", "task_id", "SELECT task_id, title, detail, status, created_at FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND title = ANY(%(t)s) ORDER BY created_at", t=[told_meds.TASK, told_meds.NOT_DONE])):
-        tell += [f"Said about the medicines, and nobody has checked the list since: \u201c{x}\u201d The page follows the list. Ask the physician or the technician before the patient leaves." for _, x in told_meds.unchecked(open_)]
+        tell += [f"{m['name']}: {told_meds.used(m)}. The page prints what the list says: ask the physician which is right, before the patient leaves." for m in differently]
+    if unchecked:
+        tell += [f"Said about the medicines, and nobody has checked the list since: \u201c{x}\u201d The page follows the list. Ask the physician or the technician before the patient leaves." for _, x in unchecked]
     if calls:
         tell.append("Not at the pharmacy yet: " + "; ".join(re.sub(r"^Prescription not sent electronically: (?:\(sending failed\) )?", "", t["title"]) for t in calls) + ". See the technician's tasks.")
     if due:
         tell.append("A return visit is not booked yet. Book it first, then print: the page will show the day and time.")
+    tell += about_drops
+    if page["old_schedule"]:
+        tell.append("This patient has an eye drop sheet of ours at home that does not count any more. Tell them to throw it away.")
     tell += about_glasses
     if (page["glasses"] or {}).get("moved") and glasses.POWERS.search(f"{plan} {back} {fixes}"):
         tell.append("The glasses prescription was changed after the visit, and the doctor's words on the page still name glasses numbers. Show the patient that only the prescription sheet counts.")

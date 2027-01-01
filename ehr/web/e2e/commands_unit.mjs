@@ -18,6 +18,7 @@ is('Open Nora and show me her last pressure', open('Nora', '', 'show me her last
 for (const [w, p] of [['open the schedule', '/patients?show=day'], ['go to tasks', '/patients'], ['open patients', '/patients'], ['open balances', '/balances']]) is(w, page(p));
 for (const w of ['Show Nora', 'open the last OCT', 'open her last visual field', 'show me the pressure history', 'pull up everybody with DME', 'find everyone on Flomax', 'What was her last pressure?', 'Is there a next visit?', 'open it', 'Nora', '', '   ', 'open']) is(w, null);
 is('show the last visit', null); is('open the last visit', open('', 'last')); is("show Nora's last visit", open('Nora', 'last'));      // the first is a question about the open record
+is('Switch to latanoprost at bedtime.', null); is('switch to Cosopt', null); is('switch to Nora', open('Nora'));      // a plan, and nobody of that name
 // ---- what a separate reviewer walked past (2026-12-30): an allergy is a closed rule, "OD" behind a tablet is once a day, "for 3 days" is no time
 for (const w of ['Nora tolerates penicillin', 'add allergy penicillin ruled out for Nora', 'add sulfa allergy for her mother', 'allergies of nora', 'add allergy sulfa no sorry penicillin for Nora']) is(w, null);
 is('add an allergy', { do: 'allergy', who: '', substance: '', reaction: '' }); is('Nora is allergic to flubbox', { do: 'allergy', who: 'Nora', substance: 'Flubbox', reaction: '' });
