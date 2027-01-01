@@ -79,6 +79,8 @@ async function apiLogin(seeded) {
       await field('periphery_od').fill("possible tear at 2 o'clock"); check(await has(ex, 'od', 'back') === 0 && /periphery/.test(await ex.getByTestId('words-only-od').innerText()), 'a doubtful word: not drawn, named as in words only');
       await field('periphery_od').fill("horseshoe tear at 11 o'clock"); const y = () => page.evaluate(() => document.querySelector('#fu').getBoundingClientRect().y - document.querySelector('#f-periphery_od').getBoundingClientRect().y), was = await y();
       await field('periphery_od').blur(); check(Math.abs(await y() - was) < 1, 'leaving the box moves nothing below it');
+      // the box itself gets a border of its own when it is asked about, hence 3 pixels
+      await page.locator('#f-periphery_od.hot').waitFor(); check(/still asked about/.test(await says(ex, 'od', 'back')) && await ex.getByTestId('drawing-od-back').locator('text.num', { hasText: '?' }).count() === 1 && Math.abs(await y() - was) < 3, 'another hour than the dictated one is asked about: the finding is pale with a question mark, and the note below it stays'); await shot('asked', ex); await fits();
       // ---- 3. signed
       await t('dx-offer').first().click();
       for (let i = 0; i < 10; i++) { await page.waitForTimeout(2200); if (await t('review-sign').count() && await t('review-sign').isEnabled()) break; const ask = page.locator('[data-testid=review-item][data-open=true]'); if (!await ask.count()) continue; console.log('    asked: ' + (await ask.first().innerText()).replace(/\s+/g, ' ').slice(0, 140)); await ask.first().getByTestId('confirm-item').click(); }
