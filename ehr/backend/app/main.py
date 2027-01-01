@@ -2177,7 +2177,7 @@ def chart_access(patient_id: UUID, days: int = Query(90, ge=1, le=3650), conn=co
 
 # A claim a person must act on: decide, fix, ask the payer, or find out why it was not sent for a day (worker down?).
 CLAIM_STUCK = "(b.clearinghouse_status IN ('pending', 'queued', 'submitting') AND b.next_attempt_at < now() - interval '1 day')"
-CLAIM_ATTENTION = f"(b.closed_at IS NULL AND (b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied') OR claim_overdue(b) OR {CLAIM_STUCK}))"
+CLAIM_ATTENTION = f"(b.closed_at IS NULL AND (b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied') OR claim_overdue(b) OR {CLAIM_STUCK} OR claim_found(b) IS NOT NULL))"
 
 
 @app.get("/claims/count", dependencies=[Depends(auth.require_role("biller", "admin"))])
@@ -2199,8 +2199,8 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, b.to_do, b.drugs_unbilled, b.prior_auth_number, "
                         "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, (SELECT s.status FROM second_claims s WHERE s.claim_id = b.claim_id AND s.superseded_at IS NULL) AS second_status, CASE WHEN b.self_pay_amount IS NOT NULL AND self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
-                        f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
-                        "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
+                        f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, claim_found(b) AS found, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
+                        "e.date_of_service, e.patient_id, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name, payer_key(p.insurance_payer_id) IS NULL AS no_insurer FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL AND "
@@ -2680,8 +2680,13 @@ def close_recall(recall_id: UUID, body: CloseRecall, user=Depends(auth.require_r
 
 @app.post("/claims/{claim_id}/remit")
 def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    return post_answer(conn, claim_id, user["sub"])
+
+
+def post_answer(conn, claim_id, by, check=None):
     """Read the payer's 835 for this claim (stub) and post payment, or record the denial reason. Also for a claim that was
-    replaced because the payer did not answer it: the late answer is recorded, and the biller told that two claims exist."""
+    replaced because the payer did not answer it: the late answer is recorded, and the biller told that two claims exist.
+    by None: the billing agent (bill_agent.py), whose check(claim, answer) refuses by raising what a person should look at first."""
     c = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
                      "WHERE claim_id = %s", (claim_id,)).fetchone()
     # lock every version of it: a replacement cannot be approved while this answer is being recorded
@@ -2707,6 +2712,10 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
                                        "copay": copay and copay["copay"], "second": next_[0] if next_[1] else None})
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
+    if r is None:
+        raise HTTPException(409, "the insurer has not answered this claim yet")
+    if check:
+        check(c, r)
     out = conn.execute(
         "UPDATE billing_claims SET clearinghouse_status = %s, paid_amount = %s, patient_responsibility = %s, "
         "adjustment = %s, denial_code = %s, status_detail = concat_ws(E'\n', CASE WHEN check_on IS NOT NULL THEN status_detail END, %s::text), payer_claim_number = %s, "
@@ -2720,7 +2729,7 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     if c["superseded_at"]:
         if not claims_mod.unanswered(conn, c["encounter_id"]):   # else another version still waits for its answer
             conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'the payer answered' WHERE "
-                         "encounter_id = %s AND status = 'open' AND title = %s", (user["sub"], c["encounter_id"], claims_mod.ASK_PAYER))
+                         "encounter_id = %s AND status = 'open' AND title = %s", (by, c["encounter_id"], claims_mod.ASK_PAYER))
         what = "taken back" if claims_mod._taken_back({**c, **out}) else r.status
         billed or _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Late answer to a replaced claim: {what}", "NA", "biller",
               detail=(f"The payer took back claim {c['original_ref']} after all. If the visit's newer claim was not sent yet, it will not be: "
@@ -2755,6 +2764,12 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
 @app.post("/claims/{claim_id}/resubmit")
 def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.require_role("biller", "admin")),
              conn=conn_for):
+    c = send_again(conn, claim_id, user["sub"])
+    background.add_task(worker.enqueue, user["clinic"], claim_id)
+    return c
+
+
+def send_again(conn, claim_id, by):
     """Send the same claim again after fixing something outside it (e.g. the member ID). Only for a claim the payer never
     took. One it denied is replaced instead (/correct), so the denial stays on file and the payer sees a replacement."""
     c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s", (claim_id,)).fetchone()
@@ -2781,9 +2796,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     if not c:
         raise HTTPException(409, "only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one, or one whose earlier version the payer has answered")
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim resubmitted' "
-                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> ALL(%s)", (user["sub"], c["encounter_id"], [claims_mod.LATE_ANSWER[-1], *claims_mod.SECOND_TASKS]))
+                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> ALL(%s)", (by, c["encounter_id"], [claims_mod.LATE_ANSWER[-1], *claims_mod.SECOND_TASKS]))
     audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True, "last_ack_277ca": c["ack_277ca"]})
-    background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c
 
 
@@ -2822,6 +2836,7 @@ from . import converse  # noqa: E402   # The assistant's conversation with Claud
 from . import ask_all as ask_all_mod  # noqa: E402,F401   # The visit assistant asked about all patients: GET /ask-all
 from . import recap  # noqa: E402,F401   # The visit assistant: what is different since the last visit: GET .../recap
 from . import get_ready  # noqa: E402,F401   # The visit assistant before the clinic day: one line per booked patient: GET /get-ready
+from . import bill_agent  # noqa: E402,F401   # The billing agent and its record (migration 069): /billing/done, /billing/agent
 from . import desk  # noqa: E402,F401   # The front desk agent and its record (migration 067), and what is left to do at check out: /desk/*, /encounters/{id}/checkout
 from . import missing_tests  # noqa: E402,F401   # Tests nobody has done for long, for the technician before the doctor comes in: GET .../missing-tests, /missing-tests
 from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans (migration 060): /own-plans, POST .../keep-plan, .../use-plan

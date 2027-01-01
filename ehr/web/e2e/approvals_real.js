@@ -100,7 +100,7 @@ async function api(p, { method, body, token } = {}) {
   check(!await line(P.provider).count(), 'A4 with a new approval on file the line is gone');
 
   const fay = await someone('Fay'); await letter(fay, { auth_number: 'PA-FAY', valid_from: day(-200), valid_until: day(-3) }); await inject(fay, 'aflibercept 2 mg (Eylea)');
-  await P.biller.goto(`${WEB}/claims`); const held = P.biller.locator('tr').filter({ hasText: `Fappr${tag}, Fay` }).first(); await held.waitFor();
+  await P.biller.goto(`${WEB}/claims`); const held = P.biller.getByTestId('claim-row').filter({ hasText: `Fappr${tag}, Fay` }).first(); await held.waitFor();
   check((await held.innerText()).includes(`the one for Eylea, left eye ended ${words(day(-3))}`), 'A4 a claim whose approval had ended waits for the biller and says why'); await shot(P.biller, 'claim');
 
   // ---- A5

@@ -6,7 +6,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { freshCode } = require('./totp');
-const { entry } = require('./visit');
+const { claimMenu, claimRow, entry, menuItems } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -68,13 +68,14 @@ async function apiLogin(email) {
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets['biller@demo.example']));
     await page.click('button:has-text("Sign in")');
     await page.waitForURL('**/claims');
-    const row = page.locator('tr', { hasText: last });
-    const all = () => page.click('[role=tab]:has-text("All")');
-    await all(); await row.locator('button:has-text("Post 835")').click();
-    await row.locator('.pill:has-text("denied")').waitFor();
+    const row = claimRow(page, last), all = () => page.click('[role=tab]:has-text("All claims")'), yours = () => page.click('[role=tab]:has-text("Needs you")'), answer = () => claimMenu(row, "Read the insurer's answer"),
+      canApprove = async () => await row.getByRole('button', { name: 'Approve and send' }).count() > 0 || (await menuItems(row, 'claim-menu')).some((x) => /Approve/.test(x.text)),
+      approveIt = async () => { await row.getByTestId('claim-menu').waitFor(); await page.waitForTimeout(800); const b = row.getByRole('button', { name: /^Approve and send/ }); return await b.count() ? b.click() : claimMenu(row, 'Approve and send'); };   // on the row, or behind its dots while a question comes first
+    await all(); await answer();
+    await row.locator('.pill:has-text("denied")').waitFor(); await yours(); await row.locator('text=they wanted to approve it beforehand, and have no approval (CO-197)').waitFor();
     const denied = claims()[0];
     check(denied.denial_code === 'CO-197', 'the payer denied it: no prior authorization');
-    check(await row.locator('button:has-text("Resend")').count() === 0, 'a denied claim offers no plain resend');
+    check(!(await menuItems(row, 'claim-menu')).some((x) => x.text.includes('Send again')), 'a denied claim offers no plain resend');
 
     const pa = await api(`/patients/${p.patient_id}/prior-auths`, { token: bill, body: { cpt_code: '67028', drug: 'Avastin', eye: 'OS' } });
     await row.locator('button:has-text("Correct")').click();
@@ -87,14 +88,14 @@ async function apiLogin(email) {
     await form.locator('button:has-text("Save corrected claim")').click();
     await page.waitForSelector('text=Corrected claim saved');
     check(claims().length === 2 && claims()[1].clearinghouse_status === 'review', 'a second claim version waits for approval');
-    await row.locator('button:has-text("Approve and submit")').click();
+    await approveIt();
     await page.waitForSelector('text=/: approved, [$]/');
     work();
     const v2 = claims()[1], edi = fs.readFileSync(`${OUTBOX}/${v2.claim_id}.837`, 'utf8');
     check(edi.includes('*11:B:7*') && edi.includes(`REF*F8*${denied.payer_claim_number}~`) && edi.includes(`REF*G1*${pa.auth_number}~`), 'the 837 replaces the denied claim and carries the authorization');
-    await page.reload(); await all(); await row.locator('button:has-text("Post 835")').click();
+    await page.reload(); await all(); await answer();
     await row.locator('.pill:has-text("paid")').waitFor();
-    await row.locator('button:has-text("History")').click();
+    await claimMenu(row, 'History and codes');
     await page.waitForSelector('[data-testid=claim-detail] li:nth-child(2)');
     const hist = await page.innerText('[data-testid=claim-detail]');
     check(hist.includes('denied CO-197') && hist.includes('Prior authorization obtained'), 'history shows the denial and the correction');
@@ -104,14 +105,13 @@ async function apiLogin(email) {
 
     // the other eye: not what the physician signed
     await page.click('[data-testid=claim-detail] button:has-text("Close")');
-    await row.locator('button:has-text("Correct")').click();
+    await claimMenu(row, 'Correct or take back');
     await form.getByLabel('Modifiers for 67028').fill('RT');
     await form.getByLabel('What was wrong').fill('Injection was in the right eye');
     await form.locator('button:has-text("Save corrected claim")').click();
     await page.waitForSelector('text=waits for the physician to confirm');
-    const approve = row.locator('button:has-text("Approve and submit"):enabled');
-    await row.locator('text=Waiting for Demo Provider to confirm: 67028-RT').waitFor();
-    check(await approve.count() === 0, 'the claim cannot be approved while the note does not support it');
+    await row.locator('text=Waiting for Demo Provider to confirm 67028-RT').waitFor();
+    check(!await canApprove(), 'the claim cannot be approved while the note does not support it');
     await page.screenshot({ path: `${SHOTS}/claims_3_waiting.png`, fullPage: true });
     check(sql(`SELECT 1 FROM tasks WHERE encounter_id = ${lit(e)} AND role = 'provider' AND status = 'open' AND detail LIKE '%67028-RT%'`).length === 1, 'the physician has a task naming the code');
     // the physician answers from their task list
@@ -122,21 +122,20 @@ async function apiLogin(email) {
     await doc.fill('input[autocomplete=one-time-code]', await freshCode(secrets['provider@demo.example']));
     await doc.click('button:has-text("Sign in")'); await doc.waitForURL('**/patients'); await doc.goto(WEB + '/patients');
     await (await entry(doc, 'pl-task', last)).locator('button:has-text("Answer")').click(); await doc.waitForURL('**/claims');
-    const drow = doc.locator('tr', { hasText: last });
+    const drow = claimRow(doc, last);
     await drow.locator('button:has-text("Answer")').click();
     check(await drow.locator('button:has-text("Correct"), button:has-text("Approve")').count() === 0, 'the physician sees no billing buttons');
     await doc.getByLabel('What was done, or why not').fill('Correction: the injection was given in the right eye.');
     await doc.screenshot({ path: `${SHOTS}/claims_4_answer.png`, fullPage: true });
     await doc.click('button:has-text("Yes: amend the note and confirm")'); await doc.waitForSelector('text=Amendment added');
     await page.reload(); await row.locator("text=not on the patient's chart").waitFor();
-    check(await approve.count() === 0, 'the chart still has the injection in the left eye: the claim waits');
+    check(!await canApprove(), 'the chart still has the injection in the left eye: the claim waits');
     const [{ treatment_id: old, name, done_on }] = sql(`SELECT * FROM treatments WHERE encounter_id = ${lit(e)}`);
     await api(`/treatments/${old}/remove`, { token: prov, body: { reason: 'It was the right eye' } });
     await api(`/patients/${p.patient_id}/treatments`, { token: prov, body: { name, eye: 'OD', done_on } });
-    await page.reload(); await row.locator('button:has-text("Drug")').click();
+    await page.reload(); await row.locator('button:has-text("Answer")').click();
     await page.getByLabel(/not billed, because/).fill('a sample'); await page.click('button:has-text("Do not bill it")');
-    await approve.waitFor();
-    await approve.click();
+    await page.waitForSelector('button:has-text("Do not bill it")', { state: 'detached' }); await approveIt();
     await page.waitForSelector('text=/: approved, [$]/');
     check(['pending', 'queued'].includes(claims()[2].clearinghouse_status), 'after the physician confirms, the biller can approve it');
     check(notes() === signedNote, 'the signed note is unchanged');
@@ -145,8 +144,8 @@ async function apiLogin(email) {
     work();
     const age = (set) => execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE billing_claims SET ${set} WHERE claim_id = ${lit(claims()[2].claim_id)}`]);
     age("submitted_at = now() - interval '40 days'");
-    await page.reload(); await page.click('[role=tab]:has-text("No answer")');
-    await row.locator('text=No answer from the payer since').waitFor();
+    await page.reload();
+    await row.locator('text=No answer from the insurer since').waitFor();
     await row.locator('button:has-text("Still waiting")').click();
     await page.getByLabel('What the payer said').fill('Received, in process');
     await page.screenshot({ path: `${SHOTS}/claims_5_no_answer.png`, fullPage: true });
@@ -154,56 +153,55 @@ async function apiLogin(email) {
     await row.waitFor({ state: 'detached' }).catch(() => {});     // the message comes first, then the list is read again
     check(await row.count() === 0 && claims()[2].check_on !== null, 'after asking the payer it is off the list until the chosen day');
     age('check_on = current_date');
-    await page.reload(); await page.click('[role=tab]:has-text("No answer")'); await row.locator('button:has-text("Correct")').click();
+    await page.reload(); await row.locator('button:has-text("Still waiting")').waitFor(); await claimMenu(row, 'Correct or close');
     await form.getByLabel('What was wrong').fill('Payer has no record of it');
     await form.getByLabel('the payer does not have this claim').check();
     await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved');
     check(claims().length === 4 && claims()[2].submitted_at && claims()[2].superseded_at, 'sent again as a new claim; the first sending stays on file');
-    await page.click('[role=tab]:has-text("Needs review")'); await row.locator('button:has-text("History")').click();
+    await claimMenu(row, 'History and codes');
     await page.waitForSelector('[data-testid=claim-detail] >> text=Received, in process');
-    await page.click('button:has-text("The payer answered this one after all")');
-    await page.waitForSelector('button:has-text("The payer answered this one after all")', { state: 'detached' });
+    await page.click('button:has-text("The insurer answered this one after all")');
+    await page.waitForSelector('button:has-text("The insurer answered this one after all")', { state: 'detached' });
     check(claims()[2].posted_at !== null, 'a late answer is recorded on the claim that was replaced');
     await page.screenshot({ path: `${SHOTS}/claims_6_late_answer.png`, fullPage: true });
-    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=meanwhile decided');
+    await approveIt(); await page.waitForSelector('text=meanwhile decided');
     // paid after all: the correction is not needed, and closing it takes it off the list
-    await row.locator('button:has-text("Correct or close")').click();
+    await claimMenu(row, 'Correct or close');
     const close = page.locator('[data-testid=close-form]');
     await close.getByLabel('Why').fill('The earlier claim was paid');
     await page.screenshot({ path: `${SHOTS}/claims_7_close.png`, fullPage: true });
     await close.locator('button:has-text("Close claim")').click(); await page.waitForSelector('text=Claim closed');
-    await page.waitForFunction((n) => ![...document.querySelectorAll('tr')].some((r) => r.textContent.includes(n)), last);
-    await page.click('[role=tab]:has-text("Closed")'); await row.locator('text=The earlier claim was paid').waitFor();
+    await row.waitFor({ state: 'detached' }); await all(); await page.getByLabel('Status', { exact: true }).selectOption({ label: 'Closed or replaced' }); await page.getByLabel('Patient', { exact: true }).fill(last.slice(0, 6)); await row.locator('text=The earlier claim was paid').waitFor();
     check(claims()[3].closed_at !== null && claims()[3].clearinghouse_status === 'review', 'a claim no longer needed is closed with a reason and never sent');
     await page.screenshot({ path: `${SHOTS}/claims_8_closed.png`, fullPage: true });
 
     // it should never have been billed: the payer is asked to take the paid claim back
-    await row.locator('button:has-text("Correct")').click();
+    await claimMenu(row, 'Correct');
     const back = page.locator('[data-testid=void-form]');
     await back.getByLabel('Why').fill('Billed to the wrong patient');
     await page.screenshot({ path: `${SHOTS}/claims_9_take_back.png`, fullPage: true });
-    await back.locator('button:has-text("Take claim back")').click(); await page.waitForSelector('text=Ready to take back');
-    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=/: approved, [$]/');
+    await back.locator('button:has-text("Take claim back")').click(); await page.waitForSelector('text=Ready to take back'); await yours();
+    await approveIt(); await page.waitForSelector('text=/: approved, [$]/');
     work();
     const edi8 = fs.readFileSync(`${OUTBOX}/${claims()[4].claim_id}.837`, 'utf8');
     check(edi8.includes('*11:B:8*') && edi8.includes(`REF*F8*${claims()[2].payer_claim_number}~`), "the 837 takes the paid claim back by the payer's number");
-    await page.reload(); await all(); await row.locator('button:has-text("Post 835")').click();
+    await page.reload(); await all(); await answer();
     await row.locator('.pill:has-text("taken back")').waitFor();
-    await row.locator('button:has-text("Bill again")').click(); await page.waitForSelector('text=Bill this visit again');
+    await claimMenu(row, 'Bill again'); await page.waitForSelector('text=Bill this visit again');
     check(await back.count() === 0, 'a claim that was taken back cannot be taken back twice');
     await page.screenshot({ path: `${SHOTS}/claims_10_taken_back.png`, fullPage: true });
 
     // the patient changed plans since: the biller says which one the visit belongs to, and the new one gets a new claim
     await api(`/patients/${p.patient_id}`, { method: 'PATCH', token: prov, body: { insurance_payer_id: 'DEMO2', insurance_member_id: 'M22' } });
-    await page.reload(); await all(); await row.locator('button:has-text("Bill again")').click();
+    await page.reload(); await all(); await claimMenu(row, 'Bill again');
     await page.waitForSelector("text=Which insurer covered this visit?");
     await form.getByLabel('What was wrong').fill('DEMO2 covered this visit');
     await form.locator('button:has-text("Save corrected claim")').click();
     check(claims().length === 5, 'nothing is saved until an insurer is chosen');
     await form.getByLabel('DEMO2').check();
     await page.screenshot({ path: `${SHOTS}/claims_11_insurer.png`, fullPage: true });
-    await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved');
-    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=/: approved, [$]/');
+    await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved'); await yours();
+    await approveIt(); await page.waitForSelector('text=/: approved, [$]/');
     work();
     const ediB = fs.readFileSync(`${OUTBOX}/${claims()[5].claim_id}.837`, 'utf8');
     check(claims()[4].payer_id === 'DEMO1' && ediB.includes('*PI*DEMO2~') && ediB.includes('*MI*M22~') && ediB.includes('*11:B:1*') && !ediB.includes('REF*F8'), 'the new insurer gets a new claim, without the old one\'s number');

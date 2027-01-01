@@ -33,9 +33,10 @@ BILLING = ("biller", "admin")
 STANDS = "(s.superseded_at IS NULL AND EXISTS (SELECT 1 FROM visit_shares v WHERE v.encounter_id = s.encounter_id AND v.claim_id = s.claim_id AND NOT v.self_pay))"
 LATE = "(s.status IN ('submitted', 'accepted', 'forwarded') AND s.sent_at < now() - interval '30 days')"      # as claim_overdue()
 STUCK = "(s.status IN ('pending', 'submitting') AND s.next_attempt_at < now() - interval '1 day')"
-ATTENTION = f"((s.status IN ('review', 'rejected', 'error', 'denied') OR {LATE} OR {STUCK}) AND {STANDS})"
-ENTERED = "Entered after the first insurer had paid. Did it cover this visit?"
 UNDECIDED = "(s.sent_at IS NOT NULL AND s.posted_at IS NULL)"
+FOUND = f"(SELECT 'sum: ' || a.detail FROM bill_actions a WHERE a.second_id = s.second_id AND a.kind = 'odd' AND a.done_at > s.sent_at AND {UNDECIDED} ORDER BY a.done_at DESC LIMIT 1)"      # an answer the billing agent did not record
+ATTENTION = f"((s.status IN ('review', 'rejected', 'error', 'denied') OR {LATE} OR {STUCK} OR {FOUND} IS NOT NULL) AND {STANDS})"
+ENTERED = "Entered after the first insurer had paid. Did it cover this visit?"
 
 
 def _undecided(s) -> bool:
@@ -163,7 +164,7 @@ def entered(conn, patient_id, *before):
 @app.get("/second-claims", dependencies=[Depends(auth.require_role(*BILLING))])
 def second_claims(conn=conn_for):
     """Everything that is not settled or not answered, and what was settled last."""
-    rows = conn.execute(f"SELECT s.*, {STANDS} AS stands, {LATE} AS late, {STUCK} AS stuck, {ATTENTION} AS attention, {UNDECIDED} AS undecided, b.payer_id AS first_payer, b.paid_amount AS first_paid, b.patient_responsibility AS first_left, "
+    rows = conn.execute(f"SELECT s.*, {STANDS} AS stands, {LATE} AS late, {STUCK} AS stuck, {ATTENTION} AS attention, {UNDECIDED} AS undecided, {FOUND} AS found, b.payer_id AS first_payer, b.paid_amount AS first_paid, b.patient_responsibility AS first_left, "
                         "EXISTS (SELECT 1 FROM second_claims o WHERE o.encounter_id = s.encounter_id AND o.second_id <> s.second_id AND o.status = 'paid') AS paid_before, "
                         "e.date_of_service, e.patient_id, p.first_name, p.last_name FROM second_claims s JOIN billing_claims b USING (claim_id) JOIN encounters e ON e.encounter_id = s.encounter_id "
                         f"JOIN patients p USING (patient_id) WHERE {UNDECIDED} OR (s.status NOT IN ('paid', 'closed') AND {STANDS}) OR s.second_id IN (SELECT second_id FROM second_claims "
@@ -240,6 +241,10 @@ def send(second_id: UUID, body: SendIn = SendIn(), user=Depends(auth.require_rol
 
 @app.post("/second-claims/{second_id}/remit", dependencies=[Depends(auth.require_role(*BILLING))])
 def remit(second_id: UUID, conn=conn_for):
+    return post_answer(conn, second_id)
+
+
+def post_answer(conn, second_id, check=None):
     """Its 835 (stub). Also for one that failed on the way, was closed or was sent again while the insurer had it: a late answer counts."""
     s = _locked(conn, second_id)
     if not _undecided(s):
@@ -248,6 +253,10 @@ def remit(second_id: UUID, conn=conn_for):
         r = clearinghouse.get().remit({"claim_id": second_id, "cpt_codes": s["cpt_codes"], "member_id": s["member_id"], "frequency_code": "7" if s["original_ref"] else "1", "share": s["first_left"]})
     except NotImplementedError as exc:
         raise HTTPException(501, str(exc))
+    if r is None:
+        raise HTTPException(409, "the insurer has not answered this claim yet")
+    if check:
+        check(s, r)
     settled = s["status"] == "closed" and r.status == "denied"      # a person has said what the patient owes
     row = conn.execute("UPDATE second_claims SET status = %s, paid_amount = %s, patient_responsibility = %s, adjustment = %s, denial_code = %s, payer_claim_number = %s, "
                        "status_detail = concat_ws(E'\n', CASE WHEN status = 'closed' THEN status_detail END, %s::text), posted_at = clock_timestamp() WHERE second_id = %s RETURNING *",

@@ -49,6 +49,12 @@ class Remittance:             # one claim's line in an 835: paid, or denied with
     forwarded_to: str | None = None   # the payer passed the claim on to this insurer itself (CLP02 = 19, remark MA18 or N89): sending it again would be a duplicate
 
 
+@dataclass
+class ClaimStatus:            # a 276/277 question about one claim that got no answer
+    known: bool               # False: the insurer says that it has no such claim
+    detail: str = ""
+
+
 class StubClearinghouse:
     def __init__(self, outbox=None):
         self.outbox = pathlib.Path(outbox or os.environ.get("OUTBOX_DIR", "outbox"))
@@ -83,7 +89,10 @@ class StubClearinghouse:
     def remit(self, claim: dict) -> Remittance:
         """Pretend 835: injections (67028) without an approved prior auth are denied CO-197
         (precertification absent); everything else pays 80% of charges minus the copay. Medicare forwards to the second
-        insurer (`second`), as it does in real life. A second insurer (`share` = what the first one left) pays 80% of that; a member ID with X is not covered."""
+        insurer (`second`), as it does in real life. A second insurer (`share` = what the first one left) pays 80% of that; a member ID with X is not covered.
+        None: no answer yet (a member ID that starts with SLOW or LOST, so that both can be tried)."""
+        if (claim.get("member_id") or "").upper().startswith(("SLOW", "LOST")):
+            return None
         codes = {c["code"] for c in claim["cpt_codes"]}
         number = f"STUB-PCN-{str(claim['claim_id'])[:8].upper()}"
         if "share" in claim:
@@ -102,12 +111,17 @@ class StubClearinghouse:
         return Remittance("paid", paid, pr, round(total - paid - pr, 2), payer_claim_number=number,
                           detail="stub 835: not a real payment", forwarded_to=claim["second"]["payer"] if claim.get("second") and medicare(claim["member_id"]) else None)
 
+    def claim_status(self, claim: dict) -> ClaimStatus:
+        """Pretend 277: LOST claims are not known there, every other one is still being worked on."""
+        lost = (claim.get("member_id") or "").upper().startswith("LOST")
+        return ClaimStatus(not lost, "stub 277: no claim found" if lost else "received, still being decided")
+
 
 class WaystarClient:
     def submit(self, claim_id: str, edi: str) -> Result:
         raise NotImplementedError("Waystar needs a contract, BAA, payer enrolment and API credentials first")
 
-    eligibility = prior_auth = remit = submit
+    eligibility = prior_auth = remit = claim_status = submit
 
 
 ADAPTERS = {"stub": StubClearinghouse, "waystar": WaystarClient}

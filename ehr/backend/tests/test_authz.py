@@ -144,6 +144,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/prior-auths"): {"provider", "biller", "admin"},
     ("GET", "/desk/done"): {"frontdesk", "admin"}, ("GET", "/desk/insurance"): {"frontdesk", "admin"},      # the front desk agent, all six: test_desk
     ("POST", "/desk/insurance/{appointment_id}/known"): {"frontdesk", "admin"}, ("POST", "/desk/actions/{action_id}/undo"): {"frontdesk", "admin"},
+    ("GET", "/billing/done"): {"biller", "admin"}, ("PUT", "/billing/agent"): {"admin"},      # the billing agent: test_bill_agent
     ("PUT", "/desk/agent"): {"admin"}, ("GET", "/encounters/{encounter_id}/checkout"): {"frontdesk", "admin"},
     ("GET", "/approvals"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/approvals"): ALL,

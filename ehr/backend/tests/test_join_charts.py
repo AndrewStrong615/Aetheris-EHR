@@ -134,6 +134,7 @@ def full(env, h):
     assert c.post(f"/record-copies/{copy.text[-39:-3]}/given", headers=h["frontdesk"], json={"to": "the patient"}).status_code == 200      # locked from now on
     with psycopg.connect(env["owner"]) as o:                      # this patient has paid ahead, so no statement would be printed: test_statements.py
         o.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'insurance', 'active' FROM appointments WHERE patient_id = %s LIMIT 1", (pid,))
+        o.execute("INSERT INTO bill_actions (clinic_id, patient_id, claim_id, kind, result) SELECT clinic_id, patient_id, claim_id, 'answer', 'paid' FROM billing_claims JOIN encounters USING (encounter_id, clinic_id) WHERE patient_id = %s LIMIT 1", (pid,))
         o.execute("INSERT INTO patient_statements (clinic_id, patient_id, amount, content, printed_by) SELECT p.clinic_id, patient_id, 12, '{}', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'biller' LIMIT 1", (pid,))
     done = owner_rows(env, "SELECT recall_id FROM recalls WHERE patient_id = %s", pid)[0]["recall_id"]
     assert c.post(f"/recalls/{done}/close", headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 200

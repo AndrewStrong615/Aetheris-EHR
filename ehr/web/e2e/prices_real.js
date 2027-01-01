@@ -5,6 +5,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { freshCode } = require('./totp');
+const { claimMenu } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -71,13 +72,14 @@ async function apiLogin(email) {
   }
   const page = await signIn('biller@demo.example', '/claims'); let other;
   try {
-    const row = (v, p = page) => p.locator('tr', { hasText: v.last });
-    const send = (v) => row(v).locator('button:has-text("Approve and submit")');
+    const row = (v, p = page) => p.getByTestId('claim-row').filter({ hasText: v.last });
+    const send = (v) => row(v).locator('button:has-text("Approve and send")');
     await row(field).locator('text=No price for 92083 (Visual field test)').waitFor();
-    check(await send(field).isDisabled() && await send(vabysmo).count() === 0 && await send(avastin).count() === 0, 'none of them can be approved yet');
+    check(await send(field).count() === 0 && await send(vabysmo).count() === 0 && await send(avastin).count() === 0, 'none of them can be approved yet');
     await row(vabysmo).locator('text=Did the clinic pay for the drug?').waitFor();
     await page.screenshot({ path: `${SHOTS}/prices_1_claims.png`, fullPage: true });
-    await row(field).locator('a:has-text("your administrator enters it")').click();
+    check(await page.getByTestId('needs-others').locator('[data-testid=claim-row]', { hasText: field.last }).count() === 1, 'the missing price waits for the administrator, not for the biller');
+    await claimMenu(row(field), 'See the price list');
     await page.locator('td:has-text("92083")').first().waitFor();
     check(await page.locator('button:has-text("Enter price")').count() === 0, 'the biller reads the price list, the administrator changes it');
 
@@ -101,7 +103,7 @@ async function apiLogin(email) {
     check(await boss.locator('.callout button:has-text("92083")').count() === 0, 'no claim waits for a price any more');
 
     await page.goto(WEB + '/claims');
-    await row(avastin).locator('button:has-text("Drug…")').click();
+    await row(avastin).locator('button:has-text("Answer")').click();
     const box = page.getByTestId('drug-box');
     await box.locator('text=Every payer wants bevacizumab billed in its own way').waitFor();
     check(await box.locator('label:has-text("Drug code") input').inputValue() === '', 'Avastin is asked, and nothing is suggested the first time');
@@ -113,16 +115,16 @@ async function apiLogin(email) {
     await box.locator('text=not billed, because').first().waitFor();
     await box.locator('label:has-text("it is not billed") input').fill('sent by a specialty pharmacy'); await box.locator('button:has-text("Do not bill it")').click();
     await box.locator('text=not billed: sent by a specialty pharmacy').waitFor();
-    await page.waitForFunction((n) => { const r = [...document.querySelectorAll('tr')].find((x) => x.textContent.includes(n)); return [...(r?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Approve and submit')?.disabled === false; }, avastin.last);
+    await page.waitForFunction((n) => { const r = [...document.querySelectorAll('[data-testid=claim-row]')].find((x) => x.textContent.includes(n)); return [...(r?.querySelectorAll('button') ?? [])].some((b) => /^(Approve and send|It was separate)/.test(b.textContent) && !b.disabled); }, avastin.last);
     check(true, 'the answer opens the way to approval');
-    await row(vabysmo).locator('button:has-text("Drug…")').click();
+    await row(vabysmo).locator('button:has-text("Answer")').click();
     await box.locator('text=The chart says 6 mg').waitFor();
     check(await box.getByLabel('Drug code').inputValue() === 'J2777' && await box.getByLabel('Units given').inputValue() === '60', 'the first Vabysmo of a patient: code and units stand ready');
     await page.screenshot({ path: `${SHOTS}/prices_4_first.png`, fullPage: true });
     await box.locator('button:has-text("bill it this way")').click();
-    await row(vabysmo).locator('text=67028-RT · J2777-JZ x60').waitFor();
+    await row(vabysmo).locator('.codes:has-text("67028-RT · J2777-JZ x60")').waitFor();
     check(true, 'one press, and the drug stands on the claim: 60 units, nothing thrown away');
-    for (const v of [vabysmo, avastin]) { await row(v).locator('button:has-text("add 25")').click(); await row(v).locator('text=92012-25').waitFor(); }
+    for (const v of [vabysmo, avastin]) { await row(v).locator('button:has-text("add 25")').click(); await row(v).locator('.codes:has-text("92012-25")').waitFor(); }
     check(await page.locator('button:has-text("add 25")').count() === 0, 'one press says that the exam beside the injection was separate work');
     for (const v of [field, vabysmo, avastin]) { await send(v).click(); await send(v).waitFor({ state: 'detached' }); }
     for (let i = 0; i < 6 && [plain, field, vabysmo, avastin].some((v) => v.claim().clearinghouse_status !== 'accepted'); i++) work();

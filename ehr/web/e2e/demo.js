@@ -91,8 +91,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.reload(); await page.waitForSelector('text=Draft note');            // the stored draft comes back
   await page.click('button:has-text("Review & Sign")'); await page.waitForSelector('text=Signed. Your active time');
   // biller
-  await login('biller'); await page.waitForSelector('text=Needs review'); await shot('11_claims_review');
-  await page.click('button:has-text("Approve and submit")'); await page.waitForTimeout(5500); await page.reload(); await page.waitForSelector('text=999');
+  await login('biller'); await page.waitForSelector('[data-testid=needs-you] [data-testid=claim-row]'); await shot('11_claims_review');
+  await page.click('button:has-text("It was separate")').catch(() => {}); await page.click('button:has-text("Approve and send")'); await page.waitForTimeout(5500); await page.reload(); await page.click('[role=tab]:has-text("All claims")');
+  await page.locator('[data-testid=claim-row]:has(.pill:text("with the insurer")) [data-testid=claim-menu]').first().click(); await page.click('[role=menuitem]:has-text("History and codes")'); await page.waitForSelector('text=999: A (stub)');
   await page.waitForSelector('text=TEST claim: not sent to a payer'); await shot('12_claims_acks');
   // a role cannot open another role's queue by changing the URL
   // admin reports + chart

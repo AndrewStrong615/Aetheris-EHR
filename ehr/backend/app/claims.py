@@ -31,7 +31,7 @@ CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
 LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied", "taken back")] + ["An insurer answered a visit that was billed to the patient"]   # titles of tasks made by /remit
 # Tasks about money at the second insurer (second_claims.py): no step on the first insurer's claim settles them, so a person ends them
-SECOND_TASKS = ["The second insurer has an outdated claim", "The second insurer may pay twice", "The second insurer paid an outdated claim"]
+SECOND_TASKS = ["The second insurer has an outdated claim", "The second insurer may pay twice", "The second insurer paid an outdated claim", "Look at an insurer's answer to an older claim"]      # the last one: bill_agent.py
 ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
 NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient"   # web/app/claims/page.tsx looks for it
 NO_INSURER_VOID = "it is not recorded which insurer paid this claim: add that insurer to the patient's chart, then approve taking it back"
@@ -472,7 +472,7 @@ def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("bil
         "review_reasons, environment, coding_version, prior_auth_number, replaces_claim_id, correction_reason, corrected_by, frequency_code, "
         "original_ref, payer_id, member_id, plan_holder) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, drugs_unbilled, 'review', %s, %s, coding_version, "
         "prior_auth_number, %s, %s, %s, '8', %s, %s, %s, %s FROM billing_claims WHERE claim_id = %s RETURNING *",
-        (Jsonb([f"takes back payer claim {ref}: {paid['payer_id'] or 'the payer'} will want its {paid['paid_amount']} back"]
+        (Jsonb([f"takes back payer claim {ref}: {paid['payer_id'] or 'the payer'} will want its ${paid['paid_amount']} back"]
                + _unknown_insurer([paid], _insurers(conn, versions, old["patient_id"]))), clearinghouse.environment(),
          claim_id, body.reason, user["sub"], ref, paid["payer_id"], paid["member_id"], paid["plan_holder"] and Jsonb(paid["plan_holder"]), paid["claim_id"])).fetchone()
     close_tasks(conn, user, old["encounter_id"], "claim is being taken back", keep=LATE_ANSWER)   # a second payment, if any, is still to be sorted out
