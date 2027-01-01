@@ -14,7 +14,7 @@
 .ws .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ws .lbl, .ws .lbl-inline { font-size: 12px; font-weight: 650;  color: var(--faint); }
 .ws .lbl-inline { margin-right: 4px; }
-.ws .code { font-variant-numeric: tabular-nums; word-spacing: -.2em; font-size: 14px; font-weight: 600; letter-spacing: .01em; }
+.ws .code { font-variant-numeric: tabular-nums; word-spacing: -.1em; font-size: 14px; font-weight: 600; letter-spacing: .01em; }
 
 /* controls: 40 px targets with a mouse, 44 px on touch; quiet secondary buttons, one filled teal action per area */
 .ws button { font-size: 14.5px; } .ws input, .ws textarea, .ws select { font-size: 15px; }
@@ -109,7 +109,7 @@
 .ws details.extras > summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 5px 0 3px; border: solid var(--muted); border-width: 0 1.8px 1.8px 0; border-radius: 1px; transform: rotate(-45deg); transition: transform .3s var(--ease); }
 .ws details.extras[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .ws details.extras .sumt { font-weight: 650; white-space: nowrap; }
-.ws details.extras .sumv { color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; word-spacing: -.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.ws details.extras .sumv { color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; word-spacing: -.1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .ws details.extras.need { background: #fffaf0; box-shadow: inset 3px 0 0 var(--amber-line); }
 .ws details.extras h3 { margin: 14px 0 4px; }
 .ws table.codes { width: 100%; border-collapse: collapse; } .ws table.codes td { padding: 5px 6px; border-bottom: 1px solid var(--line2); font-size: 14.5px; vertical-align: middle; }
@@ -135,7 +135,7 @@
 /* imaging: one row per study type and eye, today first, then a dated timeline of earlier studies */
 .ws .series { border-top: 1px solid var(--line); padding: 10px 0 6px; } .ws .series:first-of-type { border-top: 0; padding-top: 2px; }
 .ws .study2 .shead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.ws .study2 .studydate { color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; word-spacing: -.2em; margin-top: 1px; }
+.ws .study2 .studydate { color: var(--muted); font-size: 13.5px; font-variant-numeric: tabular-nums; word-spacing: -.1em; margin-top: 1px; }
 .ws .study2 .sacts { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 14.5px; }
 .ws .study2.small .shead { font-size: 14.5px; } .ws .study2.small .studydate { display: inline; margin-left: 4px; }
 .ws .interp { margin: 3px 0 0; font-size: 14px; color: var(--ink2); }
@@ -309,7 +309,7 @@
 /* ---- ambient conversation capture (components/encounter/Ambient.tsx) ---- */
 .ws .amb { display: grid; gap: 10px; }
 .ws .amb-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ws .amb-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-variant-numeric: tabular-nums; word-spacing: -.2em; }
+.ws .amb-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-variant-numeric: tabular-nums; word-spacing: -.1em; }
 .ws .amb-dot { width: 12px; height: 12px; border-radius: 50%; background: #c4c8cf; flex: none; }
 .ws .amb-dot.live { background: var(--red); box-shadow: 0 0 0 4px var(--red-bg); animation: ambpulse 1.6s ease-in-out infinite; }
 .ws .amb-dot.paused { background: var(--amber); }
@@ -389,7 +389,7 @@
 .ws .paper .eyecard h2 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font: 600 13.5px/1.3 var(--sans); color: var(--ink2); }
 .ws .eyecard .vals { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(min-content, 1fr)); gap: 8px 10px; } .ws .eyecard .vals > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .ws .eyecard .k { font-size: 13px; color: var(--muted); }
-.ws .eyecard b { font: 620 31px/1.2 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; word-spacing: -.2em; }
+.ws .eyecard b { font: 620 31px/1.2 var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; word-spacing: -.1em; }
 .ws .eyecard b i { font: 500 13px var(--sans); color: var(--muted); letter-spacing: 0; }
 .ws .eyecard .missing { padding: 5px 0 4px; } .ws .eyecard small { font-size: 13.5px; color: var(--muted); } .ws .eyecard small.chg { color: var(--ink); font-weight: 600; }
 .ws .paper .facts { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 9px 2px 0; font-size: 13.5px; color: var(--muted); }
@@ -401,7 +401,7 @@
 .ws .trend svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .ws .trend :is(line, polyline) { fill: none; stroke: var(--od); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .ws .trend.os :is(line, polyline) { stroke: var(--os); } .ws .trend line.pt { stroke-width: 5; } .ws .trend line.pt.now { stroke-width: 8; } .ws .trend line.pt.open { stroke: #f7f9ff; stroke-width: 2.5; }
 .ws .trend line.given { stroke: #7d87a3; stroke-width: 1; stroke-linecap: butt; } .ws .facts i.given { display: inline-block; width: 1px; height: 12px; background: #7d87a3; margin: 0 3px; vertical-align: -1px; }
-.ws .trend span { position: absolute; font: 500 11px/12px var(--sans); color: var(--ink2); font-variant-numeric: tabular-nums; word-spacing: -.2em; white-space: nowrap; }
+.ws .trend span { position: absolute; font: 500 11px/12px var(--sans); color: var(--ink2); font-variant-numeric: tabular-nums; word-spacing: -.1em; white-space: nowrap; }
 .ws .trend .first { transform: translate(calc(-100% - 6px), -50%); } .ws .trend .first i { font-style: normal; color: var(--muted); } .ws .trend .far { background: #f8f9ff; padding: 0 1px; transform: translate(-50%, calc(-100% - 4px)); } .ws .trend .far.down { transform: translate(-50%, 4px); } .ws .trend .far.down + .far.aside { margin-top: 12px; } .ws .trend:has(.far.down + .far.aside) { padding-bottom: 27px; } .ws .trend .far.up.end { transform: translate(calc(-100% + 6px), calc(-100% - 4px)); } .ws .trend .far.down.end { transform: translate(calc(-100% + 6px), 4px); }
 
 @container (max-width: 290px) { .ws .eyecard b { font-size: 19px; line-height: 1.35; } .ws .eyecard b i { font-size: 12px; } .ws .eyecard small { font-size: 13px; } }
@@ -474,7 +474,7 @@
 .ws .dxpick .near { padding: 6px 0 2px; }
 .ws .dxrow { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; width: 100%; min-height: 40px; padding: 7px 8px; border: 0; border-top: 1px solid var(--line2); border-radius: 0; background: none; box-shadow: none; text-align: left; font-size: 14px; font-weight: 400; line-height: 1.35; white-space: normal; color: var(--ink); }
 .ws .dxrow:hover:not(:disabled) { background: var(--teal-tint); } .ws .dxrow:disabled { opacity: 1; }
-.ws .dxrow .tick { color: var(--teal, #0f766e); font-weight: 700; } .ws .dxrow .code { font-weight: 650; font-variant-numeric: tabular-nums; word-spacing: -.2em; }
+.ws .dxrow .tick { color: var(--teal, #0f766e); font-weight: 700; } .ws .dxrow .code { font-weight: 650; font-variant-numeric: tabular-nums; word-spacing: -.1em; }
 .ws .dxrow[aria-pressed=true] { background: var(--teal-tint); box-shadow: inset 4px 0 var(--ink); }
 .ws [data-testid=add-service] select { width: auto; }
 
@@ -504,7 +504,7 @@
 /* the number of an urgent measurement (the line itself: .urgline in globals.css) */
 .ws .eyecard b.urgv .v { color: var(--bad); }
 .ws .eyecard b.overv .v { color: var(--warn); }
-.ws .eyecard .goal { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; word-spacing: -.2em; } .ws .eyecard .goal .over { color: var(--warn); font-weight: 650; }
+.ws .eyecard .goal { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; word-spacing: -.1em; } .ws .eyecard .goal .over { color: var(--warn); font-weight: 650; }
 .ws .eyecard .goal form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; } .ws .eyecard .goal input { width: 52px; }
 .ws .eyecard .goal button { font-size: 13.5px; padding: 4px 10px; min-height: 32px; } .ws .eyecard .goal button.link { padding: 2px 9px; min-height: 26px; font-size: 13px; }
 @media (pointer: coarse) { .ws .eyecard .goal button { min-height: 44px; } .ws .eyecard .goal button.link { min-height: 40px; } }
@@ -526,7 +526,7 @@
 /* one eye over the years: the drawing, the drops and treatments on the same time scale, then all of it in words */
 .ws .overs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 8px 28px; margin-top: 10px; } .ws .over { min-width: 0; --eye: var(--od); } .ws .over.e-os { --eye: var(--os); } .ws .over h3 { margin: 6px 0 0; font-size: 15px; letter-spacing: 0; text-transform: none; } .ws .over h3 .muted { font-weight: 400; }
 .ws .asheet .acts button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
-.ws .over .plot { position: relative; height: 170px; margin: 20px 14px 26px 40px; } .ws .over .plot span { position: absolute; } .ws .over .plot i, .ws .over .plot b { position: absolute; font: 500 11px/12px var(--sans); color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; word-spacing: -.2em; }
+.ws .over .plot { position: relative; height: 170px; margin: 20px 14px 26px 40px; } .ws .over .plot span { position: absolute; } .ws .over .plot i, .ws .over .plot b { position: absolute; font: 500 11px/12px var(--sans); color: var(--ink2); white-space: nowrap; font-variant-numeric: tabular-nums; word-spacing: -.1em; }
 .ws .over .gl { left: 0; right: 0; border-top: 1px solid var(--line2); } .ws .over .gl i { right: calc(100% + 8px); top: -6px; } .ws .over .yr { top: 0; bottom: 0; border-left: 1px solid var(--line2); } .ws .over .yr i { top: calc(100% + 6px); transform: translateX(-50%); }
 .ws .over .tk { top: -6px; bottom: 0; border-left: 1px dashed #7d87a3; } .ws .over .tg { border-top: 2px dashed var(--ink2); } .ws .over .key { display: inline-block; width: 18px; border-top: 2px dashed var(--ink2); vertical-align: middle; }
 .ws .over svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .ws .over polyline { fill: none; stroke: var(--eye); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
@@ -544,7 +544,7 @@
 /* "Show the patient": the whole screen, opaque, read from a chair away. The drawing keeps the proportions lib/encounter/overTime.ts places its numbers for: 11px letters on 245 x 170 */
 .ws .scrim2:has(> .forpt) { padding: 0; background: #fff; } .ws .dlg2.forpt { width: 100%; height: 100%; max-height: none; border-radius: 0; box-shadow: none; padding: 28px clamp(16px, 4vw, 56px) 20px; display: flex; flex-direction: column; font-size: 20px; line-height: 1.4; }
 .ws .forpt .eyes { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 20px 56px; align-content: start; } .ws .forpt .over { container-type: inline-size; } .ws .forpt h2 { margin: 0; font: 700 30px/1.2 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); }
-.ws .forpt .num { margin: 6px 0 0; font-size: 22px; } .ws .forpt .num b { font: 700 56px/1.1 var(--sans); font-variant-numeric: tabular-nums; word-spacing: -.2em; } .ws .forpt p { margin: 6px 0; } .ws .forpt ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.ws .forpt .num { margin: 6px 0 0; font-size: 22px; } .ws .forpt .num b { font: 700 56px/1.1 var(--sans); font-variant-numeric: tabular-nums; word-spacing: -.1em; } .ws .forpt p { margin: 6px 0; } .ws .forpt ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .ws .forpt .plot { font-size: min(20px, 4.4cqw); height: 15.5em; margin: 2em 1.4em 2.6em 3.6em; } .ws .forpt .plot i, .ws .forpt .plot b { font-size: 1em; line-height: 1.1em; } .ws .forpt .gl i { top: -.55em; } .ws .forpt polyline { stroke-width: 3.5; }
 .ws .forpt .pt { width: 2em; height: 2em; margin: -1em 0 0 -1em; } .ws .forpt .pt::after { inset: .62em; } .ws .forpt .pt.now::after { inset: .45em; } .ws .forpt .pt b { bottom: 1.64em; } .ws .forpt .pt b.low { bottom: auto; top: 1.64em; } .ws .forpt .plot b.first { left: 1.1em; }
 .ws .forpt .foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding-top: 14px; } .ws .forpt .foot button { min-height: 48px; font-size: 17px; } .ws .forpt .foot .back { margin-left: auto; } .ws .forpt .foot button[aria-pressed="true"] { background: var(--ink); color: #fff; }
@@ -599,7 +599,7 @@ html:has(.helper:not(.off)) { scroll-padding-top: calc(var(--top) + 76px); } .ws
 .ws.askchart .askdrop { position: static; max-height: none; overflow: visible; margin-top: 10px; box-shadow: var(--shadow); padding: 14px 20px 16px; border-radius: 18px; } .ws.askchart .whose { margin: 0 0 4px; } .ws.askchart .askdrop .ans { font-size: 18px; }
 .ws.askchart .asheet { margin-top: 10px; } .ws.askchart .asheet .head { position: static; margin: 0 -20px 10px; padding: 8px 12px 8px 20px; }
 /* Questions about the clinic's day (Clinic.tsx): a count, then the patients, one line and one press each. */
-.ws .clinic ul { list-style: none; margin: 8px 0; padding: 0; outline: none; } .ws .clinic li { margin: 6px 0; } .ws .clinic li button { display: flex; gap: 14px; width: 100%; min-height: 44px; text-align: left; align-items: center; font-weight: 400; white-space: normal; } .ws .clinic li .when { flex: none; min-width: 84px; color: var(--muted, #667); font-variant-numeric: tabular-nums; word-spacing: -.2em; } .ws .clinic li button { padding-block: 8px; background: #fff; border-color: var(--panel); box-shadow: none; } .ws .clinic li button:hover:not(:disabled) { background: var(--line2); }   /* a row of a list, not a button's grey face */
+.ws .clinic ul { list-style: none; margin: 8px 0; padding: 0; outline: none; } .ws .clinic li { margin: 6px 0; } .ws .clinic li button { display: flex; gap: 14px; width: 100%; min-height: 44px; text-align: left; align-items: center; font-weight: 400; white-space: normal; } .ws .clinic li .when { flex: none; min-width: 84px; color: var(--muted, #667); font-variant-numeric: tabular-nums; word-spacing: -.1em; } .ws .clinic li button { padding-block: 8px; background: #fff; border-color: var(--panel); box-shadow: none; } .ws .clinic li button:hover:not(:disabled) { background: var(--line2); }   /* a row of a list, not a button's grey face */
 .ws .clinic li button.urgent { background: #fdf3f1; border-color: var(--red); box-shadow: inset 4px 0 var(--red); }
 .ws .clinic .acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
 
