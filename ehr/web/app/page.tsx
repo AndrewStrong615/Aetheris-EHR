@@ -71,7 +71,7 @@ export default function Login() {
           <button className="primary big" style={{ width: "100%", marginTop: 16 }}>Continue <kbd>↵</kbd></button>
           {!DEMO && <p className="sm" style={{ marginTop: 14 }}><button type="button" className="link" style={{ marginBottom: 6 }} onClick={() => setSetup(true)}>I have a one-time code</button><br /><span className="muted">Forgot your password or lost your phone? Your clinic&apos;s administrator gives you one.</span></p>}
           <p className="muted sm" style={{ marginTop: 16 }}>Demo accounts: frontdesk@, technician@, provider@, biller@, admin@demo.example, password demo-password-1234.{DEMO && " In this demo any password and any 6-digit code work."}</p>
-          {DEMO && <p className="muted sm" data-testid="left-out">{LEFT_OUT}</p>}
+          {DEMO && <details className="muted sm"><summary>What this demo leaves out</summary><p data-testid="left-out">{LEFT_OUT}</p></details>}
         </form>
       ) : (
         <form className="card" onSubmit={verify}>

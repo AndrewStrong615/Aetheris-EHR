@@ -131,9 +131,9 @@ function List() {
           <span className="row">{doctor && <button className="primary" onClick={() => setPick("walk-in")}>Start a walk-in</button>}{DEMO && <DemoReset className="" />}</span></div>}
         {GROUPS.filter((g) => g !== "done").map((g) => { const some = inGroup(g); return (some.length > 0 || g === "day" && day) && <section key={g} aria-labelledby={`g-${g}`} data-group={g}>
           <h2 className={"grp" + (g === "first" ? " urg" : "")} id={`g-${g}`}>{g === "first" && <i className="sdot urg" aria-hidden="true" />}<span>{TITLE[g]}</span>{some.length > 0 && <em>{some.length}</em>}</h2>
-          {some.map(row)}</section>; })}
-        {over.length > 0 && <section data-group="done"><button className="fold1" aria-expanded={!folded} onClick={() => setFolded(!folded)}><span aria-hidden="true">{folded ? "▸" : "▾"}</span> {TITLE.done} <em>{over.length}</em></button>
-          {!folded && over.map(row)}</section>}
+          {some.length > 0 && <div className="rows">{some.map(row)}</div>}</section>; })}
+        {over.length > 0 && <section data-group="done"><button className="fold1" aria-expanded={!folded} onClick={() => setFolded(!folded)}><i className="tri" aria-hidden="true" />{TITLE.done} <em>{over.length}</em></button>
+          {!folded && <div className="rows">{over.map(row)}</div>}</section>}
       </div>)}
     {come.current && !settled && <p className="muted sm" role="status">Still loading a part of the list…</p>}
     <p className="wlfoot">{next && <span className="kh"><kbd>N</kbd> opens the next patient</span>}

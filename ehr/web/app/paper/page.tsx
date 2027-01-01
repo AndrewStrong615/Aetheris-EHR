@@ -6,7 +6,7 @@ import { api, errText, link, role } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
 import { addDays } from "@/lib/encounter/papers";
 import { askBeforeLeaving } from "@/lib/keys";
-import { day, Msg, Shell } from "@/components/Shell";
+import { Loading, day, Msg, Shell } from "@/components/Shell";
 import { TryAgain } from "@/components/TryAgain";
 import "../letter/letter.css";
 import "./paper.css";
@@ -34,7 +34,7 @@ export default function PaperPage() {
     setBusy(false);
   };
   const again = <TryAgain what={p ? "This page could not be refreshed." : "The paper could not be loaded."} err={lost} again={() => load(id)} />;
-  if (!p) return <Shell crumb={<b>Paper</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!p) return <Shell crumb={<b>Paper</b>}>{!lost && <Loading />}{again}</Shell>;
   const c = p.content, back = role() === "provider" ? `/visit?id=${p.encounter_id}` : "/patients", asked = p.kind === "work" ? !p.days : !p.eye;
   return (
     <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Patients"}</a><span aria-hidden="true">›</span><b>{p.label}</b></>}>

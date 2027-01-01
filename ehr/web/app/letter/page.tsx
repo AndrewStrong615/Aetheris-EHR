@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, role } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
 import { askBeforeLeaving } from "@/lib/keys";
-import { day, Msg, Shell } from "@/components/Shell";
+import { Loading, day, Msg, Shell } from "@/components/Shell";
 import "./letter.css";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -40,7 +40,7 @@ export default function LetterPage() {
     setBusy(false);
   };
   const again = <TryAgain what={l ? "This page could not be refreshed." : "The letter could not be loaded."} err={lost} again={() => load(id)} />;
-  if (!l) return <Shell crumb={<b>Letter</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!l) return <Shell crumb={<b>Letter</b>}>{!lost && <Loading />}{again}</Shell>;
   const c = l.content, back = role() === "provider" ? `/visit?id=${l.encounter_id}` : "/patients";
   return (
     <Shell crumb={<><a href={link(back)}>{role() === "provider" ? "Visit" : "Patients"}</a><span aria-hidden="true">›</span><b>Letter to {l.label}</b></>}>

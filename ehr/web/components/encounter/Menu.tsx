@@ -7,7 +7,7 @@ import { noRepeat } from "@/lib/keys";
 const Dots = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><circle cx="19" cy="12" r="1.9" /></svg>;
 
 /** `text`: the button says it in words; without it the button is three dots and `label` is what a screen reader hears. */
-export function Menu({ label, text, left, testId, children }: { label: string; text?: string; /** opens to the right, for a button at the left edge */ left?: boolean; testId?: string; children: ReactNode }) {
+export function Menu({ label, text, face, left, testId, children }: { label: string; text?: string; /** what stands on the button instead of words or dots (the account: a picture and a name) */ face?: ReactNode; /** opens to the right, for a button at the left edge */ left?: boolean; testId?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false), root = useRef<HTMLSpanElement>(null), button = useRef<HTMLButtonElement>(null);
   const items = () => [...root.current!.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)")];
   useEffect(() => {
@@ -25,7 +25,7 @@ export function Menu({ label, text, left, testId, children }: { label: string; t
     return () => { removeEventListener("keydown", key, true); removeEventListener("pointerdown", away, true); };
   }, [open]);
   return <span className={"menu" + (left ? " left" : "")} ref={root} data-menu={open ? "" : undefined} onKeyDown={noRepeat /* Enter held down opens the menu and must not press its first item */}>
-    <button type="button" ref={button} className={text ? "mini" : "dotsb"} aria-haspopup="menu" aria-expanded={open} aria-label={text ? undefined : label} title={text ? undefined : label} onClick={(e) => { if (e.detail < 2) setOpen(!open); }} data-testid={testId}>{text ?? <Dots />}</button>
+    <button type="button" ref={button} className={face ? "face" : text ? "mini" : "dotsb"} aria-haspopup="menu" aria-expanded={open} aria-label={text ? undefined : label} title={text ? undefined : label} onClick={(e) => { if (e.detail < 2) setOpen(!open); }} data-testid={testId}>{face ?? text ?? <Dots />}</button>
     {/* after the item has done its work: the cursor goes back to the button, unless the item puts it somewhere else */}
     {open && <span role="menu" aria-label={label} className="pop" onClick={(e) => { if ((e.target as Element).closest("[role^=menuitem]")) { setOpen(false); button.current?.focus(); } }}>{children}</span>}
   </span>;

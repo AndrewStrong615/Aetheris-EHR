@@ -5,7 +5,7 @@ import { api, errText, link } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
 import { LanguageChip } from "@/components/Language";
 import { longDay, Missing, notPrinted, Statement, usd, usePaper } from "@/components/Paper";
-import { Msg, Shell } from "@/components/Shell";
+import { Loading, Msg, Shell } from "@/components/Shell";
 import { TryAgain } from "@/components/TryAgain";
 import { clock } from "@/lib/time";
 
@@ -30,7 +30,7 @@ export default function StatementPage() {
     setBusy(false);
   };
   const again = <TryAgain what={s ? "This page could not be refreshed." : "The statement could not be loaded."} err={lost} again={load} />;
-  if (!s) return <Shell crumb={<b>Statement</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!s) return <Shell crumb={<b>Statement</b>}>{!lost && <Loading />}{again}</Shell>;
   const last = s.printed[0], again1 = s.again ?? undefined;      // printed in the last days and still right, word for word: the same page once more, not a second one
   return (
     <Shell crumb={<><a href={link("/balances")}>Balances</a><span aria-hidden="true">›</span><a href={link(`/patient?id=${s.patient_id}`)}>{s.first_name} {s.last_name}</a><span aria-hidden="true">›</span><b>Statement</b></>}>

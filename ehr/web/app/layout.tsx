@@ -1,21 +1,24 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Google_Sans_Flex } from "next/font/google";
 import { DemoBanner } from "@/components/Demo";
 import { BASE, DEMO } from "@/lib/api";
 
 export const metadata: Metadata = { title: "Aetheris EHR", manifest: BASE + "/manifest.webmanifest", icons: BASE + "/icon.svg" };
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0f3d5c" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#f3f5fa" };
 
-// Fonts are downloaded at build time and served with the app (no request to Google from the browser), so every
-// computer shows the same letters. Inter for everything, JetBrains Mono for times, codes and numbers in columns.
-const sans = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
-const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
+// One typeface for everything (Google Sans Flex, open licence): friendly round letters, clear figures. Downloaded at build time and served
+// with the app (no request to Google from the browser), so every computer shows the same letters.
+const sans = Google_Sans_Flex({ subsets: ["latin"], variable: "--font-sans", display: "swap", axes: ["ROND"] });
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en" className={sans.variable}>
+      <head>
+        {/* Pages fade into each other (@view-transition in globals.css). A fade the browser gives up on (a slow page, a second click) is no fault: nobody needs to hear of it. */}
+        <script dangerouslySetInnerHTML={{ __html: `for(const t of ["pagereveal","pageswap"])addEventListener(t,e=>{const v=e.viewTransition;if(v)for(const k of ["ready","finished","updateCallbackDone"])v[k]&&v[k].catch(()=>{})})` }} />
+      </head>
       <body>
         <div className="demo">{DEMO ? <DemoBanner /> : "DEV SCAFFOLD: synthetic patients only, not for real patient data"}</div>
         {children}

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
-import { Msg, Shell } from "@/components/Shell";
+import { Loading, Msg, Shell } from "@/components/Shell";
 import "./summary.css";
 import { DropSchedule } from "@/components/DropSchedule";
 import { TryAgain } from "@/components/TryAgain";
@@ -47,7 +47,7 @@ export default function SummaryPage() {
     setBusy(false);
   };
   const again = <TryAgain what={s ? "This page could not be refreshed." : "The page could not be loaded."} err={lost} again={load} />;
-  if (!s) return <Shell crumb={<b>Take-home page</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!s) return <Shell crumb={<b>Take-home page</b>}>{!lost && <Loading />}{again}</Shell>;
   const c = s.content, desk = role() === "frontdesk";
   return (
     <Shell crumb={<><a href={link(desk ? "/patients" : `/patient?id=${s.patient_id}`)}>{desk ? "Patients" : "Patient"}</a><span aria-hidden="true">›</span><b>Take-home page</b></>}>

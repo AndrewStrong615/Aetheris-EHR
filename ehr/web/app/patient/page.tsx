@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { notPrinted } from "@/components/encounter/Glasses";
-import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { Approvals } from "@/components/Approvals";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
@@ -37,7 +37,7 @@ export default function Chart() {
   usePatientHere(p); useChartChanged(p?.patient_id, load);
 
   const again = <TryAgain what={p ? "The chart below may be out of date." : "The chart could not be loaded."} err={lost} again={load} />;
-  if (!p) return <Shell>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!p) return <Shell>{!lost && <Loading />}{again}</Shell>;
 
   // The front desk and billers get only their sections (CHART_SECTIONS in main.py): a missing one is left out, never shown as empty.
   const hidden = Object.entries({ notes: "notes", problems: "problems", treatments: "treatments", imaging: "imaging", allergies: "allergies", medications: "medications", claims: "claims",

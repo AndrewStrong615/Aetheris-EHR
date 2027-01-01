@@ -1,16 +1,16 @@
 "use client";
-// Frame for every signed-in page (patterns from Mobbin: Heidi, Front, Wrike):
-// - left sidebar with the role's areas only, each with a live count (patients ready, open tasks),
-//   so the doctor sees "what is waiting for me" without opening anything; on narrow screens it
-//   becomes a bottom tab bar (iPad portrait / phone);
+// Frame for every signed-in page (2027-01-01; patterns from Mobbin: Linear, Mercury, Programa):
+// - one floating bar with the role's areas only, each with a live count (patients ready, open tasks), who is next, the search and the
+//   account, so the doctor sees "what is waiting for me" without opening anything and the page below has the whole width; on narrow
+//   screens the bar becomes a dock at the bottom (iPad portrait / phone);
 // - one search box (Ctrl K or "/" from anywhere): anybody by name, phone or birthday, on the list or not, today's visits, pages;
 // - 2026-12-31: everybody is on ONE list, the page Patients (andrew: "too many lists of people"). The menu has one number for it, and away from it only who is next and
 //   anything urgent. J / K still jump to the next / previous visit of the day.
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { isValidElement, useEffect, useRef, useState } from "react";
 import { KEY } from "@/lib/demo";
 import { minsSince, span } from "@/lib/time";
-import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
+import { api, BASE, DEMO, go, link, NAV, role, signOut, type Role } from "@/lib/api";
 import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
@@ -20,6 +20,7 @@ import { leaveWith } from "@/lib/assistant/handover";
 import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
 import { SaveNotice } from "@/components/SaveNotice";
+import { Menu, MenuItem, MenuLink } from "@/components/encounter/Menu";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 
 // The assistant on every page. Loaded behind the page, which never waits for it; a build without it holds nothing of it.
@@ -50,7 +51,7 @@ const initials = (n: string) => n.replace(/^(Dr|Mr|Ms|Mrs)\.?\s+/i, "").split(/\
 const ready = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_unseen && !!e.intake_done_at;
 const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_unseen && !e.intake_done_at;
 
-// crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
+// crumb: the quiet line above the page that says where one is ("Patients › Otto Beispiel"); only a name by itself is not repeated there, the page has a title. right: small status at its end.
 export function Shell({ title, children, wide, crumb, right, own }: { /** this page has the assistant in a place of its own (the open visit) */ own?: boolean; title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
   const [me, setMe] = useState<Role | null>(null);
   const MOD = useMod();
@@ -64,6 +65,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   // "checking": asking the server; "down": the server could not say whether the session is valid (outage, network,
   // timeout): no page content is shown and nobody is signed out; "ok": the server confirmed it.
   const [state, setState] = useState<"checking" | "down" | "ok">("checking");
+  const [before, setBefore] = useState<Role | null>(null);   // whom this tab was signed in as: the names of the menu stand there at once, as plain words, until the server has confirmed it
   const [trying, setTrying] = useState(false);
   // Every page load asks the server (/auth/me): a token in this tab only says who it was issued to, not whether the
   // session is still open or the role still the user's. api() handles the answers: 401 -> one refresh through the
@@ -93,7 +95,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   useEffect(coverRestored, []);
   useEffect(() => {
     let t: ReturnType<typeof setInterval> | undefined, back: (() => void) | undefined, phone: (() => void) | undefined;
-    setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
+    setBefore(role()); setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
     (async () => {
       const r = await verify();
       if (!r) return setState("down");
@@ -174,45 +176,47 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   const red = (href: string) => href === "/patients" && (!!urgent || calls.some((c) => c.first) || [lists.tasks, lists.overlooked, lists.unread].some((all) => (all ?? []).some((t) => t.urgent && !(t.due_on > new Date().toLocaleDateString("en-CA")))));
   const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at ?? (e === urgent ? e.created_at : null); return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
 
+  const trail = isValidElement(crumb) && crumb.type === "b" ? null : crumb;
   return (
     <div className="app">
       <nav className="side" aria-label="Main">
-        <b className="brand"><span className="logo" aria-hidden="true" />Aetheris Eye Clinic</b>
-        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Find a patient…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
-        {me && NAV[me].map(([href, label]) => (
-          <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} size={16} /> <span>{label}</span>{n(href) || red(href) ? <em className={red(href) ? "urg" : ""} aria-label={`${n(href)} waiting${red(href) ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
-          </a>
-        ))}
+        <b className="brand"><span className="logo" aria-hidden="true" />Aetheris</b>
+        <span className="nav">
+          {me ? NAV[me].map(([href, label]) => (
+            <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
+              <Icon d={href} size={18} /> <span>{label}</span>{n(href) || red(href) ? <em className={red(href) ? "urg" : ""} aria-label={`${n(href)} waiting${red(href) ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
+            </a>
+          )) : before && state === "checking" && NAV[before].map(([href, label]) => <span key={href} className={here === href ? "on" : ""} aria-hidden="true"><Icon d={href} size={18} /> <span>{label}</span></span>)}
+        </span>
+        <span className="grow" />
         <div role="status">{ringing && <a className="upnext urg" href={link("/patients")} data-testid="side-call">
             <small>{me === "provider" ? "Patient called" : "Call the patient"}{ringing.taken_at && ` · ${span(minsSince(ringing.taken_at))} ago`}</small>
-            <b>{ringing.last_name}, {ringing.first_name}</b><span>{ringing.say}{more > 0 && <><br />and {more} more</>}</span><i aria-hidden="true">Open →</i></a>}</div>
+            <span className="whom"><b>{ringing.last_name}, {ringing.first_name}</b><span>{ringing.say}{more > 0 && ` · and ${more} more`}</span></span><i aria-hidden="true">→</i></a>}</div>
         {next && next.encounter_id !== openId && here !== "/patients" && (
           <a className={"upnext" + (next === urgent ? " urg" : "")} href={link(pathOf(next))} data-testid="side-next">
             <small>{next === urgent ? "Urgent" : tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
-            <b>{next.last_name}, {next.first_name}</b><span>{next === urgent ? say(next.urgent) : next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
+            <span className="whom"><b>{next.last_name}, {next.first_name}</b><span>{next === urgent ? say(next.urgent) : next.chief_complaint || "visit"}</span></span><i aria-hidden="true">→</i>
           </a>)}
-        <span className="grow" />
-        <p className="keys" aria-label="Keyboard shortcuts"><kbd>{MOD}K</kbd> search{today.length > 0 && <> · <kbd>J</kbd> <kbd>K</kbd> next / previous patient</>}</p>
-        <div className="who">
-          {me && <span className="me" title={ROLE_NAME[me]}><span className="av" aria-hidden="true">{initials(name) || me.slice(0, 2)}</span>
-            <span>{name || ROLE_NAME[me]}</span>{name && <span className="sr"> · {ROLE_NAME[me]}</span>}</span>}
-          <span className="whoacts">
-            {DEMO && <DemoReset />}
-            {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
-            <button className="link" onClick={() => signOut()}>Sign out</button>
-          </span>
-        </div>
+        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={17} /> <span className="lg">Find a patient…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
+        {/* the account: also while the server cannot be reached, so that one can always sign out */}
+        <Menu label="Your account" testId="me-menu" face={<span className="me"><span className="av" aria-hidden="true">{initials(name) || (me ?? before ?? "·").slice(0, 2).toUpperCase()}</span>
+          <span className="nm1">{name || (me ? ROLE_NAME[me] : "Account")}</span>{name && me && <span className="sr"> · {ROLE_NAME[me]}</span>}</span>}>
+          <span className="said">{name && <b>{name}</b>}{me ? ROLE_NAME[me] : "Signed in"}</span>
+          {!DEMO && <MenuLink href={link("/sessions")}>Sessions</MenuLink>}
+          {DEMO && <MenuItem onClick={resetDemo} hint="A fresh clinic day for today">Reset demo…</MenuItem>}
+          <MenuItem onClick={() => signOut()}>Sign out</MenuItem>
+          {today.length > 0 && <span className="said kh">Keys: <kbd>J</kbd> <kbd>K</kbd> next / previous patient</span>}
+        </Menu>
       </nav>
       <div className="pane">
-        {/* narrow screens have no sidebar card: the urgent patient stands above the page there */}
+        {/* narrow screens have no room for it in the bar: the urgent patient stands above the page there */}
         {urgent && here !== "/patients" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
         {ringing && <a className="urgbar" href={link("/patients")} data-testid="call-bar"><b>{me === "provider" ? "Patient called" : "Call the patient"}: {ringing.last_name}, {ringing.first_name}</b> {ringing.say}{more > 0 && ` · and ${more} more`}</a>}
-        <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
+        {(trail || right || !(crumb || title)) && <div className="topbar">{trail && <span className="crumb">{trail}</span>}{right && <span className="tr">{right}</span>}</div>}{/* empty while a page loads: nothing jumps when its name arrives */}
         {ASSISTANT_ENABLED && state === "ok" && me && !own && <div className={"barrow" + (wide ? " wide" : "")}><AssistantBar me={me} page={here} /></div>}
         <main className={wide ? "wide" : ""}>
           {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
-            <p className="muted" role="status">Checking your session…</p>
+            <Loading what="Checking your session…" />
           ) : (
             <div className="msg bad" role="alert">
               <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
@@ -293,20 +297,24 @@ function Find({ me, close }: { me: Role; close: () => void }) {
 }
 
 // The demo keeps everything in this browser (lib/demo.ts). Reset deletes it after a plain confirmation; a fresh clinic
-// day is then made for today. Shown in the sidebar and under the worklist (the sidebar is a tab bar on small screens).
+// day is then made for today. Shown in the account menu and under the worklist.
 export function DemoReset({ className = "link demo-reset" }: { className?: string }) {
   if (!DEMO) return null;
-  return <button className={className} onClick={() => {
-    if (!confirm("Reset the demo?\n\nThis deletes every patient, visit, note and claim created in this browser and starts a fresh clinic day. It cannot be undone.")) return;
-    try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
-    location.reload();
-  }}>Reset demo…</button>;
+  return <button className={className} onClick={resetDemo}>Reset demo…</button>;
 }
+function resetDemo() {
+  if (!confirm("Reset the demo?\n\nThis deletes every patient, visit, note and claim created in this browser and starts a fresh clinic day. It cannot be undone.")) return;
+  try { localStorage.removeItem(KEY); } catch { /* nothing stored */ }
+  location.reload();
+}
+
+/** A page or a part of it is on its way: quiet grey shapes, and the words for a screen reader (and for the tests). */
+export const Loading = ({ what = "Loading...", rows = 2 }: { what?: string; rows?: number }) => <div className="loading" role="status"><span className="sr">{what}</span><i aria-hidden="true" />{Array.from({ length: rows }, (_, k) => <i key={k} aria-hidden="true" />)}</div>;
 
 export function Msg({ m }: { m: { text: string; cls: string } | null }) {
   return m ? <p className={"msg " + m.cls} role={m.cls === "bad" ? "alert" : "status"}>{m.text}</p> : null;
 }
 
 // said: the text beside it, which often names the eye already ("Refer to cornea OD")
-export const EYE = (e?: string | null, said = "") => (e && e !== "NA" && !new RegExp(`\\b${e}\\b`).test(said) ? <span className="eye">{e}</span> : null);
+export const EYE = (e?: string | null, said = "") => (e && e !== "NA" && !new RegExp(`\\b${e}\\b`).test(said) ? <span className={"eye " + e.toLowerCase()}>{e}</span> : null);
 export const day = (s?: string | null) => (s ? String(s).slice(0, 10) : "");

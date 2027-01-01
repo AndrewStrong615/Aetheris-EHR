@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs, role } from "@/lib/api";
 import { useChartChanged, usePatientHere } from "@/lib/assistant/here";
 import { askBeforeLeaving } from "@/lib/keys";
-import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
 import { OtherChart } from "@/components/JoinCharts";
@@ -137,7 +137,7 @@ export default function Intake() {
   }
 
   const again = <TryAgain what={enc ? "What others have entered may be missing here." : "The visit could not be loaded."} err={lost} again={() => load()} />;
-  if (!enc) return <Shell>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!enc) return <Shell>{!lost && <Loading />}{again}</Shell>;
   const locked = CLOSED.includes(enc.status);
   const orders = (enc.context.open_tasks ?? []).filter((t: any) => t.kind === "order");
   const counted = KEYS.filter((k) => !k.startsWith("refraction"));   // not every visit needs glasses measured
@@ -167,7 +167,7 @@ export default function Intake() {
   };
   // one box per eye, the same four measurements in each (2 x 2), so the technician fills OD then OS without crossing
   const eyeBox = (e: "od" | "os") => (
-    <div className="box"><h3><span className={e}>{e.toUpperCase()}</span> {e === "od" ? "Right eye" : "Left eye"}</h3>
+    <div className={"box eyebox " + e + "box"}><h3><span className={e}>{e.toUpperCase()}</span> {e === "od" ? "Right eye" : "Left eye"}</h3>
       <div className="grid2s">
         {FIELDS.map(([k, label, ph]) => (
           <label key={k} className="fld" style={k === "refraction" ? { gridColumn: "1 / -1" } : undefined}>{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}

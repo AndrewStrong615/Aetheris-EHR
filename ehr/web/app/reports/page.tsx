@@ -2,7 +2,7 @@
 // Measured, not assumed (brief section 24): physician time per signed visit, review items, claims automation.
 import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { Shell } from "@/components/Shell";
+import { Loading, Shell } from "@/components/Shell";
 import { TryAgain } from "@/components/TryAgain";
 
 const pct = (x: number | null | undefined) => (x == null ? "–" : `${Math.round(Number(x) * 100)}%`);
@@ -11,7 +11,7 @@ export default function Reports() {
   const [err, setErr] = useState("");
   const load = () => api("/reports/metrics").then(setM).catch((x) => setErr(errText(x)));
   useEffect(() => void load(), []);
-  if (!m) return <Shell title="Reports">{!err && <p className="muted">Loading...</p>}<TryAgain what="The reports could not be loaded." err={err} again={load} /></Shell>;
+  if (!m) return <Shell title="Reports">{!err && <Loading />}<TryAgain what="The reports could not be loaded." err={err} again={load} /></Shell>;
   const v = m.visits;
   const tiles: [string, string, string][] = [
     ["Signed visits", String(v.signed), `last ${m.days} days`],
