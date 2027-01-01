@@ -54,7 +54,7 @@ open(sys.argv[2], 'wb').write(joia(r=s(a['r']), l=s(a['l']), first=a['first'], l
   const A = await patient('Ines'), B = await patient('Otto'), EA = await visit(A), EB = await visit(B);
 
   const page = await signIn(browser, 'technician@demo.example', { width: 1180, height: 820 });
-  const box = (e) => page.locator(`[aria-label="IOP (mmHg) ${e}"]`), choose = (p) => page.setInputFiles('[data-testid=machine-file]', p), card = page.getByTestId('machine-card'), save = () => page.click('[data-testid=intake-save]');
+  const box = (e) => page.locator(`[aria-label="IOP (mmHg) ${e}"]`), choose = (p) => page.setInputFiles('[data-testid=machine-file]', p), card = page.getByTestId('machine-card'), save = () => page.click('button:text-is("Save") >> nth=0');
   const values = async () => [await box('OD').inputValue(), await box('OS').inputValue()].join();
 
   // ---- 1. plainly this patient's, from today: the boxes are filled, nothing is saved before Save

@@ -111,10 +111,10 @@ async function apiLogin(seeded) {
       check(!page.errs.length, 'no page errors ' + page.errs.join(' | ')); await c.close();
 
       // ---- 5. the technician
-      E = await visit(); c = await ctx(TECH); await page.goto(`${WEB}/intake?id=${E}`); await page.getByRole('button', { name: 'Write: glasses' }).click();
-      const box = (e) => page.getByLabel(`Glasses (refraction) ${e}`); await box('OD').fill('-2.75 -0.50'); await box('OS').fill('-1.75'); await page.getByTestId('intake-save').click();
+      E = await visit(); c = await ctx(TECH); await page.goto(`${WEB}/intake?id=${E}`);
+      const box = (e) => page.getByLabel(`Glasses (refraction) ${e}`); await box('OD').fill('-2.75 -0.50'); await box('OS').fill('-1.75'); await page.getByRole('button', { name: 'Save', exact: true }).click();
       await page.getByText(/needs its axis/).waitFor(); check(await box('OD').inputValue() === '-2.75 -0.50', 'a cylinder without its axis is refused by name, and stays in the box'); await shot('intake');
-      await box('OD').fill('-2.75 -0.50 x 95'); await page.getByTestId('intake-save').click(); await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === '-2.75 -0.50 x 095'));
+      await box('OD').fill('-2.75 -0.50 x 95'); await page.getByRole('button', { name: 'Save', exact: true }).click(); await page.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === '-2.75 -0.50 x 095'));
       check((await onFile(E)).join() === '-2.75 -0.50 x 095,-1.75 sphere', 'saved in the one written form');
       check(!page.errs.length, 'no page errors ' + page.errs.join(' | ')); await c.close();
       await api(`/encounters/${E}/process`, { token: prov, body: { transcript: PLAN.trim() } }); c = await ctx(PROV); await open(E);

@@ -38,9 +38,9 @@ export function MachineNumbers({ id, name, v, fill, off, onCard }: { id: string;
   const said = (x: Machine) => [...EYES.filter(([e]) => x.eyes[e]?.value == null).map(([e, k, label]) => `${label}: ${x.eyes[e]?.text ?? "nothing in the file"}.${(now.current[k] ?? "").trim() ? ` ${now.current[k].trim()} stays in its box.` : ""}`), x.other.length ? `Also in the file, not taken: ${x.other.join(", ")}.` : ""].filter(Boolean).join(" ");
   const replaced = m ? held(m) : [];
   return (
-    <div className="machine" data-testid="machine">
+    <div style={{ margin: "14px 0" }} data-testid="machine">
       <div className="row"><input ref={input} type="file" hidden accept=".xml,text/xml,application/xml" data-testid="machine-file" onChange={(e) => { void look(e.target.files?.[0]); e.target.value = ""; }} />
-        <button className="word" disabled={off || busy} onClick={() => input.current?.click()}>{busy ? "Reading…" : "Read the pressure machine's file"}</button>
+        <button className="mini" disabled={off || busy} onClick={() => input.current?.click()}>{busy ? "Reading…" : "Read the pressure machine's file"}</button>
         {msg && <span className="sm" role="status" data-testid="machine-msg">{msg}</span>}</div>
       {m && <div className="callout" role="alert" style={{ marginTop: 10 }} ref={card} data-testid="machine-card">
         <b>{m.token ? "Look at this file before its numbers are used" : "No pressure can be taken from this file"}</b>

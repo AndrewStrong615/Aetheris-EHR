@@ -38,7 +38,7 @@ const plain = (touch) => {
   const bare = (s) => (parseFloat(s.borderTopWidth) === 0 || clear(s.borderTopColor)) && clear(s.backgroundColor) && s.backgroundImage === 'none' && s.boxShadow === 'none';
   const NAV = '.side, [role=tab], .palette, .nmlink, .nc-name, [role=option]', ROW = '.tabs > button, button.li, a.li, .dxrow';   // a row of a list is the button itself: buttons inside a row are checked
   const CALM = '.word, .arrow, .fold1, .tray > button, select.bare';   // steps in words (components/list/DESIGN.md): only in the places made for them, always the same strong words
-  const PLACES = '.one, .slip, .endbar, .heads, .checkout, .ph, .didit, .claims, .listhead, [data-testid=took]';
+  const PLACES = '.one, .checkout, .ph, .didit, .claims, .listhead, [data-testid=took]';
   const FLAT = '.fold1, .menu .pop > *, .list > button, .word, .arrow, .tray > button';   // a line in an open menu, the line that unfolds a group, a whole row: they need words one can read, not an edge
   const rgba = (c) => { const m = c.match(/[\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; }, over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
   const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };

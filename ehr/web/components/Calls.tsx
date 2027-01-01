@@ -51,7 +51,7 @@ export function TakeCall({ pid, phone, calls, onSaved }: { pid: string; phone: s
   const { rows, err, load } = useCalls(`/calls?brief=true&patient_id=${pid}`, () => held.current.size > 0);
   const known = useRef<string | null>(null);   // sent, answered or taken off, here or elsewhere: the chart is read again
   useEffect(() => { if (!rows) return; const now = String(rows.map((c) => [c.call_id, c.answer_id])); if (known.current !== null && known.current !== now) void onSaved(); known.current = now; }, [rows]);
-  useEffect(() => { const x = handed("call", (y) => y.patient_id === pid); if (x) { setSaid(x.said); box.current?.scrollIntoView({ block: "center" }); } }, [pid]);   // "Nora called, her eye hurts", told to the assistant: one press sends it
+  useEffect(() => { const x = handed("call", (y) => y.patient_id === pid); if (x) setSaid(x.said); }, [pid]);   // "Nora called, her eye hurts", told to the assistant: one press sends it
   useEffect(() => askBeforeLeaving(() => (text.current.trim() ? "The patient's call is not sent to the doctor yet. Leave anyway?" : "")), []);
   useEffect(() => {
     if (!said.trim()) { setTreated(null); return setWhy([]); }
