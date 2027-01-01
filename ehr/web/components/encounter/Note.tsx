@@ -213,7 +213,7 @@ export function NoteReview({ w, add, ...form }: { w: E; add: Adding } & Form) {
   const picks = problems.filter((p) => !missingBase.some((b) => b.code === p.code));
   const onCodes = (focus = "extras") => {
     const d = document.getElementById("extras") as HTMLDetailsElement | null;
-    if (d && !d.open) d.open = true;
+    if (d && !d.open) { d.classList.add("atonce"); d.open = true; }
     setTimeout(() => { d?.scrollIntoView({ block: "center" }); (document.getElementById(focus) as HTMLElement | null)?.focus(); }, 30);
   };
   return <ReviewPanel w={w} add={add} {...form} onCodes={onCodes} problems={picks} missingBase={missingBase} />;

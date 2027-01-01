@@ -88,7 +88,7 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
     await d.getByTestId('bar-menu').click(); check(!/Claude|key/i.test((await d.locator('[data-menu]').allInnerTexts()).join(' ')), 'nothing of an outside AI behind the three dots'); await d.keyboard.press('Escape');
     const scripts = [...new Set(urls.filter((u) => /\.js(\?|$)/.test(u)))]; let bytes = 0; for (const u of scripts) { const s = await (await fetch(u)).text(); bytes += s.length; if (/api\.anthropic\.com|sk-ant-/.test(s)) throw new Error('FAILED: a script names Anthropic: ' + u); } check(bytes > 1e6, `none of its ${scripts.length} scripts names Anthropic`);
     check(!urls.some((u) => /anthropic/i.test(new URL(u).hostname)), 'and nothing went there'); check(!urls.some((u) => decodeURIComponent(u).toLowerCase().includes(fam.toLowerCase())), "no patient's name in an address");
-    await d.locator('button:has-text("Sign out")').first().click(); await d.waitForURL((u) => /^\/?$/.test(u.pathname)); check(await d.evaluate(() => !sessionStorage['aetheris.talk']), 'signing out ends the conversation');
+    await d.getByTestId('me-menu').click(); await d.locator('button:has-text("Sign out")').first().click(); await d.waitForURL((u) => /^\/?$/.test(u.pathname)); check(await d.evaluate(() => !sessionStorage['aetheris.talk']), 'signing out ends the conversation');
     check(!errs.length, 'no page error ' + errs.join('; ')); console.log('ALL PASSED');
   } catch (e) { console.log(e.message); process.exitCode = 1; } finally { await browser.close(); }
   process.exit(process.exitCode ?? 0);

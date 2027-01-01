@@ -63,6 +63,8 @@ export function Assistant({ a, enc, live, off, mic, beside, made, menu, ready, d
   useEffect(() => { if (mic.asking) { setShut(false); setIdeas(false); setQ((old) => (old === shown.current ? "" : old)); } }, [mic.asking]);
   // an instruction became a line below the words: nothing lies over it
   const lines = a.prepared.length + (a.own.card?.n ?? 0) + a.fixing; useEffect(() => { if (lines && !a.sheet) setShut(true); setIdeas(false); }, [lines]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // the line asked for here stands above the page that may be scrolled down by now: it comes into sight. Only right after a press or a key in the assistant itself: dictated ones never move the page
+  const lately = useRef(0), had = useRef(0); useEffect(() => { const more = lines > had.current; had.current = lines; if (more && Date.now() - lately.current < 4000) root.current?.querySelector(".askmore")?.scrollIntoView({ block: "nearest", behavior: "instant" }); }, [lines]);
   // a new note is what the doctor waits for: an old answer does not stay in front of it
   useEffect(() => { setShut(true); }, [made, a.answers.at, a.answers.say]);
   // an allergy or a disease was told or taken back: an answer from before that does not stand there as if it still held (it stays under "Asked before")
@@ -100,7 +102,7 @@ export function Assistant({ a, enc, live, off, mic, beside, made, menu, ready, d
   const quicks = <>{quick("Catch me up", "catch me up", "story-open-button")}{quick("What changed?", "what changed since the last visit", "since-button")}{quick("Still open?", "what is still open", "still-open-button", true)}
     {a.years && quick("Over time", "pressure history", "over-open")}{a.injected && <button onClick={() => { a.open("before"); toBox(); }} data-testid="injection-check">Injection check</button>}{a.injected && quick("For the insurer", "what does the insurer need", "insurer-button")}</>;
   return (
-    <div className="helper" data-testid="assistant" data-mode={a.mode} data-asking={mic.asking} data-asked={a.asked.length} ref={root}>
+    <div className="helper" data-testid="assistant" data-mode={a.mode} data-asking={mic.asking} data-asked={a.asked.length} ref={root} onPointerDownCapture={() => { lately.current = Date.now(); }} onKeyDownCapture={() => { lately.current = Date.now(); }}>
       <div className="askrow" ref={line}><form className={"askbar" + (hears ? " hears" : "")} onSubmit={(e) => { e.preventDefault(); if (q.trim()) { ask(q); setQ(""); } }}>
         <span className="askbox"><Svg d={SPARK} />{hears && <b className="hearnow" role="status">Listening…</b>}
         <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onClick={() => { setShut(false); setIdeas(true); }} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); setShut(false); setIdeas(true); } }} onFocus={(e) => { if (q && q === shown.current) e.target.select(); }} autoComplete="off" aria-controls={open ? "ask-drop" : undefined} maxLength={300} aria-label="Ask the assistant, or tell it what to do" placeholder={hears ? "" : mic.asking === "opening" ? "Opening the microphone…" : mic.asking === "reading" ? "Reading your question…" : `Ask about ${enc.first_name}, or tell me what to do`} data-testid="ask-box" />

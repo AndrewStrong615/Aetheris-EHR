@@ -145,7 +145,7 @@ async function apiLogin(seeded) {
     await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
     const blur = () => page.evaluate(() => document.activeElement?.blur()), J = async () => { await blur(); asked.length = 0; await page.keyboard.press('j'); await page.waitForTimeout(400); await page.keyboard.press('k'); await page.waitForTimeout(400); };
     await J(); check(asked.length >= 1 && page.url().includes(E) && /cane/.test(await box.inputValue()), 'J and K ask, and a no keeps the words');
-    asked.length = 0; await page.click('button:has-text("Sign out")'); await page.waitForTimeout(600);
+    asked.length = 0; await page.getByTestId('me-menu').click(); await page.click('button:has-text("Sign out")'); await page.waitForTimeout(600);
     check(asked.length === 1 && page.url().includes(E) && /cane/.test(await box.inputValue()), '"Sign out" asks before it signs out, and a no keeps the words');
     check((await page.evaluate(() => fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('token') } }).then((r) => r.status))) === 200, 'and the session');
     leave = true; asked.length = 0; if (isNew) await page.getByTestId('visit-menu').click(); await page.locator('a', { hasText: isNew ? 'Open full chart' : 'Full chart' }).first().click(); await page.waitForURL('**/patient?**');

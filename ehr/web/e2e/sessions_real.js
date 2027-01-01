@@ -151,7 +151,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     check(await otherPage.isVisible('text=Your session ended'), 'the other device is sent to sign-in with an explanation');
     await page.screenshot({ path: SHOTS + '/sessions_page.png' });
 
-    await page.click('nav.side button:has-text("Sign out")');
+    await page.getByTestId('me-menu').click(); await page.click('nav.side button:has-text("Sign out")');
     await page.waitForURL((u) => new URL(u).pathname === '/');
     check(reason(sid) === 'logout', 'Sign out ended the session on the server');
     check(!(await ctx.cookies()).some((c) => c.name.startsWith('aetheris_refresh')), 'the cookie is gone');

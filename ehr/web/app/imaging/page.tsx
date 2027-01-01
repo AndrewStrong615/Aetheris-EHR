@@ -5,7 +5,7 @@
 import { usePatientHere } from "@/lib/assistant/here";
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, link, qs, role } from "@/lib/api";
-import { day, Msg, Shell } from "@/components/Shell";
+import { Loading, day, Msg, Shell } from "@/components/Shell";
 import { VisitScans, type Scans } from "@/components/ScanReads";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
@@ -73,7 +73,7 @@ function Viewer() {
   const saveRead = () => review(`/imaging/${s.study_id}`, "PUT", { interpretation: text.trim() }, "Read recorded.");
   const resolve = () => review(`/imaging/${s.study_id}/resolve-no-images`, "POST", { reason: reason.trim() }, "Study closed without a read.");
   const again = <TryAgain what={s ? "This page may be out of date." : "The scan could not be loaded."} err={lost} again={load} />;
-  if (!s) return <Shell><Msg m={msg} />{!msg && !lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!s) return <Shell><Msg m={msg} />{!msg && !lost && <Loading />}{again}</Shell>;
   const p = s.patient;
   const nr = (v: any) => (v === null || v === undefined || v === "" ? <span className="muted">not recorded</span> : v);
   const rows: [string, any][] = [

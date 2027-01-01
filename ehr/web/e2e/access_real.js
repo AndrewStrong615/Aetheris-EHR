@@ -46,7 +46,7 @@ async function signIn(email) {
     await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(admin.secret));
     await page.click('button:has-text("Sign in")');
-    await page.locator('button:has-text("Sign out")').waitFor();
+    await page.getByTestId('me-menu').waitFor();
     await page.goto(WEB + '/patient?id=' + p.patient_id);
     const box = page.locator('[data-testid=chart-access]');
     await box.locator('button:has-text("Show")').click();

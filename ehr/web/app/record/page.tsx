@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, detailText, errText, link, token } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
-import { day, Msg, Shell } from "@/components/Shell";
+import { Loading, day, Msg, Shell } from "@/components/Shell";
 import { TryAgain } from "@/components/TryAgain";
 import "./record.css";
 
@@ -90,7 +90,7 @@ export default function RecordPage() {
     setBusy("");
   };
   const again = <TryAgain what={s ? "The list of copies could not be refreshed." : "The page could not be loaded."} err={lost} again={refresh} />;
-  if (!s) return <Shell crumb={<b>Copy of the record</b>}>{!lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!s) return <Shell crumb={<b>Copy of the record</b>}>{!lost && <Loading />}{again}</Shell>;
   const unnamed = who !== "patient" && name.trim().length < 2;
   return (
     <Shell crumb={<><a href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a><span aria-hidden="true">›</span><b>Copy of the record</b></>}>

@@ -25,7 +25,7 @@ import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { UrgentLine } from "@/components/UrgentLine";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
-import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { carry, changedSince, dropDiagnosis, madeUnder, reworded, MEASURED, newerChart, recordingOf, saidSince } from "@/lib/encounter/model";
 import { editProcedure, givenToday, warnedAbout } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
@@ -494,7 +494,7 @@ export default function Visit() {
     : note && mode !== "yes" ? "This draft is not kept on the server. Leave this visit and lose it?" : "";
   useEffect(() => keys.askBeforeLeaving(() => lose.current), []);
 
-  if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
+  if (!enc) return <Shell><Loading /><Msg m={msg} /></Shell>;
   const f = enc.findings ?? {}, ctx = enc.context;
   const cleared = (i: Item) => i.kind !== "contradiction" && !!i.field && empty(note?.findings[i.field]) && !empty(base.current?.findings[i.field]);
   const ackList = (k: string) => mode === "yes" ? !!srv?.items.some((i) => i.item_id === k && stamp(note, i) === ack[k]) : k in ack && ack[k] === scopeOf(note, k);

@@ -10,7 +10,7 @@ import { plan, SHOWN, words } from "@/components/Insurance";
 import { mayJoin, SEX, speaks } from "@/components/JoinCharts";
 import { CONTACT } from "@/components/PatientDetails";
 import { PatientPicker } from "@/components/PatientPicker";
-import { EYE, Msg, Shell } from "@/components/Shell";
+import { Loading, EYE, Msg, Shell } from "@/components/Shell";
 import "./join.css";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -76,7 +76,7 @@ export default function JoinPage() {
   if (ids && !(ids[0] && ids[1])) return <Shell crumb={crumb}><h1>Which other chart is the same person&apos;s?</h1><p className="muted">Nothing is changed yet: you see both side by side first.</p>
     <PatientPicker find action="Compare" onPick={(p) => (p.patient_id === ids[0] ? setMsg({ text: "That is the chart you came from. Pick the other one.", cls: "warn" }) : go(ids[0] ? `/join?a=${ids[0]}&b=${p.patient_id}` : `/join?a=${p.patient_id}`))} /><Msg m={msg} /></Shell>;
   const again = <TryAgain what="The two charts could not be loaded." err={lost?.why ?? ""} again={() => lost && load(lost.kept, lost.other)} />;
-  if (!x) return <Shell crumb={crumb}>{msg ? <Msg m={msg} /> : !lost && <p className="muted">Loading...</p>}{again}</Shell>;
+  if (!x) return <Shell crumb={crumb}>{msg ? <Msg m={msg} /> : !lost && <Loading />}{again}</Shell>;
 
   const sides = [x.kept, x.other], differ = (a: any, b: any) => String(words(a) ?? "").trim().toLowerCase() !== String(words(b) ?? "").trim().toLowerCase();
   const list = (rows: any[], one: (r: any) => React.ReactNode) => rows.length ? <ul>{rows.map((r, i) => <li key={i}>{one(r)}</li>)}</ul> : <span className="muted">none recorded</span>;

@@ -349,7 +349,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
     check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${name}: no horizontal scrolling`);
     check(await p.isVisible('[data-testid=actions]') && await p.isVisible('[data-testid=review-sign]'), `${name}: action bar and sign button visible`);
     check(await p.locator('[data-testid=context]').count() === 1 && await p.isVisible('[data-testid=context]') && await p.isVisible('[data-testid=imaging]'), `${name}: the last visit and the scans are on the page, not behind a button`);
-    check(await p.evaluate(() => { const a = document.querySelector('[data-testid=actions]').getBoundingClientRect(), n = document.querySelector('nav.side').getBoundingClientRect(); return a.bottom <= n.top || a.left >= n.right; }), `${name}: the sign bar does not cover the menu`);
+    check(await p.evaluate(() => { const a = document.querySelector('[data-testid=actions]').getBoundingClientRect(), n = document.querySelector('nav.side').getBoundingClientRect(); return a.bottom <= n.top || a.left >= n.right || a.top >= n.bottom; }), `${name}: the sign bar does not cover the menu`);
     await shot(p, name); await p.close();
   }
   await browser.close();
