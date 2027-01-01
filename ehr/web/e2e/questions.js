@@ -1,0 +1,24 @@
+// The questions before signing stand in one list, and only one of them is open (components/encounter/Note.tsx, useOneOpen). A person who wants to answer another one presses its line first,
+// and so does a script: whatever it clicks, fills or chooses inside a CLOSED question, that question's line is pressed first, with a real press. Nothing else is helped: a button that is not there, is
+// covered or switched off fails as before. Loaded by visit.js; a script that does not use that one loads this itself. What the list promises by itself is checked in doctor_pages_real.js.
+const { chromium } = require('playwright');
+let press;
+async function unfoldQuestion(at, { timeout } = {}) {
+  await at.waitFor({ state: 'attached', timeout }).catch(() => {});      // not there at all: the press itself says so
+  if (await at.count().catch(() => 2) !== 1) return;
+  const card = at.locator('xpath=ancestor::*[contains(concat(" ", @class, " "), " rv ") and contains(concat(" ", @class, " "), " shut ")][1]');
+  if (!await card.count() || !await at.evaluate((e) => !e.matches('.rvline')).catch(() => false)) return;
+  await press.call(card.locator('.rvline'), { timeout: timeout ?? 5000 }).catch(() => {});      // it may have come up by itself just now
+  await at.page().waitForTimeout(450);      // for 0.4 s a question that has just opened takes no press, so that a finger on its way does not hit it
+}
+function teach(locator, page) {
+  press = locator.click; const options = (a) => (a.at(-1) && typeof a.at(-1) === 'object' ? a.at(-1) : {});
+  for (const does of ['click', 'fill', 'check', 'selectOption', 'focus', 'press', 'pressSequentially']) {
+    const was = locator[does]; locator[does] = async function (...a) { await unfoldQuestion(this, options(a)); return was.apply(this, a); };
+    if (page[does]) { const at = page[does]; page[does] = async function (selector, ...a) { await unfoldQuestion(this.locator(selector).first(), options(a)); return at.call(this, selector, ...a); }; }
+  }
+}
+// the two kinds of object are only to be had from a page: the first browser of a script opens one for a moment
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async (...a) => { const b = await launch(...a); if (!press) { const p = await b.newPage(); teach(Object.getPrototypeOf(p.locator('body')), Object.getPrototypeOf(p)); await p.close(); } return b; };
+module.exports = { unfoldQuestion };

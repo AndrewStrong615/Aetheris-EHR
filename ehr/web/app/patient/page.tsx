@@ -98,7 +98,7 @@ export default function Chart() {
   const takeCall = p.calls && takesCalls() && !DEMO && <TakeCall pid={id} phone={p.phone} calls={p.calls} onSaved={load} />;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
-      right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{mayJoin() && <a className="btn mini" href={link(`/join?a=${id}`)}>Join with another chart</a>}{role() !== "biller" && !DEMO && <a className="btn mini" href={link(`/record?id=${id}`)}>Copy of the record</a>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>
+      right={<span className="calm steps">{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{mayJoin() && <a className="btn mini" href={link(`/join?a=${id}`)}>Join with another chart</a>}{role() !== "biller" && !DEMO && <a className="btn mini" href={link(`/record?id=${id}`)}>Copy of the record</a>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</span>}>
       {doctor ? <DoctorChart p={p} id={id} load={load} top={<>{both}{form}<Msg m={msg} />{again}</>}>
         <details className="fold" data-testid="fold-rest"><summary>Closed orders and follow-ups, appointments, claims, insurance, contact</summary>{contact}<div className="boxes">{boxes}</div>{timeline}</details>
       </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>
