@@ -56,7 +56,8 @@ lane() {   # takes the next script off the queue until there is none left
   # the API's address is written into the build: each lane serves a copy that names its own API
   mkdir "$dir" && cp -r .next "$dir/.next" && ln -s "$WEB"/{node_modules,public,package.json,next.config.mjs} "$dir/"
   sed -i "s|http://localhost:$API_PORT/|http://localhost:$((API_PORT + n))/|g" "$dir/.next/routes-manifest.json"
-  (cd "$dir" && API_URL="http://localhost:$((API_PORT + n))" exec setsid npx next start -p $((WEB_PORT + n)) >"$LOGS/web$n.log" 2>&1) & echo $! >"$WORK/web$n.pid"
+  # 60 s: some scripts stand still while they make a picture, and the server must not hang up on them meanwhile (it does after 5 s)
+  (cd "$dir" && API_URL="http://localhost:$((API_PORT + n))" exec setsid npx next start -p $((WEB_PORT + n)) --keepAliveTimeout 60000 >"$LOGS/web$n.log" 2>&1) & echo $! >"$WORK/web$n.pid"
   up "http://localhost:$((WEB_PORT + n))/" "$LOGS/web$n.log" || { echo "lane $n" >>"$WORK/failed"; return; }
   while s=$(flock "$WORK/lock" sh -c 'head -n 1 "$1"; sed -i 1d "$1"' - "$WORK/queue") && [ -n "$s" ]; do
     t=$SECONDS; out="$WORK/$s.out"; [ "${E2E_HOLD:-0}" = 1 ] && out=/dev/stdout
