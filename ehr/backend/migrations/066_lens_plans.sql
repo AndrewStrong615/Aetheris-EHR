@@ -1,4 +1,5 @@
 -- The lens a surgeon has chosen for a cataract operation, per eye, and every comparison of a lens box with it (app/lens_plan.py). Nothing here is calculated or read out of a note.
+-- A BETWEEN has a CHECK of its own: joined to another condition PostgreSQL writes it with other brackets after a restore, and app/backup.py then refuses the copy.
 -- Rows are never changed or deleted: the newest row of an eye counts, model NULL takes the plan away.
 CREATE TABLE lens_plans (
   plan_id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -6,12 +7,12 @@ CREATE TABLE lens_plans (
   patient_id   uuid NOT NULL,
   eye          text NOT NULL CHECK (eye IN ('OD', 'OS')),
   model        text CHECK (length(btrim(model)) BETWEEN 2 AND 40),                  -- as it is printed on the box
-  power        numeric(4,2) CHECK (power BETWEEN -20 AND 60 AND power % 0.25 = 0),
-  cylinder     numeric(4,2) CHECK (cylinder BETWEEN 0.25 AND 15 AND cylinder % 0.25 = 0),   -- a toric lens: its strength and where it has to lie, always both
+  power        numeric(4,2) CHECK (power BETWEEN -20 AND 60) CHECK (power % 0.25 = 0),
+  cylinder     numeric(4,2) CHECK (cylinder BETWEEN 0.25 AND 15) CHECK (cylinder % 0.25 = 0),   -- a toric lens: its strength and where it has to lie, always both
   axis         smallint CHECK (axis BETWEEN 1 AND 180),
   target       numeric(4,2) CHECK (target BETWEEN -10 AND 5),                       -- the glasses number the surgeon aims at
   backup_model text CHECK (length(btrim(backup_model)) BETWEEN 2 AND 40),
-  backup_power numeric(4,2) CHECK (backup_power BETWEEN -20 AND 60 AND backup_power % 0.25 = 0),
+  backup_power numeric(4,2) CHECK (backup_power BETWEEN -20 AND 60) CHECK (backup_power % 0.25 = 0),
   charts       text NOT NULL DEFAULT '',                                            -- lens_plan.charts() when it was set: joined or separated since then, it does not count
   set_by       uuid NOT NULL DEFAULT current_app_user() REFERENCES users,
   set_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
