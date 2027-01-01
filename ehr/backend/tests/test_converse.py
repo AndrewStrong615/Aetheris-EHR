@@ -95,7 +95,7 @@ def test_what_goes_wrong_is_said_and_never_quoted(env, claude, caplog):  # noqa:
 
 def test_the_limit_of_the_day(env, claude, monkeypatch):  # noqa: F811
     monkeypatch.setitem(converse._spent, "dollars", 5.0)
-    converse._spent["day"] = converse.dt.date.today()
+    converse._spent["day"] = converse.dt.datetime.now(converse.dt.timezone.utc).date()
     r, _ = talk(env, heads(env, "provider")[0])
     assert r.status_code == 429 and "$5" in r.json()["detail"] and not claude.got
     # answers that are still being written count, too: many at once must not pass the limit

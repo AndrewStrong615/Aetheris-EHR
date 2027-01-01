@@ -189,7 +189,7 @@ class Said(BaseModel):
 def _today(add: float = 0, began: int = 0) -> float:
     """What the conversations of this day cost so far, by the list prices, with ONE for each that is under way (began: +1 / -1). Counted in this process only: the real limit is the credit on the Claude account."""
     with _lock:
-        day = dt.date.today()
+        day = dt.datetime.now(dt.timezone.utc).date()      # one sum for the whole server, whose clinics have different days: so the day of UTC (6 or 7 PM in Chicago), never one that depends on the server's clock
         if _spent["day"] != day:
             _spent.update(day=day, dollars=0.0)
         _spent["dollars"] += add
