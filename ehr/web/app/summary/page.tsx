@@ -6,6 +6,7 @@ import { api, errText, link, role } from "@/lib/api";
 import { usePatientHere } from "@/lib/assistant/here";
 import { Msg, Shell } from "@/components/Shell";
 import "./summary.css";
+import { DropSchedule } from "@/components/DropSchedule";
 import { TryAgain } from "@/components/TryAgain";
 
 const STATUS: Record<string, string> = { "Ask us": "ASK US", "Read this": "READ THIS", Stop: "STOP" };
@@ -77,6 +78,8 @@ export default function SummaryPage() {
               : <p>No medicine is listed for this visit. If your doctor spoke of one, ask us before you leave.</p>}
             {c.also_named.length > 0 && <p><b>Your doctor&apos;s plan also speaks of {c.also_named.join(", ")}. Ask us before you leave whether to use it, and how.</b></p>}
             {c.more_in_plan.length > 0 && <p><b>Your doctor&apos;s plan also says: {c.more_in_plan.join(" ")}</b> If you are not sure which medicine that is, ask us before you leave.</p>}
+            {c.schedule && <p>Times of the day for your eye drops: see the sheet &quot;Your eye drops&quot;.</p>}
+            {c.old_schedule && <p><b>An older sheet &quot;Your eye drops&quot; does not count any more. Throw it away.</b></p>}
             {c.which_stops && <p><b>One of your medicines is stopped. Ask us which one before you leave.</b></p>}
             {c.other_medicines.length > 0 && <p>Also on your list, not changed by us: {c.other_medicines.join(", ")}.</p>}</>}
         </section>
@@ -84,8 +87,9 @@ export default function SummaryPage() {
         <List title="Diagnosis" lines={c.diagnoses} />
         <List title="Your next visit" lines={[c.follow_up && `Your doctor wrote: ${c.follow_up}`, ...c.visits, ...c.to_book]} />
         <List title="Tests and referrals still to come" lines={c.orders} />
-        <section className="call"><h2>Questions, or something gets worse</h2><p>{c.phone ? <>Call {c.clinic}: <b>{c.phone}</b></> : <>Contact {c.clinic}.</>}</p></section>
+        <section><h2>Questions, or something gets worse</h2><p>{c.phone ? <>Call {c.clinic}: <b>{c.phone}</b></> : <>Contact {c.clinic}.</>}</p></section>
         <footer>Written from the visit note signed by {c.physician}.{/\bO[DSU]\b/.test(JSON.stringify([c.medicines, c.plan, c.corrections, c.follow_up, c.orders])) && " OD = right eye, OS = left eye, OU = both eyes."}</footer>
+        {c.schedule && <DropSchedule c={c} />}
         {c.glasses && !c.glasses.state && <section className="rx" data-testid="rx-sheet">
           <header><div><b>{c.clinic}</b>{c.address && <div>{c.address}</div>}</div>{c.phone && <b className="phone">{c.phone}</b>}</header>
           <h1>Prescription for eyeglasses</h1>

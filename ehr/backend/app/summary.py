@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import audit, auth, cds, coding, db, glasses, letters, logsafe, med_list, own_words, told_meds, treatments
+from . import audit, auth, cds, coding, db, drop_schedule, glasses, letters, logsafe, med_list, own_words, told_meds, treatments
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -379,6 +379,69 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str
     return sorted(table, key=lambda x: order.index(x["status"])), other, tell
 
 
+# ---------- the sheet "Your eye drops" (drop_schedule.py) ----------
+
+_BEGINS = re.compile(r"^\W*(?:(?:plan|we|i|will|shall|please|and|also|then|patient|pt|to|should|can)\W+)*(?:start|starting|begin|add|prescribe[ds]?|try|restart|resume|change to|switch to|use|take)\b", re.I)
+_TO = re.compile(r"^\W*(?:(?:we|i|will|please|and|then)\W+)*(?:taper|cut|reduce|decrease|increase|change|continue|keep(?: using)?)\b", re.I)      # "Cut prednisolone to once a day for a week, then stop."
+# One sentence can hold two instructions: it is cut only where the next one begins with a word of its own ("Stop timolol, start dorzolamide twice a day").
+_CUT = re.compile(r"(?:\s*[,;]\s*(?:and |then )?|\s+and )(?=(?:start|stop(?=\s+\w)|begin|add|continue|discontinue|restart|resume|use|increase|decrease|reduce|cut|taper)\b|(?:warm|cool|cold) compress|(?:lid|eyelid) (?:scrubs?|hygiene)|amsler)|(?<=daily),\s*|(?<=day),\s*", re.I)
+_ENDS = re.compile(r"^\W*(?:we |will |please )*(?:stop|discontinue)\b", re.I)
+_CARE = re.compile(r"\W*(?:(?:warm|cool|cold) compress(?:es)?|(?:lid|eyelid) (?:scrubs?|hygiene)|amsler(?: grid)?)(?: (?:at home|at night|daily|(?:once|twice|(?:two|three|four|[2-4]) times) (?:a day|daily)|(?:(?:for|to) )?both eyes))*\W*", re.I)
+# What a plan may say beside the drops without touching them. A sentence that is not plainly one of these may be about any of them ("Half of that in the left.", "Same for the other eye."): then no times are printed at all.
+_BESIDE = re.compile(r"^\W*(?:(?:plan|and|also|will|we will|we|she|he|patient|today|please)\W+)*(?:return\w*|rtc|follow[- ]?up|f/u|recheck|reassess|see (?:him|her|them|you|back|in)|refer\w*|schedule\w*|book|order\w*|obtain|repeat|get|check|send|call|letter|work note|consult\w*|discuss\w*|explained|"
+                     r"understands|agrees|observe|observation|monitor\w*|reassured|labs?|blood|mri|ct|oct|hvf|visual fields?|photos?|cultures?|biometry|gonio\w*|pressure check|iop|pressures?|good (?:blood )?sugar|no (?:asthma|heart block|contact lens\w*|surgery|(?:eye )?rubbing|(?:heavy )?lifting|swimming|make-?up|driving|complications?|signs?|evidence)|keep the a1c|a1c|should clear|cataract|surgery|slt|lpi|selective laser|laser|yag|panretinal|injection|intravitreal|(?:eylea|avastin|"
+                     r"lucentis|vabysmo|bevacizumab|aflibercept|ranibizumab|faricimab)|foreign body|new glasses|glasses|refraction|(?:warm|cool|cold) compress\w*|lid hygiene|(?:lid|eyelid) scrubs?|amsler|(?:eye )?shield|sunglasses|(?:retinal detachment )?(?:warnings?|precautions)|risks|dilated|next visit)\b", re.I)
+_TOUCHES = re.compile(r"\b(?:drops?|gtts?|bottles?|meds?|medic\w*|treatments?|therapy|regimen|same|it|them|these|those|both(?! eyes)|all|everything|either|other|another|half|double|one (?:in|for)|taper\w*|dos\w*|steroids?|antibiotics?|ointments?|gel|hourly|nightly|until|only|instead|except|more than|less|longer|"
+                      r"(?:twice|once|times) (?:a|per|each) day|every (?:\d+|one|two|three|four|six|other|few) (?:hours?|days?)|us(?:e|es|ing)|instill\w*|put\w*|stop\w*|hold\w*|skip\w*|start\w*|begin\w*|continu\w*|resum\w*|restart\w*|increas\w*|decreas\w*|reduc\w*|cut\w*|switch\w*|chang\w*|off|on \w+day)\b", re.I)
+_WORSE = re.compile(r"\b(?:only |sooner )*(?:if|when) (?:it |this |that |they )?(?:is |are |gets? |does not |do not |doesn't )?(?:not )?(?:worse|worsens?|better|resolved?|improved?|improving|comes? back|recurs?|clear)\b", re.I)
+_CODES = {words: code for code, words in EYES.items()}
+
+
+def _beside_the_drops(x: str) -> bool:
+    return bool(_CARE.fullmatch(x)) or bool(_BESIDE.match(x)) and not _TOUCHES.search(_WORSE.sub(" ", _NO_LENSES.sub(" ", x)))
+
+
+_NO_LENSES = re.compile(r"\bno contact lens(?:es)?(?: wear)?(?: until (?:healed|then|the next visit|seen))?\b|\bno changes?\b", re.I)
+
+
+def _plan_differs(planned: list[str], drugs: set):
+    """For drop_schedule: the sentences of the plan about a medicine that do not plainly say what its line says. Saying less is fine ("Start timolol."): the line has the directions. `drugs`: what each line of the page holds."""
+    def says(m, steps):
+        mine, r = _drugs(m["name"]), {"name": m["name"], "eye": _CODES[m["eye"]], "sig": m["how"]}
+        def clause(x, alone):
+            """One instruction: is it this line's own, or surely about something else?"""
+            if _CARE.fullmatch(x):
+                return True
+            verb = _BEGINS.match(x) or _TO.match(x)
+            parts = _parts(_LATER.sub("", x[verb.end():] if verb else x), m["name"])
+            named, rest = [d for d, _ in parts if d], plain(" ".join(w for d, some in parts if not d for w in some), True)
+            if len(named) != 1:
+                return False
+            if named[0] != mine:                                             # of another line, and every word of it is known: nothing in it can be meant for this one
+                return named[0] in drugs and not named[0] >= mine and (bool(_ENDS.match(x) and re.fullmatch(r"\W*(?:stop|discontinue)?\W*(?:(?:the )?(?:right|left|both) eyes?)?\W*", rest)) or not alone and (not rest or drop_schedule.read(rest, None) is not None))
+            return steps is not None and "%" not in rest and drop_schedule.read(re.sub(r"^to ", "", rest), m["eye"]) == steps
+        def same(x):
+            return _goes_on(_BEGINS.sub("continue", x), r) or len(all_ := [y for y in _CUT.split(x) if y.strip(" .")]) > 0 and all(clause(y, len(all_) == 1) for y in all_)
+        return [plain(x) for x in planned if _about(x, m["name"]) and not same(x)]
+    return says
+
+
+def _drop_sheet(page: dict, planned: list[str], unsure, said_since: list[str]) -> tuple[dict | None, list[str]]:
+    """Only beside a page that is sure of its medicines: with something open about all of them, no time of day is printed for any."""
+    drop = lambda names: bool(_EYE_DRUGS & {w for x in names for w in x.split()})
+    elsewhere = lambda name, eye: bool(_named(name)) and (not eye and not drop(_named(name)) or _named(name) <= frozenset().union(*map(_named, treatments.heard(name))) - _ALSO_DROPS)
+    sheet, tell = drop_schedule.sheet(page["medicines"], [x for x in page["also_named"] if drop([x])], _plan_differs(planned, {_drugs(m["name"]) for m in page["medicines"]}), lambda a, b: bool(_drugs(a) & _drugs(b)), elsewhere, unsure)
+    if not sheet:
+        return None, []
+    lines = [m["name"] for m in page["medicines"]] + page["other_medicines"]
+    listed = frozenset().union(*(_named(r["name"]) for r in sheet["rows"]))
+    loose = [x for x in planned if not any(_about(x, n) for n in lines) and not (_named(x) & frozenset(page["also_named"])) and not _beside_the_drops(x)]
+    why = ("the doctor corrected the note" if page["corrections"] else "a medicine is stopped and nobody has said which one" if page["which_stops"] else
+           f"the plan also says \u201c{(page['more_in_plan'] or loose)[0].rstrip('.')}\u201d, which may be about the drops" if page["more_in_plan"] or loose else
+           "what was said about the medicines has not been checked against the list" if any(not _named(x) or _named(x) & (listed | _EYE_DRUGS) for x in said_since) else None)
+    return (None, [f"The eye drop sheet is not printed with this page: {why}. Once the physician has said what the patient does, write the times on the paper."]) if why else (sheet, tell)
+
+
 # ---------- the page ----------
 
 def _day(d) -> str:
@@ -445,7 +508,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
              and not all(letters._correction(x) in ("ask", "refuse") for x in letters._sentences(n["content"].get("text")) or [""])]
 
     planned = planned_in(note)
-    meds, other, missing, also, more, which = [], [], [], [], [], None
+    meds, other, missing, also, more, which, rows, days = [], [], [], [], [], None, [], {eid: set()}
     if not newer:
         visits = _before(conn, e)
         signed_at, ids = {v["encounter_id"]: v["signed_at"] for v in visits}, [eid, *(v["encounter_id"] for v in visits)]
@@ -502,6 +565,11 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
             "visits": [f"{v['at']}, with {v['physician']}" for v in visits],
             "to_book": [f"Not booked yet: please book a visit for about {_day(r['due_on'])}." if r["due_on"] >= today else f"Not booked yet: this visit was due on {_day(r['due_on'])}. Please book it now." for r in due],
             "orders": [("Soon: " if t["urgent"] else "") + named(t) for t in orders]}
+    unchecked = [] if newer else told_meds.unchecked(get("tasks", "task_id", "SELECT task_id, title, detail, status, created_at FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND title = ANY(%(t)s) ORDER BY created_at", t=[told_meds.TASK, told_meds.NOT_DONE]))
+    differently = [m for m in rows if m["status"] == "active" and m["use_kind"] == "differently" and (m["name"], m["eye"], m["sig"] or "") not in days[eid]]
+    page["schedule"], about_drops = _drop_sheet(page, [*sentences(findings.get("plan_text")), *sentences(re.sub(rf"^\W*(?=(?:{_NUMBER}|an?)\b)", "Return in ", note.get("follow_up") or "", flags=re.I))], {(m["name"], EYES.get(m["eye"])) for m in differently}, [x for _, x in unchecked])
+    # the sheet of an earlier visit says what to do morning by morning, and hangs on the refrigerator
+    page["old_schedule"] = not page["schedule"] and not newer and bool(conn.execute("SELECT 1 FROM visit_summaries WHERE patient_id = %s AND kind = 'printed' AND jsonb_typeof(content->'schedule') = 'object' LIMIT 1", (pid,)).fetchone())
     page["glasses"], about_glasses = glasses.sheet(conn, e, _day, today, shown)
     if newer:
         tell.append(f"There is a newer signed visit ({follow}). Its page has the medicines as they are now: give the patient that one.")
@@ -518,13 +586,16 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         tell.append(f"The plan also says: \u201c{' '.join(x.rstrip('.') + '.' for x in more)}\u201d Make sure the patient knows which medicine is meant.")
     tell += missing
     if meds or other:
-        tell += [f"{m['name']}: {told_meds.used(m)}. The page prints what the list says: ask the physician which is right, before the patient leaves." for m in rows if m["status"] == "active" and m["use_kind"] == "differently" and (m["name"], m["eye"], m["sig"] or "") not in days[eid]]
-    if not newer and (open_ := get("tasks", "task_id", "SELECT task_id, title, detail, status, created_at FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND title = ANY(%(t)s) ORDER BY created_at", t=[told_meds.TASK, told_meds.NOT_DONE])):
-        tell += [f"Said about the medicines, and nobody has checked the list since: \u201c{x}\u201d The page follows the list. Ask the physician or the technician before the patient leaves." for _, x in told_meds.unchecked(open_)]
+        tell += [f"{m['name']}: {told_meds.used(m)}. The page prints what the list says: ask the physician which is right, before the patient leaves." for m in differently]
+    if unchecked:
+        tell += [f"Said about the medicines, and nobody has checked the list since: \u201c{x}\u201d The page follows the list. Ask the physician or the technician before the patient leaves." for _, x in unchecked]
     if calls:
         tell.append("Not at the pharmacy yet: " + "; ".join(re.sub(r"^Prescription not sent electronically: (?:\(sending failed\) )?", "", t["title"]) for t in calls) + ". See the technician's tasks.")
     if due:
         tell.append("A return visit is not booked yet. Book it first, then print: the page will show the day and time.")
+    tell += about_drops
+    if page["old_schedule"]:
+        tell.append("This patient has an eye drop sheet of ours at home that does not count any more. Tell them to throw it away.")
     tell += about_glasses
     if (page["glasses"] or {}).get("moved") and glasses.POWERS.search(f"{plan} {back} {fixes}"):
         tell.append("The glasses prescription was changed after the visit, and the doctor's words on the page still name glasses numbers. Show the patient that only the prescription sheet counts.")
