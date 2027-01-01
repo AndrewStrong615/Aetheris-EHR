@@ -89,7 +89,7 @@ async function api(p, { method, body, token } = {}) {
   check(true, 'L4 the line stands on the chart and the visit; every other patient has it in the visit menu only');
   await api(`/patients/${ada}/treatments`, { token: T.provider, body: { name: 'Cataract surgery', eye: 'OD', done_on: day(0) } });
   await doc.goto(`${WEB}/lens?id=${ada}`); await eye(doc, 'od').getByTestId('lens-why').waitFor(); await shot(doc, 'done');
-  await more(); t = await typed({ eye: 'right eye', model: 'SN60WF', power: '22' }); check(/^Stop/.test(t) && t.includes('on file already'), 'L4 after the operation the old plan does not say "the same" any more');
+  await more(); t = await typed({ eye: 'right eye', model: 'SN60WF', power: '22' }); check(/^Stop/.test(t) && /Cataract surgery.* was written down after this plan was made/.test(t), 'L4 after the operation the old plan does not say "the same" any more');
   await doc.setViewportSize({ width: 390, height: 800 }); await eye(doc, 'os').getByRole('button', { name: 'Change' }).click(); await shot(doc, 'phone'); check(await doc.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'L4 the page fits a phone');
   check(!errs.length, 'no page errors ' + errs.join(' | '));
   await browser.close();
