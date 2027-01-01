@@ -30,11 +30,11 @@ CREATE POLICY tenant ON bill_actions USING (clinic_id = current_clinic()) WITH C
 GRANT SELECT, INSERT ON bill_actions TO ehr_app;
 
 -- What the agent found out about a claim and a person has to decide, as long as it holds: an answer whose sums are wrong and that is not recorded ('sum: ...'), or a late claim whose
--- insurer said, when it was asked last, that it has no such claim ('unknown').
+-- insurer said, when it was asked last, that it has no such claim ('unknown'). That counts only as long as nobody has put the claim off since: whoever did has talked to them.
 CREATE FUNCTION claim_found(c billing_claims) RETURNS text LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN c.clearinghouse_status NOT IN ('submitted', 'accepted') OR c.superseded_at IS NOT NULL THEN NULL ELSE coalesce(
     (SELECT 'sum: ' || a.detail FROM bill_actions a WHERE a.claim_id = c.claim_id AND a.second_id IS NULL AND a.kind = 'odd' AND a.done_at > coalesce(c.last_attempt_at, c.created_at) ORDER BY a.done_at DESC LIMIT 1),
-    (SELECT 'unknown' FROM (SELECT result FROM bill_actions a WHERE a.claim_id = c.claim_id AND a.kind = 'asked' AND a.done_at > coalesce(c.last_attempt_at, c.created_at) ORDER BY a.done_at DESC LIMIT 1) x
+    (SELECT 'unknown' FROM (SELECT result FROM bill_actions a WHERE a.claim_id = c.claim_id AND a.kind = 'asked' AND a.done_at > coalesce(c.last_attempt_at, c.created_at) AND a.done_at::date >= coalesce(c.check_on, '-infinity') ORDER BY a.done_at DESC LIMIT 1) x
       WHERE result = 'unknown' AND claim_overdue(c))) END
 $$;
 

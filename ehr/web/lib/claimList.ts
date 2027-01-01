@@ -23,7 +23,7 @@ export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 // The exam beside a procedure (backend scribe.EXAM_SEPARATE): the modifier it lacks, or "" once it is there.
 export const separate = (r: any, x: string) => { const m = /add modifier (25|57)/.exec(x)?.[1] ?? ""; return (r.cpt_codes ?? []).some((c: any) => c.modifiers.includes(m)) ? "" : m; };
 const over = (r: any, x: string) => (!r.no_insurer && x.startsWith("no insurance on file")) || (x.includes("add modifier") && !separate(r, x));
-const MEMBER = /\b164\b|\bmember\b|\bsubscriber\b|\binsured\b/i;      // as MEMBER in backend/app/bill_agent.py
+const MEMBER = /(^|:)164\b/;      // the code alone, as MEMBER in backend/app/bill_agent.py
 const sum = (found?: string | null) => (found?.startsWith("sum: ") ? `The insurer's answer does not add up: ${found.slice(5)}. Nothing was recorded.` : "");
 
 export const STATUS: Record<string, [string, string?]> = { review: ["not sent yet", "warn"], pending: ["going out"], queued: ["going out"], submitting: ["being sent"], submitted: ["with the insurer"], accepted: ["with the insurer"], forwarded: ["with the insurer"],
@@ -59,8 +59,10 @@ export function claimLook(r: any, me: string): Look {
   if (!r.attention) return { who: "", say: said(r), also, menu: can };
   if (r.found?.startsWith("sum: ")) return first("you", `${sum(r.found)} Call them, or:`, "remit", "Record it as it is");
   if (s === "review") {
-    if (waits.length) { rest(-1); return first("other", `Waiting for ${r.provider_name} to confirm ${waits.join(", ")}.`); }
-    const d = todo.findIndex((x: any) => x.kind === "drug"), p = todo.findIndex((x: any) => x.kind === "price");
+    const d = todo.findIndex((x: any) => x.kind === "drug"), wait = `Waiting for ${r.provider_name} to confirm ${waits.join(", ")}.`;
+    if (waits.length && d < 0) { rest(-1); return first("other", wait); }
+    if (waits.length) sentences.push(wait);      // a question for the biller can be answered meanwhile
+    const p = todo.findIndex((x: any) => x.kind === "price");
     if (d >= 0) { rest(d); return first("you", sentences[d], "drug"); }
     if (p >= 0) { rest(p); return me === "admin" ? first("you", sentences[p], "price") : first("other", `${sentences[p]} Your administrator enters it.`); }
     const n = reasons.findIndex((x: string) => x.startsWith("no insurance on file"));
@@ -72,9 +74,8 @@ export function claimLook(r: any, me: string): Look {
   if (r.stuck) return first("you", "Not sent for more than a day. Ask your administrator whether the billing worker is running.");
   if (s === "denied") return first("you", `Denied: ${whyDenied(r.denial_code)}.`, "edit");
   if (s === "rejected") {
-    const why = `${r.ack_277ca ?? ""} ${r.status_detail ?? ""}`;
     if (none) return first("you", "Not accepted, and the chart names no insurer now.", "bill");
-    return MEMBER.test(why) ? first("you", "The member number was not accepted. Correct it on the patient's chart, then send the claim again.", "chart", "Open the chart") : first("you", `Not accepted${r.ack_277ca ? `: ${r.ack_277ca}` : ""}.`, "edit");
+    return MEMBER.test(r.ack_277ca ?? "") ? first("you", "The member number was not accepted. Correct it on the patient's chart, then send the claim again.", "chart", "Open the chart") : first("you", `Not accepted${r.ack_277ca ? `: ${r.ack_277ca}` : ""}.`, "edit");
   }
   if (s === "error") return first("you", `Not sure whether it arrived${r.last_error ? ` (${r.last_error})` : ""}. Ask the clearinghouse. If they do not have it, send it again.`, "resubmit");
   if (r.found === "unknown") return first("you", "The insurer says it has no such claim.", "edit");

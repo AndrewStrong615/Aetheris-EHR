@@ -16,16 +16,16 @@ const is = (x: One, ...of: string[]) => of.includes(x.second ? x.r.status : x.r.
 const KINDS: [string, (x: One) => boolean][] = [["Every status", () => true], ["Not sent yet", (x) => !ended(x) && is(x, "review", "pending", "queued", "submitting")], ["With the insurer", (x) => !ended(x) && is(x, "submitted", "accepted", "forwarded")],
   ["Paid", (x) => is(x, "paid")], ["Denied or not accepted", (x) => !ended(x) && is(x, "denied", "rejected", "error")], ["Closed or replaced", ended]];
 const CAREFUL = ["remit", "resubmit", "separate"];   // somebody has to be asked first: never the black button
-const STILL = 700;   // ms: after the list has moved by itself, a press was meant for the row that stood there before
+const STILL = 700;   // ms: after the list has moved, also by the last press, a press was meant for the row that stood there before
 
 export default function Claims() {
   const [rows, setRows] = useState<any[]>([]), [seconds, setSeconds] = useState<any[]>([]), [done, setDone] = useState<any>(null);
   const [msg, setMsg] = useState<Said | null>(null), [lost, setLost] = useState(""), [lostSeconds, setLostSeconds] = useState(""), [known, setKnown] = useState(false);   // known: the list has come at least once
   const [all, setAll] = useState(false), [find, setFind] = useState(""), [kind, setKind] = useState(0), [open, setOpen] = useState<Open | null>(null), [asking, setAsking] = useState<string | null>(null);
-  const me = role() ?? "", turn = useRef(0), moved = useRef(0), order = useRef(""), own = useRef(false);
+  const me = role() ?? "", turn = useRef(0), moved = useRef(0), order = useRef("");
   // The answer to an older question never replaces a newer one.
   const load = async (background = false) => {
-    const n = ++turn.current, mine = () => n === turn.current; if (!background) own.current = true;
+    const n = ++turn.current, mine = () => n === turn.current;
     await Promise.all([api("/claims", { background }).then((x) => { if (mine()) { setRows(x); setLost(""); setKnown(true); } }).catch((x) => { if (mine()) setLost(errText(x)); }),
       ...(DEMO || !billing() ? [] : [api("/second-claims", { background }).then((x) => { if (mine()) { setSeconds(x); setLostSeconds(""); } }).catch((x) => { if (mine()) setLostSeconds(errText(x)); }),
         api("/billing/done", { background }).then((x) => { if (mine()) setDone(x); }).catch(() => {})])]);
@@ -42,7 +42,7 @@ export default function Claims() {
   const words = plain(find).split(/[\s,]+/).filter(Boolean), shown = list.filter((x) => kept(x) || (KINDS[kind][1](x) && words.every((w) => plain(`${x.r.last_name} ${x.r.first_name}`).split(/[\s-]+/).some((p) => p.startsWith(w))))).sort((a, b) => -oldest(a, b));
   const out = list.filter((x) => !ended(x) && is(x, "submitted", "accepted", "forwarded", "pending", "queued", "submitting")).length;
   const now = (all ? shown : [...yours, ...others]).map((x) => x.key).join();
-  useEffect(() => { if (order.current && order.current !== now && !own.current) moved.current = Date.now(); order.current = now; own.current = false; }, [now]);
+  useEffect(() => { if (order.current && order.current !== now) moved.current = Date.now(); order.current = now; }, [now]);
   const held = () => { if (Date.now() - moved.current > STILL) return false; setMsg({ text: "The list has just changed. Please look again and press once more.", cls: "warn" }); return true; };
 
   const solid = !open && !asking ? yours[0] : undefined, main = solid && !CAREFUL.includes(solid.look.act ?? "") ? solid.key : "";      // the oldest one is next: the one real button of the page; an open form has its own

@@ -1,6 +1,8 @@
 """The billing agent (app/bill_agent.py, migration 069): what it does by itself, what it must leave to a person, its record and its switch. Synthetic patients, stub clearinghouse, real PostgreSQL."""
+import datetime as dt
 import os
 import random
+import uuid
 
 import psycopg
 import pytest
@@ -31,6 +33,10 @@ def clean(env, h):
     owner_do(env, "UPDATE clinics SET bill_agent = true, bill_agent_ran = NULL, bill_agent_trouble = NULL")
 
 
+def db_today(env):
+    return owner_rows(env, "SELECT current_date AS d")[0]["d"]
+
+
 def clinic(env):
     return owner_rows(env, "SELECT clinic_id FROM users WHERE email = 'biller@demo.example'")[0]["clinic_id"]
 
@@ -47,6 +53,7 @@ def out(env, h, tmp_path, to="accepted", member="M1", days=0):
     finish(env, h, claim, tmp_path, to=to)
     if days:
         owner_do(env, "UPDATE billing_claims SET submitted_at = now() - make_interval(days => %s), last_attempt_at = now() - make_interval(days => %s), created_at = now() - make_interval(days => %s) WHERE claim_id = %s", days, days, days, claim["claim_id"])
+        owner_do(env, "UPDATE encounters SET date_of_service = current_date - %s WHERE encounter_id = %s", days, eid)
     return claim["claim_id"], str(pid), eid
 
 
@@ -303,6 +310,135 @@ def test_run_due_is_what_the_worker_calls(env, h, tmp_path):
     assert bill_agent.run_due() == 0
 
 
+# ---------- what the reviewer of 2027-01-01 found
+
+def titles(env, eid):
+    return [t["title"] for t in owner_rows(env, "SELECT title FROM tasks WHERE encounter_id = %s AND status = 'open' ORDER BY created_at", eid)]
+
+
+@pytest.mark.parametrize("why", ["A3:54 duplicate of a claim for this member already on file", "A7:562 billing NPI not valid for insured's plan", "A7:116 visit before the member's coverage began", "A7:187 subscriber ok; date of service wrong", "A7:1640"])
+def test_only_the_code_for_the_member_number_sends_again(env, h, tmp_path, why):
+    cid, pid, _ = out(env, h, tmp_path, to="rejected", member="M1")
+    refuse(env, cid, why)
+    insure(env, h, pid, "PLAN-A", "M2")
+    assert not again(env, h, cid)
+
+
+@pytest.mark.parametrize("what", ["every claim is looked at", "another question is open", "a visit of last year"])
+def test_sending_again_waits_for_a_person(env, h, tmp_path, what):
+    cid, pid, eid = out(env, h, tmp_path, to="rejected", member="M1")
+    refuse(env, cid)
+    insure(env, h, pid, "PLAN-A", "M2")
+    if what == "every claim is looked at":
+        owner_do(env, "UPDATE clinics SET auto_submit_clean_claims = false")
+    elif what == "another question is open":
+        owner_do(env, "INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role) SELECT clinic_id, patient_id, encounter_id, 'claim-rejected', 'Whose visit is this claim for?', 'biller' FROM encounters WHERE encounter_id = %s", eid)
+    else:
+        owner_do(env, "UPDATE encounters SET date_of_service = date_trunc('year', current_date)::date - 1 WHERE encounter_id = %s", eid)
+    try:
+        assert not again(env, h, cid) and listed(env, h, cid)["attention"]
+    finally:
+        owner_do(env, "UPDATE clinics SET auto_submit_clean_claims = true")
+    if what == "another question is open":
+        assert "Whose visit is this claim for?" in titles(env, eid)
+
+
+def test_no_such_claim_is_over_once_somebody_has_asked_them(env, h, tmp_path):
+    cid, _, _ = out(env, h, tmp_path, member="LOST1", days=31)
+    run(env)
+    on = (db_today(env) + dt.timedelta(days=10)).isoformat()
+    assert env["client"].post(f"/claims/{cid}/still-waiting", headers=h["biller"], json={"note": "phoned, they have it: number 4711", "check_on": on}).status_code == 200
+    assert listed(env, h, cid)["found"] is None and not listed(env, h, cid)["attention"]
+    owner_do(env, "UPDATE bill_actions SET done_at = done_at - interval '10 days'")      # the day has come
+    owner_do(env, "UPDATE billing_claims SET check_on = current_date, last_attempt_at = last_attempt_at - interval '10 days', submitted_at = submitted_at - interval '10 days' WHERE claim_id = %s", cid)
+    assert listed(env, h, cid)["found"] is None and run(env)["asked"] == 1      # it is asked anew, and only that answer counts
+    assert listed(env, h, cid)["found"] == "unknown"
+
+
+def test_an_answer_that_cannot_be_stored_is_not_put_off(env, h, tmp_path, monkeypatch):
+    cid, _, _ = out(env, h, tmp_path, days=31)
+    out(env, h, tmp_path)
+    real = clearinghouse.StubClearinghouse.remit
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: 1 / 0 if str(c["claim_id"]) == str(cid) else real(self, c))
+    assert run(env) == {"answers": 1, "asked": 0, "resent": 0}
+    assert listed(env, h, cid)["attention"] and claim_row(env, cid)["check_on"] is None
+
+
+def test_a_small_clinic_hears_that_the_line_is_down(env, h, tmp_path, monkeypatch):
+    out(env, h, tmp_path), out(env, h, tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(clearinghouse.StubClearinghouse, "remit", lambda *a: 1 / 0)
+        run(env)
+        assert done(env, h)["trouble"].startswith("The insurers could not be reached")
+    run(env)
+    assert done(env, h)["trouble"] is None
+
+
+def test_the_second_insurer_pays_after_the_patient_was_billed(env, h, tmp_path, visit):
+    pid, eid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    s = seconds(env, h, eid)[0]
+    work(claim, s, CountingHouse(tmp_path))
+    owner_do(env, "UPDATE second_claims SET sent_at = now() - interval '31 days' WHERE second_id = %s", s["second_id"])
+    assert env["client"].post(f"/second-claims/{s['second_id']}/close", headers=h["biller"], json={"reason": "they never answer", "patient_owes": str(s["first_left"])}).status_code == 200
+    assert run(env)["answers"] == 1
+    assert "The second insurer paid after the patient was billed" in titles(env, eid)
+
+
+def test_a_wrong_answer_about_an_outdated_second_claim_becomes_a_task(env, h, tmp_path, visit, monkeypatch):
+    pid, eid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    work(claim, seconds(env, h, eid)[0], CountingHouse(tmp_path))
+    v = env["client"].post(f"/claims/{claim['claim_id']}/void", headers=h["biller"], json={"reason": "wrong patient"})
+    assert v.status_code == 201, v.text
+    assert approve(env, h, v.json()["claim_id"]).status_code == 200
+    finish(env, h, v.json(), tmp_path, to="accepted")
+    assert remit(env, h, v.json()["claim_id"]).status_code == 200
+    answers(monkeypatch, all=paid(1000))
+    run(env), run(env)
+    assert titles(env, eid).count("Look at an insurer's answer to an older claim") == 1
+
+
+def test_ninety_days_count_from_the_visit(env, h, tmp_path):
+    cid, _, eid = out(env, h, tmp_path, member="SLOW1", days=31)
+    owner_do(env, "UPDATE encounters SET date_of_service = current_date - 200 WHERE encounter_id = %s", eid)
+    assert run(env)["asked"] == 0 and listed(env, h, cid)["attention"]
+
+
+def test_a_claim_taken_back_with_money_in_it_is_shown(env, h, tmp_path, monkeypatch):
+    cid, _, _ = out(env, h, tmp_path)
+    remit(env, h, cid)
+    v = env["client"].post(f"/claims/{cid}/void", headers=h["biller"], json={"reason": "wrong patient"}).json()
+    assert approve(env, h, v["claim_id"]).status_code == 200
+    finish(env, h, v, tmp_path, to="accepted")
+    with monkeypatch.context() as m:
+        answers(m, all=paid(50, 20, 0))
+        run(env)
+    assert listed(env, h, v["claim_id"])["found"].startswith("sum: it should take the payment back") and did(env, v["claim_id"]) == [("odd", "sum")]
+
+
+def test_switched_off_in_the_middle_it_stops(env, h, tmp_path, monkeypatch):
+    for _ in range(4):
+        out(env, h, tmp_path)
+    real, n = clearinghouse.StubClearinghouse.remit, []
+
+    def first_then_off(self, c):
+        if not n:
+            assert env["client"].put("/billing/agent", headers=h["admin"], json={"on": False}).status_code == 200
+        n.append(1)
+        return real(self, c)
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", first_then_off)
+    assert run(env)["answers"] == 1
+
+
+def test_the_record_follows_the_visit_when_charts_are_separated(env, h, tmp_path):
+    cid, pid, eid = out(env, h, tmp_path)
+    run(env)
+    other = env["client"].post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Zoe", "last_name": "Elsewhere" + uuid.uuid4().hex[:6], "dob": "1971-02-03"}).json()["patient_id"]
+    owner_do(env, "UPDATE bill_actions SET patient_id = %s WHERE claim_id = %s", other, cid)
+    assert [r["patient_id"] for r in done(env, h)["rows"] if r["claim_id"] == cid] == [pid]
+
+
 # ---------- any order of steps
 
 @pytest.mark.parametrize("round_", range(int(os.environ.get("ROUNDS", 6))))
@@ -329,7 +465,7 @@ def test_random_days_give_what_a_person_would_have_got(env, h, tmp_path, monkeyp
             refuse(env, cid)
             if kind == "fixed":
                 insure(env, h, pid, "PLAN-A", "M2")
-            want[cid] = ("pending", None, False) if kind == "fixed" else ("rejected", None, True)
+            want[cid] = ("pending", None, False) if kind == "fixed" and (db_today(env) - dt.timedelta(days=days)).year == db_today(env).year else ("rejected", None, True)
         cids.append(cid)
         if rnd.random() < .3:
             answers(monkeypatch, **say)

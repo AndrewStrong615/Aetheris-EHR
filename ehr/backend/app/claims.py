@@ -31,7 +31,7 @@ CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
 LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied", "taken back")] + ["An insurer answered a visit that was billed to the patient"]   # titles of tasks made by /remit
 # Tasks about money at the second insurer (second_claims.py): no step on the first insurer's claim settles them, so a person ends them
-SECOND_TASKS = ["The second insurer has an outdated claim", "The second insurer may pay twice", "The second insurer paid an outdated claim", "Look at an insurer's answer to an older claim"]      # the last one: bill_agent.py
+SECOND_TASKS = ["The second insurer has an outdated claim", "The second insurer may pay twice", "The second insurer paid an outdated claim", "The second insurer paid after the patient was billed", "Look at an insurer's answer to an older claim"]      # the last one: bill_agent.py
 ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
 NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient"   # web/app/claims/page.tsx looks for it
 NO_INSURER_VOID = "it is not recorded which insurer paid this claim: add that insurer to the patient's chart, then approve taking it back"

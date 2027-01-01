@@ -49,7 +49,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (['frontdesk', 'admin'].includes(role)) add(await g('/desk/insurance'), 'a plan that is not active before the visit', () => ['Insurance not active for the visit on']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
-      add(await g('/appointments/to-move'), 'booked on a closed day', () => ['call and move']); add(await g('/recalls'), 'a return visit to book', (x) => [x.due_on]);
+      add(await g('/appointments/to-move'), 'booked on a closed day', () => ['call and move']); add(await g('/recalls'), 'a return visit to book', (x) => [new Date(x.due_on + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(x.due_on.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) })]);
       for (const [a, b] of await g('/chart-doubles')) out.push([`${a.patient_id}+${b.patient_id}`, [a.last_name], 'two charts']);
     }
     return out;

@@ -1,12 +1,12 @@
 """The billing agent (migration 069): fixed rules, no AI. The worker runs it every ten minutes for every clinic that has it switched on. It does three things the biller did by hand, claim by claim:
  - it reads the insurers' answers and records them (the same work as the button "Read the insurer's answer": main.post_answer, second_claims.post_answer);
  - it asks about a claim that got no answer for 30 days, and looks again in two weeks when the insurer is still working on it;
- - it sends a refused claim again, ONCE, when it was refused for the patient's member number and the chart has another one since, which the insurer calls active.
+ - it sends a refused claim again, ONCE, when it was refused for the patient's member number and the chart has another one since, which the insurer calls active. Not in a clinic that looks at every claim,
+   not for a visit of another year (that year's card may have had another number), and not while somebody has another question about the claim.
 It never changes a code, an amount or a claim, writes nothing off, bills no patient and takes nothing back. Each thing it did is a row of `bill_actions`, shown under the claims.
 WHEN UNSURE IT LEAVES IT TO A PERSON: an answer whose sums are wrong is not recorded but shown; a denial is never answered by the agent. When one reason refuses most of a day's claims it
 sends nothing again and says so."""
 import datetime as dt
-import re
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -19,10 +19,11 @@ BILLING = ("biller", "admin")
 EVERY = "10 minutes"
 AT_ONCE = 300        # claims looked at in one pass
 WAIT = 14            # days until a claim that is still being worked on is asked about again
-LATEST = 90          # days after sending: insurers' deadlines are often this long, so from here on a person decides
+LATEST = 90          # days after the VISIT: insurers' deadlines are often this long and count from there, so from here on a person decides
 ODD = 5              # from so many refusals for one reason in a day on: no news about the patients but about the clinic's claims
 GIVE_UP = 5          # so many questions in a row without an answer: the line to the insurers is down
-MEMBER = re.compile(r"\b164\b|\bmember\b|\bsubscriber\b|\binsured\b", re.I)      # why a claim was refused, in the words or the code of the clearinghouse (277CA status 164 = member number)
+MEMBER = "(^|:)164\\M"       # refused for the member number: the CODE of the 277CA alone (A7:164). Its words also name the member when the visit was billed twice or the day was wrong
+REFUSED = "Claim rejected by clearinghouse"      # the task of an ordinary refusal (worker.py); any other open one is a question about this claim
 
 
 class Odd(Exception):
@@ -35,7 +36,9 @@ def sums(claim, r) -> None:
         if float(r.paid_amount or 0):
             raise Odd(f"it says denied, and paid ${float(r.paid_amount):.2f}")
         return
-    if claim.get("frequency_code") == "8":      # taken back
+    if claim.get("frequency_code") == "8":      # taken back: there is nothing to pay or to owe any more
+        if any(float(x or 0) for x in (r.paid_amount, r.patient_responsibility)):
+            raise Odd(f"it should take the payment back, and says: paid ${float(r.paid_amount or 0):.2f}, left ${float(r.patient_responsibility or 0):.2f} to the patient")
         return
     asked, paid, left, off = (round(float(x or 0), 2) for x in (claim["first_left"] if "first_left" in claim else claim["total_charges"], r.paid_amount, r.patient_responsibility, r.adjustment))
     parts = f"paid ${paid:.2f}, left ${left:.2f} to the patient and took ${off:.2f} off"
@@ -59,30 +62,32 @@ def run(clinic_id, url=None, every="0") -> dict:
                            "AND NOT EXISTS (SELECT 1 FROM bill_actions a WHERE a.claim_id = b.claim_id AND a.second_id IS NULL AND a.kind = 'odd' AND a.done_at > coalesce(b.last_attempt_at, b.created_at)) UNION ALL SELECT s.claim_id, s.second_id, e.patient_id FROM second_claims s JOIN encounters e USING (encounter_id) "
                            "WHERE s.status IN ('submitted', 'accepted', 'forwarded', 'closed') AND s.sent_at IS NOT NULL AND s.posted_at IS NULL "
                            "AND NOT EXISTS (SELECT 1 FROM bill_actions a WHERE a.second_id = s.second_id AND a.kind = 'odd' AND a.done_at > s.sent_at)) x ORDER BY random() LIMIT %s", (AT_ONCE,)).fetchall()
-    down = 0
+    down, heard, failed = 0, 0, []
     for c in out:
         n = _step(clinic_id, url, _answer, c)
         down = down + 1 if n is None else 0
+        failed, heard = (failed + [c["claim_id"]], heard) if n is None else (failed, heard + 1)
         did["answers"] += n or 0
         if down >= GIVE_UP:
             break
-    if down < GIVE_UP:
+    dead = lambda: down >= GIVE_UP or bool(failed) and not heard      # noqa: E731   # a small clinic has fewer claims out than GIVE_UP
+    if not dead():
         with db.scoped(clinic_id, "", url) as conn:
             late = conn.execute("SELECT claim_id, patient_id FROM billing_claims b JOIN encounters USING (encounter_id, clinic_id) WHERE claim_overdue(b) AND closed_at IS NULL AND claim_found(b) IS NULL "
-                                "AND coalesce(submitted_at, b.created_at)::date > current_date - %s AND NOT EXISTS (SELECT 1 FROM bill_actions a WHERE a.claim_id = b.claim_id AND a.kind = 'asked' "
-                                "AND a.done_at > now() - make_interval(days => %s)) ORDER BY submitted_at LIMIT %s", (LATEST, WAIT - 1, AT_ONCE)).fetchall()
+                                "AND date_of_service > current_date - %s AND NOT b.claim_id = ANY(%s) ORDER BY submitted_at LIMIT %s", (LATEST, failed, AT_ONCE)).fetchall()      # failed: there may be an answer that could not be stored, so it is not put off
         for c in late:
             n = _step(clinic_id, url, _ask, c)
             down = down + 1 if n is None else 0
+            heard += n is not None
             did["asked"] += n or 0
             if down >= GIVE_UP:
                 break
     with db.scoped(clinic_id, "", url) as conn:
         trouble = _odd(conn)
-        again = [] if trouble or down >= GIVE_UP else _fixed(conn)
+        again = [] if trouble or dead() else _fixed(conn)
     for c in again:
         did["resent"] += _step(clinic_id, url, _again, c) or 0
-    if down >= GIVE_UP:
+    if dead():
         trouble = "The insurers could not be reached, so no answers were read since then. It is tried again every ten minutes."
     with db.scoped(clinic_id, "", url) as conn:
         conn.execute("UPDATE clinics SET bill_agent_trouble = %s WHERE clinic_id = current_clinic()", (trouble,))
@@ -93,13 +98,15 @@ def _step(clinic_id, url, what, c) -> int | None:
     """None: it failed. The claim stays where it is, and a person still has every button."""
     try:
         with db.scoped(clinic_id, "", url) as conn:
+            if not conn.execute("SELECT 1 FROM clinics WHERE clinic_id = current_clinic() AND bill_agent").fetchone():      # switched off in the middle of a pass
+                return 0
             return what(conn, c)
     except HTTPException as exc:      # somebody was faster, no answer yet, or a check of the same work by hand says no. 501: there is no line to the insurer
         return 0 if exc.status_code != 501 else None
     except Odd as odd:
         with db.scoped(clinic_id, "", url) as conn:
             _did(conn, c, "odd", "sum", detail=str(odd))
-            old = conn.execute("SELECT b.encounter_id, CASE WHEN s.second_id IS NULL THEN b.superseded_at IS NOT NULL OR b.closed_at IS NOT NULL ELSE s.superseded_at IS NOT NULL OR s.status = 'closed' END AS old "
+            old = conn.execute("SELECT b.encounter_id, CASE WHEN s.second_id IS NULL THEN b.superseded_at IS NOT NULL OR b.closed_at IS NOT NULL ELSE s.status = 'closed' OR NOT " + second_claims.STANDS + " END AS old "
                                "FROM billing_claims b LEFT JOIN second_claims s ON s.second_id = %s WHERE b.claim_id = %s", (c["second_id"], c["claim_id"])).fetchone()
             if old["old"]:      # it stands on no list of claims any more
                 _task(conn, c["patient_id"], old["encounter_id"], "claim-rejected", SECOND_TASKS[-1], "NA", "biller", detail=f"The insurer's answer was not recorded: {odd}. Open the claim and read the answer there, or call the insurer.")
@@ -126,7 +133,7 @@ def _answer(conn, c) -> int:
 
 
 def _ask(conn, c) -> int:
-    b = conn.execute("SELECT b.*, coalesce(submitted_at, created_at)::date AS sent FROM billing_claims b WHERE claim_id = %s AND claim_overdue(b) AND closed_at IS NULL AND claim_found(b) IS NULL FOR UPDATE", (c["claim_id"],)).fetchone()
+    b = conn.execute("SELECT b.*, (SELECT date_of_service FROM encounters e WHERE e.encounter_id = b.encounter_id) AS visit FROM billing_claims b WHERE claim_id = %s AND claim_overdue(b) AND closed_at IS NULL AND claim_found(b) IS NULL FOR UPDATE", (c["claim_id"],)).fetchone()
     if not b:      # answered or replaced meanwhile
         return 0
     try:
@@ -136,7 +143,7 @@ def _ask(conn, c) -> int:
     if r is None:
         return 0
     if r.known:
-        on = min(db.today(conn) + dt.timedelta(days=WAIT), max(b["sent"] + dt.timedelta(days=LATEST), db.today(conn) + dt.timedelta(days=1)))
+        on = min(db.today(conn) + dt.timedelta(days=WAIT), max(b["visit"] + dt.timedelta(days=LATEST), db.today(conn) + dt.timedelta(days=1)))
         conn.execute("UPDATE billing_claims SET check_on = %s, status_detail = concat_ws(E'\n', status_detail, concat(current_date, ' asked by itself: ', %s::text)) WHERE claim_id = %s", (on, r.detail[:300], c["claim_id"]))
     _did(conn, c, "asked", "open" if r.known else "unknown", detail=r.detail[:300])
     return 1
@@ -144,12 +151,14 @@ def _ask(conn, c) -> int:
 
 def _fixed(conn) -> list[dict]:
     """Claims the clearinghouse refused for the member number, never tried again by itself, whose patient has another number at the SAME insurer now. Whether that one is right is asked first."""
-    rows = conn.execute("SELECT b.claim_id, e.patient_id, b.last_attempt_at, b.ack_277ca, b.status_detail FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
+    return conn.execute("SELECT b.claim_id, e.patient_id, b.last_attempt_at FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE clearinghouse_status = 'rejected' AND superseded_at IS NULL AND closed_at IS NULL AND paid_amount IS NULL AND frequency_code <> '8' AND last_attempt_at IS NOT NULL "
                         "AND payer_key(p.insurance_payer_id) = payer_key(b.payer_id) AND btrim(coalesce(p.insurance_member_id, '')) <> '' "
                         "AND upper(btrim(p.insurance_member_id)) IS DISTINCT FROM upper(btrim(coalesce(b.member_id, ''))) "
-                        "AND NOT EXISTS (SELECT 1 FROM bill_actions a WHERE a.claim_id = b.claim_id AND a.kind = 'resent') ORDER BY b.last_attempt_at LIMIT 50").fetchall()
-    return [r for r in rows if MEMBER.search(f"{r['ack_277ca'] or ''} {r['status_detail'] or ''}")]
+                        "AND NOT EXISTS (SELECT 1 FROM bill_actions a WHERE a.claim_id = b.claim_id AND a.kind = 'resent') AND b.ack_277ca ~ %s AND date_trunc('year', e.date_of_service) = date_trunc('year', current_date) "
+                        "AND (SELECT auto_submit_clean_claims FROM clinics WHERE clinic_id = current_clinic()) "
+                        "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.encounter_id = b.encounter_id AND t.status = 'open' AND t.kind = 'claim-rejected' AND t.title <> %s) "
+                        "ORDER BY b.last_attempt_at LIMIT 50", (MEMBER, REFUSED)).fetchall()
 
 
 def _again(conn, c) -> int:
@@ -198,8 +207,8 @@ def _agent(conn) -> dict:
 @app.get("/billing/done", dependencies=[Depends(auth.require_role(*BILLING))])
 def done(conn=conn_for):
     """The record of today and of the last working days (a week), newest day first."""
-    rows = conn.execute("SELECT a.action_id, a.patient_id, a.claim_id, a.kind, a.result, a.amount, a.detail, a.done_at, a.done_at::date = current_date AS today, a.second_id IS NOT NULL AS second, e.date_of_service, p.first_name, p.last_name "
-                        "FROM bill_actions a JOIN patients p USING (patient_id, clinic_id) JOIN billing_claims b USING (claim_id) JOIN encounters e ON e.encounter_id = b.encounter_id "
+    rows = conn.execute("SELECT a.action_id, e.patient_id, a.claim_id, a.kind, a.result, a.amount, a.detail, a.done_at, a.done_at::date = current_date AS today, a.second_id IS NOT NULL AS second, e.date_of_service, p.first_name, p.last_name "
+                        "FROM bill_actions a JOIN billing_claims b USING (claim_id) JOIN encounters e ON e.encounter_id = b.encounter_id JOIN patients p ON p.patient_id = e.patient_id "      # the visit's patient: two charts may have been separated since
                         "WHERE a.done_at > now() - interval '8 days' ORDER BY a.done_at DESC, a.action_id LIMIT 500").fetchall()
     return {**_agent(conn), "rows": audit.read(conn, "patients", rows, "patient_id")}
 

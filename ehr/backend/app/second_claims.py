@@ -264,6 +264,9 @@ def post_answer(conn, second_id, check=None):
     if not s["stands"] and r.status == "paid":
         _biller(conn, s, SECOND_TASKS[2], f"{s['payer_id']} paid {r.paid_amount} ({r.payer_claim_number or 'no number given'}) for a claim whose first insurer's part was replaced or taken back "
                 "since, or that was sent again. It is not on the patient's account. Ask which payment stands, or the visit may be paid twice.")
+    elif check and s["status"] == "closed" and r.status == "paid":      # read by the billing agent: nobody has it on the screen
+        _biller(conn, s, SECOND_TASKS[3], f"{s['payer_id']} paid {r.paid_amount} after all. A person had written that the patient owes {s['patient_responsibility']}; now they owe {r.patient_responsibility}. "
+                "Look at their account: if they have paid already, give the difference back.")
     return row
 
 

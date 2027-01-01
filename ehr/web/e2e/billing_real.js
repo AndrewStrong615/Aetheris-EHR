@@ -87,6 +87,13 @@ print(json.dumps(bill_agent.run(${JSON.stringify(clinic)}))); db.close_all()`).s
   await b.route('**/api/billing/done', (r) => r.fulfill({ status: 500, body: '{}' })); await b.reload(); await on(moved).waitFor(); check(await on(lost).isVisible(), "the claims are there when the agent's record cannot be read"); await b.unroute('**/api/billing/done');
   for (const [w, h] of [[1024, 768], [820, 1180], [390, 800]]) { await b.setViewportSize({ width: w, height: h }); await b.waitForTimeout(150); check(await b.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${w} px: nothing is pushed sideways`); await shot(b, `billing_${w}`); }
 
+  // ---- B5: two claims to approve, one below the other: the press that sends the first one moves the second one under the finger
+  await b.setViewportSize({ width: 1440, height: 900 }); sql("UPDATE clinics SET auto_submit_clean_claims = false WHERE clinic_id = (SELECT clinic_id FROM users WHERE email = 'biller@demo.example')");
+  const two = [await someone('Firstly'), await someone('Secondly')]; sql("UPDATE clinics SET auto_submit_clean_claims = true WHERE clinic_id = (SELECT clinic_id FROM users WHERE email = 'biller@demo.example')");
+  await b.reload(); const yes = (p) => on(p).getByRole('button', { name: /^Approve and send/ }); await yes(two[0]).waitFor(); await yes(two[1]).waitFor(); await b.waitForTimeout(900);
+  const [p1, p2] = (await yes(two[0]).boundingBox()).y < (await yes(two[1]).boundingBox()).y ? two : [two[1], two[0]];
+  await yes(p1).click(); await b.waitForFunction((n) => !document.querySelector('[data-testid=needs-you]').innerText.includes(n), p1.name); await yes(p2).click({ timeout: 3000 }); await b.getByText('The list has just changed').waitFor(); check(claim(p2, 'clearinghouse_status') === 'review' && claim(p1, 'clearinghouse_status') !== 'review', 'pressed again at once: the next claim does not go out with it');
+
   // ---- off and on again
   const a = await open('admin'), l = a.getByTestId('billing-done'); await l.waitFor(); await l.getByRole('button').first().click(); await l.getByRole('button', { name: 'Switch it off' }).click(); await l.getByText('Switched off.').waitFor();
   const late = await someone('Later'); if (claim(late, 'clearinghouse_status') === 'review') await api(`/claims/${late.claim}/approve`, { method: 'POST', token: T.biller }); work(); agent(); check(claim(late, 'clearinghouse_status') === 'accepted', 'switched off: it reads nothing');
