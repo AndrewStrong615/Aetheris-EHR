@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { freshCode } = require('./totp');
 const { visitScreen } = require('./visit');
+const { openQuestion } = require('./questions');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
@@ -90,7 +91,7 @@ async function apiLogin(seeded) {
       await shot('next');
       // ---- 5. something was said against a result
       await api(`/encounters/${E2}/process`, { token: prov, body: { transcript: 'Cornea clear both eyes. Pachymetry 520 right, 525 left. Assessment: primary open-angle glaucoma both eyes. Plan: return in six months. The technician mixed the eyes up.' } });
-      await open(E2); await card.waitFor(); await steady();
+      await open(E2); await card.waitFor(); await steady(); await openQuestion(card);
       check(/also said/i.test(await card.innerText()) && /The technician mixed the eyes up/.test(await card.innerText()) && await card.locator('button.primary').count() === 0 && await card.locator('.acts.even').count() === 1, 'the doubt stands beside the result, no answer is highlighted');
       await shot('doubt');
       check(errs.length === 0, 'no script errors' + errs.join('; ')); await ctx.close();

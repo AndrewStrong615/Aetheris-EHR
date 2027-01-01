@@ -11,6 +11,7 @@ async function unfoldQuestion(at, { timeout } = {}) {
   const card = at.locator('xpath=ancestor::*[contains(concat(" ", @class, " "), " rv ") and contains(concat(" ", @class, " "), " shut ")][1]');
   if (!await card.count() || !await at.evaluate((e) => !e.matches('.rvline')).catch(() => false)) return;
   await press.call(card.locator('.rvline'), { timeout: timeout ?? 5000 }).catch(() => {});      // it may have come up by itself just now
+  await at.page().mouse.move(2, 2).catch(() => {});      // the pointer stood on the line that is now an answer: under the mouse that one looks different
   await at.page().waitForTimeout(450);      // for 0.4 s a question that has just opened takes no press, so that a finger on its way does not hit it
 }
 function teach(locator, page) {
@@ -26,4 +27,6 @@ function teach(locator, page) {
 // the two kinds of object are only to be had from a page: the first browser of a script opens one for a moment
 const launch = chromium.launch.bind(chromium);
 chromium.launch = async (...a) => { const b = await launch(...a); if (!press) { const p = await b.newPage(); teach(Object.getPrototypeOf(p.locator('body')), Object.getPrototypeOf(p)); await p.close(); } return b; };
-module.exports = { unfoldQuestion };
+/** For a check that reads a whole question: opens it, if it is one of the closed ones. */
+async function openQuestion(card) { const line = card.locator('.rvline'); if (await line.count()) await unfoldQuestion(card.locator('.acts').first()); }
+module.exports = { unfoldQuestion, openQuestion };
