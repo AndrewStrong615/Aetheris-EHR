@@ -1372,7 +1372,8 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "not_prescribed": own_words.not_prescribed(body.plan_text, body.medications, active),      # drugs that stand in the plan only: one line, holds nothing up
             "glasses": _glasses(conn, encounter_id, body),
             "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft),
-            "papers": papers.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft)}
+            "papers": papers.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft),
+            "consents": consents.at_signing(conn, e)}      # treatments of today without a signed form: one quiet line
 
 
 class Telemetry(BaseModel):
@@ -1806,6 +1807,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
         "SELECT 'measurements' AS what WHERE EXISTS (SELECT 1 FROM clinical_findings WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'a draft note' WHERE EXISTS (SELECT 1 FROM notes WHERE encounter_id = %(e)s AND kind <> 'moved') "
         "UNION ALL SELECT 'a glasses or contact lens prescription' WHERE EXISTS (SELECT 1 FROM prescriptions WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'a signed consent form' WHERE EXISTS (SELECT 1 FROM consents WHERE encounter_id = %(e)s AND signed_at IS NOT NULL AND ended_at IS NULL) "
         "UNION ALL SELECT 'an imaging order' WHERE EXISTS (SELECT 1 FROM imaging_studies WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'images' WHERE EXISTS (SELECT 1 FROM imaging_instances JOIN imaging_studies USING (study_id) "
         "  WHERE encounter_id = %(e)s AND status IN ('uploading', 'stored')) "
@@ -1818,7 +1820,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
     if set(has) - set(body.seen):
         raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))      # a doctor may be answering this patient's call at this moment
-    tablet.at_end(conn, e)
+    tablet.at_end(conn, e, gone=True)
     conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
                  "WHERE encounter_id = %s", (user["sub"], body.reason, encounter_id))
     next_time.visit_cancelled(conn, encounter_id)
@@ -2468,7 +2470,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
                                  "checked-in one 'left without being seen'")
     if body.status == "left":
         next_time.visit_cancelled(conn, a["encounter_id"])
-        tablet.at_end(conn, a)
+        tablet.at_end(conn, a, gone=True)
     calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()
@@ -2852,6 +2854,7 @@ from . import wrong_chart  # noqa: E402   # Dictated into the wrong chart (migra
 from . import assistant_kept  # noqa: E402   # The visit assistant: reminders and lines that were seen (migration 058): GET/PUT .../assistant-kept
 from . import told_meds_routes  # noqa: E402   # What the patient really takes, against the list (migration 062): POST .../said-meds, /medications/{id}/use
 from . import tablet  # noqa: E402   # The patient checks in on a tablet, and the health, family and social history (migration 071): /tablet/*, /patients/{id}/history
+from . import consents  # noqa: E402   # Consent forms the patient signs on the tablet (migration 074): /patients/{id}/consents, /consents/{id}, /tablet/sign, /consent-forms
 from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up

@@ -59,6 +59,8 @@ POLICY = {
     ("POST", "/saves/{number}/settle"): {"provider", "technician", "frontdesk", "biller", "admin"},   # only one's own saves: test_saves
     ("GET", "/clinic/tablet"): FRONT, ("PUT", "/clinic/tablet"): {"admin"},       # the patient checks in on a tablet, all eight: test_tablet
     ("POST", "/encounters/{encounter_id}/tablet"): FRONT, ("POST", "/tablet-checkins/{checkin_id}/contact"): FRONT,
+    ("GET", "/patients/{patient_id}/consents"): FRONT, ("POST", "/patients/{patient_id}/consents"): FRONT, ("GET", "/consents/{consent_id}"): FRONT, ("POST", "/consents/{consent_id}/paper"): FRONT,      # consent forms: test_consents
+    ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
     ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/statements"): {"frontdesk", "biller", "admin"},       # bills and receipts on paper: test_statements
     ("POST", "/statements"): {"frontdesk", "biller", "admin"},
@@ -255,8 +257,8 @@ PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify"), ("POST", 
 LINK = {("GET", "/imaging/content/{token}")}
 # An eye machine's own key, no person's sign-in. Tested in test_machine_pictures.
 MACHINE = {("POST", "/machine/pictures"), ("GET", "/machine/worklist")}
-# The tablet in a patient's hand: a code and the birthday, nobody's sign-in. Tested in test_tablet.
-TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done")}
+# The tablet in a patient's hand: a code and the birthday, nobody's sign-in. Tested in test_tablet and test_consents.
+TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question"), ("POST", "/tablet/here")}
 
 
 def routes():
@@ -271,7 +273,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form")})
 
 
 @pytest.fixture(scope="module")
@@ -352,11 +354,13 @@ def other(env, heads):
                                   "WHERE appointment_id = %s RETURNING action_id", (appt["appointment_id"],)).fetchone()[0])
         checkin = str(conn.execute("INSERT INTO tablet_checkins (clinic_id, patient_id, encounter_id, code_hash, answers, done_at) SELECT clinic_id, patient_id, encounter_id, 'x', '{\"contact\": {\"phone\": \"555-0199\"}}', now() FROM encounters "
                                    "WHERE encounter_id = %s RETURNING checkin_id", (open_eid,)).fetchone()[0])
+        consent = str(conn.execute("INSERT INTO consents (clinic_id, patient_id, encounter_id, form, eye, title, sheet, statement, example, doctor, asked_by) SELECT clinic_id, patient_id, encounter_id, 'slt', 'OD', 'SLT', 'x', 'x', true, 'x', provider_id FROM encounters "
+                                   "WHERE encounter_id = %s RETURNING consent_id", (open_eid,)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"surgery_id": surgery, "kind": "cataract", "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"surgery_id": surgery, "kind": "cataract", "form": "no such form", "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -409,6 +413,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/calls"): {"call_id": str(uuid.uuid4()), "said": "eye pain"},
         ("POST", "/patients/{patient_id}/calls/check"): {"said": "eye pain"},
         ("POST", "/calls/{call_id}/answer"): {"answer": "today"},
+        ("POST", "/patients/{patient_id}/consents"): {"form": "slt", "eye": "OD"}, ("POST", "/consents/{consent_id}/end"): {"kind": "not needed"},
         ("POST", "/patients/{patient_id}/history"): {"after": None, "said": {"operations_none": True}},
         ("POST", "/tablet-checkins/{checkin_id}/review"): {"keep": [], "state": "x"}, ("POST", "/tablet-checkins/{checkin_id}/contact"): {"keep": ["phone"], "state": "x"},
         ("POST", "/calls/{call_id}/mistake"): {"reason": "wrong chart"},

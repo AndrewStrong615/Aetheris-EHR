@@ -123,6 +123,8 @@ def full(env, h):
     assert c.post(f"/encounters/{eid}/tablet", headers=h["frontdesk"]).status_code in (200, 201)                                  # a code for the patient's own check-in
     assert c.put("/clinic/tablet", headers=h["admin"], json={"on": False}).status_code == 200
     assert c.post(f"/patients/{pid}/history", headers=h["technician"], json={"after": None, "said": {"family_none": True}}).status_code in (200, 201)
+    owner_rows(env, "INSERT INTO consents (clinic_id, patient_id, encounter_id, form, eye, title, sheet, statement, example, doctor, asked_by, signed_at, signed_how, recorded_by, patient_name) "
+               "SELECT clinic_id, patient_id, encounter_id, 'slt', 'OD', 'SLT', 'x', 'x', true, 'x', provider_id, now(), 'paper', provider_id, 'x' FROM encounters WHERE patient_id = %s LIMIT 1 RETURNING consent_id", pid)
     s = study(c, h, pid, encounter_id=eid)
     assert up(c, h, s["study_id"], PNG, "image/png", eye="OD").status_code in (200, 201)
     r = c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "No new blood.", "image_revision": 1})

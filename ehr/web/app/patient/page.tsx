@@ -13,6 +13,7 @@ import { SurgeryLine } from "@/components/Surgery";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
 import { ChartAccess } from "@/components/ChartAccess";
 import { History } from "@/components/checkin/History";
+import { Consents } from "@/components/consent/Consents";
 import { ChartLists, saidNone } from "@/components/ChartLists";
 import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorChart";
 import { ImagingPanel } from "@/components/Imaging";
@@ -142,6 +143,7 @@ export default function Chart() {
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
         {["technician", "admin"].includes(role() ?? "") && <div className="box"><History pid={id} onChange={load} /></div>}
         {role() !== "provider" && <SurgeryLine pid={id} lens={role() === "technician"} />}
+        {role() !== "biller" && <Consents pid={id} where="chart" />}
         {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={false} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={role() === "technician"} canRemove={role() === "admin"} /></div>}
         {tech && boxes}

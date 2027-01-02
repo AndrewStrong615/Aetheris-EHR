@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, lens_plan, lens_plan_routes, surgery
+from . import audit, auth, consent_forms, db, join_charts, lens_plan, lens_plan_routes, surgery
 from .main import FRONT, _task, app, asked, conn_for
 from .textcheck import required_text
 
@@ -48,6 +48,17 @@ def _holds(conn, pid) -> dict:
     return {**_lens(conn, pid), **lists, "no_allergies": bool((asked(conn, pid).get("allergies") or {}).get("known_none")), "tasks": tasks, "charts": lens_plan.charts(conn, pid)}
 
 
+def _consents(conn, pid, ops, today) -> dict:
+    """{surgery_id: {state, on, id, note}}: does a signed form cover this operation on its day? By the rules of the consent forms (consents.py), for the one operation there is a form for."""
+    from . import consents                                  # it is loaded after this module (main.py)
+    want = [s for s in ops if s["status"] == "planned" and s["kind"] in consent_forms.FORMS]
+    if not want or not consents._clinic(conn)["consent_forms"]:
+        return {}
+    found, given, mixed = audit.read(conn, "consents", consents.rows(conn, pid), "consent_id"), consents._treatments(conn, pid), bool(join_charts.mixed_up(conn, pid, "provider"))
+    said = lambda s: consent_forms.lines([{"form": s["kind"], "eye": s["eye"]}], found, given, max(today, s["planned_on"] or today), None, mixed)[0]      # noqa: E731
+    return {s["surgery_id"]: {k: x[k] for k in ("state", "on", "id", "note")} for s in want for x in [said(s)]}
+
+
 def _page(conn, pid, user) -> dict:
     who = conn.execute("SELECT patient_id, first_name, last_name, dob, phone, language, needs_interpreter FROM patients WHERE patient_id = %s", (pid,)).fetchone()
     if not who:
@@ -58,7 +69,8 @@ def _page(conn, pid, user) -> dict:
     notes = audit.read(conn, "operative_notes", conn.execute(NOTES + "WHERE n.patient_id = %s ORDER BY n.version DESC", (pid,)).fetchall(), "op_note_id") if ops and (medical or user["role"] == "biller") else []
     visits, today = _visits(conn, [s["surgery_id"] for s in ops]), db.today(conn)
     d = {**_holds(conn, pid), "surgeries": ops} if medical and any(s["status"] == "planned" for s in ops) else None
-    shown = [_shown(s, [n for n in notes if n["surgery_id"] == s["surgery_id"]], [v for v in visits if v["surgery_id"] == s["surgery_id"]], d) for s in ops]
+    forms = _consents(conn, pid, ops, today) if user["role"] in FRONT else {}
+    shown = [_shown(s, [n for n in notes if n["surgery_id"] == s["surgery_id"]], [v for v in visits if v["surgery_id"] == s["surgery_id"]], d) | {"consent": forms.get(s["surgery_id"])} for s in ops]
     out = {"patient": who, "today": today, "operations": sorted(shown, key=lambda s: (s["status"] != "planned", -(s["day"] or dt.date.max).toordinal() if s["status"] != "planned" else (s["day"] or dt.date.min).toordinal(), s["eye"])),
            "places": [r["place"] for r in conn.execute("SELECT place FROM surgeries WHERE place IS NOT NULL GROUP BY place ORDER BY count(*) DESC, place LIMIT 20").fetchall()]}
     if doctor:

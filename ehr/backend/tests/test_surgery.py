@@ -319,3 +319,26 @@ def test_any_order_of_steps_leaves_one_visit_for_each_time(env, h, seed):
         wrong = [v for v in live if v["status"] == "scheduled" and not (at and v["after_days"] in s["after_days"] and at < booked[str(v["recall_id"])] and abs((booked[str(v["recall_id"])] - at).days - v["after_days"]) <= surgery.grace(v["after_days"]))]
         told = [t for t in rows(env, "tasks", pid) if t["title"].startswith("Visits after the operation") and t["status"] == "open"]
         assert len(told) == bool(wrong), (seed, what, wrong, told)
+
+
+def test_the_consent_form_is_looked_up_for_the_day_and_the_eye_of_the_operation(env, h):
+    c = env["client"]
+    pid, eid = order(env, h)
+    assert op(env, h, pid)["consent"] is None, "the clinic does not use the forms"
+    c.put("/clinic/consents", headers=h["admin"], json={"on": True})
+    try:
+        assert op(env, h, pid)["consent"]["state"] == "missing"
+        form = lambda eye: c.post(f"/patients/{pid}/consents", headers=h["technician"], json={"form": "cataract", "eye": eye, "visit": eid})      # noqa: E731
+        sign = lambda: [c.post(f"/consents/{x['id']}/paper", headers=h["technician"]).status_code for x in c.get(f"/patients/{pid}/consents", headers=h["technician"]).json()["lines"] if x["state"] == "waiting"]      # noqa: E731
+        assert form("OD").status_code == 201 and sign() == [200]
+        s = op(env, h, pid)
+        assert s["consent"]["state"] == "missing" and "right eye only" in s["consent"]["note"]
+        assert form("OS").status_code == 201
+        assert op(env, h, pid)["consent"]["state"] == "missing", "asked for is not signed"
+        assert sign() == [200] and op(env, h, pid)["consent"]["state"] == "signed"
+        assert send(env, h, op(env, h, pid), "change", "frontdesk", planned_on=day(90)).status_code == 200 and op(env, h, pid)["consent"]["state"] == "signed"
+        assert send(env, h, op(env, h, pid), "change", "frontdesk", planned_on=day(91)).status_code == 200
+        late = op(env, h, pid)["consent"]
+        assert late["state"] == "missing" and "The last one is from" in late["note"], "on the day of the operation it is too old"
+    finally:
+        c.put("/clinic/consents", headers=h["admin"], json={"on": False})
