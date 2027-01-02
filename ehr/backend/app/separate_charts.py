@@ -206,6 +206,13 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         desk.append(f"Text message of {_on(conn, x['at'])} (\u201c{x['body']}\u201d): stands on {{kept}}.")
     from . import portal_messages      # it is built on the routes of main.py, which loads this file first
     portal_messages.separated(conn, (kept, other), at)
+    from . import feedback      # likewise
+    for x in feedback.separated(conn, (kept, other), at):
+        words = f" (\u201c{x['words']}\u201d)" if x["words"] else ""
+        desk.append(f"Answer of {_on(conn, x['answered_at'])} to our question about the visit of {_day(x['date_of_service'])}{words}: stands on {where[x['patient_id']]}.")
+    for x in since("offer_consents", "offer_id", "ended_at IS NULL"):
+        conn.execute("UPDATE offer_consents SET ended_at = now(), ended_by = %s WHERE offer_id = %s", (user["sub"], x["offer_id"]))
+        desk.append("A signed yes to offers by text was entered while the charts were one. It is taken back: look whose signature it is and enter it there.")
     for x in since("portal_messages", "message_id", "taken_back_at IS NULL"):
         desk.append(f"Message on the portal of {_on(conn, x['sent_at'])}, written by {'us' if x['sent_by'] else 'the patient'} (\u201c{x['words']}\u201d): stands on {{kept}}.")
     for x in next_time.separated(conn, (kept, other), at):

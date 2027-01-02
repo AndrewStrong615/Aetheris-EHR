@@ -33,9 +33,10 @@ import { BY_STAFF, seedOnline } from "@/lib/demo_online";
 import { brought, notCome, portalRoutes, seedPortal } from "@/lib/demo_portal";
 import { usualRows } from "@/lib/demo_usual";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
+import { feedbackOf, feedbackRoutes, mine as aboutFeedback, seedFeedback, type DemoFeedback } from "@/lib/demo_feedback";
 import { glassesRoutes, seedGlasses, type DemoGlasses } from "@/lib/demo_glasses";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; glasses?: DemoGlasses; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; glasses?: DemoGlasses; feedback?: DemoFeedback; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -332,8 +333,8 @@ function load(): Db {
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
   seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d), plan = seedPlan(d, uid, today(), (n) => addDays(-n).toISOString(), (n) => ymd(addDays(n))); seedStock(d, FOR_STOCK); const operated = seedSurgery(d, { uid, today: today(), day: (n) => ymd(addDays(n)), at: (n) => addDays(-n).toISOString(), doctor: USERS[0], technician: USERS[1] }); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
-  const came = seedPapers(d, paperHelp(d)), booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d)), home = seedPortal(d, uid, now()), pairs = seedGlasses(d, uid, today(), (n) => new Date(Date.now() - n * 864e5).toISOString()), online = seedOnline(d, uid, hoursOf(), PROVIDER);
-  if (pairs || home || online || booked || came || told || walter || plan || operated || lenses || more) save(d);
+  const came = seedPapers(d, paperHelp(d)), booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d)), home = seedPortal(d, uid, now()), pairs = seedGlasses(d, uid, today(), (n) => new Date(Date.now() - n * 864e5).toISOString()), online = seedOnline(d, uid, hoursOf(), PROVIDER), surveyed = seedFeedback(d, uid, (x) => addPatient(d!, x));
+  if (surveyed || pairs || home || online || booked || came || told || walter || plan || operated || lenses || more) save(d);
   return d;
 }
 /** A short mark of some rows: another mark, other rows (FNV, twice 32 bits). */
@@ -571,7 +572,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     prompt_version: "demo" }, clearinghouse: { name: "demo", environment: "test" }, erx: { live: false }, coding: "demo-2026.1 (demo subset, not authoritative)" };
   if (path === "/auth/mfa/enroll") return { secret: "DEMO-ANY-6-DIGITS", otpauth_uri: "#" };
   if (path === "/auth/mfa/verify") { if (!/^\d{6}$/.test(body.code)) fail("enter any 6 digits", 401); return { access_token: auth }; }
-  const tablet = p[0] === "tablet", me = tablet || p[0] === "portal" ? { sub: "", role: "" } : who(auth);      // a tablet is not signed in: what it may do stands below (backend/app/tablet.py)
+  const tablet = p[0] === "tablet", me = tablet || p[0] === "portal" || p[0] === "feedback" ? { sub: "", role: "" } : who(auth);      // a tablet is not signed in: what it may do stands below (backend/app/tablet.py)
   if (!me) fail("not signed in", 401);
   const role: string = me.role;
   if (path === "/auth/me") return { user_id: me.user_id, role, session_id: "demo", full_name: USERS.find((u) => u.role === role)?.full_name };   // Shell asks this on every page
@@ -645,6 +646,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (tasks.length) { save(db); met(await ask("met", {}, undefined, { tasks, allergies: [], problems: [], medications: lists(pid, true).medications }).catch(() => [])); }
     return done(x);
   };
+  const textsHere = (pid: string) => textsOf(db, TEXTS(db), role, "GET", ["patients", pid, "texts"], null, fail, () => save(db)) as Row;
+  const about1 = (pid: string): [Row, Row] => { const x = pat(pid); return [{ whole: wholeOf(x), patient: { first_name: x.first_name, last_name: x.last_name, dob: x.dob, sex: x.sex } },
+    { encounter_id: "none", patient_id: pid, first_name: x.first_name, last_name: x.last_name, dob: x.dob, provider_id: PROVIDER, date_of_service: today(), status: "queued", chief_complaint: null, signed_at: null, intake_done_at: null, created_at: now() }]; };
+  if (aboutFeedback(p, path)) return feedbackRoutes({ db: () => db, save: () => save(db), p, path, query: q, method, body, role, name: USERS.find((u) => u.user_id === me.sub)?.full_name ?? "", need, fail, uid, texts: textsHere, engine: (name, data, pid) => ask(name, data, undefined, ...about1(pid)) });      // "How was your visit?" and notices (backend/app/feedback.py)
   if (p[0] === "portal" || p[2] === "portal" || path === "/clinic/portal" || path === "/messages" || p[2] === "messages" || path === "/clinic/online-booking" || path === "/appointments/online") return portalRoutes({
     hours: hoursOf(), doctor: { id: PROVIDER, name: "Dr. Demo Provider" }, limit: (r) => waits(db, r)[1], injected: (r) => injected(db, r), desk: async (path, body) => { save(db); const r = await demoApi(path, "POST", body, tokenFor(USERS.find((u) => u.role === "frontdesk")!)); db = load(); return r; },      // a visit booked at home goes the front desk's way
     name: USERS.find((u) => u.user_id === me.sub)?.full_name ?? "", account: (pid) => account(db, pid), localIso, db: () => db, save: () => save(db), p, path, query: q, method, body, role, need, fail, uid, picture: (s) => ({ id: s.instance_id, eye: s.eye, src: fileOf(db, s.instance_id)! }),      // the patient's own page (backend/app/portal.py)
@@ -977,7 +982,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // texts before a visit
-  const texted = textsOf(db, TEXTS(db), role, method, p, body, fail, () => save(db)); if (texted !== undefined) return done(texted);
+  const texted = textsOf(db, TEXTS(db), role, method, p, body, fail, () => save(db)); if (texted !== undefined) return done(p[0] === "patients" && !p[3] ? { ...(texted as Row), ...feedbackOf(db, p[1]) } : texted);
 
   // scheduling
   const end = (a: Row) => Date.parse(a.starts_at) + (a.minutes ?? 20) * 6e4, alsoThen = (a: Row) => db.appointments.filter((x) => x !== a && x.appointment_id !== a.appointment_id && !["cancelled", "no-show", "left"].includes(x.status) && Date.parse(x.starts_at) < end(a) && Date.parse(a.starts_at) < end(x)).map((x) => withName(db, x));

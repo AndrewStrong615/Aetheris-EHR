@@ -54,6 +54,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (['frontdesk', 'biller', 'admin'].includes(role)) add(await g('/messages'), 'what a patient wrote on the portal', (x) => x.waits.length ? x.waits.map((m) => m.words) : ['Has not read our answer', x.unread.at(-1).words]);
     if (['frontdesk', 'admin'].includes(role)) add((await g('/documents')).papers.map((d) => ({ ...d, patient_id: d.patient?.patient_id ?? '+' + d.document_id })), 'a paper that came in', () => ['1 page']);
     if (['frontdesk', 'admin'].includes(role)) add((await g('/texts')).open, 'an answer to a reminder that a person has to read', (x) => ['Wrote:', x.said]);
+    if (['frontdesk', 'admin'].includes(role)) add(await g('/surveys'), 'what a patient answered after a visit', (x) => ['After the visit on', x.words]);
     if (['frontdesk', 'admin'].includes(role)) add(await g('/desk/insurance'), 'a plan that is not active before the visit', () => ['Insurance not active for the visit on']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);

@@ -154,6 +154,8 @@ def full(env, h):
         o.execute("INSERT INTO payment_plans (clinic_id, patient_id, total, monthly, first_on, visits, agreed_by, ended_at, ended_by, end_reason) SELECT clinic_id, patient_id, 12, 4, current_date, array[encounter_id], provider_id, now(), provider_id, 'paid at once' FROM encounters WHERE encounter_id = %s", (eid,))
         o.execute("INSERT INTO patient_statements (clinic_id, patient_id, amount, content, printed_by) SELECT p.clinic_id, patient_id, 12, '{}', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'biller' LIMIT 1", (pid,))
     with psycopg.connect(env["owner"]) as o:                      # a reminder by text: test_reminders.py
+        o.execute("INSERT INTO patient_surveys (clinic_id, patient_id, encounter_id, phone, key_hash, open_until) SELECT clinic_id, patient_id, encounter_id, '2145550123', sha256(encounter_id::text::bytea), now() FROM encounters WHERE encounter_id = %s", (eid,))
+        o.execute("INSERT INTO offer_consents (clinic_id, patient_id, phone, noted_by, ended_at, ended_by) SELECT clinic_id, patient_id, '2145550123', provider_id, now(), provider_id FROM encounters WHERE encounter_id = %s", (eid,))
         o.execute("INSERT INTO patient_texts (clinic_id, patient_id, way, phone, body, state, appointment_id, starts_at, named, words, step) SELECT clinic_id, patient_id, 'out', '2145550123', 'x', 'sent', appointment_id, starts_at, ARRAY[appointment_id], 'x', 1 FROM appointments WHERE patient_id = %s LIMIT 1", (pid,))
     done = owner_rows(env, "SELECT recall_id FROM recalls WHERE patient_id = %s", pid)[0]["recall_id"]
     assert c.post(f"/recalls/{done}/close", headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 200
