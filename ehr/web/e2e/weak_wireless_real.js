@@ -37,6 +37,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const person = async (first, x = {}) => (await api('/patients?confirm_new=true', { token: token.frontdesk, body: { first_name: first, last_name: last, dob: '1950-01-02', phone: '214-555-0133', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1', primary_care_name: 'Dr. Ina Kern', ...x } })).patient_id;
   const anna = await person('Anna'), bert = await person('Bert', { dob: '1961-03-04' });
   await api(`/patients/${anna}/surgeries`, { token: token.provider, body: { kind: 'cataract', eye: 'OS' } });
+  psql(`UPDATE clinics SET surgery_center = true WHERE clinic_id = (SELECT clinic_id FROM patients WHERE patient_id = '${anna}'); UPDATE surgeries SET planned_on = current_date WHERE patient_id = '${anna}'`); const day = `/surgery/day?id=${anna}&op=${psql(`SELECT surgery_id FROM surgeries WHERE patient_id = '${anna}'`)}`;      // its day in the clinic's own surgery center
   await api(`/patients/${anna}/allergies`, { token: token.technician, body: { substance: 'sulfa' } });
   const visit = async (id) => (await api('/encounters', { token: token.provider, body: { patient_id: id } })).encounter_id;
   const scan = async (id, encounter_id, seed) => { const s = await api(`/patients/${id}/imaging`, { token: token.technician, body: { kind: 'oct_macula', eye: 'OD', encounter_id, study_at: new Date().toISOString() } });
@@ -72,7 +73,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const differs = (a, b) => { const part = (x) => x.split(/(?<=[.:·])\s/); const A = part(a), B = part(b); return `gone: ${A.filter((x) => !B.includes(x)).join(' | ').slice(0, 500)}\nnew: ${B.filter((x) => !A.includes(x)).join(' | ').slice(0, 500)}`; };
   const becomes = async (page, want, ms) => { const end = Date.now() + ms; let got; do { got = await words(page); if (got === want) return ''; await sleep(200); } while (Date.now() < end); return differs(want, got); };
   const plan = {
-    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, `/lens?id=${anna}`, '/surgery', `/surgery?id=${anna}`],
+    provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, `/lens?id=${anna}`, '/surgery', `/surgery?id=${anna}`, day],
     technician: ['/patients', '/stock', `/intake?id=${open}`, `/patient?id=${anna}`, `/lens?id=${anna}&check=1`],
     frontdesk: ['/patients', '/glasses', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/estimate?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/patients'],

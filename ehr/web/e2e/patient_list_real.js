@@ -51,6 +51,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (['frontdesk', 'biller', 'admin'].includes(role)) { add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]); add(await g('/payment-plans/late'), 'a payment of a plan that did not come', () => ['A payment did not come']); }
     if (['frontdesk', 'admin', 'provider'].includes(role)) { const o = await g('/surgeries/open'), me = role === 'provider';
       add(o.rows.filter((x) => me ? x.surgeon === doc && x.planned_on && x.planned_on <= o.today : !x.planned_on), me ? 'an operation of today, or one whose note is missing' : 'an operation without a day', (x) => [me ? x.planned_on < o.today ? 'Operative note missing:' : 'Operation today:' : 'Operation to book:', x.called]); }
+    if (clinical) add((await g('/surgeries/open')).days.filter((x) => !x.home), 'somebody who is operated on today in our own surgery center', (x) => [x.called]);
     if (['frontdesk', 'biller', 'admin'].includes(role)) add(await g('/messages'), 'what a patient wrote on the portal', (x) => x.waits.length ? x.waits.map((m) => m.words) : ['Has not read our answer', x.unread.at(-1).words]);
     if (['frontdesk', 'admin'].includes(role)) add((await g('/documents')).papers.map((d) => ({ ...d, patient_id: d.patient?.patient_id ?? '+' + d.document_id })), 'a paper that came in', () => ['1 page']);
     if (['frontdesk', 'admin'].includes(role)) add((await g('/texts')).open, 'an answer to a reminder that a person has to read', (x) => ['Wrote:', x.said]);
@@ -98,6 +99,9 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     await book(clo, `${day(9)}T15:00:00Z`, 'check'); shut = (await api('/clinic/closures', { token: T.admin, body: [{ from_day: day(9), to_day: day(9), label: 'Painting' }] })).closures.find((c) => c.from_day === day(9)).closure_id;
     for (const [pid, eye] of [[una, 'OD'], [mia, 'OS']]) await api(`/patients/${pid}/surgeries`, { token: T.provider, body: { kind: 'cataract', eye } });
     sql(`UPDATE surgeries SET planned_on = current_date - 1 WHERE patient_id = ${lit(una)}`);
+    // our own surgery center: one is operated on today, one arrived yesterday and was never written down as gone home
+    sql(`UPDATE clinics SET surgery_center = true WHERE clinic_id = (SELECT clinic_id FROM patients WHERE patient_id = ${lit(una)})`); await api(`/patients/${per}/surgeries`, { token: T.provider, body: { kind: 'cataract', eye: 'OD' } }); sql(`UPDATE surgeries SET planned_on = current_date WHERE patient_id = ${lit(per)}`);
+    sql(`INSERT INTO surgery_entries (clinic_id, patient_id, surgery_id, day, part, content, recorded_by) SELECT clinic_id, patient_id, surgery_id, planned_on, 'arrival', '{"at": "08:00", "says": "OD", "marked": "OD"}', surgeon FROM surgeries WHERE patient_id = ${lit(una)}`);
     sql(`INSERT INTO patient_texts (clinic_id, patient_id, way, phone, body, state, read_as, result) SELECT clinic_id, patient_id, 'in', '2145550100', 'Can I come later that day?', 'open', 'other', 'desk' FROM patients WHERE patient_id = ${lit(sam)}`);
     sql(`INSERT INTO portal_messages (clinic_id, patient_id, message_id, about, words) SELECT clinic_id, patient_id, gen_random_uuid(), 'bill', 'Why do I owe this much?' FROM patients WHERE patient_id = ${lit(sam)}`);
     await someone('Mia', { dob: '1957-08-17', phone: '214-555-0177' });

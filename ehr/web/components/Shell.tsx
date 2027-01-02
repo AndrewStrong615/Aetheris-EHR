@@ -15,7 +15,7 @@ import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { people } from "@/lib/patientList";
-import { left, type OpenSurgeries } from "@/lib/surgery";
+import { surgeryWork, type OpenSurgeries } from "@/lib/surgery";
 import { tellLists } from "@/lib/useLists";
 import { ofWhom } from "@/lib/pictures";
 import { leaveWith } from "@/lib/assistant/handover";
@@ -137,7 +137,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
         one("unread", r === "provider", "/imaging/unread", keep("unread"));
         one("overlooked", r === "provider", "/tasks/overlooked", keep("overlooked"));
         one("approvals", (desk || r === "biller") && !DEMO, "/approvals", keep("approvals"));
-        one("surgeries", desk || r === "provider", "/surgeries/open", (x: OpenSurgeries) => { setLists((l) => ({ ...l, surgeries: x.rows.filter((s) => left(s, r, signedIn("sub"), x.today)) })); tellLists("surgeries", x); });
+        one("surgeries", desk || r === "provider" || r === "technician", "/surgeries/open", (x: OpenSurgeries) => { setLists((l) => ({ ...l, surgeries: surgeryWork(x, r, signedIn("sub")).map((w) => w.s) })); tellLists("surgeries", x); });
         one("arrivals", (r === "technician" || r === "provider") && !DEMO, "/arrivals", (x) => keep("arrivals")(x.waiting));
         one("papers", desk, "/documents", (x: Papers) => { setLists((l) => ({ ...l, papers: x.papers.map((d) => d.patient ?? { task_id: d.document_id }) })); tellLists("papers", x); });
         one("claims", has("/claims"), "/claims/count", (x) => setClaims(x.attention));

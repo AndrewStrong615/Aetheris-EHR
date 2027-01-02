@@ -27,6 +27,7 @@ function Lines() {
       <Reminders />
       <OnTablet /><OwnPage />
     <ConsentForms />
+    <SurgeryCenter />
     <Prices />
     <BillingRules />
     <GlassesShop />
@@ -126,6 +127,18 @@ function ConsentForms() {
         <label>Who approved this wording?<input maxLength={200} value={edit.approved_by} onChange={(e) => setEdit({ ...edit, approved_by: e.target.value })} /></label>
         <button type="button" className="primary" disabled={busy || edit.approved_by.trim().length < 3} onClick={() => void press(async () => { await api(`/consent-forms/${f.form}`, { method: "PUT", body: { sheet: edit.sheet, statement: edit.statement, approved_by: edit.approved_by } }); setEdit(null); }, "Saved. Forms signed before keep the words they were signed with.")}>Save this wording</button></div>}</details>)}
     <Msg m={m} />
+  </Setting>;
+}
+
+// the clinic operates in its own surgery center (app/surgery_day_routes): on or off. Off: nobody sees anything of it
+function SurgeryCenter() {
+  const [on, setOn] = useState<boolean | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/surgery-center").then((x) => { setOn(x.on); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const set = async (to: boolean) => { if (busy || to === on) return; setBusy(true); setM(null); try { setOn((await api("/clinic/surgery-center", { method: "PUT", body: { on: to } })).on); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <Setting id="surgery-center" name="Own surgery center" says={on === null ? null : on ? "On: nurse and anesthesia write the day of each operation." : "Off"} lost={lost} again={load}>
+    <span className="tray" role="group" aria-label="Own surgery center">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={on === x} disabled={busy || on === null} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
+    <p className="muted sm">For clinics that operate in their own rooms. On the day of an operation its row in the patient list leads to one page: arrival, anesthesia, time-out, in the room, going home. An anesthesiologist and a surgery center nurse should confirm the limits it warns at before it is used for real patients.</p>
   </Setting>;
 }
 
