@@ -371,6 +371,24 @@ def _inspect_dicom(data):
             "preview": preview, "preview_note": note}
 
 
+def bare(data) -> bytes:
+    """A photo with nothing but the picture in it, in the same format: what a camera writes beside it (EXIF, comments) can be a name or a place. Turned the way it was meant to stand."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            fmt, out = im.format, io.BytesIO()
+            flat = ImageOps.exif_transpose(im)
+            flat = flat if flat.mode in ("L", "RGB", *(("RGBA", "LA", "P", "1", "I;16") if fmt == "PNG" else ())) else flat.convert("RGB")
+            clean = Image.new(flat.mode, flat.size)
+            if flat.mode == "P":
+                clean.putpalette(flat.getpalette())
+            clean.paste(flat)
+            clean.save(out, fmt, **({"quality": 92} if fmt == "JPEG" else {}))
+        return out.getvalue()
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        raise Refused(f"not a readable image ({type(exc).__name__})") from None
+
+
 def _inspect_photo(data, kind):
     from PIL import Image, UnidentifiedImageError
     try:

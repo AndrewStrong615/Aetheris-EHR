@@ -12,6 +12,7 @@ import { Approvals } from "@/components/Approvals";
 import { SurgeryLine } from "@/components/Surgery";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
 import { ChartAccess } from "@/components/ChartAccess";
+import { PatientPortal } from "@/components/PatientPortal";
 import { History } from "@/components/checkin/History";
 import { PatientTexts } from "@/components/PatientTexts";
 import { Consents } from "@/components/consent/Consents";
@@ -148,6 +149,7 @@ export default function Chart() {
         {role() !== "provider" && <SurgeryLine pid={id} lens={role() === "technician"} />}
         {seesLenses() && <ContactLenses pid={id} boxed />}
         {role() !== "biller" && <Consents pid={id} where="chart" />}
+        {role() !== "biller" && <PatientPortal pid={id} />}
         {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={false} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={role() === "technician"} canRemove={role() === "admin"} /></div>}
         {tech && boxes}

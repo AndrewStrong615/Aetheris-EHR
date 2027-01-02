@@ -66,6 +66,8 @@ POLICY = {
     ("POST", "/patients/{patient_id}/texts/answer"): DESK, ("POST", "/appointments/{appointment_id}/confirm"): DESK, ("GET", "/clinic/reminders"): DESK, ("PUT", "/clinic/reminders"): {"admin"},
     ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
     ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
+    ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
+    ("POST", "/patients/{patient_id}/portal/end"): FRONT, ("POST", "/patients/{patient_id}/portal/release"): {"provider"}, ("POST", "/patients/{patient_id}/portal/hide"): {"provider"},
     ("GET", "/statements"): {"frontdesk", "biller", "admin"},       # bills and receipts on paper: test_statements
     ("POST", "/statements"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/statement"): {"frontdesk", "biller", "admin"},
@@ -278,6 +280,9 @@ LINK = {("GET", "/imaging/content/{token}")}
 MACHINE = {("POST", "/machine/pictures"), ("GET", "/machine/worklist")}
 # The tablet in a patient's hand: a code and the birthday, nobody's sign-in. Tested in test_tablet and test_consents.
 TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question"), ("POST", "/tablet/here")}
+# The patient's own page from home: a code, the birthday and a cookie of its own, nobody's sign-in. Tested in test_portal, also that its key opens none of the staff's routes.
+PORTAL = {("POST", "/portal/ask"), ("POST", "/portal/enter"), ("POST", "/portal/leave"), ("GET", "/portal/me"), ("GET", "/portal/summaries/{encounter_id}"), ("GET", "/portal/images/{instance_id}"),
+          ("POST", "/portal/form"), ("PUT", "/portal/form"), ("POST", "/portal/form/send")}
 
 
 def routes():
@@ -302,7 +307,7 @@ def heads(env):
 
 
 def test_policy_covers_every_route():
-    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION | LINK | MACHINE | TABLET
+    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION | LINK | MACHINE | TABLET | PORTAL
 
 
 def test_every_route_every_role(env, heads):
@@ -532,6 +537,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/payment-plans"): {"plan_id": str(uuid.uuid4()), "balance": 10, "monthly": 5, "first_on": str(dt.date.today())},
         ("POST", "/problems/{problem_id}/end"): {"outcome": "mistake", "reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
+        ("POST", "/patients/{patient_id}/portal"): {"to": "phone", "contact": "2145550100"}, ("POST", "/patients/{patient_id}/portal/hide"): {"study_id": str(uuid.uuid4()), "release_id": str(uuid.uuid4())},
+        ("POST", "/patients/{patient_id}/portal/release"): {"studies": [{"study_id": str(uuid.uuid4()), "image_revision": 1}]},
         ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
         ("POST", "/patients/{patient_id}/write-offs"): {"payment_id": "00000000-0000-4000-8000-000000000004", "amount": 5, "reason": "not mine", "claim_id": "00000000-0000-4000-8000-000000000005"},
         ("POST", "/claims/{claim_id}/bill-patient"): {"reason": "no insurance", "amount": 100, "not_insured": True},

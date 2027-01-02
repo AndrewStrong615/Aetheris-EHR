@@ -4,7 +4,7 @@ type Step = { when: string | null; times: number[] | null; how: string };
 type Row = { name: string; eye: string; how: string; ask: string | null; since: string | null; steps: Step[] | null };
 export type Schedule = { times: string[]; rows: Row[]; stop: string[]; elsewhere: string[]; last: string[] };
 
-export function DropSchedule({ c }: { c: any }) {
+export function DropSchedule({ c, home }: { c: any; home?: boolean }) {
   const s: Schedule = c.schedule;
   const course = s.rows.some((r) => r.steps?.some((x) => x.when)), wide = s.times.length + (course ? 1 : 0);      // the column "When" only where something changes after some days
   return <section className={course ? "drops course" : "drops"} data-testid="drop-schedule">
@@ -24,6 +24,6 @@ export function DropSchedule({ c }: { c: any }) {
     {s.stop.length > 0 && <p className="stopped"><b>Do not use any more: {s.stop.join("; ")}.</b></p>}
     {s.rows.length > 1 && <p>Wait at least 5 minutes between two different drops in the same eye.{s.last.length > 0 && ` Use ${s.last.join(" and ")} last, at least 10 minutes after the other drops.`}</p>}
     {s.elsewhere.length > 0 && <p>Not on this sheet: {s.elsewhere.join(", ")}. See the first page.</p>}
-    <p>If this sheet and what your doctor told you are not the same, ask us before you leave{c.phone ? <>, or call <b className="phone">{c.phone}</b></> : ""}.</p>
+    <p>If this sheet and what your doctor told you are not the same, {home ? "ask us first" : "ask us before you leave"}{c.phone ? <>{home ? ": " : ", or call "}<b className="phone">{c.phone}</b></> : ""}.</p>
   </section>;
 }

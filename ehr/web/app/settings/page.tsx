@@ -23,8 +23,8 @@ function Lines() {
   if (role() !== "admin") return <p className="muted">An administrator sets these.</p>;
   return <div className="card slip settings">
     {!DEMO && <><ClinicDetails /><ClinicHours /></>}
-    <Reminders />
-    <OnTablet />
+      <Reminders />
+      <OnTablet /><OwnPage />
     <ConsentForms />
     <Prices />
     <BillingRules />
@@ -55,6 +55,18 @@ function OnTablet() {
   return <Setting id="tablet" name="Patients check in on a tablet" says={on === null ? null : on ? "On: checking somebody in makes a code for the tablet." : "Off"} lost={lost} again={load}>
     <span className="tray" role="group" aria-label="Patients check in on a tablet">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={on === x} disabled={busy || on === null} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
     <p className="muted sm">On the tablet, open <b>{typeof location !== "undefined" && `${location.host}${link("/tablet")}`}</b> and do not sign in there. Lock the tablet to that one page before it goes to patients (iPad: Guided Access). The patient types the code from the patient list and the birthday, and sees only the own questions.</p>
+  </Setting>;
+}
+
+// the patients' own page from home (app/portal): on or off. Sign-in codes go through a stand-in until a real sender is connected, so a real clinic cannot switch it on yet
+function OwnPage() {
+  const [of, setOf] = useState<{ on: boolean; possible: boolean } | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/portal").then((x) => { setOf(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const set = async (to: boolean) => { if (busy || to === of?.on) return; setBusy(true); setM(null); try { setOf(await api("/clinic/portal", { method: "PUT", body: { on: to } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <Setting id="portal" name="Patient portal" says={of && (of.on ? "On: patients who were invited see their own page at home." : "Off")} warn={of?.on && "No real text or e-mail is sent: codes go to a test sender."} lost={lost} again={load}>
+    <span className="tray" role="group" aria-label="Patient portal">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={of?.on === x} disabled={busy || !of} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
+    <p className="muted sm">Patients open <b>{typeof location !== "undefined" && `${location.host}${link("/portal")}`}</b> and sign in with a code. They see their next visits, the take-home pages that were printed, and the scans a doctor released; before a visit they answer the check-in questions. The front desk invites each patient on the patient's page. Off signs everybody out at once.</p>
   </Setting>;
 }
 
