@@ -511,9 +511,9 @@ SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera(?!
             "periphery": r"periphery|retina", "pupils": r"pupils?|perrla|apd", "visual_fields": r"(?:visual )?fields?|cvf"}
 
 DX = {  # demo keyword -> ICD-10-CM by eye; the real coder is the LLM (or a person), re-checked in code
-    r"wet amd|exudative": ({"OD": "H35.3211", "OS": "H35.3221", "OU": "H35.3231"},
+    r"wet (?:amd|(?:age[- ]related )?macular degeneration)|(?<!non)(?<!non[- ])exudative (?:amd|(?:age[- ]related )?macular degeneration)": ({"OD": "H35.3211", "OS": "H35.3221", "OU": "H35.3231"},
                            "Exudative AMD with active choroidal neovascularization"),
-    r"cataract": ({"OD": "H25.11", "OS": "H25.12", "OU": "H25.13"}, "Age-related nuclear cataract"),
+    r"(?<!congenital )(?<!traumatic )(?<!secondary )(?<!after[- ])(?<!removal of )cataracts?\b(?!\s+(?:surg|extraction|operation|op\b|removal|phaco))": ({"OD": "H25.11", "OS": "H25.12", "OU": "H25.13"}, "Age-related nuclear cataract"),
     r"glaucoma": ({"OD": "H40.1110", "OS": "H40.1120", "OU": "H40.1130"}, "Primary open-angle glaucoma, stage unspecified"),
     r"dry eye": ({"OD": "H04.121", "OS": "H04.122", "OU": "H04.123"}, "Dry eye syndrome"),
     r"diabet": ({"NA": "E11.9", "OD": "E11.9", "OS": "E11.9", "OU": "E11.9"}, "Type 2 diabetes without complications"),
@@ -525,6 +525,61 @@ FOLLOW = re.compile(r"\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|
 
 _NOT_GIVEN = re.compile(r"\b(?:refus\w*|declin\w*|stopped|deferred|cancel\w*|hold off|on hold|denied|last (?:year|month|week|visit)|previous|ago|history|status post|s/p|if|recommend\w*|consider\w*|needs?|due|here for|"
                         r"every|prior auth\w*|order\w*|sample|elsewhere|did not help|respond\w*|failed|improved|resolved after|on (?:eylea|avastin|lucentis|vabysmo)|after (?:her|his|the|their) last|after \w+ injections|(?:from|near the|at the) intravitreal|(?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|gets|return \w+ for|tomorrow|to be (?:given|injected|done)|on \d+/\d+|post\W+(?:\w+\W+)?(?:injection|eylea|avastin|lucentis|vabysmo)|lids?)\b", re.IGNORECASE)
+
+
+def _eye_in_words(text: str) -> str | None:
+    """"cataract, right eye": the eye of a diagnosis said as people speak. Only when no other side is named and nothing else stands beside it ("worse right than left eye", "wet AMD with good vision in the left eye" name none); then the physician is asked as before."""
+    sides = {w.lower()[:2] for w in re.findall(r"\b(?:right|left|both|bilateral\w*)\b", text, re.IGNORECASE)}
+    if len(sides) != 1 or re.search(r"\b(?:with|and|but|than|vs|versus|other|fellow)\b", text, re.IGNORECASE) or not re.search(r"\b(?:right eye|left eye|both eyes|bilateral)\b", text, re.IGNORECASE):
+        return None
+    return {"ri": "OD", "le": "OS", "bo": "OU", "bi": "OU"}[sides.pop()]
+
+
+# An injection that was plainly given, in whole known words: "Vabysmo injection right eye given today, tolerated well". One other word (postponed, approved, planned, afraid of ...), or anything that may take the eye back, and no code is filed: the review asks.
+_GIVEN = re.compile(r"(?:(?:intravitreal|injections?|injected|eylea(?: hd)?|avastin|lucentis|vabysmo|aflibercept|bevacizumab|ranibizumab|faricimab|of|was|in|into|the|right eye|left eye|both eyes|given|done|performed|today|tolerated(?: it)? well|without (?:complications?|difficulty)|no complications?|uneventful(?:ly)?|and|at the slit lamp|under sterile technique)[\s,]*)+", re.IGNORECASE)
+_TAKEN_BACK = re.compile(r"\b(?:sorry|correct(?:ion|ed)|oops|wait|scratch|meant|mean|actually|rather|instead|no,|nope|wrong|not|strike|cancel\w*|reversed|other (?:eye|one))\b|\bno\b(?=,)", re.IGNORECASE)
+
+
+def _given_in_words(sent: str, after: list[str], others: list[str]) -> str | None:
+    said = re.sub(r"^\s*(?:procedures?|plan|treatment)\s*:\s*", "", sent, flags=re.IGNORECASE).strip(" .")
+    if not _GIVEN.fullmatch(said) or not re.search(r"\b(?:given|done|performed|today|injected)\b", said, re.IGNORECASE) or any(redness.into_the_eye(x) for x in others):      # two sentences with an injection: both eyes, or one is another day's
+        return None
+    eyes = {e.lower() for e in re.findall(r"right eye|left eye|both eyes", said, re.IGNORECASE)}
+    for s in after:      # up to the next heading another side belongs to this sentence; a correction counts wherever it is said
+        if _TAKEN_BACK.search(s):
+            return None
+    for s in after:
+        if re.match(r"\s*(?:assessment|impression|plan|diagnos[ie]s)\b", s, re.IGNORECASE):
+            break
+        if re.search(r"\b(?:right|left|both|OD|OS|OU)\b", s, re.IGNORECASE):
+            return None
+    return {"right eye": "OD", "left eye": "OS", "both eyes": "OU"}[eyes.pop()] if len(eyes) == 1 else None
+
+
+# The stage that stands directly at the word glaucoma ("moderate open-angle glaucoma OU", "glaucoma OU, moderate stage")
+_STAGE = re.compile(r"\b(mild|moderate|severe|advanced)(?:[- ]stage)? (?:(?:primary|chronic|bilateral|stable) )*(?:open[- ]angle )?glaucoma\b|\bglaucoma,?(?: (?:OU|OD|OS|both eyes|right eye|left eye)\b)?,? (mild|moderate|severe|advanced)(?: stage)?(?= *(?:[.,;]|$))", re.IGNORECASE)
+_STAGE_OPEN = re.compile(r"\b(?:closure|narrow|pigment\w*|exfoliat\w*|pseudoexfoliat\w*|(?:normal|low)[- ]tension|induced|uveitic|neovascular|secondary|congenital|juvenile|traumatic|suspects?|hypertension|now|previous\w*|was|were|from|until|progress\w*|worse\w*|last|ago|only|history|indeterminate|unspecified|early|end[- ]stage)\b", re.IGNORECASE)
+
+
+def _staged(dx: list, text: str) -> list:
+    """"Stage unspecified" on the claim though the stage was said. Only for ONE glaucoma code, with exactly one word of severity in the whole assessment, standing at the glaucoma; else it stays as it was, and the physician picks the code."""
+    heads = list(re.finditer(r"\b(?:assessment|impression)\s*:", text, re.IGNORECASE))
+    if len(heads) != 1:
+        return dx
+    part = re.split(r"\bplan\b", text[heads[0].end():], maxsplit=1, flags=re.IGNORECASE)[0]
+    stages = [(a or b).lower() for a, b in _STAGE.findall(part)]
+    if (len(stages) != 1 or len(re.findall(r"\b(?:mild|moderate|severe|advanced)\w*", part, re.IGNORECASE)) != 1 or len(re.findall(r"glaucoma", text, re.IGNORECASE)) != 1 or _STAGE_OPEN.search(part) or _TAKEN_BACK.search(text[heads[0].end():])
+            or len([d for d in dx if d.code.startswith("H40.11")]) != 1):
+        return dx
+    here = next((x for x in re.split(r"[.;]\s*", part) if "glaucoma" in x.lower()), "")
+    if len({w.lower()[:2] for w in re.findall(r"\b(?:right|left|both|bilateral|OD|OS|OU)\b", here, re.IGNORECASE)}) > 1:      # "glaucoma OU, severe in the left eye"
+        return dx
+    stage = {"mild": ("1", "mild"), "moderate": ("2", "moderate")}.get(stages[0], ("3", "severe"))
+    return [Diagnosis(code=d.code[:-1] + stage[0], description=f"Primary open-angle glaucoma, {stage[1]} stage", eye=d.eye) if d.code.startswith("H40.11") else d for d in dx]
+
+
+# "OCT nerve both eyes next visit", in whole: the review asks about it as an order. Every other sentence with an OCT keeps its line and its question
+_NEXT_TIME = re.compile(r"\s*(?:plan\s*:\s*)?(?:repeat |get |do )?oct(?: (?:of )?(?:the )?(?:macula|optic nerve|nerve|rnfl|retina))?,?(?: (?:od|os|ou|both eyes|right eye|left eye))? (?:at )?(?:the )?next (?:visit|time)[\s.]*", re.IGNORECASE)
 
 
 def _needle_side(sent: str, side: str | None) -> str | None:
@@ -574,12 +629,14 @@ def _mock(text):
             kind = "referral" if re.search(r"\brefer", low) else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
             orders.append(Order(kind=kind, title=s, eye=side or order_eye.named(s, said[n + 1:], said[:n])))
             continue
-        if redness.into_the_eye(s) and not _NOT_GIVEN.search(s) and (side := _needle_side(s, side)):          # not "conjunctiva OD 3 plus injection": that is a red eye
+        if redness.into_the_eye(s) and not _NOT_GIVEN.search(s) and (side := _needle_side(s, side) if side else _given_in_words(s, said[n + 1:], [x for i, x in enumerate(said) if i != n])):          # not "conjunctiva OD 3 plus injection": that is a red eye
             shot = Code(code="67028", description="Intravitreal injection", modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]])
             if shot not in procs:
                 procs.append(shot)
             continue
         if test_results.not_here(s) and re.search(r"\boct\b|fundus photo", low):      # an OCT from another clinic is not on our claim
+            continue
+        if _NEXT_TIME.fullmatch(s):
             continue
         if re.search(r"\boct\b", low):
             nerve = re.search(r"nerve|rnfl|glaucoma", low)
@@ -612,7 +669,7 @@ def _mock(text):
                 break
     for clause in re.split(r"[.,;]\s*|\bexcept\b", text):          # diagnoses, clause by clause so each keeps its eye
         eye = re.search(r"\b(OD|OS|OU)\b", clause, re.IGNORECASE)
-        side = eye.group(1).upper() if eye else None
+        side = eye.group(1).upper() if eye else _eye_in_words(clause)
         for pat, (codes, desc) in DX.items():
             if re.search(pat, clause, re.IGNORECASE) and (side or "NA" in codes) and not HEDGE.search(clause):
                 code = codes[side or "NA"]
@@ -624,5 +681,5 @@ def _mock(text):
     visit = "92014" if elements >= 6 else "92012"
     return ScribeResult(findings=Exam(**exam), billing=Billing(
         visit_code=Code(code=visit, description="Eye exam, established patient", modifiers=[]),
-        procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[]),
+        procedures=procs, diagnostics=diags, icd10_codes=_staged(dx, text), ncci_flags=[]),
         evidence=ev, medications=meds, orders=orders, follow_up=follow)

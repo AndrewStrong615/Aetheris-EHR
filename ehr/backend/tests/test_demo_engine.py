@@ -127,7 +127,7 @@ def next_visit(a, pid):
             **{k: [[m["name"], m["eye"], m["sig"]] for m in c[k]] for k in ("medications", "stopped_medications")}, "problems": [[p["code"], p["eye"]] for p in c["problems"]]}
 
 
-LEFT_OUT = re.compile(r"^(Which drug was given|Drug given|The drug|No drug)|letter to|\bJ\d{4}\b", re.I)      # reasons and tasks about billing the injected drug itself, and letters
+LEFT_OUT = re.compile(r"^(Which drug was given|Drug given|The drug|No drug)|letter to|\bJ\d{4}\b|say how the injected drug is billed", re.I)      # reasons and tasks about billing the injected drug itself, and letters
 
 
 def plain(x, key=""):
