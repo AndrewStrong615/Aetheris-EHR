@@ -53,7 +53,7 @@ function OfPatient({ pid }: { pid: string }) {
       {d.operations.map((s) => { const on = open === s.surgery_id, flip = () => { if (ask()) { setOpen(on ? null : s.surgery_id); setMsg(""); } };
         return <section key={s.surgery_id} className={"box op of-" + s.eye.toLowerCase()} data-testid="operation" data-status={s.status} data-eye={s.eye}>
           <div className="ophead" onClick={onRow(flip)}><h2>{s.name}, <Eye eye={s.eye} /></h2><span className="state">{state(s, d.today)}</span><Arrow open={on} of={s.called} flip={flip} /></div>
-          {on && <One key={`${s.surgery_id} ${s.status}`} s={s} d={d} done={done} load={load} print={(n) => print(<NotePaper n={n} s={s} p={p} />)} />}</section>; })}
+          {on && <One s={s} d={d} done={done} load={load} print={(n) => print(<NotePaper n={n} s={s} p={p} />)} />}</section>; })}
       <p className="foot muted">Nothing is sent or billed from here. <a href={link("/surgery")}>All planned operations</a></p>
     </div>{paper}</Shell>;
 }
@@ -77,6 +77,8 @@ function PlanOne({ d, pid, close, done }: { d: Surgeries; pid: string; close: ()
     <div className="acts2"><button className="primary" disabled={busy || !kind || !eye || kind === "other" && name.trim().length < 3}>{busy ? "Saving..." : "Plan it"}</button><Word act={{ label: "Cancel", run: close, off: busy }} /></div></form>;
 }
 
+/** Does the front desk have a visit after this operation on its list now? */
+const toBook = (x: Surgeries, s: Operation) => x.operations.find((y) => y.surgery_id === s.surgery_id)?.visits.some((v) => v.status === "due");
 const ANESTHESIA = [["topical", "Topical"], ["block", "Block"], ["sedation", "Sedation"], ["general", "General"]] as const;
 function One({ s, d, done, load, print }: { s: Operation; d: Surgeries; done: (x: Surgeries, said: string) => void; load: () => Promise<unknown>; print: (n: OpNote) => void }) {
   const doctor = role() === "provider", planned = s.status === "planned", mine = doctor && s.surgeon === claim("sub"), tech = role() === "technician";
@@ -92,7 +94,7 @@ function One({ s, d, done, load, print }: { s: Operation; d: Surgeries; done: (x
     setBusy(false); };
   const days = visits.split(/[\s,;]+/).filter(Boolean).map(Number), daysOk = days.length <= 6 && days.every((n) => Number.isInteger(n) && n >= 1 && n <= 365);
   const write = planned && mine && (!s.planned_on || s.planned_on <= d.today), n = s.note;
-  if (form === "note" || form === "fix") return <WriteNote s={s} d={d} fix={form === "fix"} close={() => setForm("")} load={load} saved={(x) => { setForm(""); done(x, form === "fix" ? "The correction is signed. The biller is told." : "The operative note is signed. The visits afterwards are with the front desk, the bill with the biller."); }} />;
+  if (form === "note" || form === "fix") return <WriteNote s={s} d={d} fix={form === "fix"} close={() => setForm("")} load={load} saved={(x) => { setForm(""); done(x, form === "fix" ? "The correction is signed. The biller is told." : `The operative note is signed. The biller is told.${toBook(x, s) ? " The front desk books the visits afterwards." : ""}`); }} />;
   return <div className="opbody">
     {err && <p className="bad" role="alert">{err}</p>}
     {planned && <>
@@ -146,6 +148,6 @@ function AllPlanned() {
   return <Shell crumb={<b>Surgery</b>}><div className="surg calm"><div className="ph"><div><h1>Planned operations</h1><p className="muted">{d.rows.length || "None"}{d.rows.length > 0 && " planned"}</p></div></div>{again}
     {keys.map((k) => <section key={k} className="box op day" data-testid="surgery-day"><h2>{k ? <>{dayName(k)} <span className={k < d.today ? "bad" : "muted"}>{away(d.today, k)}{k < d.today && ", no operative note"}</span></> : <>No day yet</>}</h2>
       {groups.get(k)!.map((s) => <div key={s.surgery_id} className="oprow"><a href={link(`/surgery?id=${s.patient_id}&op=${s.surgery_id}`)}>{s.last_name}, {s.first_name}</a>
-        <span>{s.name}, <Eye eye={s.eye} /></span><span className="muted">{[s.surgeon_name, s.place, s.kind === "cataract" && s.lens?.state === "stands" && lensWords(s.lens)].filter(Boolean).join(" · ")}{s.kind === "cataract" && s.lens && s.lens.state !== "stands" && <span className="warn"> · {lensWords(s.lens)}</span>}</span></div>)}</section>)}
+        <span>{s.name}, <Eye eye={s.eye} /></span><span className="muted">{[s.surgeon_name, s.place, s.lens?.state === "stands" && lensWords(s.lens)].filter(Boolean).join(" · ")}{s.lens && s.lens.state !== "stands" && <span className="warn"> · {lensWords(s.lens)}</span>}</span></div>)}</section>)}
   </div></Shell>;
 }

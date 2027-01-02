@@ -194,11 +194,9 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"A lens box ({c['model']}, {c['eye']}) was compared with the plan on {_on(conn, c['checked_at'])}: stands on {{kept}}.")
     for s in since("surgeries", "surgery_id", "encounter_id IS NULL AND status <> 'off'"):
         clinical.append(f"Operation {surgery.called(s)} ({'operative note signed' if s['status'] == 'done' else 'planned'}), entered on {_on(conn, s['created_at'])}: stands on {{kept}}. Ask the surgeon whose it is.")
-    # an operation goes where the visit goes that ordered it, and so does what its note had put on the list of treatments
-    for t in conn.execute("SELECT t.*, s.patient_id AS whose FROM treatments t JOIN surgeries s USING (surgery_id, clinic_id) WHERE t.patient_id = ANY(%s) AND s.patient_id = ANY(%s) AND s.patient_id <> t.patient_id AND t.removed_at IS NULL", ([kept, other], [kept, other])).fetchall():
-        conn.execute("UPDATE treatments SET removed_at = now(), removed_by = %s, removed_reason = 'it was another person''s: two charts had been joined by mistake' WHERE treatment_id = %s", (user["sub"], t["treatment_id"]))
-        conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, done_on, source, recorded_by, surgery_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s)", (t["whose"], t["name"], t["eye"], t["done_on"], t["source"], t["recorded_by"], t["surgery_id"]))
-        clinical.append(f"Operation {t['name']}{_eye(t)} of {_day(t['done_on'])}: stands on {where[t['whose']]}, with its operative note.")
+    # its note, its visits afterwards, its treatment and its tasks have gone with it (migration 075)
+    for x in conn.execute("SELECT * FROM surgeries WHERE patient_id = %s AND (changed_at > %s OR created_at > %s) AND status <> 'off' ORDER BY created_at, eye", (other, at, at)).fetchall():
+        clinical.append(f"Operation {surgery.called(x)} ({'operative note signed' if x['status'] == 'done' else 'planned'}): stands on {{other}}, with everything written about it.")
     for x in since("patient_histories", "history_id", "encounter_id IS NULL"):
         clinical.append(f"History written on {_on(conn, x['recorded_at'])} ({'; '.join(': '.join(y) for y in checkin_answers.lines(x['said'])) or 'nothing in it'}): stands on {{kept}}. Ask both patients.")
     for x in since("patient_calls", "call_id"):

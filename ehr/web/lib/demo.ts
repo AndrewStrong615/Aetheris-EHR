@@ -19,7 +19,7 @@ import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 import { askGeneral, consentData, liveCode, openForms, seedConsents, visitHere, type DemoConsents } from "./demo_consents";
-import { isOperation, KEYS, putRow, seedSurgery, surgData } from "./demo_surgery";
+import { isOperation, KEYS, notNeeded, putRow, seedSurgery, surgData } from "./demo_surgery";
 import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStock, shelf, type DemoStock } from "./demo_stock";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
   "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; stock?: DemoStock; consents?: DemoConsents; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
@@ -358,6 +358,9 @@ function tabletAt(db: Db, eid: string | null): Row | null {
 
 // ---- what backend/app is told about one visit (demo_engine/bridge.py: Db) ----
 const tasksOf = (db: Db, pid: string) => db.tasks.filter((t) => t.patient_id === pid).sort(newest).map((t) => ({ ...t, created_at: localIso(t.created_at) }));
+/** The notes for the next visit as the drug checks read them (next_time.spoken). */
+const saidNext = (db: Db, pid: string, here?: string) => (db.next ?? []).filter((n) => n.patient_id === pid && n.end_kind !== "taken back").map((n) => ({ words: n.words, here: n.encounter_id === here,
+  counts: !n.ended_at || (n.end_kind === "done" && db.encounters.some((x) => x.patient_id === pid && ["queued", "in-progress"].includes(x.status) && x.created_at <= n.ended_at)) }));
 /** What was moved from a visit to another patient's in the last day (backend/app/wrong_chart.py). */
 const awayOf = (db: Db, ...ids: string[]) => Object.fromEntries(ids.map((id) => { const a = db.away?.[id]; return [id, a && Date.parse(a.at) > Date.now() - 864e5 ? a.gone : []]; }));
 const lastVersion = (db: Db, id: string) => Math.max(0, db.moved?.[id]?.version ?? 0, ...db.notes.filter((n) => n.encounter_id === id).map((n) => n.version));
@@ -368,8 +371,7 @@ function visitOf(db: Db, e: Row, user: string) {
   const names = (k: string) => [...new Set([pt[k], ...before.map((c: Row) => c[k])])].join("\n");
   const notes = db.notes.filter((x) => x.encounter_id === e.encounter_id), draft = notes.filter((x) => x.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
   return { today: today(), user, encounter: { ...e, first_name: names("first_name"), last_name: names("last_name"), dob: pt.dob }, patient: { first_name: pt.first_name, last_name: pt.last_name, dob: pt.dob, phone: pt.phone, sex: pt.sex ?? null }, corrections: before,
-    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: tasksOf(db, pid), next_time: (db.next ?? []).filter((n) => n.patient_id === pid && n.end_kind !== "taken back").map((n) => ({ words: n.words, here: n.encounter_id === e.encounter_id,
-      counts: !n.ended_at || (n.end_kind === "done" && db.encounters.some((x) => x.patient_id === pid && ["queued", "in-progress"].includes(x.status) && x.created_at <= n.ended_at)) })),
+    findings: db.findings[e.encounter_id] ?? null, allergies: of(db.allergies).reverse(), medications: of(db.medications, "active"), problems: of(db.problems, "active"), recalls: of(db.recalls), tasks: tasksOf(db, pid), next_time: saidNext(db, pid, e.encounter_id),
     tablets: tabletsOf(db, pid), histories: historiesOf(db, pid),
     // for "exam unchanged" (backend/app/unchanged.py: history)
     exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
@@ -555,7 +557,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   /** Consent forms: every route is the server's own (bridge.py: _consents). pid and e: whose, and at which visit. */
   const consent = (what: string, more: Row = {}, pid?: string, e?: Row | null, tab?: Row) => ask("consents", { do: what, role, patient: pid, ...more }, undefined, { ...(e ? visitOf(db, enc(e.encounter_id), me.sub) : { patient: pid ? pat(pid) : {} }), consent: { ...consentData(db, pid ?? "", e ?? null, localIso, USERS), tablet: tab && { ...timed(tab), dob: pat(tab.patient_id).dob } } });
   /** Operations and lens plans: every route is the server's own (bridge.py: _surgeries). */
-  const operate = (what: string, more: Row = {}, pid?: string) => ask("surgery", { do: what, role, patient: pid, ...more }, undefined, { ...(pid ? { ...lists(pid, true), patient: pat(pid) } : { allergies: [], medications: [], problems: [], asked: {}, patient: {} }), consent: consentData(db, pid ?? "", null, localIso, USERS), surg: surgData(db, USERS, localIso) });
+  const operate = (what: string, more: Row = {}, pid?: string) => ask("surgery", { do: what, role, patient: pid, ...more }, undefined, { ...(pid ? { ...lists(pid, true), tasks: tasksOf(db, pid), tablets: tabletsOf(db, pid), next_time: saidNext(db, pid), patient: pat(pid) } : { allergies: [], medications: [], problems: [], asked: {}, patient: {} }), consent: consentData(db, pid ?? "", null, localIso, USERS), surg: surgData(db, USERS, localIso) });
   const met = (ids: string[]) => db.tasks.filter((t) => ids.includes(t.task_id)).forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: t.title.endsWith(ASK_MEDS) ? "the medication list says so now" : "recorded on the chart" }));
   /** The medication list was changed: the reminder to check it is over when the list says all that was said (the server's words decide). */
   const medsDone = async (pid: string, x: Row) => {
@@ -922,7 +924,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (body.status === "left" && a.encounter_id) { await tabletEnd(enc(a.encounter_id)); a = booked(); nobodySeen(db, a.encounter_id); }
     // As the API: a missed or cancelled appointment goes on the follow-up list.
     const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
-    if (r) { r.status = "due"; lateOver(r); }
+    if (r) { r.status = "due"; lateOver(r); notNeeded(db, r, me.sub); }
     else { a.recall_id = uid(); db.recalls.push({ recall_id: a.recall_id, patient_id: a.patient_id, encounter_id: null, due_on: ymd(new Date(a.starts_at)), reason: a.reason ?? "missed appointment", status: "due", created_at: now() }); }
     return done(Object.assign(a, { status: body.status }));
   }
@@ -1182,7 +1184,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));
     db.recalls.filter((r) => fulfilled.includes(r.recall_id)).forEach(lateOver);
     const from = db.appointments.find((a) => a.encounter_id === p[1] && a.status === "checked-in")?.recall_id;   // booked from it, left open: book again
-    db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => { r.status = "due"; lateOver(r); });
+    db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => { r.status = "due"; lateOver(r); notNeeded(db, r, me.sub); });
     for (const [title, words, ask] of x.reminders as string[][]) {
       const old = db.tasks.filter((t) => t.patient_id === pid && t.role === "technician" && t.title === title && t.status === "open");
       for (const t of old) t.detail = [t.detail, `Said again on ${today()}: “${words}”`].filter(Boolean).join("\n");

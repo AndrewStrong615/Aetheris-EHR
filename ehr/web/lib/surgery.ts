@@ -4,6 +4,7 @@ import { dateWords } from "./time.ts";
 
 export type OpenSurgery = { surgery_id: string; patient_id: string; first_name: string; last_name: string; dob: string; phone: string | null; language?: string | null; needs_interpreter?: boolean | null; eye: "OD" | "OS"; kind: string; name: string; called: string;
   wanted_by: string | null; planned_on: string | null; place: string | null; surgeon: string; surgeon_name: string; surgeon_gone: boolean; rev: number; ordered_on: string; lens: { state: string; label?: string | null } | null };
+/* lens: null = an operation without one */
 export type OpenSurgeries = { today: string; rows: OpenSurgery[] };
 export type Left = { what: "book" | "note" | "today" | "lens" | "noday"; text: string; sub: string; hot: boolean };
 
@@ -22,9 +23,9 @@ export function left(s: OpenSurgery, role: string | null, me: string | null, tod
   if (role !== "provider" || s.surgeon !== me && !s.surgeon_gone) return null;
   const gone = s.surgeon_gone ? `${s.surgeon_name} can no longer sign` : "", sub = (...x: string[]) => [...x, gone].filter(Boolean).join(" · ");
   if (!s.planned_on) return late || daysFrom(s.ordered_on, today) >= SLOW ? { what: "noday", text: `No day yet: ${s.called}`, sub: sub(by, `ordered ${dateWords(s.ordered_on)}`), hot: late } : null;
-  if (s.planned_on === today) return { what: "today", text: `Operation today: ${s.called}`, sub: sub(s.place ?? "", s.kind === "cataract" ? lensWords(s.lens) : ""), hot: false };
+  if (s.planned_on === today) return { what: "today", text: `Operation today: ${s.called}`, sub: sub(s.place ?? "", lensWords(s.lens)), hot: false };
   if (s.planned_on < today) return { what: "note", text: `Operative note missing: ${s.called}`, sub: sub(`planned for ${dateWords(s.planned_on)}`), hot: true };
-  if (s.kind === "cataract" && s.lens?.state !== "stands" && daysFrom(today, s.planned_on) <= NEAR) return { what: "lens", text: `No lens planned: ${s.called}`, sub: sub(`operation ${dayName(s.planned_on)}`), hot: daysFrom(today, s.planned_on) <= 2 };
+  if (s.lens && s.lens.state !== "stands" && daysFrom(today, s.planned_on) <= NEAR) return { what: "lens", text: `No lens planned: ${s.called}`, sub: sub(`operation ${dayName(s.planned_on)}`), hot: daysFrom(today, s.planned_on) <= 2 };
   return null;
 }
 export const lensWords = (x: OpenSurgery["lens"]) => (!x ? "" : x.state === "stands" ? `lens ${x.label}` : x.state === "none" ? "no lens planned" : "the lens plan does not count any more");

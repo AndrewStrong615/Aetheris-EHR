@@ -54,6 +54,9 @@ CREATE INDEX operative_notes_patient ON operative_notes (patient_id);
 -- a follow-up that belongs to an operation: it moves with its day
 ALTER TABLE recalls ADD COLUMN surgery_id uuid REFERENCES surgeries (surgery_id), ADD COLUMN after_days int CHECK (after_days BETWEEN 1 AND 730);
 CREATE INDEX recalls_surgery ON recalls (surgery_id) WHERE surgery_id IS NOT NULL;
+-- a task about one operation ends with it
+ALTER TABLE tasks ADD COLUMN surgery_id uuid REFERENCES surgeries (surgery_id);
+CREATE INDEX tasks_surgery ON tasks (surgery_id) WHERE surgery_id IS NOT NULL;
 -- a treatment that an operative note put on the chart
 ALTER TABLE treatments ADD COLUMN surgery_id uuid REFERENCES surgeries (surgery_id);
 
@@ -87,3 +90,21 @@ BEGIN
   END LOOP;
 END $$;
 GRANT UPDATE (name, wanted_by, planned_on, place, anesthesia, surgeon, after_days, status, off_reason, charts, rev, changed_by, changed_at) ON surgeries TO ehr_app;
+
+-- Charts joined by mistake and separated again (048): the operative note, the visits afterwards, the treatment and the tasks go where their operation goes, also of one that no visit ordered.
+DO $do$
+DECLARE def text := pg_get_functiondef('chart_separate(uuid, text)'::regprocedure); part text[];
+        op text := 'x.surgery_id IN (SELECT surgery_id FROM surgeries WHERE encounter_id = ANY($4) OR surgery_id::text IN (SELECT jsonb_array_elements_text($6 -> ''''surgeries'''')))';
+BEGIN
+  FOREACH part SLICE 1 IN ARRAY ARRAY[
+    ['WHEN ''tasks'' THEN ''', 'WHEN ''tasks'' THEN ''' || op || ' OR '],
+    ['WHEN ''recalls'' THEN ''', 'WHEN ''recalls'' THEN ''' || op || ' OR '],
+    ['SELECT recall_id FROM recalls WHERE encounter_id = ANY($4) OR ', 'SELECT x.recall_id FROM recalls x WHERE x.encounter_id = ANY($4) OR ' || op || ' OR x.'],
+    ['ELSE CASE WHEN t.by_visit THEN', 'WHEN ''operative_notes'' THEN ''' || op || '''
+                     WHEN ''treatments'' THEN ''x.encounter_id = ANY($4) OR ' || op || '''
+                     ELSE CASE WHEN t.by_visit THEN']] LOOP
+    IF strpos(def, part[1]) = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 075 again'; END IF;
+    def := replace(def, part[1], part[2]);
+  END LOOP;
+  EXECUTE def;
+END $do$;

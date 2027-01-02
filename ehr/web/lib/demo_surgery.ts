@@ -1,6 +1,6 @@
 // The demo's operations and lens plans: only the rows. Every rule and every sentence is the server's own code (backend/app/surgery_routes.py, lens_plan_routes.py through demo_engine/bridge.py).
 type Row = Record<string, any>;
-type Db = { surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; treatments?: Row[]; recalls: Row[]; tasks: Row[]; appointments: Row[]; encounters: Row[]; notes: Row[]; patients: Row[]; findings: Record<string, Row> };
+type Db = { surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; treatments?: Row[]; medications?: Row[]; recalls: Row[]; tasks: Row[]; appointments: Row[]; encounters: Row[]; notes: Row[]; patients: Row[]; findings: Record<string, Row> };
 type User = { user_id: string; full_name: string };
 /** The tables the server's code may write to, with the name of their number. */
 export const KEYS = { surgeries: "surgery_id", operative_notes: "op_note_id", lens_plans: "plan_id", lens_checks: "check_id", recalls: "recall_id", tasks: "task_id", treatments: "treatment_id", medications: "med_id" } as const;
@@ -19,7 +19,7 @@ export function surgData(db: Db, users: User[], localIso: (s: string) => string)
   const visits: Record<string, string[]> = {};
   for (const e of db.encounters) if (e.status !== "cancelled") (visits[e.patient_id] ??= []).push(e.encounter_id);
   return {
-    surgeries: timed(db.surgeries), operative_notes: timed(db.operative_notes), lens_plans: timed(db.lens_plans), lens_checks: timed(db.lens_checks), recalls: timed(db.recalls), tasks: timed(db.tasks),
+    surgeries: timed(db.surgeries), stopped: timed(db.medications?.filter((m) => m.status !== "active" && !m.mistake && !m.replaced_by)), operative_notes: timed(db.operative_notes), lens_plans: timed(db.lens_plans), lens_checks: timed(db.lens_checks), recalls: timed(db.recalls), tasks: timed(db.tasks),
     treatments: timed(db.treatments).map((t) => ({ code: null, encounter_id: null, removed_at: null, surgery_id: null, ...t })), appointments: timed(db.appointments), users: Object.fromEntries(users.map((u) => [u.user_id, u.full_name])),
     people: Object.fromEntries(db.patients.map((p) => [p.patient_id, { phone: null, language: null, needs_interpreter: null, ...p }])), visits, seen: Object.fromEntries(db.encounters.map((e) => [e.encounter_id, e.date_of_service])),
     exams: signed.map((e) => { const f = db.findings[e.encounter_id] ?? {}; return { encounter_id: e.encounter_id, patient_id: e.patient_id, provider_id: e.provider_id, date_of_service: e.date_of_service, lens_od: f.lens_od ?? null, lens_os: f.lens_os ?? null, text: [f.assessment_text, f.plan_text].filter((x) => x != null).join("\n") }; }),
@@ -29,6 +29,13 @@ export function surgData(db: Db, users: User[], localIso: (s: string) => string)
 
 /** The order of a visit that is planned as an operation: the staff see that row instead (surgery_routes.PLANNED). */
 export const isOperation = (db: Db, t: Row) => (db.surgeries ?? []).some((s) => s.task_id === t.task_id && s.status === "planned");
+
+/** As surgery_routes.not_needed: a booking has ended, and nobody has to book that visit again when its operation was called off, has no day, or does not want it any more. */
+export function notNeeded(db: Db, r: Row, by: string) {
+  const s = r.surgery_id && db.surgeries?.find((x) => x.surgery_id === r.surgery_id);
+  if (s && r.status === "due" && !r.reason.includes(". Also: ") && (s.status === "off" || !s.planned_on || !s.after_days.includes(r.after_days)))
+    Object.assign(r, { status: "closed", closed_reason: "the operation was called off or changed, and this visit is not needed", done_at: new Date().toISOString(), done_by: by });
+}
 
 type Help = { uid: () => string; day: (n: number) => string; at: (n: number) => string; doctor: User; technician: User; today: string };
 const PHACO = `After a time-out the eye was prepped with povidone-iodine and draped, and a lid speculum was placed. Paracentesis, intracameral lidocaine and viscoelastic.

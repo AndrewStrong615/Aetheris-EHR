@@ -117,6 +117,7 @@ class Signable(Exception):
 
 TASK = dict.fromkeys(("encounter_id", "eye", "due_on", "detail", "resolution", "done_at", "done_by", "call_id", "refill_of", "refill_off", "news")) | {"urgent": False, "cancel_at_pharmacy": False}
 USE = dict.fromkeys(("use_kind", "use_words", "use_on", "use_by", "use_encounter"))      # what the patient said about using a listed medicine
+NOTHING = types.SimpleNamespace(add_task=lambda *a, **k: None)      # BackgroundTasks: what the server looks at after an answer (is a printed page out of date?), the demo does not
 BLANK_FORM = dict.fromkeys(("question_at", "signed_at", "signed_how", "patient_name", "signer", "signer_is", "relation", "interpreter", "ink", "recorded_by", "ended_at", "ended_by", "ended_kind", "ended_why"))
 COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time"))      # of clinical_findings: a box nobody has filled in is there, and empty
 
@@ -342,8 +343,8 @@ class Db:
                                                                                                     key=lambda x: (x["planned_on"] is not None, x["planned_on"] or dt.date.min, x["created_at"], x["eye"], str(x["surgery_id"])))),
                 (r"SELECT s\.\*, u\.full_name AS surgeon_name", lambda: sorted(sorted(map(told, by(args[0])), key=lambda x: x["eye"]), key=lambda x: x["created_at"], reverse=" DESC" in q)),
                 (r"SELECT n\.\*, u\.full_name AS by FROM operative_notes", lambda: [{**n, "by": name(n["signed_by"])} for n in new_first(by(args[0], "operative_notes"), "version")]),
-                (r"SELECT r\.recall_id, r\.surgery_id", lambda: sorted(({**{k: r.get(k) for k in ("recall_id", "surgery_id", "after_days", "due_on", "status", "fulfilled_by_encounter")}, "starts_at": booked(r), "booked": day(booked(r)), "seen_on": s["seen"].get(str(r.get("fulfilled_by_encounter")))} for r in s["recalls"] if str(r.get("surgery_id")) in {str(x) for x in args[0]}), key=lambda r: (r["due_on"], r["after_days"]))),
-                (r"SELECT r\.recall_id, r\.due_on, r\.status, r\.reason", lambda: sorted(({**r, "booked": day(booked(r))} for r in by(args[0], "recalls") if r.get("surgery_id") and r["status"] in ("due", "scheduled")), key=lambda r: r["due_on"])),
+                (r"SELECT r\.recall_id, r\.surgery_id", lambda: sorted(({**{k: r.get(k) for k in ("recall_id", "surgery_id", "after_days", "due_on", "status", "fulfilled_by_encounter")}, "also": surgery_routes.ALSO in r["reason"], "starts_at": booked(r), "booked": day(booked(r)), "seen_on": s["seen"].get(str(r.get("fulfilled_by_encounter")))} for r in s["recalls"] if str(r.get("surgery_id")) in {str(x) for x in args[0]}), key=lambda r: (r["due_on"], r["after_days"]))),
+                (r"SELECT r\.recall_id, r\.due_on, r\.status, r\.reason", lambda: sorted(({**r, "booked": day(booked(r)), "operated": next((x["planned_on"] for x in one("surgeries", r["surgery_id"]) if x["status"] != "off"), None)} for r in by(args[0], "recalls") if r.get("surgery_id") and r["status"] in ("due", "scheduled")), key=lambda r: r["due_on"])),
                 (r"SELECT c\.\*, (c\.checked_at::date AS day, )?u\.full_name AS by FROM lens_checks", lambda: [{**c, "day": day(c["checked_at"]), "by": name(c["checked_by"])} for c in new_first(by(args[0], "lens_checks"), "checked_at") if c["plan_id"] or "IS NOT NULL" not in q]),
                 (r"SELECT p\.\*, u\.full_name AS by FROM lens_plans", lambda: [{**x, "by": name(x["set_by"])} for x in new_first(by(args[0], "lens_plans"), "set_at")]),
                 (r"SELECT DISTINCT model FROM lens_plans", lambda: [{"model": m} for m in {x[k] for x in s["lens_plans"] for k in ("model", "backup_model")} if m]),
@@ -361,7 +362,7 @@ class Db:
                 (r"SELECT full_name FROM users", lambda: [{"full_name": name(args[0])}]),
                 (r"SELECT 1 FROM users", lambda: [{}] if same(args[0], self.v["user"]) else []),
                 (r"SELECT DISTINCT s\.kind", lambda: [{"kind": k} for k in sorted({x["kind"] for _, x in signed()})]),
-                (r"SELECT n\.op_note_id, n\.content->>'description'", lambda: [{"op_note_id": n["op_note_id"], "text": n["content"]["description"], "day": n["content"]["day"]} for n, x in signed() if x["kind"] == args[1]]),
+                (r"SELECT n\.op_note_id, n\.patient_id, n\.content->>'description'", lambda: [{"who": {"first": person(n)["first_name"], "last": person(n)["last_name"], "dob": str(person(n)["dob"])}, "op_note_id": n["op_note_id"], "text": n["content"]["description"], "day": n["content"]["day"]} for n, x in signed() if x["kind"] == args[1]]),
                 (r"SELECT DISTINCT n\.content->>'day'", lambda: [{"day": n["content"]["day"]} for x in by(args[0]) if x["status"] == "done" and not same(x["surgery_id"], args[1]) for n in notes(x["surgery_id"]) if not n["withdrawn"]]),
                 (r"SELECT \* FROM operative_notes WHERE surgery_id", lambda: notes(args[0])[:1]),
                 (r"SELECT 1 FROM operative_notes WHERE surgery_id", lambda: notes(args[0])[:1]),
@@ -373,11 +374,21 @@ class Db:
                 (r"SELECT (1|eye) FROM surgeries WHERE task_id = %s AND status = '(\w+)'", lambda: [x for x in s["surgeries"] if same(x["task_id"], args[0]) and x["status"] == ("planned" if "'planned'" in q else "done")]),
                 (r"SELECT (\*|patient_id) FROM surgeries WHERE surgery_id", lambda: one("surgeries", args[0])),
                 (r"UPDATE surgeries SET wanted_by = %s", lambda: change("surgeries", one("surgeries", args[2]), wanted_by=args[0], rev=one("surgeries", args[2])[0]["rev"] + 1, changed_by=args[1], changed_at=self.moment)),
-                (r"UPDATE recalls SET surgery_id = NULL", lambda: change("recalls", [r for r in mine("due", "scheduled") if args[1] in r["reason"]], surgery_id=None, after_days=None)),
+                (r"SELECT \* FROM tasks WHERE patient_id = %s AND status = 'open' AND starts_with", lambda: sorted((t for t in by(args[0], "tasks") if t["status"] == "open" and t["title"].startswith(args[1])), key=lambda t: t["created_at"])),
+                (r"SELECT m\.\*, m\.stopped_at::date AS stopped_on FROM medications m", lambda: [{**m, "stopped_on": day(m["stopped_at"])} for m in new_first(s["stopped"], "stopped_at") if same(m["patient_id"], args[0])]),
+                (r"SELECT 1 FROM recalls WHERE patient_id", lambda: [x for x in [*(r for r in by(args["p"], "recalls") if r["status"] in ("due", "scheduled")), *(a for a in by(args["p"], "appointments") if a["status"] == "scheduled" and a["starts_at"] > self.moment), *(x for x in by(args["p"]) if x["status"] == "planned")]][:1]),
+                (r"SELECT (1|encounter_id) FROM encounters WHERE patient_id = %s AND (status IN .* date_of_service > |date_of_service = )", lambda: [x for x in by(args[0], "exams") if (x["date_of_service"] > args[1] if " > " in q else x["date_of_service"] == args[1])]),
+                # a booked visit that became late by a new day is told to the physicians by the server only; here the page's own list shows its day
+                (r"SELECT appointment_id FROM appointments WHERE recall_id", list),
+                (r"UPDATE tasks t SET status = 'done', .* FROM recalls r", lambda: change("tasks", [t for r in s["recalls"] if str(r["recall_id"]) in {str(x) for x in args[1]} for t in s["tasks"] if same(t["patient_id"], r["patient_id"]) and same(t.get("encounter_id"), r.get("encounter_id")) and t["status"] == "open" and t["title"].startswith(f"{args[2]}{r['due_on']})")], **ended("done", "out of date: that booking has ended"))),
+                (r"UPDATE recalls SET surgery_id = NULL", lambda: change("recalls", [r for r in s["recalls"] if str(r["recall_id"]) in {str(x) for x in args[0]}], surgery_id=None, after_days=None)),
+                (r"UPDATE recalls r SET status = 'closed'", lambda: change("recalls", [r for r in s["recalls"] if str(r["recall_id"]) in {str(x) for x in args[1]} and r["status"] == "due" and r.get("surgery_id") and args[2] not in r["reason"] for x in one("surgeries", r["surgery_id"])
+                                                                                       if x["status"] == "off" or not x["planned_on"] or r["after_days"] not in x["after_days"]], status="closed", closed_reason="the operation was called off or changed, and this visit is not needed", done_at=self.moment, done_by=args[0])),
+                (r"UPDATE tasks SET surgery_id", lambda: change("tasks", one("tasks", args[1]), surgery_id=str(args[0]))),
+                (r"UPDATE tasks SET status = %s, .* WHERE surgery_id = %s AND starts_with", lambda: change("tasks", [t for t in s["tasks"] if same(t.get("surgery_id"), args[3]) and t["title"].startswith(args[4]) and t["status"] == "open"], status=args[0], done_at=self.moment, done_by=args[1], resolution=args[2])),
                 (r"UPDATE recalls SET due_on = %s WHERE recall_id = %s AND due_on <> %s", lambda: change("recalls", [r for r in one("recalls", args[1]) if r["due_on"] != args[0]], due_on=args[0])),
                 (r"UPDATE recalls SET due_on = CASE", lambda: [put("recalls", {**r, "due_on": args[0] if r["status"] == "due" else r["due_on"], "reason": (r["reason"] + args[1])[:300]}) for r in one("recalls", args[2])]),
                 (r"UPDATE recalls SET status = 'closed'", lambda: change("recalls", one("recalls", args[2]), status="closed", closed_reason=args[0], done_at=self.moment, done_by=args[1])),
-                (r"UPDATE tasks SET status = '(done|cancelled)', done_at = now\(\), done_by = %s, resolution = '", lambda: change("tasks", [t for t in by(args[1], "tasks") if t["title"] == args[2] and t["status"] == "open"], **ended(*re.match(r"UPDATE tasks SET status = '(\w+)'.*? resolution = '([^']*)'", q).groups()))),
                 (r"UPDATE tasks SET status = %s, done_at = now\(\), done_by = %s, resolution = %s WHERE task_id", lambda: change("tasks", [t for t in one("tasks", args[3]) if t["status"] == "open"], status=args[0], done_at=self.moment, done_by=args[1], resolution=args[2])),
                 (r"UPDATE tasks SET status = 'open'", lambda: change("tasks", [t for t in one("tasks", args[0]) if t["status"] == "done"], status="open", done_at=None, done_by=None, resolution=None)),
                 (r"UPDATE treatments SET removed_at = now\(\), removed_by = %s, removed_reason = %s WHERE surgery_id", lambda: change("treatments", [t for t in s["treatments"] if same(t.get("surgery_id"), args[2]) and not t.get("removed_at")], removed_at=self.moment, removed_by=args[0], removed_reason=args[1]))):
@@ -498,7 +509,7 @@ class Db:
                 (r"SELECT task_id, call_id, title, status, refill_off", lambda: [{**t, "day": f"{t['created_at']:%b} {t['created_at'].day}"} for t in mine if t["refill_of"] and (lately(t, 14) or t["task_id"] in args[1])]),
                 (r"SELECT \*, to_char\(created_at, 'FMMon FMDD, FMHH12:MI AM'\) AS day FROM tasks", lambda: [{**t, "day": f"{t['created_at']:%b} {t['created_at'].day}, {t['created_at'].hour % 12 or 12}:{t['created_at']:%M %p}"} for t in mine if t["refill_of"] and (
                     t["cancel_at_pharmacy"] or t["status"] in ("open", "done") and (not t["refill_off"] or t["refill_off"].startswith(off)) and lately(t, 90))]),
-                (r"SELECT \* FROM tasks .* status = 'open' AND starts_with\(title, %s\)", lambda: [t for t in rx if t["status"] == "open" and t["title"].startswith(args[1])]),
+                (r"SELECT \* FROM tasks .*kind = 'rx' .*status = 'open' AND starts_with\(title, %s\)", lambda: [t for t in rx if t["status"] == "open" and t["title"].startswith(args[1])]),
                 (r"INSERT INTO tasks .* 'rx', %s, %s, 'technician'", lambda: [self.task(kind="rx", role="technician", **dict(zip(("patient_id", "title", "eye", "detail", "call_id", "refill_of"), args)))]),
                 (r"INSERT INTO tasks .* 'call', ", lambda: [news(args)])):
             if re.match(pattern, q):
@@ -687,7 +698,7 @@ def _operations(conn, visit, body, user, x):
 
 def _surgeries(conn, visit, body, user):
     """surgery_routes.py and lens_plan_routes.py, route by route; lib/demo.ts asks who may."""
-    user, do, at, told, pid = {**user, "role": body["role"]}, body["do"], body.get("id"), body.get("body") or {}, body.get("patient")
+    user, do, at, told, pid = {**user, "role": body["role"], "clinic": "demo"}, body["do"], body.get("id"), body.get("body") or {}, body.get("patient")
     r, lens = surgery_routes, lens_plan_routes
 
     def set_lens():
@@ -695,7 +706,7 @@ def _surgeries(conn, visit, body, user):
         plan.was = plan.was and str(plan.was)      # the demo's numbers are words
         return lens.set_plan(pid, plan, user, conn)
     return {"page": lambda: r.get_surgeries(pid, user, conn), "open": lambda: r.open_surgeries(user, conn), "my-text": lambda: r.my_text(at, user, conn), "plan": lambda: r.plan_surgery(pid, r.PlanIn(**told), user, conn),
-            "change": lambda: r.change_surgery(at, r.ChangeIn(**told), user, conn), "off": lambda: r.call_off(at, r.OffIn(**told), user, conn), "note": lambda: r.sign_note(at, r.NoteIn(**told), user, conn), "take-back": lambda: r.take_back(at, r.OffIn(**told), user, conn),
+            "change": lambda: r.change_surgery(at, r.ChangeIn(**told), user, conn), "off": lambda: r.call_off(at, r.OffIn(**told), user, conn), "note": lambda: r.sign_note(at, r.NoteIn(**told), NOTHING, user, conn), "take-back": lambda: r.take_back(at, r.OffIn(**told), NOTHING, user, conn),
             "lens-plan": lambda: lens.get_plan(pid, user, conn), "set-lens": set_lens, "lens-check": lambda: lens.check_lens(pid, lens.CheckIn(**told), user, conn)}[do]()
 
 

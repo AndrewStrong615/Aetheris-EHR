@@ -1084,7 +1084,7 @@ def test_an_operation_from_its_order_to_the_visits_afterwards(both):
         out += [page(r=ok(act(o, "note", {**note, "seen": act(o, "note", note)[1]["detail"]["lines"]}))), page("technician"), page("biller"), look(), lens()]
         o = op("OD", "done")
         out += [act(o, "off", {"reason": "wrong"}, "frontdesk"), act(o, "note", {**note, "reason": "the lens"})[0]]
-        better = {**note, "description": "Phacoemulsification and lens in the bag, without trouble.", "implant": {"model": "SN60WF", "power": 21.5, "serial": "77"}, "reason": "the lens was 21.5"}
+        better = {**note, "description": "Phacoemulsification and lens in the bag, without trouble.", "implant": {"model": "SN60WF", "power": 21.5, "serial": "77"}, "reason": "the lens was 21.5", "corrects": 1}
         r = act(o, "note", better)
         out += [r if r[0] != 200 else page(r=r[1]), look()]
         treated = next(t for t in ok(a("provider", "GET", f"/patients/{pid}"))["treatments"] if t["name"] == "Cataract surgery")
@@ -1102,6 +1102,27 @@ def test_an_operation_from_its_order_to_the_visits_afterwards(both):
         out += [page(r=ok(act(op("OS"), "off", {"reason": "does not want it"}, "frontdesk"))), look(), page(r=ok(act(op("OD"), "off", {"reason": "never done"}))), look()]
         out += [a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "other", "eye": "OS"}), page(r=ok(a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "other", "eye": "OS", "name": "Iris repair"})))]
         out += [a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "other", "eye": "OS", "name": "iris repair"}), a("frontdesk", "POST", f"/patients/{pid}/surgeries", {"kind": "tube", "eye": "OS"})[0], a("provider", "GET", f"/patients/{uuid.uuid4()}/surgeries")]
+        # what is on no list yet, what was stopped; an operation that is over, with its visits; a booking that ends after it was called off; a day too late for the order
+        ok(a("technician", "POST", f"/patients/{pid}/medications", {"name": "Eliquis", "sig": "twice a day", "eye": "NA"}))
+        flomax = ok(a("technician", "POST", f"/patients/{pid}/medications", {"name": "Flomax", "sig": "at night", "eye": "NA"}))
+        ok(a("provider", "POST", f"/medications/{flomax['med_id']}/stop", {"reason": "dizzy"}))
+        third = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]
+        ok(a("technician", "PUT", f"/encounters/{third}/findings", BASE))
+        _, body = draft(a, third, "He is allergic to penicillin. He takes warfarin. Lens OS 3+ nuclear sclerosis. Assessment: cataract left eye. Plan: cataract surgery left eye today.", [{"code": "H25.12", "description": "Age-related nuclear cataract, left eye", "eye": "OS"}])
+        out += [sign(a, third, {**body, "orders": [{"title": "Cataract surgery left eye today", "eye": "OS", "kind": "procedure"}]})[-1][0], page(), look()]
+        planned = lambda: next(s for s in ok(a("frontdesk", "GET", f"/patients/{pid}/surgeries"))["operations"] if s["eye"] == "OS" and s["status"] == "planned" and s["kind"] == "cataract")      # noqa: E731
+        out += [page(r=ok(act(planned(), "change", {"planned_on": day(9)}, "frontdesk"))), look()]
+        first = next(r for r in mine(ok(a("frontdesk", "GET", "/recalls"))) if r["reason"].startswith("Day 1"))
+        visit = ok(a("frontdesk", "POST", f"/recalls/{first['recall_id']}/schedule", {"provider_id": doctor, "starts_at": day(10) + "T15:00:00+00:00"}))
+        out += [page(r=ok(act(planned(), "off", {"reason": "the heart comes first"}))), look()]
+        ok(a("frontdesk", "POST", f"/appointments/{visit['appointment_id']}/status", {"status": "cancelled"}))
+        out += [page(), look()]
+        ok(a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "cataract", "eye": "OS"}))
+        name = ok(a("frontdesk", "GET", f"/patients/{pid}"))
+        late = {**note, "day": day(-12), "diagnosis": "Cataract OD", "diagnosis_after": None, "no_complications": True, "implant": {"model": "SN60WF", "power": 20.5}, "description": f"{name['first_name']} {name['last_name']} was prepped. Phacoemulsification, the lens is in the bag."}
+        o = planned()
+        out.append(act(o, "note", late))
+        out += [page(r=ok(act(o, "note", {**late, "seen": out[-1][1]["detail"]["lines"]}))), look(), a("provider", "GET", "/surgeries/my-text/cataract")]
         text = json.dumps(out).replace(ok(a("frontdesk", "GET", f"/patients/{pid}"))["last_name"], "Visitor")
         for name, role in sorted(names.items(), key=lambda x: -len(x[0])):
             text = text.replace(name, role)

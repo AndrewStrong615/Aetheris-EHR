@@ -1648,6 +1648,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     left_open = conn.execute("UPDATE recalls SET status = 'due' WHERE status = 'scheduled' AND recall_id IN (SELECT recall_id FROM "
                              "appointments WHERE encounter_id = %s AND status = 'checked-in') RETURNING recall_id", (encounter_id,)).fetchall()
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
+    surgery_routes.not_needed(conn, user, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
     new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list, "next_time": next_time.spoken(conn, pid, encounter_id), "tablet": []}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
     for title, said, ask in said_risks.reminders(new_allergies, new_problems):
@@ -1697,7 +1698,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                 "UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Ordered again on ' || current_date || '.'), urgent = urgent OR %s, "
                 "due_on = CASE WHEN %s THEN least(due_on, %s) WHEN due_on IS NOT NULL THEN least(due_on, current_date) END WHERE patient_id = %s AND kind = %s "
                 "AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
-                "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING 1",
+                "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s AND NOT " + surgery_routes.PLANNED.replace("t.task_id", "tasks.task_id") + " RETURNING 1",      # one that stands as a planned operation is on no list
                 (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
             continue
         _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
@@ -2413,6 +2414,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
     if joined and enc["status"] in ("signed", "billed"):   # as at signing: a follow-up the physician left open is booked again
         conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s AND status = 'scheduled'", (a["recall_id"],))
         _late_booking_over(conn, user, a["recall_id"])
+        surgery_routes.not_needed(conn, user, a["recall_id"])
     elif joined:
         # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
         enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN lower(chief_complaint) = lower(%(r)s) THEN chief_complaint ELSE nullif(concat_ws('; booked for: ', chief_complaint, %(r)s), '') END "
@@ -2477,6 +2479,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if r and r["status"] in ("due", "scheduled"):
         conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s", (a["recall_id"],))
         _late_booking_over(conn, user, a["recall_id"])
+        surgery_routes.not_needed(conn, user, a["recall_id"])
     else:   # booked without a follow-up, or that one has already ended by another visit
         a = conn.execute(
             "WITH r AS (INSERT INTO recalls (clinic_id, patient_id, due_on, reason) VALUES (current_clinic(), %s, %s, %s) "

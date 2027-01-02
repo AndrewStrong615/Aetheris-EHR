@@ -22,12 +22,12 @@ const boxes = (x: Partial<Implant> | null | undefined) => ({ model: x?.model ?? 
 const SMOOTH = "No complications, no specimen, minimal blood loss";
 
 export function WriteNote({ s, d, fix, close, load, saved }: { s: Operation; d: Surgeries; fix: boolean; close: () => void; load: () => Promise<unknown>; saved: (x: Surgeries) => void }) {
-  const was = fix ? s.note!.content : null, of = d.facts?.lens[s.eye], box = of?.check && of.check.result !== "same" ? of.check : null, cataract = s.kind === "cataract";
-  const ill = (d.facts?.problems ?? []).filter((p) => p.eye === s.eye || p.eye === "OU" || !p.eye).map((p) => p.description), known = cataract ? ill.filter((x) => /cataract|nuclear scler/i.test(x)) : [];
+  const was = fix ? s.note!.content : null, of = d.facts?.lens[s.eye], box = of?.check && of.check.result !== "same" ? of.check : null, needsLens = s.has_lens;
+  const ill = (d.facts?.problems ?? []).filter((p) => p.eye === s.eye || p.eye === "OU" || !p.eye).map((p) => p.description), known = s.kind === "cataract" ? ill.filter((x) => /cataract|nuclear scler/i.test(x)) : [];
   const [start] = useState<F>(() => ({ day: was?.day ?? (s.planned_on && s.planned_on <= d.today ? s.planned_on : ""), place: (was ? was.place : s.place) ?? "", assistant: was?.assistant ?? "", diagnosis: was?.diagnosis ?? known.join("; "), diagnosis_after: was?.diagnosis_after ?? "",
     anesthesia: was?.anesthesia ?? (s.anesthesia ? FROM[s.anesthesia] : ""), ...boxes(was?.implant), description: was?.description ?? "", complications: was?.complications ?? "", blood_loss: was?.blood_loss ?? "", specimens: was?.specimens ?? "", after: was?.after ?? "", reason: "" }));
   const [f, setF] = useState(start), [lens, setLens] = useState<Lens | null>(was ? (was.implant ? "other" : was.no_implant ? "none" : null) : null), [went, setWent] = useState<"smooth" | "write" | null>(was ? "write" : null), [none, setNone] = useState(!!was?.no_complications);
-  const [look, setLook] = useState<string[] | null>(null), [err, setErr] = useState(""), [busy, setBusy] = useState(false), [from, setFrom] = useState("");
+  const [corrects] = useState(fix ? s.note!.version : null), [look, setLook] = useState<string[] | null>(null), [err, setErr] = useState(""), [busy, setBusy] = useState(false), [from, setFrom] = useState("");
   const { mark, ask } = useUnsaved(), key = s.surgery_id, set = (x: Partial<F>) => { setF((y) => ({ ...y, ...x })); setLook(null); };
   const typed = JSON.stringify(f) !== JSON.stringify(start) || !was && (lens !== null || went !== null);
   useEffect(() => { mark(key, typed ? "This operative note is not signed yet. Leave and lose what you typed?" : ""); return () => mark(key, ""); }, [typed]);
@@ -42,12 +42,12 @@ export function WriteNote({ s, d, fix, close, load, saved }: { s: Operation; d: 
     try {
       const x = await api<Surgeries>(`/surgeries/${s.surgery_id}/note`, { body: { rev: s.rev, day: f.day, place: t(f.place), assistant: t(f.assistant), diagnosis: f.diagnosis.trim(), diagnosis_after: t(f.diagnosis_after), anesthesia: f.anesthesia.trim(),
         implant: withLens ? { model: f.model.trim(), power: n.power, cylinder: n.cylinder, axis: n.axis, serial: t(f.serial) } : null, no_implant: lens === "none", description: f.description.trim(),
-        no_complications: smooth || none, complications: smooth || none ? null : t(f.complications), blood_loss: smooth ? "minimal" : t(f.blood_loss), specimens: smooth ? "none" : t(f.specimens), after: t(f.after), reason: fix || s.earlier.length ? t(f.reason) : null, seen: look ?? [] } });
+        no_complications: smooth || none, complications: smooth || none ? null : t(f.complications), blood_loss: smooth ? "minimal" : t(f.blood_loss), specimens: smooth ? "none" : t(f.specimens), after: t(f.after), reason: fix || s.earlier.length ? t(f.reason) : null, corrects, seen: look ?? [] } });
       mark(key, ""); saved(x);
     } catch (x: any) { if (x?.detail?.code === "look") setLook(x.detail.lines); else { setErr(errText(x)); setLook(null); if (x?.detail?.code === "changed") await load(); } }
     setBusy(false);
   };
-  const missing = [!f.day && "the day", f.diagnosis.trim().length < 3 && "the diagnosis", f.anesthesia.trim().length < 3 && "the anesthesia", (cataract || lens) && (!lens ? "the lens" : lens !== "none" && (!f.model.trim() || n.power === null) && "the lens with its power"), f.description.trim().length < 20 && "what was done",
+  const missing = [!f.day && "the day", f.diagnosis.trim().length < 3 && "the diagnosis", f.anesthesia.trim().length < 3 && "the anesthesia", (needsLens || lens) && (!lens ? "the lens" : lens !== "none" && (!f.model.trim() || n.power === null) && "the lens with its power"), f.description.trim().length < 20 && "what was done",
     (!went || went === "write" && !none && !f.complications.trim()) && "complications", fix && f.reason.trim().length < 3 && "what is corrected"].filter(Boolean);
   const text = (k: keyof F, label: string, more: object = {}) => <label>{label}<input value={f[k]} maxLength={k.startsWith("diagnosis") ? 500 : 120} onChange={(e) => set({ [k]: e.target.value })} disabled={busy} {...more} /></label>;
   const area = (k: keyof F, label: string, rows: number) => <label>{label}<textarea value={f[k]} rows={rows} onChange={(e) => set({ [k]: e.target.value })} disabled={busy} /></label>;
@@ -56,11 +56,11 @@ export function WriteNote({ s, d, fix, close, load, saved }: { s: Operation; d: 
     <div className="fields three"><label>Day<input type="date" value={f.day} max={d.today} onChange={(e) => set({ day: e.target.value })} disabled={busy || fix} /></label>{text("place", "Where", { list: "places" })}{text("anesthesia", "Anesthesia", { list: "anesthesia", maxLength: 200 })}</div>
     <datalist id="places">{d.places.map((x) => <option key={x} value={x} />)}</datalist><datalist id="anesthesia">{KINDS_OF.map((x) => <option key={x} value={x} />)}</datalist>
     <div className="fields one1">{text("diagnosis", "Diagnosis before the operation", { list: "ill" })}</div><datalist id="ill">{[...new Set(ill)].map((x) => <option key={x} value={x} />)}</datalist>
-    {(cataract || lens || fix) && <fieldset><legend>Lens that was put in</legend>
+    {(needsLens || lens || fix) && <fieldset><legend>Lens that was put in</legend>
       <div className="trayrow"><Tray label="Lens that was put in" is={lens} set={pick} off={busy} of={[...(of?.state === "stands" ? [["plan", `As planned: ${of.label}`] as const] : []), ...(box ? [["box", `The lens of the box: ${box.label}`] as const] : []), ["other", was?.implant ? "This lens" : "Another lens"], ["none", "No lens was put in"]]} /></div>
       {lens && lens !== "none" && <div className="fields five">{lens === "other" && <>{text("model", "Model on the box", { maxLength: 60, autoComplete: "off" })}{text("power", "Power", { maxLength: 12, inputMode: "text", autoComplete: "off" })}{text("cylinder", "Cylinder, if toric", { maxLength: 12, autoComplete: "off" })}{text("axis", "Axis, if toric", { maxLength: 4, autoComplete: "off" })}</>}{text("serial", "Serial number", { maxLength: 60, autoComplete: "off" })}</div>}
       {wrong && <p className="warn">{wrong}</p>}</fieldset>}
-    {!cataract && !lens && !fix && <div className="trayrow"><Word act={{ label: "A lens was put in", off: busy, run: () => pick("other") }} /></div>}
+    {!needsLens && !lens && !fix && <div className="trayrow"><Word act={{ label: "A lens was put in", off: busy, run: () => pick("other") }} /></div>}
     <div>{area("description", "What was done", 9)}<div className="row between"><span className="muted small">{from}</span>{!fix && d.texts?.includes(s.kind) && <Word act={{ label: "Start from my last text", off: busy, run: mine }} />}</div></div>
     <fieldset><legend>How it went</legend><div className="trayrow"><Tray label="How it went" is={went} set={(x) => { setWent(x); setLook(null); }} off={busy} of={[["smooth", SMOOTH], ["write", "Write it down"]]} /></div>
       {went === "write" && <><label className="tick"><input type="checkbox" checked={none} onChange={(e) => { setNone(e.target.checked); setLook(null); }} disabled={busy} /> There were no complications</label>{!none && area("complications", "Complications, and what was done about them", 3)}

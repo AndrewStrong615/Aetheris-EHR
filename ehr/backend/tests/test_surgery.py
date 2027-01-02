@@ -44,7 +44,7 @@ def test_every_operation_ends_an_old_lens_plan_or_leaves_it_as_it_should():
 
 
 def note(**x):
-    return {"day": TODAY, "description": "Clear corneal incision, phacoemulsification, lens in the bag.", "complications": None, "no_complications": True, "implant": None, "no_implant": True, "after": None, **x}
+    return {"diagnosis": "Cataract", "diagnosis_after": None, "day": TODAY, "description": "Clear corneal incision, phacoemulsification, lens in the bag.", "complications": None, "no_complications": True, "implant": None, "no_implant": True, "after": None, **x}
 
 
 OP = {"surgery_id": 1, "kind": "cataract", "name": "Cataract surgery", "eye": "OS", "planned_on": TODAY, "status": "planned", "after_days": [1, 7, 30]}
@@ -52,7 +52,7 @@ LENS = {"model": "SN60WF", "power": 21.5, "cylinder": None, "axis": None, "seria
 
 
 def again(c, s=OP, **lens):
-    return " ".join(surgery.look_again(s, c, {"lens": {"OS": {"state": "stands", "label": "SN60WF +21.5 D", "check": None, **LENS, **lens}}, "facts": {"OD": [], "OS": []}}, []))
+    return " ".join(surgery.look_again(s, c, {"lens": {"OS": {"state": "stands", "label": "SN60WF +21.5 D", "check": None, **LENS, **lens}}, "facts": {"OD": [], "OS": []}}, [], TODAY))
 
 
 @pytest.mark.parametrize("text", ["The right eye was prepped and draped.", "Phaco was done OD.", "The posterior capsule ruptured.", "A capsular tear was seen.", "Vitreous loss, anterior vitrectomy.", "An SN60WF +22.0 D was placed.", "A MA60AC lens was placed in the sulcus."])
@@ -73,9 +73,55 @@ def test_the_lens_of_the_note_against_the_plan():
 
 
 def test_no_two_visits_for_one_return():
-    v = [{"recall_id": n, "status": "due", "due_on": TODAY + dt.timedelta(days=n), "booked": None} for n in (6, 29)]
-    at = lambda n: (surgery.same_visit(v, TODAY, TODAY + dt.timedelta(days=n)) or {}).get("recall_id")      # noqa: E731
-    assert [at(n) for n in (1, 5, 7, 14, 28, 30, 90)] == [None, 6, 6, None, 29, 29, None]
+    """`return in n days`, said on the day d after the operation: the visit of its time, never one that would be seen too late."""
+    op = TODAY - dt.timedelta(days=1)
+    v = [{"recall_id": n, "status": "due", "after_days": n, "operated": op, "due_on": op + dt.timedelta(days=n), "booked": None} for n in (1, 7, 30)]
+    at = lambda n, v=v, dos=TODAY: (surgery.same_visit(v, dos, TODAY + dt.timedelta(days=n)) or {}).get("recall_id")      # noqa: E731
+    assert [at(n) for n in (1, 3, 5, 6, 7, 8, 14, 21, 22, 28, 30, 36, 37, 90)] == [None, None, 7, 7, 7, None, None, None, 30, 30, 30, 30, None, None]
+    before = [{**x, "operated": TODAY + dt.timedelta(days=5), "due_on": TODAY + dt.timedelta(days=5 + x["after_days"])} for x in v]
+    assert [at(n, before) for n in (6, 12, 35)] == [None] * 3, "said before the operation it is another visit"
+    assert [at(n, [{**x, "operated": None} for x in v]) for n in (1, 6, 29)] == [None] * 3
+
+
+def test_which_eye_a_text_names():
+    for t, e in (("the right upper lid was marked", ["OD"]), ("LE prepped", ["OS"]), ("Os was draped", ["OS"]), ("left corneal incision", ["OS"]), ("the right lens capsule", ["OD"]), ("left in the capsular bag", []), ("The lens was left in the bag", []),
+                 ("the cortex was left behind the iris", []), ("a right-handed grip", []), ("right eyelid and left eyelid", ["OD", "OS"]), ("left ptosis", ["OS"]), ("RE: patch", ["OD"]), ("re: the patient", [])):
+        assert sorted(surgery._named(t)) == e, t
+    for t in ("Cataract surgery left eye, patch the right eye", "Cataract surgery OD and OS", "Cataract surgery left eye, right one later"):
+        assert surgery.of_order(t, "OS") is None, t
+    assert surgery.of_order("Refer for cataract surgery left eye", "OS") is None
+
+
+def test_complications_said_in_the_text():
+    said = lambda t: "complic" in again(note(description=t)).lower()      # noqa: E731
+    for t in ("PCR noted at 4 o'clock.", "There was a PC rent.", "The bag was torn.", "A fragment fell into the vitreous.", "The lens was placed in the sulcus.", "Hyphema at the end.", "Descemet membrane detachment.", "Surgery was not easy and the capsule ruptured.",
+              "No difficulty until the posterior capsule tore.", "No sutures. Posterior capsular tear."):
+        assert said(t), t
+    for t in ("No PCR.", "No posterior capsular rupture or vitreous loss.", "Without zonular dialysis.", "There was no evidence of capsular tear, dropped nucleus or vitreous prolapse.", "No wound leak."):
+        assert not said(t), t
+
+
+def test_what_else_is_read_again_before_signing():
+    assert "right eye" in again(note(diagnosis="Nuclear cataract, right eye")) and "right eye" in again(note(diagnosis_after="Cataract OD")) and not again(note(diagnosis="Nuclear cataract, left eye"))
+    toric = {"power": 21.5, "cylinder": 2.25, "axis": 90}
+    wrote = lambda **x: again(note(implant={**LENS, **toric, **x}, no_implant=False), **toric)      # noqa: E731
+    assert not wrote() and wrote(axis=180) and wrote(cylinder=3) and wrote(cylinder=None, axis=None)
+    assert any("axis" in x for x in surgery.problems(OP, {**note(no_implant=False, implant={**LENS, **toric, "axis": None})}, TODAY))
+    old = note(day=TODAY - dt.timedelta(days=366))
+    assert "366 days ago" in again(old, {**OP, "planned_on": None}) and not again(note(), {**OP, "planned_on": None})
+    assert any("[PATIENT]" in x for x in surgery.problems(OP, note(description="[PATIENT] was prepped and draped as usual."), TODAY))
+
+
+def test_which_operations_have_a_lens():
+    other = lambda n: surgery.has_lens({"kind": "other", "name": n})      # noqa: E731
+    assert other("Phaco with trabeculectomy") and other("Secondary IOL") and other("Lens exchange") and not other("Strabismus surgery") and not surgery.has_lens({"kind": "ptosis", "name": "Ptosis repair"})
+
+
+def test_a_visit_before_the_operation_is_not_the_one_after_it():
+    v = [{"recall_id": 1, "after_days": 1, "status": "done", "seen_on": TODAY, "booked": TODAY, "due_on": TODAY, "also": False}]
+    later = TODAY + dt.timedelta(days=7)
+    assert [n for n, _ in surgery.steps(OP, later, v, TODAY)["add"]] == [1, 7, 30] and [n for n, _ in surgery.steps(OP, TODAY - dt.timedelta(days=1), v, TODAY)["add"]] == [7, 30]
+    assert surgery.steps(OP, TODAY - dt.timedelta(days=10), [], TODAY)["over"] == [1, 7]
 
 
 # ---------- with the database ----------
@@ -91,7 +137,7 @@ def op(env, h, pid, eye="OS"):
 
 
 def send(env, h, s, what, role="provider", **x):
-    return env["client"].post(f"/surgeries/{s['surgery_id']}/{what}", headers=h[role], json={"rev": s["rev"], **x})
+    return env["client"].post(f"/surgeries/{s['surgery_id']}/{what}", headers=h[role], json={"rev": s["rev"], **({"corrects": s["note"]["version"]} if what == "note" and s["note"] else {}), **x})
 
 
 def plan(env, h, pid, role="provider", **x):
@@ -342,3 +388,166 @@ def test_the_consent_form_is_looked_up_for_the_day_and_the_eye_of_the_operation(
         assert late["state"] == "missing" and "The last one is from" in late["note"], "on the day of the operation it is too old"
     finally:
         c.put("/clinic/consents", headers=h["admin"], json={"on": False})
+
+
+# ---------- what the separate safety review found ----------
+
+def open_tasks(env, pid, begins, role=None):
+    return [t for t in rows(env, "tasks", pid) if t["title"].startswith(begins) and t["status"] == "open" and role in (None, t["role"])]
+
+
+def add(env, h, pid, table, role="provider", **x):
+    r = env["client"].post(f"/patients/{pid}/{table}", headers=h[role], json=x)
+    assert r.status_code in (200, 201), r.text
+    return r.json()
+
+
+def test_an_operation_by_hand_goes_to_the_other_chart_with_all_that_belongs_to_it(env, h):
+    a, b = two(env, h)
+    plan(env, h, b)
+    j = joined(env, h, a, b)
+    send(env, h, op(env, h, a), "change", mine=True)
+    assert write(env, h, op(env, h, a), day=day(-1)).status_code == 201
+    first = next(r for r in rows(env, "recalls", a) if r["after_days"] == 1)
+    assert env["client"].post(f"/recalls/{first['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": day(1) + "T15:00:00Z"}).status_code == 201
+    r = separate(env, h, j)
+    assert r.status_code == 200, r.text
+    s = op(env, h, b)
+    assert s["note"] and [v["after_days"] for v in s["visits"]] == [1, 7, 30] and len(rows(env, "appointments", b)) >= 1 and not get(env, h, a)["operations"]
+    assert [t["surgery_id"] for t in rows(env, "treatments", b) if not t["removed_at"]] == [uuid.UUID(s["surgery_id"])] and not rows(env, "treatments", a) and not [r for r in rows(env, "recalls", a) if r["surgery_id"]]
+    assert open_tasks(env, b, "Bill the operation", "biller") and not open_tasks(env, a, "Bill the operation")
+    for pid in (a, b):
+        assert env["client"].post(f"/encounters/{new_visit(env['client'], h, SAY, pid=pid)[0]}/find", headers=h["provider"], json={"ask": "cataract surgery"}).status_code in (200, 404)
+        words(paper(env, h, pid))
+
+
+def test_a_planned_day_that_does_not_fit_the_new_order_never_hides_it(env, h):
+    for at, now in ((day(-5), {}), (day(60), {"title": "Cataract surgery left eye today"})):
+        pid, _ = order(env, h)
+        send(env, h, op(env, h, pid), "change", planned_on=at)
+        order(env, h, pid=pid, **now)
+        assert staff(env, h, pid) == [now.get("title", "Cataract surgery, left eye")]
+    pid, _ = order(env, h)
+    send(env, h, op(env, h, pid), "change", planned_on=day(0))
+    order(env, h, pid=pid, title="Cataract surgery left eye today")
+    assert not staff(env, h, pid) and op(env, h, pid)["wanted_by"]
+
+
+def test_a_day_later_than_the_order_wanted_is_told_to_the_doctors(env, h):
+    pid, _ = order(env, h, title="Cataract surgery left eye today")
+    late = lambda: [t["urgent"] for t in open_tasks(env, pid, "Operation booked late", "provider")]      # noqa: E731
+    move = lambda role, n: send(env, h, op(env, h, pid), "change", role, planned_on=day(n)).status_code      # noqa: E731
+    assert move("frontdesk", 30) == 200 and late() == [True] and move("frontdesk", 31) == 200 and late() == [True]
+    assert move("frontdesk", 0) == 200 and late() == [] and move("provider", 30) == 200 and late() == [], "a physician chose that day"
+    assert move("frontdesk", 40) == 200 and late() == [True] and write(env, h, op(env, h, pid)).status_code == 201 and late() == []
+
+
+def test_a_booking_that_ends_after_the_operation_was_called_off_is_not_booked_again(env, h):
+    for how in ("cancelled", "no-show"):
+        pid, _ = order(env, h)
+        send(env, h, op(env, h, pid), "change", planned_on=day(5))
+        first = next(r for r in rows(env, "recalls", pid) if r["after_days"] == 1)
+        b = env["client"].post(f"/recalls/{first['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": day(6) + "T15:00:00Z"}).json()
+        send(env, h, op(env, h, pid), "off", reason="Does not want it")
+        assert env["client"].post(f"/appointments/{b['appointment_id']}/status", headers=h["frontdesk"], json={"status": how}).status_code == 200
+        assert [r["status"] for r in rows(env, "recalls", pid) if r["after_days"] == 1] == ["closed"] and due(env, pid) == []
+
+
+def test_calling_it_off_leaves_nobody_without_a_return(env, h):
+    pid, _ = order(env, h)
+    send(env, h, op(env, h, pid), "off", reason="Cataract is not ripe")
+    assert open_tasks(env, pid, "No return visit after the operation was called off", "frontdesk")
+    pid, _ = order(env, h, text=SAY + " Return in 3 months.")
+    send(env, h, op(env, h, pid), "off", reason="Cataract is not ripe")
+    assert not open_tasks(env, pid, "No return visit after"), "their return is on the list"
+
+
+def test_a_return_ordered_before_the_operation_stays_its_own(env, h):
+    pid, _ = order(env, h)
+    send(env, h, op(env, h, pid), "change", planned_on=day(20))
+    order(env, h, pid=pid, title="OCT macula left eye", text="Lens OS 3+ NS. Assessment: cataract OS. Plan: OCT macula left eye. Return in 3 weeks.")
+    assert due(env, pid) == [(1, day(21)), (7, day(27)), (30, day(50))] and [str(r["due_on"]) for r in rows(env, "recalls", pid) if not r["surgery_id"]] == [day(21)]
+
+
+def test_a_merged_visit_stays_the_only_one_of_its_time(env, h):
+    pid, _ = order(env, h)
+    assert write(env, h, op(env, h, pid), day=day(-1)).status_code == 201
+    order(env, h, pid=pid, title="OCT macula left eye", text="Assessment: cataract OD. Pseudophakia OS. Plan: OCT macula left eye. Return in 1 week.")
+    week = lambda: [(r["status"], r["after_days"]) for r in rows(env, "recalls", pid) if str(r["due_on"]) in (day(5), day(6), day(7)) and r["status"] == "due"]      # noqa: E731
+    assert week() == [("due", 7)]
+    send(env, h, op(env, h, pid), "take-back", reason="A word was wrong")
+    assert write(env, h, op(env, h, pid), day=day(-1), reason="Once more").status_code == 201
+    assert week() == [("due", 7)]
+
+
+def test_what_was_said_and_is_not_on_the_lists_stands_before_the_operation(env, h):
+    pid, _ = order(env, h)
+    at = lambda what: [x["text"] for x in op(env, h, pid)["before"] if x["what"] == what]      # noqa: E731
+    add(env, h, pid, "medications", "technician", name="Fragmin", sig="daily", eye="NA")
+    m = add(env, h, pid, "medications", "technician", name="Flomax", sig="at night", eye="NA")
+    assert at("Blood thinner") == ["Fragmin, on the medication list"] and len(at("Floppy iris")) == 1
+    assert env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "side effects"}).status_code == 200
+    assert len(at("Floppy iris")) == 1 and "stopped on" in at("Floppy iris")[0], "its effect on the iris stays"
+    order(env, h, pid=pid, title="OCT macula left eye", text="He is allergic to sulfa. He takes warfrin. Lens OS 3+ NS. Assessment: cataract OS. Plan: OCT macula left eye.")
+    assert any("ulfa" in x for x in at("Allergies")) and "nobody has asked yet" not in at("Allergies"), at("Allergies")
+    assert any("warfrin" in x or "arfarin" in x for x in at("Blood thinner")), (at("Blood thinner"), [t["title"] for t in rows(env, "tasks", pid)])
+
+
+def test_another_operation_with_a_lens_and_no_eye_in_its_name(env, h):
+    pid = order(env, h, title="OCT macula left eye")[0]
+    for n in ("Strabismus surgery right eye", "DMEK OS"):
+        assert plan(env, h, pid, kind="other", name=n).status_code == 422
+    assert plan(env, h, pid, kind="other", name="Phaco with goniotomy").status_code == 201
+    s = op(env, h, pid)
+    assert s["has_lens"] and [x for x in s["before"] if x["what"] == "Lens"] and write(env, h, s, implant=None).status_code == 422
+
+
+def test_my_last_text_names_no_other_patient(env, h):
+    pid, _ = order(env, h)
+    who = get(env, h, pid)["patient"]
+    assert write(env, h, op(env, h, pid), description=f"{who['first_name']} {who['last_name']}, born {who['dob']}, was prepped. Phaco without trouble.").status_code == 201
+    text = env["client"].get("/surgeries/my-text/cataract", headers=h["provider"]).json()["text"]
+    assert who["last_name"] not in text and str(who["dob"]) not in text and "[PATIENT]" in text
+    other, _ = order(env, h)
+    r = write(env, h, op(env, h, other), description=text)
+    assert r.status_code == 422 and "[PATIENT]" in r.text
+
+
+def test_only_the_surgeon_takes_a_note_back_and_corrects_the_newest(env, h):
+    from tests.test_integrity import owner_rows as sql
+    pid, _ = order(env, h)
+    done = write(env, h, op(env, h, pid)).json()["operations"][0]
+    now = write(env, h, done, reason="Serial number added").json()["operations"][0]
+    r = write(env, h, now, reason="Another word", corrects=1)
+    assert r.status_code == 409 and "corrected meanwhile" in r.text
+    import psycopg
+    with psycopg.connect(env["owner"], autocommit=True) as c:
+        new = c.execute("INSERT INTO users (clinic_id, email, full_name, role, password_hash) SELECT clinic_id, 'other-surgeon@example.com', 'Dr. Other Surgeon', 'provider', password_hash FROM users WHERE user_id = %s ON CONFLICT (email) DO UPDATE SET role = 'provider', disabled_at = NULL RETURNING user_id", (now["surgeon"],)).fetchone()[0]
+        c.execute("ALTER TABLE surgeries DISABLE TRIGGER steps")
+        c.execute("UPDATE surgeries SET surgeon = %s WHERE surgery_id = %s", (new, now["surgery_id"]))
+        c.execute("ALTER TABLE surgeries ENABLE TRIGGER steps")
+        assert send(env, h, now, "take-back", reason="The wrong eye").status_code == 403
+        c.execute("UPDATE users SET disabled_at = now() WHERE user_id = %s", (new,))
+    assert send(env, h, now, "take-back", reason="The wrong eye").status_code == 200 and sql is not None
+
+
+def test_visits_that_are_over_when_the_note_comes_are_said(env, h):
+    pid = new_visit(env["client"], h, SAY)[1]
+    plan(env, h, pid)
+    body = {"day": day(-12), "diagnosis": "Nuclear cataract, left eye", "anesthesia": "topical", "implant": {"model": "SN60WF", "power": 21.5}, "description": "Clear corneal incision. Lens in the bag.", "no_complications": True}
+    r = send(env, h, op(env, h, pid), "note", **body)
+    assert r.status_code == 409 and any("Day 1 and Week 1 after this operation are over already" in x for x in r.json()["detail"]["lines"]), r.text
+    assert due(env, pid) == []
+
+
+def test_a_booked_visit_that_became_late_or_is_in_time_again(env, h):
+    pid, _ = order(env, h)
+    send(env, h, op(env, h, pid), "change", planned_on=day(20))
+    week = next(r for r in rows(env, "recalls", pid) if r["after_days"] == 7)
+    late = lambda: len(open_tasks(env, pid, "Return visit booked late"))      # noqa: E731
+    env["client"].post(f"/recalls/{week['recall_id']}/schedule", headers=h["frontdesk"], json={"starts_at": day(34) + "T15:00:00Z"})
+    assert late() == 1
+    send(env, h, op(env, h, pid), "change", "frontdesk", planned_on=day(27))
+    assert late() == 0
+    send(env, h, op(env, h, pid), "change", "frontdesk", planned_on=day(13))
+    assert late() == 1
