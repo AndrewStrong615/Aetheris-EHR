@@ -2845,7 +2845,7 @@ from . import patients as patients_mod  # noqa: E402   # Finding a patient, near
 from . import join_charts  # noqa: E402   # Two charts of one person become one, and back (migration 048): /patients/{id}/join, /chart-doubles; and two again (separate_charts.py)
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
-from . import contact_lens_routes  # noqa: E402   # Contact lenses tried and prescribed (migration 075): /patients/{id}/contact-lenses, /encounters/{id}/contact-lenses
+from . import contact_lens_routes  # noqa: E402   # Contact lenses tried and prescribed (migration 076): /patients/{id}/contact-lenses, /encounters/{id}/contact-lenses
 from . import calls  # noqa: E402   # Patients' phone calls and the doctors' answers (migration 051): /patients/{id}/calls, /calls
 from . import machine_routes  # noqa: E402   # Eye pressure out of the machine's own file (migration 065): POST .../machine-file
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target

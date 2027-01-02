@@ -1,4 +1,4 @@
-"""Contact lenses: fitted, tried and prescribed on the visit (migration 075).
+"""Contact lenses: fitted, tried and prescribed on the visit (migration 076).
 
 The physician types what the lens box says, eye by eye. Nothing is ever taken out of a dictation, copied from the glasses or copied from the other eye's power: a wrong eye or a wrong sign is the fault that
 harms. What is impossible is refused by name; what is only unusual ("the eyes look exchanged", "this lens is not made with that base curve") is read once more before it is saved (`look_again`).

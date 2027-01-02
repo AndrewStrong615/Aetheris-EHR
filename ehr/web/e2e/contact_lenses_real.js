@@ -1,4 +1,4 @@
-// Contact lenses on the REAL stack (backend/app/contact_lens_routes.py, migration 075; components/encounter/ContactLenses.tsx, app/contacts): laptop, tablet and phone.
+// Contact lenses on the REAL stack (backend/app/contact_lens_routes.py, migration 076; components/encounter/ContactLenses.tsx, app/contacts): laptop, tablet and phone.
 //  L1 a visit that has nothing to do with contact lenses shows nothing of them; the menu beside the name opens the form, and an open form holds the signature
 //  L2 trial lenses: a lens of one size brings it along, the same lens for the left eye comes without its power, the wrong sign is read once more
 //  L3 signed: they are no prescription and nothing prints; made the prescription with one press and one look; the paper; the medication of the visit page is untouched
