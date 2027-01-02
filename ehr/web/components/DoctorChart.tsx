@@ -10,6 +10,7 @@ import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/
 import { CallHistory, DoctorCalls } from "./Calls";
 import { History } from "./checkin/History";
 import { Consents } from "./consent/Consents";
+import { ContactLenses, lensWorth } from "./encounter/ContactLenses";
 import { ChartLists } from "./ChartLists";
 import { FollowUps, LastVisit } from "./encounter/Context";
 import { EXAM } from "@/lib/encounter/model";
@@ -76,7 +77,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         {v?.amendments.map((a: any) => <div key={a.at}><b>Amended {dateWords(a.at)}:</b> {a.text}</div>)}
         <DoneAt rows={given} encounterId={e.encounter_id} />
         <Scans list={p.imaging.filter((i: any) => i.encounter_id === e.encounter_id)} taken={(i) => scanDay(i) !== String(e.date_of_service).slice(0, 10) && scanDay(i)} />
-        {p.prescriptions.filter((r: any) => r.encounter_id === e.encounter_id).map((r: any) => <div key={r.rx_id}>{r.kind === "contacts" ? "Contacts" : "Glasses"} Rx{r.withdrawn ? " withdrawn" : <>{r.kind === "glasses" && <> <EyeB eye="OD" /> {rxLine(r.od)} <EyeB eye="OS" /> {rxLine(r.os)}</>}, expires {dateWords(r.expires_on)}{notPrinted(r.standing) && <span className="warn">. {notPrinted(r.standing)}</span>}</>}</div>)}</> }; }),
+        {p.prescriptions.filter((r: any) => r.encounter_id === e.encounter_id).map((r: any) => <div key={r.rx_id}>{r.kind === "contacts" ? <>{r.final === false ? "Contact lenses to try" : "Contact lens prescription"}{r.withdrawn ? ` ${lensWorth(r)}` : <>: <EyeB eye="OD" /> {r.words.od} <EyeB eye="OS" /> {r.words.os}{r.final !== false && <span className={["held", "again"].includes(r.standing?.state ?? "") ? "warn" : "muted"}> · {lensWorth(r)}</span>}</>}</> : <>Glasses Rx{r.withdrawn ? " withdrawn" : <> <EyeB eye="OD" /> {rxLine(r.od)} <EyeB eye="OS" /> {rxLine(r.os)}, expires {dateWords(r.expires_on)}{notPrinted(r.standing) && <span className="warn">. {notPrinted(r.standing)}</span>}</>}</>}</div>)}</> }; }),
     ...[...scans].map(([at, list]) => ({ at, key: "scans" + at, body: <><span className="muted">Without a visit</span><Scans list={list} /></> })),
     ...given.filter(alone).map((t) => ({ at: t.done_on, key: t.treatment_id, body: <>{t.surgery_id ? "" : "Done elsewhere: "}{what(t)} {EYE(t.eye)} {t.note && <span className="muted">{t.note}</span>}</> })),
     ...p.appointments.filter((a: any) => ["scheduled", "no-show"].includes(a.status)).map((a: any) => ({ at: dayOf(a.starts_at), key: a.appointment_id, body: <>Appointment{a.status === "scheduled" && ` ${clock(a.starts_at)}`}{a.reason && ` · ${a.reason}`} <span className={"pill" + (a.status === "no-show" ? " warn" : "")}>{a.status}</span></> })),
@@ -107,6 +108,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
           : <><h3>Treatments</h3><TreatmentHistory rows={given} visit={{ encounter_id: "", date_of_service: today }} /></>}</Editable></section>
         <Editable name="family and social history">{(edit) => <History pid={id} read={!edit} onChange={load} />}</Editable>
         <SurgeryLine pid={id} lens />
+        <ContactLenses pid={id} />
         <Consents pid={id} where="chart" calm />
         {due.length > 0 && <FollowUps recalls={due} alerts={due.filter((r: any) => r.status === "due" && r.due_on < today).map((r: any) => ({ id: "cds:recall:" + r.recall_id }))} />}
         <CallHistory calls={p.calls} change={(c) => { setAgain({ ...c, first_name: p.first_name, last_name: p.last_name, language: p.language, needs_interpreter: p.needs_interpreter, mine: true }); scrollTo({ top: 0 }); }} />

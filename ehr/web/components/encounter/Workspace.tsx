@@ -4,7 +4,7 @@
 // scans, then the note with the scans under it. Beside it (below it on an upright tablet) the dictation, then what needs an answer.
 // Nothing is behind a drawer. All server decisions stay on the server (review items, laterality, coding, signing); this file only arranges what it returns.
 import { useEffect, useRef, useState } from "react";
-import { claim, DEMO, leaveTo, link } from "@/lib/api";
+import { claim, DEMO, leaveTo, link, role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { useEncounter } from "@/lib/encounter/useEncounter";
 import { Shell } from "@/components/Shell";
@@ -44,6 +44,7 @@ import { SurgeryLine } from "@/components/Surgery";
 import { Recap } from "./Recap";
 import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
+import { ContactLenses } from "./ContactLenses";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
 import { startWriting } from "./WriteRx";
@@ -147,6 +148,7 @@ function Inner({ id }: { id: string }) {
   const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead && !dict.pending;
   const [recSecs, setRecSecs] = useState(0);
   const [form, setForm] = useState<{ draft: number | null; v: Writing } | null>(null);      // a prescription being written (WriteRx.tsx), asked for in the review or in the signing window
+  const [lensMenu, setLensMenu] = useState(0), [lensForm, setLensForm] = useState(false);      // contact lenses: asked for in the menu, and a form that is open
   const made = w.note?.draft_version ?? null, writing = w.note && w.editable && form?.draft === made ? form.v : null, setWriting = (v: Writing | null) => setForm(v && { draft: made, v });      // a newer note may say another eye: its own words are laid out again
   useEffect(() => { if (form && form.draft !== made) { setForm(null); w.setNotice("The prescription you were writing was closed, because the note has changed. Its words are asked about again."); } }, [made]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { w.setExternal([...amb.blockers, ...(w.whose.holds && w.note ? [{ id: "state:chart", group: "state" as const, fix: "none" as const, message: "Is this the right chart? The question stands over the dictated words." }] : []), ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : []),
@@ -154,7 +156,7 @@ function Inner({ id }: { id: string }) {
     ...(helper.told.waits ? [{ id: "state:told", group: "state" as const, fix: "none" as const, message: `Being checked: “${helper.told.waits}”` }] : []),
     ...(cmd.waits ? [{ id: "state:cmd", group: "state" as const, fix: "none" as const, message: cmd.waits }] : []),
     ...(helper.own.waits ? [{ id: "state:plan", group: "state" as const, fix: "none" as const, message: helper.own.waits }] : []),
-    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, cmd.waits, helper.prepared[0]?.say, helper.own.waits, helper.told.waits, w.whose.holds]);   // eslint-disable-line react-hooks/exhaustive-deps
+    ...(writing ? [{ id: "state:writing", group: "state" as const, fix: "none" as const, message: "Prescribe or cancel the open prescription." }] : []), ...(lensForm ? [{ id: "state:lenses", group: "state" as const, fix: "none" as const, message: "Save or cancel the contact lenses you are writing." }] : [])]); }, [blockKey, dict.pending, live, !!w.note, !!writing, lensForm, cmd.waits, helper.prepared[0]?.say, helper.own.waits, helper.told.waits, w.whose.holds]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
@@ -218,6 +220,7 @@ function Inner({ id }: { id: string }) {
   const menu = <Menu label="More for this visit" testId="visit-menu">
     <MenuLink href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</MenuLink>
     {w.provider && yearsOf(enc) && <MenuItem onClick={() => setYears(true)} data-testid="glance-open">{yearsOf(enc)}</MenuItem>}
+    {w.open && w.provider && enc.provider_id === claim("sub") && <MenuItem onClick={() => setLensMenu((k) => k + 1)} disabled={waits} data-testid="lenses-open">Contact lenses</MenuItem>}
     <MenuLink href={link(`/lens?id=${enc.patient_id}`)}>Cataract lens plan</MenuLink>
     <MenuLink href={link(`/surgery?id=${enc.patient_id}${w.provider ? `&plan=1&visit=${id}` : ""}`)}>{w.provider ? "Plan an operation" : "Surgery"}</MenuLink>
     {draft && <SaveExit w={w} />}
@@ -241,6 +244,7 @@ function Inner({ id }: { id: string }) {
       {!w.open && (enc.status === "cancelled" ? <CancelledView enc={enc} /> : <SignedView w={w} />)}
       {!draft && enc.status !== "cancelled" && w.open && before}
       {w.open && <NoteColumn w={w} beside={helper.can && helper.mode !== "off"} />}
+      {enc.status !== "cancelled" && role() !== "biller" && <ContactLenses key="lenses" pid={enc.patient_id} visit={{ id, open: w.open, mine: w.provider && enc.provider_id === claim("sub") }} show={lensMenu} writing={setLensForm} turn={`${w.open}|${enc.notes?.length}`} about={[enc.chief_complaint, w.transcript, w.note?.findings.plan_text].filter(Boolean).join(". ")} glasses={{ od: w.note?.findings.refraction_od, os: w.note?.findings.refraction_os }} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}
       <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} open={w.open} transcript={conv.current?.text === w.transcript ? null : w.transcript} wait={scanWait} again={`${w.enc.notes?.length}|${amb.openHolds.length}|${amb.phase === "discarded"}`} />
       {(draft ? !mid : !w.open) && before}

@@ -98,7 +98,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -148,6 +148,8 @@ class Db:
         if "surg" in v and (rows := self._surgery(q, args)) is not None:
             return _Rows(rows)
         if "consent" in v and (rows := self._consents(q, args)) is not None:
+            return _Rows(rows)
+        if "lenses" in v and (rows := self._lenses(q, args)) is not None:
             return _Rows(rows)
         if "'own plans '" in q:      # one visitor: nobody saves at the same moment
             return _Rows()
@@ -539,6 +541,32 @@ class Db:
             self.writes.append(["tasks", {"task_id": t["task_id"], **what}])
         return tasks
 
+    def _lenses(self, q, args):
+        """Contact lenses (contact_lens_routes.py): the rows, as lib/demo.ts keeps them, with their visits."""
+        v, c = self.v, self.v["lenses"]
+        rows = lambda: sorted(c["rows"], key=lambda r: r["created_at"], reverse=True)      # noqa: E731
+        if q.startswith("INSERT INTO prescriptions "):
+            eid, od, os, notes, until, by, reason, withdrawn, final, replacement = args
+            row = {"rx_id": uuid.uuid4(), "encounter_id": str(eid), "kind": "contacts", "od": od, "os": os, "notes": notes, "expires_on": until, "written_by": by, "reason": reason, "withdrawn": withdrawn, "final": final, "replacement": replacement,
+                   "created_at": self.moment, "note_version": v["last_version"] if v["encounter"]["signed_at"] else None, "pd_mm": None}
+            self.writes.append(["prescriptions", row])
+            c["rows"] = [*c["rows"], {**row, **{k: v["encounter"][k] for k in ("patient_id", "date_of_service", "signed_at", "provider_id")}, "by": "Dr. Demo Provider"}]
+            return []
+        if q.startswith("UPDATE tasks SET detail = %s, encounter_id = %s WHERE patient_id"):
+            return self.change([t for t in v["tasks"] if t["status"] == "open" and t["title"] == args[3]], {"detail": args[0], "encounter_id": str(args[1])})
+        for start, found in (
+                ("SELECT r.*, e.date_of_service, e.signed_at, e.provider_id", rows),
+                ("SELECT n.encounter_id, n.version FROM notes n JOIN", lambda: c["amended"]),
+                ("SELECT * FROM prescriptions WHERE encounter_id", lambda: [r for r in rows() if r["encounter_id"] == str(args[0]) and r["final"] is not None][:1]),
+                ("SELECT e.encounter_id, e.patient_id, e.provider_id, e.status, e.date_of_service, e.signed_at FROM encounters e", lambda: [v["encounter"]]),
+                ("SELECT refraction_od, refraction_os FROM clinical_findings", lambda: [{**COLUMNS, **v["findings"]}] if v.get("findings") else []),
+                ("SELECT e.encounter_id, e.patient_id, e.date_of_service, f.refraction_od", lambda: c["numbers"][:1]),
+                ("SELECT patient_id, first_name, last_name, dob FROM patients", lambda: [v["patient"]]),
+                ("SELECT name, address_line, city", lambda: [{"name": "Demo Eye Clinic", "address_line": None, "city": None, "state": None, "zip": None, "phone": None}])):
+            if q.startswith(start):
+                return found()
+        return None
+
     def _insert(self, q, args):
         table, cols, values = re.match(r"INSERT INTO (\w+) \((.*?)\) VALUES \((.*)\)(?: RETURNING .*)?$", q).groups()
         ids = {"notes": "note_id", "physician_drafts": "draft_id", "medications": "med_id"}
@@ -590,7 +618,7 @@ def _typed(x, key=""):
             return dt.datetime.fromisoformat(x)
         if key in ("today", "for_day", "dob", "wanted_by", "date_of_service") or key.endswith(("_on", "_day")):
             return dt.date.fromisoformat(x)
-        if key in ("med_id", "recall_id", "refill_of"):
+        if key in ("med_id", "recall_id", "refill_of", "rx_id"):
             return uuid.UUID(x)
     return x
 
@@ -637,6 +665,8 @@ def _put_away(conn, visit, gone):
 
 spoken_words.away, spoken_words.put_away = lambda conn, visit: conn.v.get("away", {}).get(str(visit)) or [], _put_away
 assistant_kept.reminders = lambda conn, visit: conn.v.get("reminders") or []
+
+contact_lens_routes._task = lambda conn, pid, eid, kind, title, eye, role, detail=None: conn.task(patient_id=pid, encounter_id=eid, kind=kind, title=title, eye=eye, role=role, detail=detail)
 
 # ---------- what lib/demo.ts may ask ----------
 
@@ -852,6 +882,20 @@ def _read(conn, e, b, u) -> dict:
     return {"study_id": study}
 
 
+def _lenses(conn, visit, body, user):
+    """contact_lens_routes.py, route by route, and its rows as the chart shows them."""
+    user, eid = {**user, "role": body["role"]}, body.get("visit")
+    if body["do"] == "chart":
+        return _lens_rows(conn)
+    if body["do"] == "sheet":
+        return contact_lens_routes.get_sheet(eid, user, conn)
+    return contact_lens_routes.set_lenses(eid, contact_lens_routes.LensesIn(**body["body"]), user, conn) if body["do"] == "set" else contact_lens_routes.get_lenses(body["patient"], None, user, conn)
+
+
+def _lens_rows(conn) -> list:
+    return main._prescriptions(conn, sorted(({"kind": "contacts", **r} for r in conn.v["lenses"]["rows"]), key=lambda r: r["created_at"], reverse=True))
+
+
 def _get_ready(conn, u) -> list:
     """Every patient of the day has a database of their own here; a row the demo does not know is an error of the whole answer."""
     v = conn.v
@@ -902,6 +946,7 @@ CALLS = {
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "consents": (dict, _consents),
     "surgery": (dict, _surgeries),
+    "contact-lenses": (dict, _lenses),
     "tablet-known": (dict, _tablet_known),      # the patient's own check-in
     "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
     "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),
@@ -920,6 +965,8 @@ def call(name: str, visit: str, body: str) -> str:
     """{"answer", "rows"}: the route's own answer and what to store, or {"status", "detail"}: its refusal."""
     model, route = CALLS[name]
     conn = Db(_typed(json.loads(visit)))
+    if "chart" in conn.v and "lenses" in conn.v:      # the assistant reads them as entries of the chart
+        conn.v["chart"]["prescriptions"] = _lens_rows(conn)
     try:
         answer = route(conn, conn.v.get("encounter", {}).get("encounter_id"), model(**json.loads(body)), {"sub": conn.v["user"], "role": "provider"})
     except HTTPException as no:

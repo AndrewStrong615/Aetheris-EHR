@@ -7,7 +7,7 @@ A question counts only as a whole known wording, and the day that was taken is a
 import datetime as dt
 import re
 
-from . import look_up, over_time, story, told_meds, who, worked_out
+from . import contact_lenses, look_up, over_time, story, told_meds, who, worked_out
 
 I = re.I      # noqa: E741
 MOST = 40                                   # rows of one group; how many more there are is said
@@ -140,7 +140,7 @@ def _rows(chart: dict, today: dt.date, days: dict) -> list[tuple]:
     # only the newest row of a visit is on the chart; one with a reason stands in the place of the one written at the visit
     of = lambda r: f" of the visit of {_on(r['date_of_service'])}" if r.get("reason") and r.get("date_of_service") else ""      # noqa: E731
     what = lambda r: "withdrawn" if r.get("withdrawn") else "corrected or confirmed" if r.get("reason") else "written"      # noqa: E731
-    out += [(_day(r["created_at"]), 9, f"{'Glasses' if r['kind'] == 'glasses' else 'Contact lens'} prescription{of(r)} {what(r)}" + (f": {r['reason']}" if r.get("reason") else "") + ("" if r.get("withdrawn") else look_up.ended(r))) for r in chart.get("prescriptions") or [] if (r.get("standing") or {}).get("state") != "unsigned"]
+    out += [(_day(r["created_at"]), 9, f"{'Glasses prescription' if r['kind'] == 'glasses' else contact_lenses.title(r)}{of(r)} {what(r)}" + (f": {r['reason']}" if r.get("reason") else "") + ("" if r.get("withdrawn") else look_up.ended(r))) for r in chart.get("prescriptions") or [] if r["kind"] == "contacts" or (r.get("standing") or {}).get("state") != "unsigned"]
     return out
 
 

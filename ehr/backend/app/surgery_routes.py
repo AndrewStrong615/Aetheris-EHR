@@ -226,7 +226,7 @@ MOVED, LATE = "Visits after the operation need another day: ", "Operation booked
 
 
 def _tell(conn, s: dict, kind, title, role, detail, urgent=False) -> None:
-    """A task about this operation: it knows which one, so that it ends with it, and goes with it when two charts are separated (migration 076)."""
+    """A task about this operation: it knows which one, so that it ends with it, and goes with it when two charts are separated (migration 077)."""
     conn.execute("UPDATE tasks SET surgery_id = %s WHERE task_id = %s", (s["surgery_id"], _task(conn, s["patient_id"], s["encounter_id"], kind, title, s["eye"], role, detail=detail, urgent=urgent)))
 
 

@@ -194,7 +194,7 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"A lens box ({c['model']}, {c['eye']}) was compared with the plan on {_on(conn, c['checked_at'])}: stands on {{kept}}.")
     for s in since("surgeries", "surgery_id", "encounter_id IS NULL AND status <> 'off'"):
         clinical.append(f"Operation {surgery.called(s)} ({'operative note signed' if s['status'] == 'done' else 'planned'}), entered on {_on(conn, s['created_at'])}: stands on {{kept}}. Ask the surgeon whose it is.")
-    # its note, its visits afterwards, its treatment and its tasks have gone with it (migration 076)
+    # its note, its visits afterwards, its treatment and its tasks have gone with it (migration 077)
     for x in conn.execute("SELECT * FROM surgeries WHERE patient_id = %s AND (changed_at > %s OR created_at > %s) AND status <> 'off' ORDER BY created_at, eye", (other, at, at)).fetchall():
         clinical.append(f"Operation {surgery.called(x)} ({'operative note signed' if x['status'] == 'done' else 'planned'}): stands on {{other}}, with everything written about it.")
     for x in since("patient_histories", "history_id", "encounter_id IS NULL"):

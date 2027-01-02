@@ -1130,6 +1130,45 @@ def test_an_operation_from_its_order_to_the_visits_afterwards(both):
     same(both, "an operation", story)
 
 
+def test_contact_lenses_are_tried_prescribed_and_corrected(both):
+    """The same answers, refusals, paper and tasks as the server's (app/contact_lens_routes.py)."""
+    lens = lambda sph, **more: {"brand": "Biofinity", "bc": "8.6", "dia": "14.0", "sph": sph, **more}      # noqa: E731
+    def story(a):      # noqa: E306
+        pid, eid = new_visit(a)
+        keep = []
+
+        def look(visit=eid):
+            keep[:] = ok(a("provider", "GET", f"/patients/{pid}/contact-lenses?visit={visit}"))["rows"]
+            return [*(a(role, "GET", f"/patients/{pid}/contact-lenses?visit={visit}") for role in ("provider", "frontdesk", "biller")), [{k: r.get(k) for k in ("kind", "final", "withdrawn", "words", "standing", "expires_on", "od", "os")} for r in ok(a("provider", "GET", f"/patients/{pid}"))["prescriptions"]],
+                    *(a("frontdesk", "GET", f"/encounters/{v}/contact-lenses") for v in (eid, visit)), sorted((t["title"], t["detail"]) for t in ok(a("frontdesk", "GET", f"/patients/{pid}"))["tasks"] if t["status"] == "open")]
+
+        def put(visit=eid, role="provider", **body):
+            rows = ok(a("provider", "GET", f"/patients/{pid}/contact-lenses?visit={visit}"))["rows"]
+            return a(role, "POST", f"/encounters/{visit}/contact-lenses", {"was": next((r["rx_id"] for r in rows if r["encounter_id"] == visit), None), "act": "write", **body})
+        out = look()
+        out += [put(), put(od=lens("2.25"), final=True), put(od=lens("-2.25", bc="86"), os=lens("x"), final=True), put(role="technician", od=lens("-2.25"), final=True), a("provider", "POST", f"/encounters/{eid}/contact-lenses", {"was": str(uuid.uuid4()), "act": "write", "od": lens("-1"), "final": True})[0]]
+        odd = put(od=lens("-2.25", dia="14.5"), os=lens("+2.00"), final=False)
+        out += [odd, put(od=lens("-2.25", dia="14.5"), os=lens("+2.00"), final=False, seen=odd[1]["detail"]["lines"]), *look()]
+        out += [put(act="withdraw"), *look(), put(od=lens("-2.25"), final=False, replacement="month"), *look()]
+        note, body = draft(a, eid, "Cornea clear both eyes. Assessment: myopia, both eyes. Plan: new contact lenses.", [{"code": "H52.13", "description": "Myopia, bilateral", "eye": "OU"}])
+        shown = ok(listed(a, eid, body))["contact_lenses"]
+        out += [[shown[k] for k in ("final", "od", "os")], sign(a, eid, {**body, "contact_lenses": "none"})[-1][0], sign(a, eid, {**body, "contact_lenses": shown["rx"]})[-1][0], *look()]
+        out += [put(od=lens("-2.50"), os=lens("-2.75", cyl="-0.75", axis="20"), final=True), put(od=lens("-2.50"), final=True, reason="fits well"), *look()]
+        out += [put(od=lens("-2.75"), final=True, reason="typing mistake", notes="2 weeks only"), *look()]
+        ok(a("provider", "POST", f"/encounters/{eid}/amend", {"text": "The left eye was seen, too."}))
+        out += [*look(), put(act="still right"), *look()]
+        _, later = new_visit(a, pid=pid)
+        found = ok(a("provider", "POST", f"/patients/{pid}/look-up", {"question": "contact lenses"}))      # the assistant finds them as entries of the chart
+        assert "Biofinity" in json.dumps(found)
+        out += [*look(later), put(later, od=lens("-7.00"), final=True), put(act="withdraw", reason="red eyes"), *look(later), put(act="still right")]
+        out.append(a("provider", "POST", f"/encounters/{later}/cancel", {"reason": "opened by mistake", "seen": ["measurements"]})[0])
+        name = ok(a("frontdesk", "GET", f"/patients/{pid}"))["last_name"]
+        out = [x[0] if isinstance(x, tuple) and (x[0] == 403 or isinstance(x[1].get("detail"), list)) else x for x in out]      # the same refusal, worded by FastAPI
+        bare = lambda x: {k: bare(v) for k, v in x.items() if k not in ("rx_id", "rx", "encounter_id", "visit", "created_at", "clinic", "physician", "by", "id")} if isinstance(x, dict) else [bare(v) for v in x] if isinstance(x, (list, tuple)) else x      # noqa: E731
+        return json.loads(json.dumps(bare(out)).replace(name, "Visitor"))
+    same(both, "contact lenses", story)
+
+
 def test_the_histories_of_the_demos_patients_read_as_the_server_writes_them(both):
     from app import checkin_answers as ca
     demo = both[1]

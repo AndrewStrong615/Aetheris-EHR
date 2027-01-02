@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, checkin_answers, coding, config, consent_forms, db, dicom, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, surgery_routes, tablet, told_meds, told_meds_routes
+from . import audit, auth, checkin_answers, coding, config, consent_forms, contact_lenses, db, dicom, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, surgery_routes, tablet, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -110,9 +110,10 @@ def gather(conn, pid, since: dt.date | None) -> dict:
     since_then = {k for k, e in signed.items() if new(e["date_of_service"]) or new(of_day(e["signed_at"])) or k in lately}
     visits = [e for k, e in signed.items() if k in since_then]
     ours = lambda x: x["encounter_id"] in since_then      # noqa: E731
-    for x in scripts:      # glasses have their own rules (glasses.standing); of two contact lens prescriptions from different visits the older one says that there is a newer one
-        if x["kind"] != "glasses" and any(y["kind"] == x["kind"] and y["encounter_id"] != x["encounter_id"] and y["encounter_id"] in signed and y["created_at"] > x["created_at"] and not y["withdrawn"] for y in scripts):
-            x["standing"] = {"state": "newer"}
+    scripts = [x for x in scripts if (x.get("standing") or {}).get("state") != "back"]      # contact lenses that were taken back before the signature never were a prescription
+    for x in scripts:      # contact lenses typed by the older route have no word about being a prescription: as before, the newest of them reads as good, an older one says that there is a newer one
+        if x["kind"] == "contacts" and x["final"] is None and not x["withdrawn"]:
+            x["standing"] = {"state": "newer" if any(y["kind"] == "contacts" and y["encounter_id"] != x["encounter_id"] and y["encounter_id"] in signed and y["created_at"] > x["created_at"] and not y["withdrawn"] and y["final"] is not False for y in scripts) else None}
     keys = {i["instance_id"]: i for i in conn.execute("SELECT i.instance_id, i.object_key, i.preview_key, i.sha256 FROM imaging_instances i JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s AND i.status = 'stored'", (pid,)).fetchall()}
     # the last time a picture was taken off or replaced: words written before were (also) about a picture that is not here any more, perhaps another person's
     off = {x["study_id"]: x for x in conn.execute("SELECT r.study_id, max(r.revision) AS r, max(r.changed_at) AS at FROM imaging_revisions r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s AND r.change IN ('removed', 'replaced') GROUP BY 1", (pid,)).fetchall()}
@@ -281,18 +282,22 @@ def _rx(r) -> list:
         try:
             if r["kind"] == "glasses":
                 return glasses.line(x)
+            if r["final"] is not None:
+                return contact_lenses.line(x)
         except (KeyError, TypeError, ValueError):
             pass
         return ", ".join(f"{name} {f'{n:+.2f}' if k in ('sph', 'cyl', 'add') else n}".strip() for k, name in LENS.items() if (n := x.get(k)) not in (None, "") and not (k == "cyl" and not n))
     to = f"until {day(r['expires_on'])}"
+    lens = r["kind"] == "contacts"
     st = r.get("standing") or {}
     valid = "withdrawn" if r["withdrawn"] else {
         None: to, "withdrawn": "withdrawn", "newer": "there is a newer one", "expired": f"no longer, it was good {to}",
-        "again": f"{to}. Glasses were measured again on {day(st.get('on'))}: ask the doctor which one is right",
+        "again": f"{to}. " + ("A later one was withdrawn" if lens else f"Glasses were measured again on {day(st.get('on'))}") + ": ask the doctor which one is right",
+        "trial": "lenses to try, no prescription", "open": "not signed yet",
         "unsigned": "typed at the visit, not confirmed by the doctor: ask the clinic",
         "held": f"{to}. The doctor corrected the note of that visit later: ask whether this still holds"}[st.get("state")]
     pd = f"pupillary distance {r['pd_mm']:g} mm" if r["pd_mm"] else ""
-    return [day(of_day(r["created_at"])), "Glasses" if r["kind"] == "glasses" else "Contact lenses", one(r["od"]), one(r["os"]), ", ".join(x for x in (pd, r["notes"]) if x), valid]
+    return [day(of_day(r["created_at"])), "Glasses" if r["kind"] == "glasses" else "Contact lenses", one(r["od"]), one(r["os"]), ", ".join(x for x in (pd, lens and r["replacement"] and f"a new lens {contact_lenses.REPLACED[r['replacement']]}", r["notes"]) if x), valid]
 
 
 def _shown(data: bytes) -> tuple[str, bool]:

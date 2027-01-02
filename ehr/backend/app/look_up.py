@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, db, diagnoses, dicom, lens_plan, letters, logsafe, own_words, redness, test_results, told_meds
+from . import audit, auth, cds, contact_lenses, db, diagnoses, dicom, lens_plan, letters, logsafe, own_words, redness, test_results, told_meds
 from . import main
 from .look_up_names import SAME, THEMSELVES
 from .told import MOST as MOST_TOLD, Sentence
@@ -396,8 +396,10 @@ def _of_visit(v: dict, notes: list[dict], chart: dict) -> tuple[list[Entry], lis
 
 
 def ended(r: dict) -> str:
-    """Behind a glasses prescription that must not be used any more: why."""
+    """Behind a prescription that must not be used any more: why."""
     state = (r.get("standing") or {}).get("state")
+    if r["kind"] == "contacts":
+        return "" if state is None else f". {contact_lenses.WHY[state].capitalize()}"
     return "" if state is None else f". Not to be used any more: {dict(newer='a newer one was written', held='the note was corrected later', expired='expired', again='the eyes were measured again later').get(state, state)}"
 
 
@@ -461,9 +463,11 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
     out += [Entry("Cataract lens plan" if p["newest"] else "Cataract lens plan, not any more", p["words"], _day(p["set_at"]), eye=p["eye"]) for p in chart.get("lens_plans") or []]
     out += [Entry(s["what"], s["words"], s["on"] if s["done"] else s["written"], eye=s["eye"]) for s in chart.get("surgeries") or []]
     for r in chart.get("prescriptions") or []:
-        if r["standing"]["state"] != "unsigned" if r.get("standing") else True:
+        if r["kind"] == "contacts":
+            out.append(Entry(contact_lenses.title(r), f"{EYES['OD']} {contact_lenses.line(r['od'])}; {EYES['OS']} {contact_lenses.line(r['os'])}" + ended(r), _day(r["created_at"])))
+        elif r["standing"]["state"] != "unsigned" if r.get("standing") else True:
             numbers = "; ".join(f"{EYES[e]} {', '.join(f'{k} {x}' for k, x in (r[e.lower()] or {}).items())}" for e in ("OD", "OS"))
-            out.append(Entry("Glasses prescription" if r["kind"] == "glasses" else "Contact lens prescription", numbers + ended(r), _day(r["created_at"])))
+            out.append(Entry("Glasses prescription", numbers + ended(r), _day(r["created_at"])))
     out += [Entry(h["title"], h["text"], _day(h["day"])) for h in chart.get("history") or []]
     for n in chart.get("next_time") or []:
         out.append(Entry("Note for the next visit" + (", done" if n["ended_on"] else ""), n["words"] + (f". Done on {_on(_day(n['ended_on']))}" if n["ended_on"] else ""), _day(n["said_on"])))
