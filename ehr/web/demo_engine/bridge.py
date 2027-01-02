@@ -180,6 +180,7 @@ class Db:
                 (r"SELECT (h\.)?\*.* FROM patient_histories ", lambda: v.get("histories") or []),
                 (r"SELECT patient_id, phone, email, .* FROM patients", lambda: [v["whole"]]),
                 (r"SELECT 1 FROM patients WHERE patient_id = %s$", lambda: [{"found": 1}]),
+                (r"SELECT d\.document_id, .* FROM incoming_documents d ", list),      # no record of another practice comes in here
                 (r"SELECT 1 FROM portal_forms ", list),
                 (r"SELECT form_id, answers, saved_at, begun_at AS made_at FROM portal_forms ", list),      # answered at home and not checked in yet: lib/demo.ts makes it a check-in
                 (r"SELECT status, chief_complaint FROM encounters", lambda: [{"status": t["visit_status"], "chief_complaint": t["visit_reason"]} for t in v["tablets"] if t["encounter_id"] == args[0]]),

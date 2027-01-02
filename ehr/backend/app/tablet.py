@@ -26,7 +26,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 import datetime as dt
 
-from . import audit, auth, checkin_answers as ca, db, join_charts, next_time, summary, told_meds_routes, urgent
+from . import audit, auth, checkin_answers as ca, db, join_charts, next_time, outside_records, summary, told_meds_routes, urgent
 from .main import CLINICAL, FRONT, _patient_exists, _reminders_met, _task, app, conn_for
 
 TRIES = 5                        # wrong birthdays
@@ -371,14 +371,20 @@ def take_contact(checkin_id: UUID, body: ContactIn, user=Depends(auth.require_ro
 # ---------- technician and doctor ----------
 
 def words(conn, pid) -> dict:
-    """What the patient typed and nobody has looked at yet, for the drug checks: {"words": all but the medicines, "allergies", "problems", "taken": [(day, words)]}."""
-    out = {"words": [], "allergies": [], "problems": [], "taken": []}
+    """What the patient typed and nobody has looked at yet, for the drug checks: {"words": all but the medicines, "allergies", "problems", "taken": [(day, words)]}.
+    A record from another practice that nobody has looked at counts the same way; what it adds to "words" stands apart in "outside"."""
+    out = {"words": [], "allergies": [], "problems": [], "taken": [], "outside": []}
     for t in audit.read(conn, "tablet_checkins", _unread(conn, pid), "checkin_id") + portal.waiting(conn, pid):      # and at home, before the visit
         said = ca.spoken(t["answers"])
         day = (t["saved_at"] or t["made_at"]).astimezone(conn.info.timezone).date()
         for k, new in (("allergies", said["allergies"]), ("problems", said["problems"]), ("words", [*said["allergies"], *said["problems"], *said["reason"]])):
             out[k] += [w for w in new if w not in out[k]]
         out["taken"] += [(day, w) for w in said["taken"] if w not in {x for _, x in out["taken"]}]
+    for d in outside_records.unread(conn, pid):
+        said = outside_records.words(d["record"])
+        for k, new in (("allergies", said["allergies"]), ("problems", said["problems"]), ("outside", [*said["allergies"], *said["problems"]])):
+            out[k] += [w for w in new if w not in out[k]]
+        out["taken"] += [(outside_records.day_of(d, conn.info.timezone), w) for w in said["taken"] if w not in {x for _, x in out["taken"]}]
     return out
 
 
@@ -411,7 +417,7 @@ def history(patient_id: UUID, visit: UUID | None = None, user=Depends(auth.requi
         audit.read(conn, "tablet_checkins", [t], "checkin_id")
         found = ca.rows(t["answers"], _chart(conn, t))
         waiting = {"checkin_id": t["checkin_id"], "encounter_id": t["encounter_id"], "rows": found, "state": ca.state(found), "done_at": t["done_at"], "saved_at": t["saved_at"], "filling": t["filling"]}
-    return {"history": _as_shown(rows[0]) if rows else None, "earlier": [_as_shown(r) for r in rows[1:]], "checkin": waiting, "tablet": {k: t[k] for k in ("state", "code")} if visit and (t := shown(conn, [visit]).get(visit)) else None}
+    return {"history": _as_shown(rows[0]) if rows else None, "earlier": [_as_shown(r) for r in rows[1:]], "checkin": waiting, "outside": outside_records.waiting(conn, patient_id), "tablet": {k: t[k] for k in ("state", "code")} if visit and (t := shown(conn, [visit]).get(visit)) else None}
 
 
 class ReviewIn(_In):
@@ -458,6 +464,9 @@ def review(checkin_id: UUID, body: ReviewIn, background: BackgroundTasks, user=D
     told_meds_routes.checked(conn, user, pid)
     background.add_task(summary.look, user["clinic"], by, pid)
     return history(pid, t["encounter_id"], user, conn)
+
+
+outside_records.route()
 
 
 def of_patient(conn, pid) -> list[dict]:

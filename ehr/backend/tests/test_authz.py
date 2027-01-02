@@ -66,7 +66,7 @@ POLICY = {
     ("GET", "/texts"): DESK, ("POST", "/texts/{text_id}/over"): DESK, ("POST", "/texts/{text_id}/doctors"): DESK, ("GET", "/patients/{patient_id}/texts"): DESK, ("PUT", "/patients/{patient_id}/texts"): DESK,      # texts before a visit: test_reminders
     ("POST", "/patients/{patient_id}/texts/answer"): DESK, ("POST", "/appointments/{appointment_id}/confirm"): DESK, ("GET", "/clinic/reminders"): DESK, ("PUT", "/clinic/reminders"): {"admin"},
     ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
-    ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
+    ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/outside-records/{document_id}/review"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
     ("POST", "/patients/{patient_id}/portal/end"): FRONT, ("POST", "/patients/{patient_id}/portal/release"): {"provider"}, ("POST", "/patients/{patient_id}/portal/hide"): {"provider"},
     ("GET", "/statements"): {"frontdesk", "biller", "admin"},       # bills and receipts on paper: test_statements
@@ -451,7 +451,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/texts/{text_id}/over"): {"how": "dealt"}, ("PUT", "/patients/{patient_id}/texts"): {"on": False}, ("POST", "/patients/{patient_id}/texts/answer"): {"said": "no"}, ("POST", "/appointments/{appointment_id}/confirm"): {"starts_at": when},
         ("POST", "/patients/{patient_id}/consents"): {"form": "slt", "eye": "OD"}, ("POST", "/consents/{consent_id}/end"): {"kind": "not needed"},
         ("POST", "/patients/{patient_id}/history"): {"after": None, "said": {"operations_none": True}},
-        ("POST", "/tablet-checkins/{checkin_id}/review"): {"keep": [], "state": "x"}, ("POST", "/tablet-checkins/{checkin_id}/contact"): {"keep": ["phone"], "state": "x"},
+        ("POST", "/outside-records/{document_id}/review"): {"keep": [], "state": "x"}, ("POST", "/tablet-checkins/{checkin_id}/review"): {"keep": [], "state": "x"}, ("POST", "/tablet-checkins/{checkin_id}/contact"): {"keep": ["phone"], "state": "x"},
         ("POST", "/calls/{call_id}/mistake"): {"reason": "wrong chart"},
         ("POST", "/next-time/{next_id}"): {"do": "done"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},

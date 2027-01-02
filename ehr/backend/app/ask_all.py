@@ -517,7 +517,7 @@ SQL = {
     "tests": "SELECT e.patient_id, 'boxes' AS kind, e.date_of_service AS on, f.dilation_time IS NOT NULL AS dilated, "
              f"ARRAY[{_BOXES}] AS boxes FROM encounters e JOIN clinical_findings f USING (encounter_id) WHERE e.status <> 'cancelled' AND %(kinds)s && ARRAY['dilated', 'retina'] AND (f.dilation_time IS NOT NULL OR coalesce({_BOXES}) IS NOT NULL) "
              "UNION ALL SELECT s.patient_id, s.kind, coalesce(s.study_local::date, s.study_at::date, v.date_of_service, s.created_at::date), false, NULL FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id "
-             "WHERE (s.kind = ANY(%(kinds)s) OR s.kind = 'outside_report' AND coalesce(s.paper, 'report') IN ('report', 'other')) AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') "
+             "WHERE (s.kind = ANY(%(kinds)s) OR s.kind = 'outside_report' AND coalesce(s.paper, 'report') IN ('report', 'other', 'outside')) AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') "
              "UNION ALL SELECT e.patient_id, %(codes)s::jsonb->>left(x->>'code', 5), e.date_of_service, false, NULL FROM billing_claims c JOIN encounters e USING (encounter_id) CROSS JOIN jsonb_array_elements(c.cpt_codes) x "
              "WHERE c.superseded_at IS NULL AND c.frequency_code <> '8' AND %(codes)s::jsonb ? left(x->>'code', 5)",
     # the day of the visit that ordered it, or the last one that ordered it again (main.sign writes that into `detail`)
