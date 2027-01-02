@@ -13,3 +13,6 @@
 .cons.visit { margin: 10px 0; }
 /* paper */
 .cpaper h1 { font-size: 22px; } .cpaper .csheet h2 { font-size: 15px; margin: 14px 0 2px; } .cpaper .cstate { margin-top: 18px; font-weight: 550; } .cpaper .cink { width: 300px; } .csign { margin-top: 16px; break-inside: avoid; } .cblank { display: grid; gap: 34px; margin-top: 34px; } .cblank span { border-top: 1px solid #333; padding-top: 4px; max-width: 420px; }
+/* the patient's own page, seen from the clinic (components/PatientPortal.tsx) */
+.pportal .item { padding: 2px 0; } .relform { display: grid; gap: 12px; padding: 12px 0 4px; max-width: 620px; } .relform p { margin: 0; } .relform .check { display: flex; gap: 12px; align-items: flex-start; margin: 0; font-size: 14.5px; color: var(--ink); } .relform .check input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; }
+.relform .words > .word { margin-left: 6px; } .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; }

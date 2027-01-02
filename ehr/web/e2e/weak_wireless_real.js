@@ -48,6 +48,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   await api(`/encounters/${open}/findings`, { method: 'PUT', token: token.technician, body: { iop_od: 15, iop_os: 16 } });
   await api('/stock/receive', { token: token.technician, body: { product: 'Eylea', lot: 'WEAK1', expires_on: new Date(Date.now() + 200 * 864e5).toISOString().slice(0, 10), count: 2, source: 'bought' } });
   await api(`/patients/${anna}/treatments`, { token: token.technician, body: { name: 'Intravitreal injection', eye: 'OD', drug: 'aflibercept 2 mg (Eylea)', done_on: '2026-01-05' } });      // the drug line of the technician's page
+  psql(`UPDATE clinics SET portal = true WHERE clinic_id = (SELECT clinic_id FROM patients WHERE patient_id = '${anna}')`);      // the box of the patient's own page
   const doctor = psql(`SELECT user_id FROM users WHERE email = ${lit(mails.provider)}`);
   await api('/appointments', { token: token.frontdesk, body: { patient_id: bert, provider_id: doctor, starts_at: `${new Date().toISOString().slice(0, 10)}T23:30:00Z`, reason: 'pressure check' } });
   const letter = psql(`SELECT letter_id FROM letters WHERE patient_id = '${anna}' LIMIT 1`);

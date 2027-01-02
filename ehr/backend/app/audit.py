@@ -169,7 +169,7 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
          "drug_draws": ("draw_id", _VISITS), "billing_claims": ("claim_id", _VISITS), "second_claims": ("second_id", _VISITS), "patient_payments": ("payment_id", _OWN), "allergies": ("allergy_id", _OWN),
          "medications": ("med_id", _OWN), "treatments": ("treatment_id", _OWN), "letters": ("letter_id", _OWN), "papers": ("paper_id", _OWN), "visit_summaries": ("summary_id", _OWN), "record_copies": ("copy_id", _OWN), "patient_statements": ("statement_id", _OWN), "cost_estimates": ("estimate_id", _OWN), "payment_plans": ("plan_id", _OWN), "iop_targets": ("target_id", _OWN), "surgeries": ("surgery_id", _OWN), "operative_notes": ("op_note_id", _OWN), "lens_plans": ("plan_id", _OWN), "lens_checks": ("check_id", _OWN), "patient_calls": ("call_id", _OWN), "patient_texts": ("text_id", _OWN), "call_answers": ("answer_id", "call_id IN (SELECT call_id FROM patient_calls WHERE patient_id = %(p)s)"), "problems": ("problem_id", _OWN), "chart_reviews": ("review_id", _OWN),
          "eligibility_checks": ("check_id", _OWN), "prior_auths": ("auth_id", _OWN), "approval_requests": ("request_id", _OWN), "appointments": ("appointment_id", _OWN),
-         "recalls": ("recall_id", _OWN), "desk_actions": ("action_id", _OWN), "bill_actions": ("action_id", _OWN), "next_time_notes": ("next_id", _OWN), "tablet_checkins": ("checkin_id", _OWN), "patient_histories": ("history_id", _OWN), "consents": ("consent_id", _OWN), "tasks": ("task_id", _OWN), "imaging_studies": ("study_id", _OWN),
+         "recalls": ("recall_id", _OWN), "desk_actions": ("action_id", _OWN), "bill_actions": ("action_id", _OWN), "next_time_notes": ("next_id", _OWN), "tablet_checkins": ("checkin_id", _OWN), "portal_accounts": ("account_id", _OWN), "portal_forms": ("form_id", _OWN), "portal_releases": ("release_id", _STUDIES), "patient_histories": ("history_id", _OWN), "consents": ("consent_id", _OWN), "tasks": ("task_id", _OWN), "imaging_studies": ("study_id", _OWN),
          "chart_joins": ("join_id", "%(p)s IN (kept, other)"), "charts_apart": ("pair_id", "%(p)s IN (chart_a, chart_b)"),
          "imaging_series": ("series_id", _STUDIES), "imaging_instances": ("instance_id", _STUDIES), "imaging_reads": ("read_id", _STUDIES),
          "imaging_arrivals": ("arrival_id", f"arrival_id IN (SELECT instance_id FROM imaging_instances WHERE {_STUDIES})"),      # a machine's picture, before it was filed here
@@ -198,7 +198,7 @@ def chart_access(conn, patient_id, days):
                  FROM audit_logs a JOIN mine USING (table_name, record_id)
                  WHERE a.clinic_id = current_clinic() AND a.timestamp > now() - make_interval(days => %(days)s)
                  WINDOW same AS (PARTITION BY a.user_id, detail->>'route', detail->>'number'))
-        SELECT r.at::date AS day, r.user_id, u.full_name, u.role, min(r.timestamp) AS first_at, max(r.timestamp) AS last_at,
+        SELECT r.at::date AS day, r.user_id, u.full_name, u.role, r.user_id IS NULL AND (coalesce(r.detail->>'route', '') LIKE '/portal/%%' OR r.table_name IN ('portal_accounts', 'portal_forms')) AS at_home, min(r.timestamp) AS first_at, max(r.timestamp) AS last_at,
                -- one look at a chart is several requests and many rows: count the minutes in which it happened
                count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'opened') AS opened,
                count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'shown') AS shown,
@@ -206,4 +206,4 @@ def chart_access(conn, patient_id, days):
                count(DISTINCT date_trunc('minute', r.at)) FILTER (WHERE how = 'unknown') AS unknown,
                coalesce(array_agg(DISTINCT r.table_name) FILTER (WHERE how = 'changed'), '{{}}') AS changed
         FROM rows r LEFT JOIN users u USING (user_id)
-        GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, last_at DESC""", {"p": patient_id, "days": days, "lists": list(LISTS), "same": SAME_READ_SECONDS}).fetchall()
+        GROUP BY 1, 2, 3, 4, 5 ORDER BY 1 DESC, last_at DESC""", {"p": patient_id, "days": days, "lists": list(LISTS), "same": SAME_READ_SECONDS}).fetchall()

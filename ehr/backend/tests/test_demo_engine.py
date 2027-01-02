@@ -959,6 +959,62 @@ def test_a_patient_checks_in_on_the_tablet(both):
     same(both, "tablet", story)
 
 
+def test_a_patient_answers_at_home(both, tmp_path, monkeypatch):
+    """The patient's own page in the demo: the same invitation, questions and check-in as the server's (app/portal.py)."""
+    monkeypatch.setenv("OUTBOX_DIR", str(tmp_path))
+    def story(a):      # noqa: E306
+        real, held = isinstance(a, Real), {}
+        if real:
+            ok(a("admin", "PUT", "/clinic/portal", {"on": True}))
+        def home(method, path, body=None):
+            if not real:
+                return a("", method, "/portal" + path, body)
+            r = a.c.request(method, "/portal" + path, headers={"X-Requested-With": "aetheris", "Cookie": f"aetheris_portal={held.get('key', '')}"}, json=body)
+            if k := re.search(r"aetheris_portal=([^;]+)", r.headers.get("set-cookie", "")):
+                held["key"] = k.group(1)
+                a.c.cookies.clear()
+            return r.status_code, r.json()
+        ok(a("admin", "PUT", "/clinic/consents", {"on": False}))
+        pid, old = new_visit(a, {"medications": [("Latanoprost 0.005%", "OU", "at bedtime")], "allergies": ["penicillin"]})
+        ok(a("provider", "POST", f"/encounters/{old}/cancel", {"reason": "opened by mistake", "seen": ["measurements"]}))
+        out = [ok(a("provider", "GET", f"/patients/{pid}/portal"))]
+        doctor = ok(a("frontdesk", "GET", "/providers"))[0]["user_id"]
+        ok(a("frontdesk", "PATCH", f"/patients/{pid}", {"phone": "(214) 555-0177"}))
+        line = lambda: (r := ok(a("provider", "GET", f"/patients/{pid}/portal")), {**r, "account": r["account"] and {k: r["account"][k] for k in ("contact", "alive", "ended")}})[1]      # noqa: E731
+        out += [line(), a("frontdesk", "POST", f"/patients/{pid}/portal", {"to": "phone", "contact": "2145550178"}), a("frontdesk", "POST", f"/patients/{pid}/portal", {"to": "phone", "contact": "2145550177"})[0], line(), home("GET", "/me")]
+        soon = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        booked = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": soon, "reason": "pressure check"}))["appointment_id"]
+        told = ok(home("POST", "/ask", {"contact": "214 555 0177", "dob": "1957-03-14"}))
+        code = re.findall(r"code is (\d{6})", (tmp_path / "portal.jsonl").read_text())[-1] if real else told["hint"]
+        out += [home("POST", "/enter", {"token": told["token"], "code": "000000"}), home("POST", "/enter", {"token": told["token"], "code": code})[0]]
+        me = lambda: (r := ok(home("GET", "/me")), [r["first_name"], r["today"], [[v["on"], v["time"]] for v in r["visits"]], r["pages"], r["results"], r["form"]])[1]      # noqa: E731
+        known = ok(home("POST", "/form", {}))
+        older = known.pop("pen")
+        pen = ok(home("POST", "/form", {})).pop("pen")
+        ids = {x["substance"]: x["id"] for x in known["allergies"]}
+        out += [me(), {**known, "medications": [x["name"] for x in known["medications"]], "allergies": [x["substance"] for x in known["allergies"]]}, home("POST", f"/form/send?pen={pen}", {})]
+        said = {"contact": {"email": "vera@example.com"}, "reason": "nobody reads this", "meds_added": [{"name": "Aspirin 81 mg"}], "allergies_added": [{"substance": "sulfa", "reaction": "hives"}], "allergies_wrong": [ids["penicillin"]], "history": {"health": ["lung"], "other": "sudden loss of vision since this morning"}}
+        out += [home("PUT", f"/form?pen={older}", said), ok(home("PUT", f"/form?pen={pen}", said)), line()["form"] is not None, ok(home("POST", f"/form/send?pen={pen}", {})), me(), line()]
+        out.append([(t["title"], t["detail"], t["urgent"]) for t in ok(a("frontdesk", "GET", "/tasks")) if t["patient_id"] == pid])
+        eid = ok(a("frontdesk", "POST", f"/appointments/{booked}/check-in"))["encounter"]["encounter_id"]
+        r = ok(a("technician", "GET", f"/patients/{pid}/history?visit={eid}"))
+        row = next(x for x in ok(a("frontdesk", "GET", "/appointments")) if x["appointment_id"] == booked)["tablet"]
+        out += [[[x["kind"], x["text"]] for x in r["checkin"]["rows"]], row["state"], row["contact"], me(), home("PUT", f"/form?pen={pen}", said), line()]
+        out.append(ok(a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "Acetazolamide 250 mg", "sig": "twice a day", "eye": "NA"}, {"name": "Timolol 0.5%", "sig": "twice a day", "eye": "OU"}]})))
+        # the next one: changed after it was sent, and then the patient does not come
+        again = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=3)).replace(microsecond=0).isoformat(), "reason": "pressure check"}))["appointment_id"]
+        k = ok(home("POST", "/form", {}))
+        pen = k.pop("pen")
+        out += [k["mine"], ok(home("PUT", f"/form?pen={pen}", said)), ok(home("POST", f"/form/send?pen={pen}", {})), ok(home("PUT", f"/form?pen={pen}", {**said, "meds_added": []})), me()]
+        ok(a("frontdesk", "POST", f"/appointments/{again}/status", {"status": "cancelled"}))
+        out.append([(t["title"], t["detail"], t["urgent"]) for t in ok(a("technician", "GET", "/tasks")) if t["patient_id"] == pid])
+        ok(a("frontdesk", "POST", f"/patients/{pid}/portal/end", {}))
+        out += [home("GET", "/me")[0], line()]
+        ok(a("admin", "PUT", "/clinic/consents", {"on": True}))
+        return out
+    same(both, "home", story)
+
+
 def test_a_patient_signs_consent_forms_on_the_tablet(both):
     """The demo's consent forms: the same forms, lines, refusals and papers as the server's (app/consents.py)."""
     INK, WHO = [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]], {"signer_is": "patient", "signer": "", "relation": "", "interpreter": "", "ink": [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]]}

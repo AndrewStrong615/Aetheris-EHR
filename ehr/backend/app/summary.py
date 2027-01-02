@@ -691,6 +691,22 @@ def _desk(conn, patient_id, encounter_id, detail, days=None) -> None:
         _task(conn, patient_id, encounter_id, "clinical", OUT_OF_DATE, None, "frontdesk", detail=detail)
 
 
+def _outdated(conn, e, page: dict, paper: dict) -> bool:
+    """Would the patient do something wrong today with the page that was printed?"""
+    both = not page["newer_visit"] and not paper["newer_visit"]
+    said = glasses.pages(conn, e)                                            # against the paper alone, and against the paper after a "do not use it": the same numbers printed again are news then
+    changed = any(glasses.news([r for r in said if r["kind"] == "printed" or stopped and (r["g"] or {}).get("state") == "withdrawn"], page["glasses"]) for stopped in (False, True))
+    return _medical(page, both) != _medical(paper, both) or changed or _other_lenses(page, paper)
+
+
+def outdated(conn, encounter_id, paper: dict) -> dict:
+    """The same for the patient's own page at home (portal.py). Nothing of the chart is shown there, so nothing is logged as read."""
+    e = _visit(conn, encounter_id)
+    page = compose(conn, e, shown=False)[0]
+    newer = page["newer_visit"] if page["newer_visit"] != paper["newer_visit"] else None      # nobody hands over a page again for that, but at home it is the one that lies open
+    return {"out_of_date": bool(newer) or _outdated(conn, e, page, paper), "newer_visit": newer}
+
+
 @app.get("/encounters/{encounter_id}/summary", dependencies=[Depends(auth.require_role(*FRONT))])
 def get_summary(encounter_id: UUID, conn=conn_for):
     e = _visit(conn, encounter_id)
@@ -700,11 +716,8 @@ def get_summary(encounter_id: UUID, conn=conn_for):
     last = conn.execute("SELECT s.summary_id, s.content, s.made_at::date AS day, u.full_name AS by FROM visit_summaries s JOIN users u ON u.user_id = s.made_by WHERE s.encounter_id = %s AND s.kind = 'printed' "
                         "ORDER BY s.made_at DESC LIMIT 1", (encounter_id,)).fetchone()
     audit.read(conn, "visit_summaries", [last] if last else [], "summary_id")
-    both = last and not page["newer_visit"] and not last["content"]["newer_visit"]
-    said = glasses.pages(conn, e)                                            # against the paper alone, and against the paper after a "do not use it": the same numbers printed again are news then
-    changed = any(glasses.news([r for r in said if r["kind"] == "printed" or stopped and (r["g"] or {}).get("state") == "withdrawn"], page["glasses"]) for stopped in (False, True))
     return {"encounter_id": encounter_id, **{k: e[k] for k in ("patient_id", "first_name", "last_name", "dob")}, "today": e["date_of_service"] == db.today(conn), "content": page, "tell": tell,
-            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or changed or _other_lenses(page, last["content"])}}
+            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _outdated(conn, e, page, last["content"])}}
 
 
 class Printed(BaseModel):
