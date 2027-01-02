@@ -1,8 +1,10 @@
 // When the clinic is open and when a doctor is away: the same rules as backend/app/hours.py (backend/tests/hours_cases.json holds both to them).
 // Days are "YYYY-MM-DD", times "HH:MM", a moment "YYYY-MM-DDTHH:MM" on the clinic's clock.
 export type Closure = { closure_id: string; provider_id: string | null; provider?: string | null; from_day: string; to_day: string; label?: string | null };
-export type Entered = { days: ([string, string] | null)[]; lunch?: [string, string] | null; minutes?: Record<string, number> };   // days: Sunday first
+export type Entered = { days: ([string, string] | null)[]; lunch?: [string, string] | null; minutes?: Record<string, number>; types?: Record<string, number> };   // days: Sunday first; types: how long the kinds of visit take here, where it is not our own length
 export type Hours = { time_zone?: string; hours: Entered | null; closures: Closure[]; holidays?: { day: string; name: string }[];
+  types?: Record<string, number | null>;      // how long each kind of visit takes (backend/app/hours.py TYPES and the clinic's own); null: as long as any visit with that doctor
+  takes?: number;      // known only to a booking form: the minutes of the visit that is being booked
   now?: string; full?: (day: string, provider: string) => boolean };   // known only to a form that looks for a free time: no place before now, none on a day that is full
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -15,12 +17,16 @@ const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const time = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 export const clock = (t: string) => `${mins(t) < 60 || mins(t) >= 780 ? Math.abs(Math.floor(mins(t) / 60) - 12) : Math.floor(mins(t) / 60)}:${t.slice(3)} ${mins(t) < 720 ? "AM" : "PM"}`;
 
-export const visitMinutes = (h: Hours, provider: string) => h.hours?.minutes?.[provider] ?? 20;
+const usual = (h: Hours, provider: string) => h.hours?.minutes?.[provider] ?? 20;
+/** How long the visit takes that is looked for: its own kind's length, or that of any visit with this doctor. */
+export const visitMinutes = (h: Hours, provider: string) => h.takes ?? usual(h, provider);
+/** How long a booking takes that stands already. */
+export const lengthOf = (h: Hours, a: { minutes?: number | null; provider_id: string }) => a.minutes ?? usual(h, a.provider_id);
 /** Bookings that hold no place any more. */
 export const GONE = ["cancelled", "no-show", "left"];
 /** Who already has that time with this doctor. */
 export const taken = (h: Hours, rows: any[], at: string, provider: string) => rows.filter((a) => a.provider_id === provider && !GONE.includes(a.status)
-  && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < visitMinutes(h, provider) * 6e4);
+  && new Date(a.starts_at).getTime() < new Date(at).getTime() + visitMinutes(h, provider) * 6e4 && new Date(at).getTime() < new Date(a.starts_at).getTime() + lengthOf(h, a) * 6e4);
 const GUESS = "This is outside Monday to Friday, 9 to 5 (no opening hours are entered yet).";
 const shut = (h: Hours, day: string) => h.closures.filter((x) => x.from_day <= day && day <= x.to_day);
 /** The clinic's own closed days, in one sentence; "" when it is open. */
@@ -59,6 +65,14 @@ export const places = (h: Hours, day: string, provider: string, anyway = false):
     if (!h.now || `${day}T${time(m)}` > h.now) out.push(`${day}T${time(m)}`);
   }
   return out;
+};
+/** The first place of that day that nobody has. Visits differ in length, so it may also begin where another one ends: no holes of ten minutes. */
+export const firstFree = (h: Hours, day: string, provider: string, rows: any[], anyway = false): string | undefined => {
+  const all = places(h, day, provider, anyway); if (!all.length) return undefined;
+  const last = all.at(-1)!, e = h.hours ?? USUAL, lunch = e.lunch, step = visitMinutes(h, provider);
+  const ends = rows.filter((a) => a.provider_id === provider && !GONE.includes(a.status)).map((a) => { const d = new Date(new Date(a.starts_at).getTime() + lengthOf(h, a) * 6e4); return `${d.toLocaleDateString("en-CA")}T${d.toTimeString().slice(0, 5)}`; })
+    .filter((t) => { const m = mins(t.slice(11)); return m % 5 === 0 && t >= all[0] && t <= last && t.slice(0, 10) === day && !(lunch && m < mins(lunch[1]) && m + step > mins(lunch[0])); });
+  return [...all, ...ends].sort().find((t) => !taken(h, rows, t, provider).length);
 };
 /** The next day after this one on which the doctor sees patients. weekends: also a weekend while no hours are entered (somebody may be booked on it). */
 export const nextOpen = (h: Hours, day: string, provider: string, weekends = false) => {

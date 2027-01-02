@@ -43,7 +43,7 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
   async function pick(p: Patient, registered = false) {
     if (busy && !registered) return;
     setBusy(true); typed.current = false;
-    await onPick(p);
+    await onPick(registered ? { ...p, fresh: true } : p);
     setTimeout(() => setBusy(false), 1500);
   }
   async function register(confirm = false) {
