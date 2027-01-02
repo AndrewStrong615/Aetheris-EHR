@@ -30,14 +30,17 @@ const readOf = (d: Row): Row => madeOf(d.paper).read;
 const sameName = (n: string[], p: Row) => [p, ...(p.corrections ?? [])].some((x: Row) => plain(n[0]) === plain(x.first_name) && plain(n[1]) === plain(x.last_name));
 function differs(d: Row, p: Row, pages: number[]): string[] {
   const r = readOf(d), born = [p.dob, ...(p.corrections ?? []).map((c: Row) => c.dob)];
-  return pages.flatMap((i) => { const q = r.pages[d.pages[i]]; return [...q.names.filter((n: string[]) => !sameName(n, p)).map((n: string[]) => `Page ${i + 1} names ${n[0]} ${n[1]}.`), ...q.dobs.filter((x: string) => !born.includes(x)).map((x: string) => `Page ${i + 1} gives the birthday ${us(x)}.`)]; });
+  const all = pages.map((i) => ({ i, q: r.pages[d.pages[i]] as Row })), named = all.some((x) => x.q.names.length), silent = all.filter((x) => !x.q.names.length).map((x) => x.i + 1);
+  return [...all.flatMap(({ i, q }) => [...q.names.filter((n: string[]) => !sameName(n, p)).map((n: string[]) => `Page ${i + 1} names ${n[0]} ${n[1]}.`), ...q.dobs.filter((x: string) => !born.includes(x)).map((x: string) => `Page ${i + 1} gives the birthday ${us(x)}.`), ...q.odd.map((x: string) => `Page ${i + 1}: ${x}.`)]),
+    ...(!named ? ["No patient's name could be read on this paper."] : silent.length ? [`${silent.length > 1 ? "Pages" : "Page"} ${silent.join(" and ")}: no patient's name could be read there. Is it about the same patient?`] : []),
+    ...(named && !all.some((x) => x.q.dobs.length) ? ["It gives no birthday."] : [])];
 }
 function shown(db: Row, d: Row): Row {
   const p = madeOf(d.paper), r = p.read, who = r.who, some = who?.dob ? near(db.patients, who) : [], exact = some.filter((x) => x.dob === who.dob && sameName([who.first_name, who.last_name], x));
   const chart = (x: Row) => ({ patient_id: x.patient_id, first_name: x.first_name, last_name: x.last_name, dob: x.dob, phone: x.phone ?? null, sex: x.sex ?? null, why: x.why });
   const one = exact.length === 1 && some.filter((x) => x.dob === who.dob).length === 1 && !r.doubts.length ? chart(exact[0]) : null;
   const { pages: _pages, readable: _readable, doubts, ...rest } = r;
-  return { document_id: d.document_id, received_at: d.received_at, way: p.way, sender: p.sender, pages: d.pages.length, unread_pages: [], note: null, rest: !!d.rest, again: null, ...rest, patient: one, near: some.slice(0, 5).map(chart), leave: [], words: [],
+  return { document_id: d.document_id, received_at: d.received_at, way: p.way, sender: p.sender, pages: d.pages.length, unread_pages: [], note: null, rest: !!d.rest, again: null, ...rest, patient: one, near: some.slice(0, 5).map(chart), leave: [],
     why: one ? null : doubts.join(" ") || (!who ? "No patient’s name could be read on it." : !who.dob ? "It gives no birthday." : some.length > 1 ? "More than one chart may be meant." : some.length ? "The chart is not exactly the same." : null) };
 }
 

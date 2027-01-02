@@ -29,7 +29,7 @@ def key(env, tmp_path_factory):  # noqa: F811
     with psycopg.connect(env["owner"]) as c:
         clinic = c.execute("SELECT name FROM clinics JOIN users USING (clinic_id) WHERE email = %s", (TECH,)).fetchone()[0]
     path = tmp_path_factory.mktemp("key") / "fax.key"
-    assert connect_machines.main(["new", clinic, "Fax line", str(path)], lambda s: None, env["owner"]) == 0
+    assert connect_machines.main(["new", clinic, "Fax line", str(path), "fax"], lambda s: None, env["owner"]) == 0
     return path.read_text().strip()
 
 
@@ -95,10 +95,10 @@ def test_a_name_behind_a_label(said):
 
 
 @pytest.mark.parametrize("said, day", [("DOB: 3/4/1950", dt.date(1950, 3, 4)), ("D.O.B. 03-04-1950", dt.date(1950, 3, 4)), ("Date of Birth: March 4, 1950", dt.date(1950, 3, 4)), ("DOB 1950-03-04", dt.date(1950, 3, 4)),
-                                       ("DOB: 3/4/50", dt.date(1950, 3, 4)), ("DOB: 3/4/25", None), ("DOB: 13/4/1950", None), ("DOB: 3/4/2050", None), ("DOB: unknown", None)])
+                                       ("DOB: 3/4/50", dt.date(1950, 3, 4)), ("DOB (mm/dd/yyyy): 03/04/1950", dt.date(1950, 3, 4)), ("DOB/Age: 03/04/1950 (76)", dt.date(1950, 3, 4)), ("Born 4 March 1950", dt.date(1950, 3, 4)), ("DOB: 3/4/25", None), ("DOB: 13/4/1950", None), ("DOB: 3/4/2050", None), ("DOB: unknown", None)])
 def test_a_birthday(said, day):
     p = reading.read([f"Patient: Nora Examplewood\n{said}"], TODAY)["pages"][0]
-    assert p["dobs"] == ([day] if day else []) and p["unread"] is (day is None)
+    assert p["dobs"] == ([day] if day else []) and bool(p["odd"]) is (day is None)
 
 
 @pytest.mark.parametrize("text, kind", [
@@ -238,11 +238,11 @@ def test_two_patients_in_one_fax(env, who, key):  # noqa: F811
     d = file_it(env, who, doc, a, pages=[0, 1, 2, 3], status=409)["detail"]["differs"]
     assert any("Page 3 names Otto" in s for s in d)
     d = file_it(env, who, doc, a, pages=[0, 1], status=409)["detail"]["differs"]
-    assert d == ["Page 2 names nobody, and this paper holds more than one patient."]
+    assert d == ["Page 2: no patient's name could be read there. Is it about the same patient?"]
     assert file_it(env, who, doc, a, pages=[0, 1], looked=d)["rest"] == 2
     rest = [y for y in env["client"].get("/documents", headers=who["desk"]).json()["papers"] if y["patient"] and y["patient"]["patient_id"] == b["id"]]
     assert len(rest) == 1 and rest[0]["pages"] == 2 and rest[0]["rest"]
-    file_it(env, who, rest[0]["document_id"], b, pages=[0, 1])      # now the paper holds one patient
+    file_it(env, who, rest[0]["document_id"], b, pages=[0, 1], looked=d)
     assert [len(q(env, "SELECT 1 FROM imaging_instances i JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s AND i.status = 'stored'", p["id"])) for p in (a, b)] == [2, 2]
 
 
@@ -268,12 +268,14 @@ def test_the_same_fax_again_is_one_paper(env, who, key):  # noqa: F811
 def test_a_page_taken_off_a_chart_waits_again(env, who, key):  # noqa: F811
     p = patient(env)
     doc = fax(env, key, sheet(p), "second page")["document_id"]
-    file_it(env, who, doc, p, pages=[0, 1])
+    file_it(env, who, doc, p, pages=[0, 1], looked=["Page 2: no patient's name could be read there. Is it about the same patient?"])
     i = q(env, "SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s ORDER BY i.created_at, i.instance_id", p["id"])
     first = q(env, "SELECT pages -> 0 ->> 'id' AS id FROM incoming_documents WHERE document_id = %s", doc)[0]["id"]
     r = env["client"].post(f"/imaging/instances/{first}/remove", headers=who["admin"], json={"reason": "wrong patient"})
     assert r.status_code == 200 and "front desk" in r.json()["message"] and len(i) == 2
     x = [x for x in env["client"].get("/documents", headers=who["desk"]).json()["papers"] if x["note"] and p["last_name"] in x["note"]]
+    assert x[0]["patient"] is None and x[0]["why"] == "It was taken off this very chart."      # never filled in with the chart it was just taken off
+    assert file_it(env, who, x[0]["document_id"], p, status=409)["detail"]["differs"] == ["It was taken off this very chart."]
     assert len(x) == 1 and "wrong patient" in x[0]["note"] and env["client"].get(f"/documents/{x[0]['document_id']}/pages/1", headers=who["desk"]).status_code == 200
 
 
@@ -299,7 +301,9 @@ def test_a_scan_by_hand_and_what_is_no_paper(env, who):  # noqa: F811
     doc = c.post("/documents", headers=who["desk"], content=pdf(sheet(p), scanned=True)).json()["document_id"]
     x = paper(env, who, doc)
     assert x["way"] == "scan" and (x["patient"] or x["why"] == "No patient's name could be read on it.")      # with Tesseract on this computer it is read
-    file_it(env, who, doc, p, kind="other")
+    if not x["patient"]:
+        assert file_it(env, who, doc, p, kind="other", status=409)["detail"]["differs"] == ["No patient's name could be read on this paper."]
+    file_it(env, who, doc, p, kind="other", looked=["No patient's name could be read on this paper."])
     for bad in (b"", b"hello", b"%PDF-1.4 nonsense", b"\x89PNG\r\n\x1a\nnonsense"):
         assert c.post("/documents", headers=who["desk"], content=bad).status_code == 422
     assert c.post("/machine/fax", content=pdf("x"), headers={"X-Machine": "Fax line"}).status_code == 401
@@ -377,3 +381,208 @@ def test_the_papers_of_the_demo_are_read_as_the_server_reads_them():
 @pytest.mark.parametrize("said, doctor", [("Dr. Ellen Sampleworth", "Dr. Ellen Sampleworth"), ("Dr. Ellen Sampleworth, OD", "Dr. Ellen Sampleworth"), ("Ellen Sample MD", "Dr. Ellen Sample"), ("Ellen Sample", None), ("Drew Carr", None)])
 def test_who_surely_is_a_doctor(said, doctor):
     assert reading.doctor("Referring provider: " + said) == doctor
+
+
+# ---------- what a separate reviewer found ----------
+
+def asked(env, who, doc, p, pages="0"):  # noqa: F811
+    return env["client"].get(f"/documents/{doc}/fit?patient_id={p['id']}&pages={pages}", headers=who["desk"]).json()["differs"]
+
+
+def waits(env, who, **has):  # noqa: F811
+    return [x for x in env["client"].get("/documents", headers=who["desk"]).json()["papers"] if all(x[k] == v for k, v in has.items())]
+
+
+def test_a_second_person_is_never_passed_over(env):  # noqa: F811
+    """The reviewer's 150 papers. Before: 12 of 14 papers of somebody else were filled in with this patient, and 43 of 56 papers about two people were filed without a word."""
+    from pathlib import Path
+
+    from app import db
+    papers = json.loads(Path(__file__).with_name("paper_people.json").read_text())
+    lasts, hers, his = ["Bram", "Cold", "Dres", "Elm", "Farn", "Gold", "Hart"], ["Nora", "Ruth", "Clara", "Edith", "Olga"], ["Otto", "Karl", "Hugo", "Emil", "Bruno"]
+    clinic, made, chosen = q(env, "SELECT clinic_id FROM users WHERE email = %s", TECH)[0]["clinic_id"], [], 0
+    for kind in ("one", "two", "not"):
+        for x in papers[kind]:
+            n = len(made)
+            (texts, whose) = x if kind == "two" else (x, "")
+            a = patient(env, last=lasts[n % 7] + word(next(numbers)) + "a", first=hers[n % 5], dob=f"{1940 + n % 50}-{n % 12 + 1:02d}-{n % 27 + 1:02d}")
+            g = patient(env, last=lasts[(n + 3) % 7] + word(next(numbers)) + "b", first=his[n % 5], dob=f"{1935 + n % 40}-{(n + 5) % 12 + 1:02d}-{(n + 9) % 27 + 1:02d}", sex="M")
+            d, e = (dt.date.fromisoformat(y["dob"]) for y in (a, g))
+            fill = dict(f=a["first_name"], l=a["last_name"], F=a["first_name"].upper(), L=a["last_name"].upper(), D=f"{d:%m/%d/%Y}", d2=f"{d.month}/{d.day}/{d:%y}", Dl=f"{d:%B} {d.day}, {d.year}", iso=d.isoformat(), dash=f"{d:%m-%d-%Y}", dot=f"{d:%m.%d.%Y}", sp=f"{d:%m %d %Y}",
+                        dmy=f"{d.day} {d:%B} {d.year}", gf=g["first_name"], gl=g["last_name"], GF=g["first_name"].upper(), GL=g["last_name"].upper(), gfl=g["first_name"].lower(), gll=g["last_name"].lower(), G=f"{e:%m/%d/%Y}", Gdmy=f"{e.day} {e:%b} {e.year}")
+            made.append((kind, [t.format(**fill) for t in texts], whose, a))
+    with db.scoped(str(clinic), "") as conn:
+        for kind, texts, whose, a in made:
+            d = {"pages": [{"text": t} for t in texts]}
+            r = documents._reading(d, TODAY)
+            w = documents._whose(conn, d, r)
+            mine = [i for i in range(len(texts)) if i not in w["leave"]]
+            said = documents._differs(conn, d, r, conn.execute("SELECT * FROM patients WHERE patient_id = %s", (a["id"],)).fetchone(), mine)
+            if kind == "one":
+                chosen += bool(w["patient"])
+                assert not w["patient"] or str(w["patient"]["patient_id"]) == a["id"], texts
+            elif kind == "not" or whose == "b":
+                assert w["patient"] is None and said, texts
+            else:      # the other page is left out, or asked about
+                assert 1 not in mine or said, texts
+    assert chosen >= 44      # may only rise
+
+
+def test_what_is_left_of_a_paper_for_two(env, who, key):  # noqa: F811
+    a, b = patient(env), patient(env, first="Otto", sex="M")
+    doc = fax(env, key, sheet(a), "Page 2. Plan: start warfarin 5 mg.", sheet(b))["document_id"]
+    file_it(env, who, doc, a, pages=(0,))
+    rest = next(x for x in waits(env, who, rest=True) if x["patient"] and x["patient"]["patient_id"] == b["id"])
+    assert rest["leave"] == [0] and asked(env, who, rest["document_id"], b, "0,1") == ["Page 1: no patient's name could be read there. Is it about the same patient?"]      # the last page of the first patient's letter
+
+
+def test_what_a_paper_leaves_open_is_ticked(env, who, key):  # noqa: F811
+    a = patient(env, last="Twicehere", first="Maria", dob="1950-03-04")
+    b = patient(env, last="Twicehere", first="Maria", dob="1971-11-12")
+    doc = fax(env, key, "Consultation report\nESR 88, CRP 40, platelets high, seen by us")["document_id"]
+    assert asked(env, who, doc, a) == ["No patient's name could be read on this paper."]
+    doc = fax(env, key, "Consultation report\nPatient: Maria Twicehere\nESR 88")["document_id"]
+    assert paper(env, who, doc)["patient"] is None and asked(env, who, doc, b) == ["It gives no birthday, and 2 charts here have this name."]
+    p = patient(env)
+    doc = fax(env, key, sheet(p, more="Sex: M"))["document_id"]
+    assert paper(env, who, doc)["patient"] is None and asked(env, who, doc, p) == ["The paper speaks of a man, and this chart is a woman's."]
+    doc = fax(env, key, sheet(p, last=p["last_name"] + " 2nd"))["document_id"]
+    assert paper(env, who, doc)["patient"] is None
+
+
+def test_the_former_name_of_somebody_else(env, who, key):  # noqa: F811
+    was = {"first_name": "Nora", "last_name": "Oldnamer", "dob": "1944-02-03", "sex": "F"}
+    a = patient(env, last="Oldnamer", first="Nora", dob="1944-02-03")
+    assert env["client"].post(f"/patients/{a['id']}/correct", headers=who["desk"], json={**was, "last_name": "Brandnewname", "reason": "married", "was": was}).status_code == 200
+    doc = fax(env, key, sheet(a))["document_id"]
+    assert paper(env, who, doc)["patient"]["patient_id"] == a["id"]
+    patient(env, last="Oldnamer", first="Nora", dob="1944-02-03")      # which of the two does a letter to Nora Oldnamer mean?
+    assert paper(env, who, doc)["patient"] is None
+
+
+def test_a_fax_sent_again_is_never_swallowed(env, who, key):  # noqa: F811
+    p, b = patient(env), patient(env, first="Otto", sex="M")
+    data, h = pdf(sheet(p), sheet(b)), {"Authorization": "Bearer " + key, "X-Machine": "Fax line"}
+    send = lambda: env["client"].post("/machine/fax", content=data, headers=h).json()      # noqa: E731
+    doc = send()["document_id"]
+    file_it(env, who, doc, p)
+    rest = next(x for x in waits(env, who, rest=True) if x["patient"] and x["patient"]["patient_id"] == b["id"])["document_id"]
+    env["client"].post(f"/documents/{rest}/aside", headers=who["desk"], json={"reason": "not ours"})
+    assert send() == {"status": "waiting", "document_id": rest} and paper(env, who, rest)
+    file_it(env, who, rest, b)
+    assert send()["was"] == "filed"
+    page = q(env, "SELECT pages -> 0 ->> 'id' AS id FROM incoming_documents WHERE document_id = %s", doc)[0]["id"]
+    env["client"].post(f"/imaging/instances/{page}/remove", headers=who["admin"], json={"reason": "wrong patient"})
+    assert send()["was"] == "waiting"      # the page that was taken off waits
+    words = env["client"].post("/machine/fax", content=data + b"\n%", headers=h).json()["document_id"]      # another file, one page of which stands on a chart
+    assert paper(env, who, words)["again"]
+
+
+def test_a_better_picture_of_a_page_waits_too_when_it_is_taken_off(env, who, key):  # noqa: F811
+    import io
+
+    from PIL import Image
+    p = patient(env)
+    doc = fax(env, key, sheet(p))["document_id"]
+    file_it(env, who, doc, p, kind="report")
+    page = q(env, "SELECT i.instance_id AS id, i.study_id AS s FROM incoming_documents d JOIN imaging_instances i USING (study_id) WHERE document_id = %s", doc)[0]
+    Image.new("L", (50, 50), 200).save(out := io.BytesIO(), "PNG")
+    new = env["client"].post(f"/imaging/{page['s']}/instances?replaces={page['id']}", content=out.getvalue(), headers={**who["tech"], "Content-Type": "image/png"})
+    assert new.status_code == 201, new.text
+    newest = q(env, "SELECT instance_id FROM imaging_instances WHERE study_id = %s AND status = 'stored'", page["s"])[0]["instance_id"]
+    r = env["client"].post(f"/imaging/instances/{newest}/remove", headers=who["admin"], json={"reason": "wrong patient"})
+    assert "front desk" in r.json()["message"] and len([x for x in waits(env, who) if x["note"] and p["last_name"] in x["note"]]) == 1
+
+
+def test_a_fax_that_cannot_be_opened_is_heard_of(env, who, key):  # noqa: F811
+    h = {"Authorization": "Bearer " + key, "X-Machine": "Fax line", "X-Fax-From": "Plano Hospital"}
+    for data in (pdf(*[f"records, page {i}" for i in range(61)]), b"%PDF-1.4 damaged"):
+        doc = env["client"].post("/machine/fax", content=data, headers=h).json()["document_id"]
+        x = paper(env, who, doc)
+        assert "Plano Hospital could not be opened" in x["note"] and "send it again" in x["note"] and x["patient"] is None
+        assert env["client"].get(f"/documents/{doc}/pages/1", headers=who["desk"]).status_code == 200
+
+
+@pytest.mark.parametrize("text, urgent", [
+    ("Priority: Routine [ ] Urgent [x]", True), ("Priority: Routine [x] Urgent [ ]", False), ("[ ] Routine [x] Urgent", True), ("[x] Routine [ ] Urgent", False), ("Interpreter needed: No  URGENT", True), ("Latex allergy? No\nURGENT", True), ("Not urgent.", False),
+    ("Plano Urgent Care\nReason: glasses", False), ("Emergency contact: Ada Lee", False), ("Routine ( ) Urgent (X)", True)])
+def test_urgent_or_not(text, urgent):
+    assert reading.read(["REFERRAL\n" + text], TODAY)["urgent"] is urgent
+
+
+@pytest.mark.parametrize("text", ["I am referring this lady with sudden loss of vision in the right eye since this morning.", "Reason for referral: cataract evaluation,\nalso sudden loss of vision left eye since this morning",
+                                  "Diagnosis: cataract\nComments: new curtain and flashes left eye", "Reason: URGENT\nacute angle closure"])
+def test_alarming_words_count_wherever_they_stand(text):
+    assert reading.read(["REFERRAL\n" + text], TODAY)["words"]
+    assert reading.read([text + "\nTo be removed from our fax list call 555"], TODAY)["kind"] != "ad"
+
+
+def test_an_urgent_report_reaches_the_doctors_now(env, who, key):  # noqa: F811
+    p = patient(env)
+    doc = fax(env, key, sheet(p, head="Pathology report", more="CRITICAL RESULT, URGENT\nGiant cell arteritis."))["document_id"]
+    assert "sounds urgent" in file_it(env, who, doc, p, kind="report")["said"]
+    assert [c["urgent"] for c in env["client"].get("/calls", headers=who["doctor"]).json() if c["patient_id"] == p["id"]] == [True]
+
+
+@pytest.mark.parametrize("text, drug", [("Drug: timolol 0.5%\nDrug: latanoprost 0.005%", "timolol 0.5%; latanoprost 0.005%"), ("Medications:\n1. timolol\n2. latanoprost\nPrescriber: Dr. Lee", "timolol; latanoprost"), ("Medication: timolol 0.5%   Qty 1", "timolol 0.5%")])
+def test_every_medicine_of_a_refill_request(text, drug):
+    assert reading.read(["REFILL REQUEST\n" + text], TODAY)["drug"] == drug
+
+
+@pytest.mark.parametrize("text", ["Medical Records Department\nRecords request fulfilled\nMRI report: optic nerve mass", "Release of information\nPathology result: melanoma"])
+def test_a_result_is_never_taken_for_a_request(text):
+    assert reading.read([text], TODAY)["kind"] is None
+
+
+def test_only_what_the_card_offers_is_answered(env, who, key):  # noqa: F811
+    p = patient(env)
+    with psycopg.connect(env["owner"]) as c:
+        t = c.execute("INSERT INTO tasks (clinic_id, patient_id, kind, title, role) SELECT clinic_id, %s, 'order', 'Doctor decides: MRI orbits', 'provider' FROM users WHERE email = %s RETURNING task_id", (p["id"], TECH)).fetchone()[0]
+    file_it(env, who, fax(env, key, sheet(p))["document_id"], p, kind="report", answers=str(t), status=409)
+
+
+def test_a_key_opens_one_thing(env, who, key):  # noqa: F811
+    h = {"Authorization": "Bearer " + key, "X-Machine": "Fax line"}
+    assert env["client"].get("/machine/worklist", headers=h).status_code == 401
+
+
+def test_a_page_that_is_too_long_says_so():
+    from app import pdf_pages
+    assert pdf_pages.CUT.strip() == reading.CUT
+    p = reading.read(["Patient: Nora Examplewood\nDOB: 3/4/1950\n" + "word " * 50 + pdf_pages.CUT], TODAY)
+    assert "not read to its end" in reading.people(p["pages"], [0])[1][0]
+
+
+def test_the_stamp_of_the_fax_line_is_not_the_paper(env):  # noqa: F811
+    """A page that is one picture with a line of text above it: read by Tesseract, or said to be unread."""
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("L", (850, 1100), 255)
+    ImageDraw.Draw(img).multiline_text((60, 90), "Patient: Otto Beispiel\nDOB: 1/1/1940\nretinal detachment", fill=0, font=ImageFont.load_default(24))
+    img.save(out := io.BytesIO(), "JPEG")
+    j, c = out.getvalue(), b"q 612 0 0 792 0 0 cm /I Do Q BT /F1 9 Tf 40 780 Td (01/02/2027 10:22 From: Plano Family Medicine To: Eye Clinic Page 1 of 3) Tj ET"
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>", b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /I 6 0 R >> >> /Contents 4 0 R >>",
+            b"<< /Length %d >>\nstream\n" % len(c) + c + b"\nendstream", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            b"<< /Type /XObject /Subtype /Image /Width 850 /Height 1100 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % len(j) + j + b"\nendstream"]
+    data, at = b"%PDF-1.4\n", []
+    for i, x in enumerate(objs, 1):
+        at.append(len(data))
+        data += b"%d 0 obj\n" % i + x + b"\nendobj\n"
+    data += b"xref\n0 7\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer << /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % len(data)
+    r = reading.read([documents.pages_of(data)[0]["text"]], TODAY)
+    assert r["readable"] == [False] or "Beispiel" in str(r["pages"][0]["names"])
+
+
+def test_looking_at_the_list_is_written_down(env, who, key):  # noqa: F811
+    doc = fax(env, key, f"Patient: Zelda Nobodyhere\nDOB: 1/1/1950\nReferral, number {next(numbers)}")["document_id"]
+    env["client"].get("/documents", headers=who["desk"])
+    assert q(env, "SELECT 1 FROM audit_logs WHERE table_name = 'incoming_documents' AND action = 'READ' AND record_id = %s", doc)
+
+
+def test_a_hostile_page_is_read_in_time():
+    import time
+    for bad in ("Patient: " + "A " * 9000, "Patient\n" * 2200, "1/2/1950 " * 2200, "[ ] Urgent " * 1800, "First name: " * 1600, "A" * 20000, "Patient " * 2500, "DOB " * 5000):
+        t = time.time()
+        reading.read([bad[:20000]], TODAY)
+        assert time.time() - t < 2, bad[:20]

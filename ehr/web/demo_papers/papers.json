@@ -20,7 +20,8 @@
      ],
      "dobs": [
       "1953-04-12"
-     ]
+     ],
+     "odd": []
     },
     {
      "names": [
@@ -31,7 +32,8 @@
      ],
      "dobs": [
       "1953-04-12"
-     ]
+     ],
+     "odd": []
     }
    ],
    "readable": [
@@ -39,6 +41,7 @@
     true
    ],
    "urgent": false,
+   "words": [],
    "doctor": "Dr. Ellen Sampleworth",
    "reason": "cataract evaluation, glare when driving at night",
    "drug": null,
@@ -75,13 +78,15 @@
      ],
      "dobs": [
       "1983-09-09"
-     ]
+     ],
+     "odd": []
     }
    ],
    "readable": [
     true
    ],
    "urgent": false,
+   "words": [],
    "doctor": "Dr. Amir Notreal",
    "reason": "dry eyes, question of Sjogren's syndrome",
    "drug": null,
@@ -118,13 +123,15 @@
      ],
      "dobs": [
       "1985-02-10"
-     ]
+     ],
+     "odd": []
     }
    ],
    "readable": [
     true
    ],
    "urgent": false,
+   "words": [],
    "doctor": null,
    "reason": null,
    "drug": null,
@@ -154,13 +161,15 @@
    "pages": [
     {
      "names": [],
-     "dobs": []
+     "dobs": [],
+     "odd": []
     }
    ],
    "readable": [
     true
    ],
    "urgent": false,
+   "words": [],
    "doctor": null,
    "reason": null,
    "drug": null,

@@ -10,6 +10,8 @@ import sys
 MOST = 60            # pages
 DOTS = 170           # per inch: a fax has 200 x 100 to 200 x 200, and small print stays readable
 WIDEST = 2600        # dots
+MANY = 20000         # letters of one page; a longer one is marked, because a second patient may stand further down
+CUT = "\n\u241e not read to its end"      # document_reading.CUT
 
 
 def _png(img) -> bytes:
@@ -23,6 +25,16 @@ def _png(img) -> bytes:
 def _grey(img) -> bool:
     small = img.convert("RGB").resize((64, 64))
     return all(max(c) - min(c) < 24 for c in small.get_flattened_data())
+
+
+def _pictured(page, w: float, h: float) -> bool:
+    """Pictures cover a third of the page or more."""
+    from pypdfium2 import raw
+    area = 0
+    for o in page.get_objects(filter=(raw.FPDF_PAGEOBJ_IMAGE,), max_depth=4):
+        x0, y0, x1, y1 = o.get_bounds() if hasattr(o, "get_bounds") else o.get_pos()
+        area += max(0, min(x1, w) - max(x0, 0)) * max(0, min(y1, h) - max(y0, 0))
+    return area > w * h / 3
 
 
 def _read(png: bytes) -> str:
@@ -50,21 +62,27 @@ def main(data: bytes) -> dict:
         pdf.init_forms()      # what was typed into the boxes of a form is drawn too
         for page in pdf:
             w, h = page.get_size()
-            pages.append((page.render(scale=min(DOTS / 72, WIDEST / max(w, h, 1))).to_pil(), page.get_textpage().get_text_bounded()))
+            text = page.get_textpage().get_text_bounded()
+            if len(text.split()) < 40 and w * h and _pictured(page, w, h):      # a fax: one picture, and above it only the stamp of the fax line. Those words must not look like all that stands there
+                stamp, text = text, None
+                pages.append((page.render(scale=min(DOTS / 72, WIDEST / max(w, h, 1))).to_pil(), text, stamp))
+                continue
+            pages.append((page.render(scale=min(DOTS / 72, WIDEST / max(w, h, 1))).to_pil(), text, ""))
     elif data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n")):
         try:
             img = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=("JPEG", "PNG")))
             img.load()
         except Exception:      # noqa: BLE001   whatever is wrong with it
             return {"refused": "this picture cannot be opened"}
-        pages.append((img, ""))
+        pages.append((img, None, ""))
     else:
         return {"refused": "only PDF, JPEG and PNG"}
     out = []
-    for img, text in pages:
+    for img, text, stamp in pages:
         png = _png(img)
-        text = text if text.strip() else _read(png)
-        out.append({"png": base64.b64encode(png).decode(), "text": "".join(c if c >= " " or c in "\n\t" else " " if c != "\r" else "" for c in text)[:20000]})
+        if not (text or "").strip():
+            text = f"{stamp}\n{seen}" if (seen := _read(png)).strip() else ""
+        out.append({"png": base64.b64encode(png).decode(), "text": clean if len(clean := "".join(c if c >= " " or c in "\n\t" else " " if c != "\r" else "" for c in text)) <= MANY else clean[:MANY] + CUT})
     return {"pages": out}
 
 

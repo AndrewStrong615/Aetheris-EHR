@@ -14,13 +14,16 @@ else nobody is. Whoever is chosen is compared with the paper once more here, pag
 off a chart waits again. What filing does besides (Did below) is the next step that somebody would have to remember: a referral becomes a visit to book, a pharmacy's request a doctor's decision."""
 import base64
 import datetime as dt
+import functools
 import hashlib
+import io
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import textwrap
 import uuid
 from typing import Literal
 from urllib.parse import unquote
@@ -29,6 +32,7 @@ from uuid import UUID
 import psycopg
 from fastapi import Depends, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from PIL import Image, ImageDraw, ImageFont
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -85,27 +89,46 @@ def _forget(store, clinic, pages: list[dict]) -> None:
             logsafe.error(exc)
 
 
-KNOWN = "SELECT document_id, status FROM incoming_documents WHERE sha256 = %s AND part_of IS NULL ORDER BY status = 'filed', received_at DESC LIMIT 1 FOR UPDATE"
+KNOWN = "SELECT document_id, status FROM incoming_documents WHERE sha256 = %s ORDER BY status = 'waiting' DESC, part_of IS NULL DESC, received_at DESC, document_id FOR UPDATE"
 
 
-def _again(conn, d) -> dict:
-    """The same file once more. What was put aside is wanted after all."""
-    if d["status"] == "aside":
-        conn.execute("UPDATE incoming_documents SET status = 'waiting', reason = NULL, decided_by = NULL, decided_at = NULL, received_at = clock_timestamp() WHERE document_id = %s", (d["document_id"],))
-        return {"status": "waiting", "document_id": d["document_id"]}
-    return {"status": "already", "was": d["status"], "document_id": d["document_id"]}
+def _again(conn, rows) -> dict:
+    """The same file once more: the paper, and what became of its pages one by one (`part_of` rows carry its checksum). What was put aside is wanted after all; "filed" only when every page of it is on a chart."""
+    if back := [d for d in rows if d["status"] == "aside"]:
+        conn.execute("UPDATE incoming_documents SET status = 'waiting', reason = NULL, decided_by = NULL, decided_at = NULL, received_at = clock_timestamp() WHERE document_id = ANY(%s)", ([d["document_id"] for d in back],))
+        return {"status": "waiting", "document_id": back[0]["document_id"]}
+    return {"status": "already", "was": rows[0]["status"], "document_id": rows[0]["document_id"]}
 
 
-def _take(user: dict, data: bytes, way: str, sender: str | None) -> dict:
+def _unopened(why: str, sender: str | None) -> bytes:
+    """The one page of a fax that could not be taken, so that somebody hears of it: the line has delivered it, and the sender believes that it arrived."""
+    img = Image.new("L", (850, 1100), 255)
+    ImageDraw.Draw(img).multiline_text((60, 120), "\n".join(textwrap.wrap(f"A fax from {sender or 'an unknown number'} could not be opened: {why}.", 52) + ["", "Please ask them to send it again."]), fill=40, font=ImageFont.load_default(26), spacing=12)
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+
+def _take(user: dict, data: bytes, way: str, sender: str | None, refused: str | None = None) -> dict:
+    """refused: why this fax was not even received whole."""
     sha = hashlib.sha256(data).hexdigest()
     with imaging._db("paper"), db.scoped(user["clinic"], user["sub"]) as conn:
-        if d := conn.execute(KNOWN, (sha,)).fetchone():
-            return _again(conn, d)
-    store = _store()
-    pages = _put(store, user["clinic"], [(p["png"], p["text"]) for p in pages_of(data)])
+        if rows := conn.execute(KNOWN, (sha,)).fetchall():
+            return _again(conn, rows)
+    store, note = _store(), None
+    try:
+        if refused:
+            raise HTTPException(422, refused)
+        read = [(p["png"], p["text"]) for p in pages_of(data)]
+    except HTTPException as exc:
+        if way != "fax":      # the person who scanned it is told
+            raise
+        why = str(exc.detail).removeprefix("Not taken: ").rstrip(".")
+        note, read = f"A fax from {sender or 'an unknown number'} could not be opened: {why}. Ask them to send it again.", [(_unopened(why, sender), "")]
+    pages = _put(store, user["clinic"], read)
     try:
         with imaging._db("paper"), db.scoped(user["clinic"], user["sub"]) as conn:
-            return {"status": "waiting", **conn.execute("INSERT INTO incoming_documents (way, sender, sha256, pages) VALUES (%s, %s, %s, %s) RETURNING document_id", (way, sender, sha, Jsonb(pages))).fetchone()}
+            return {"status": "waiting", **conn.execute("INSERT INTO incoming_documents (way, sender, sha256, pages, note) VALUES (%s, %s, %s, %s, %s) RETURNING document_id", (way, sender, sha, Jsonb(pages), note)).fetchone()}
     except psycopg.errors.UniqueViolation:      # the same file at the same moment
         _forget(store, user["clinic"], pages)
         return {"status": "already", "was": "waiting"}
@@ -117,9 +140,13 @@ def _take(user: dict, data: bytes, way: str, sender: str | None) -> dict:
 @router.post("/machine/fax", status_code=201)
 async def incoming_fax(request: Request):
     """One fax as a PDF, from the made-up fax line. 2xx only when it is stored: the line may then forget it."""
-    m = await run_in_threadpool(machine_pictures._machine, request)
+    m = await run_in_threadpool(machine_pictures._machine, request, "fax_key")
     sender = re.sub(r"[^\w .,()/+&'-]", "", unquote(request.headers.get("x-fax-from") or "")).strip()[:80] or None
-    return await run_in_threadpool(_take, m, await imaging._body(request), "fax", sender)
+    try:
+        data, refused = await imaging._body(request), None
+    except HTTPException as exc:      # too large: no checksum of it, so each one is a row of its own
+        data, refused = uuid.uuid4().bytes, str(exc.detail)
+    return await run_in_threadpool(_take, m, data, "fax", sender, refused)
 
 
 @router.post("/documents", status_code=201)
@@ -129,82 +156,111 @@ async def scanned(request: Request, user=Depends(auth.require_role(*DESK))):
 
 # ---------- whose is it? ----------
 
+@functools.lru_cache(maxsize=600)
+def _read(texts: tuple[str, ...], today: dt.date) -> dict:      # the list is asked for every few seconds, and the words of a page never change
+    return reading.read(list(texts), today)
+
+
 def _reading(d: dict, today: dt.date) -> dict:
-    return reading.read([p["text"] for p in d["pages"]], today)
+    return _read(tuple(p["text"] for p in d["pages"]), today)
+
+
+FORMER = "SELECT patient_id, first_name, last_name, dob FROM former_identities WHERE patient_id = ANY(%s)"
 
 
 def _charts(conn, who: dict) -> tuple[dict | None, list[dict]]:
-    """(the one chart that has this name and birthday, every chart that may be meant). Certain = the same names letter for letter, the same day, and no second chart of that day with nearly these names (twins, a typing mistake)."""
+    """(the one chart that has this name and birthday, every chart that may be meant). Certain = the same names letter for letter, the same day, and no second chart of that day with nearly these names (twins, a typing
+    mistake); what a chart said before a correction counts like what it says now, in both directions."""
     rows = patients.near(conn, {**who, "phone": None}) if who["dob"] else []
     if not rows:
         return None, []
-    full = {r["patient_id"]: r for r in conn.execute("SELECT patient_id, first_name, last_name, dob, sex, phone FROM patients WHERE patient_id = ANY(%s)", ([r["patient_id"] for r in rows],)).fetchall()}
-    exact = [r for r in full.values() if r["dob"] == who["dob"] and patients.same_names(r, {**who, "sex": None, "phone": None})]
-    close = [r for r in full.values() if r["dob"] == who["dob"]]
-    one = exact[0] if len(exact) == 1 and len([r for r in close if min(patients._names(r, who))]) == 1 else None
-    return one, [{**full[r["patient_id"]], "why": r["why"]} for r in rows if r["patient_id"] in full][:5]
+    ids = [r["patient_id"] for r in rows]
+    full = {r["patient_id"]: r for r in conn.execute("SELECT patient_id, first_name, last_name, dob, sex, phone FROM patients WHERE patient_id = ANY(%s)", (ids,)).fetchall()}
+    known = [r for r in [*full.values(), *({**full[c["patient_id"]], **c} for c in conn.execute(FORMER, (ids,)).fetchall() if c["patient_id"] in full)] if r["dob"] == who["dob"]]
+    exact = {r["patient_id"] for r in known if patients.same_names(r, {**who, "sex": None, "phone": None})}
+    close = {r["patient_id"] for r in known if min(patients._names(r, who))}
+    one = full[exact.pop()] if len(exact) == 1 and len(close) == 1 else None
+    return one, [{**full[i], "why": w} for i, w in {r["patient_id"]: r["why"] for r in reversed(rows)}.items() if i in full][::-1][:5]
 
 
 def _whose(conn, d: dict, r: dict) -> dict:
-    """What the list says about one paper: the patient when it is certain, else the charts it may mean and why nobody is chosen. leave = pages that name somebody else than the first."""
+    """What the list says about one paper: the patient when it is certain, else the charts it may mean and why nobody is chosen. leave = pages that seem to be somebody else's."""
     pages, leave = r["pages"], []
     first = next((i for i, p in enumerate(pages) if p["names"]), None)
-    mine = list(range(len(pages)))
     if first is not None and len(pages[first]["names"]) == 1:
         n, other = pages[first]["names"][0], False
         for i, p in enumerate(pages):
             if p["names"]:
                 other = not any(reading.same(n, x) for x in p["names"])
-            if other:      # also the pages without a name behind it
+            if other or i < first and d.get("part_of"):      # also the pages without a name behind it; and at the head of what is left of a paper, the last pages of the one before
                 leave.append(i)
-        mine = [i for i in mine if i not in leave]
+    mine = [i for i in range(len(pages)) if i not in leave]
     who, doubts = reading.people(pages, mine)
     one, near = _charts(conn, who) if who else (None, [])
-    certain = one if one and not doubts and not join_charts.mixed_up(conn, one["patient_id"], "frontdesk") else None
-    why = None if certain else " ".join(doubts) if doubts else "No patient's name could be read on it." if not who else "It gives no birthday." if not who["dob"] else \
-        "More than one chart may be meant." if len(near) > 1 else "The chart is not exactly the same." if near else None
-    return {"who": who, "patient": certain, "near": near, "why": why, "leave": leave}
+    against = _against(conn, d, r, one, mine) if one else doubts      # pages that name nobody are no reason to leave the patient open: they are asked about before filing
+    certain = one if one and not against and reading.sure(pages, mine) else None
+    why = None if certain else " ".join(against[:4]) if against else "No patient's name could be read on it." if not who else "It gives no birthday." if not who["dob"] else \
+        "Nothing says that this is the patient's name." if one else "More than one chart may be meant." if len(near) > 1 else "The chart is not exactly the same." if near else None
+    return {"who": who and {k: who[k] for k in ("first_name", "last_name", "dob")}, "patient": certain, "near": near, "why": why, "leave": leave}
 
 
-def _differs(conn, d: dict, r: dict, p: dict, which: list[int]) -> list[str]:
-    """Everything that speaks against these pages being this patient's, in words for the person who files them. [] = they name this patient, or nobody."""
+def _against(conn, d: dict, r: dict, p: dict, which: list[int]) -> list[str]:
+    """Everything on these pages that speaks against this patient, in words for the person who files them."""
     pages, out = r["pages"], []
-    known = [p, *({**p, **c} for c in conn.execute("SELECT first_name, last_name, dob FROM former_identities WHERE patient_id = %s", (p["patient_id"],)).fetchall())]
+    known = [p, *({**p, **c} for c in conn.execute(FORMER, ([p["patient_id"]],)).fetchall())]
     for i in which:
         q = pages[i]
         for a, b in q["names"]:
             if not any(patients.same_names(k, {"first_name": a, "last_name": b, "dob": k["dob"], "sex": None, "phone": None}) for k in known):
                 out.append(f"Page {i + 1} names {a} {b}.")
         out += [f"Page {i + 1} gives the birthday {x:%m/%d/%Y}." for x in q["dobs"] if x not in {k["dob"] for k in known}]
-    named = {i for i in which if pages[i]["names"]}
-    if {i for i in range(len(pages)) if pages[i]["names"]} - named or len({n[1].lower() for i in named for n in pages[i]["names"]}) > 1:      # several patients in one paper
-        out += [f"Page {i + 1} names nobody, and this paper holds more than one patient." for i in which if i not in named]
-    if out:
-        return out
-    who, doubts = reading.people(pages, which)
-    return [x for x in doubts if not x.startswith("It names more than one")] + (
-        ["This chart was shared by two people and has not been checked since."] if join_charts.mixed_up(conn, p["patient_id"], "frontdesk") else [])
+    out += [x for x in reading.people(pages, which)[1] if not x.startswith("It names more than one patient") and not x.startswith("It holds more than one birthday")]      # said above, one by one
+    if p["sex"] in ("M", "F") and ({"M": "F", "F": "M"}[p["sex"]] in reading.sexes(pages, which, p["last_name"])):
+        out.append("The paper speaks of a " + ("woman, and this chart is a man's." if p["sex"] == "M" else "man, and this chart is a woman's."))
+    if d.get("note") and d.get("part_of") and conn.execute("SELECT 1 FROM incoming_documents o JOIN imaging_studies s USING (study_id) WHERE o.document_id = %s AND s.patient_id = %s", (d["part_of"], p["patient_id"])).fetchone():
+        out.append("It was taken off this very chart.")
+    if join_charts.mixed_up(conn, p["patient_id"], "frontdesk"):
+        out.append("This chart was shared by two people and has not been checked since.")
+    return out
+
+
+def _differs(conn, d: dict, r: dict, p: dict, which: list[int]) -> list[str]:
+    """What a person has to tick before these pages go on this chart: what speaks against it, and what the paper leaves open. [] = every page names this patient, with the birthday."""
+    pages, out = r["pages"], _against(conn, d, r, p, which)
+    listed = lambda x: f"Page {x[0]}" if len(x) == 1 else "Pages " + ", ".join(map(str, x[:-1])) + f" and {x[-1]}"      # noqa: E731
+    if not any(pages[i]["names"] for i in which):
+        out.append("No patient's name could be read on " + ("this paper." if len(which) == len(pages) else "these pages." if len(which) > 1 else "this page."))
+    elif silent := [i + 1 for i in reading.bare(pages, which)]:
+        out.append(f"{listed(silent)}: no patient's name could be read there. Is it about the same patient?")
+    if not any(pages[i]["dobs"] for i in which) and any(pages[i]["names"] for i in which):
+        n = conn.execute("SELECT count(*) AS n FROM patients WHERE plain_name(first_name) = plain_name(%s) AND plain_name(last_name) = plain_name(%s)", (p["first_name"], p["last_name"])).fetchone()["n"]
+        out.append("It gives no birthday" + (f", and {n} charts here have this name." if n > 1 else "."))
+    return out
 
 
 def _shown(conn, d: dict, today: dt.date, earlier: dict) -> dict:
     r = _reading(d, today)
     w = _whose(conn, d, r)
     audit.read(conn, "patients", w["near"], "patient_id")
-    words = calls.worrying(r["reason"]) if r["kind"] in ("referral", None) else []
+    words = list(dict.fromkeys([*(calls.worrying(r["reason"]) if r["kind"] in ("referral", None) else []), *r["words"]]))
     return {"document_id": d["document_id"], "received_at": d["received_at"], "way": d["way"], "sender": d["sender"], "pages": len(d["pages"]), "unread_pages": [i for i, ok in enumerate(r["readable"]) if not ok], "note": d["note"],
-            "rest": d["part_of"] is not None, "again": earlier.get(json.dumps([p["text"] for p in d["pages"]])) if all(r["readable"]) else None, **w,
+            "rest": d["part_of"] is not None, "again": earlier.get(d["document_id"]), **w,
             **{k: r[k] for k in ("kind", "urgent", "doctor", "reason", "drug", "from", "phone", "sex", "member", "insurance")}, "words": words}
+
+
+# a page whose very words were filed lately, whatever file or paper it came in; what was taken off a chart is not compared with itself
+AGAIN = ("WITH w AS (SELECT d.document_id, d.part_of, md5(p ->> 'text') AS words FROM incoming_documents d, jsonb_array_elements(d.pages) p WHERE d.status = 'waiting' AND length(p ->> 'text') > 40), "
+         "f AS (SELECT d.document_id, d.decided_at::date AS on, md5(p ->> 'text') AS words FROM incoming_documents d, jsonb_array_elements(d.pages) p WHERE d.status = 'filed' AND d.decided_at > now() - interval '30 days') "
+         "SELECT w.document_id, max(f.on) AS on FROM w JOIN f USING (words) WHERE f.document_id IS DISTINCT FROM w.part_of GROUP BY 1")
 
 
 @router.get("/documents")
 def waiting(user=Depends(auth.require_role(*DESK)), conn=conn_for):
     """The papers nobody has dealt with, oldest first."""
     rows = conn.execute("SELECT * FROM incoming_documents WHERE status = 'waiting' ORDER BY received_at, document_id LIMIT %s", (SHOWN + 1,)).fetchall()
-    today, texts = db.today(conn), {}
-    for o in conn.execute("SELECT o.document_id, o.pages, o.status, o.received_at::date AS on FROM incoming_documents o WHERE o.status = 'filed' AND o.received_at > now() - interval '30 days' AND EXISTS "
-                          "(SELECT 1 FROM incoming_documents w WHERE w.status = 'waiting' AND w.pages -> 0 ->> 'text' = o.pages -> 0 ->> 'text')").fetchall() if rows else []:
-        texts[json.dumps([p["text"] for p in o["pages"]])] = o["on"]
-    return {"papers": [_shown(conn, d, today, texts) for d in rows[:SHOWN]], "more": len(rows) > SHOWN, "aside": conn.execute(f"SELECT count(*) AS n {_ASIDE}", (ASIDE_DAYS,)).fetchone()["n"]}
+    audit.read(conn, "incoming_documents", [{"document_id": d["document_id"]} for d in rows[:SHOWN]], "document_id")
+    texts = {o["document_id"]: o["on"] for o in conn.execute(AGAIN).fetchall()} if rows else {}
+    return {"papers": [_shown(conn, d, db.today(conn), texts) for d in rows[:SHOWN]], "more": len(rows) > SHOWN, "aside": conn.execute(f"SELECT count(*) AS n {_ASIDE}", (ASIDE_DAYS,)).fetchone()["n"]}
 
 
 _ASIDE = "FROM incoming_documents WHERE status = 'aside' AND decided_at > now() - make_interval(days => %s)"
@@ -308,7 +364,7 @@ def file_it(document_id: UUID, body: FileIt, user=Depends(auth.require_role(*DES
     if body.answers:
         if body.kind != "report":
             raise HTTPException(422, "only a report answers a referral or an order")
-        task = conn.execute("SELECT * FROM tasks WHERE task_id = %s AND patient_id = %s AND kind IN ('referral', 'order') AND status = 'open' AND report_study_id IS NULL FOR UPDATE", (body.answers, body.patient_id)).fetchone()
+        task = conn.execute("SELECT * FROM tasks WHERE task_id = %s AND patient_id = %s AND kind IN ('referral', 'order') AND status = 'open' AND report_study_id IS NULL AND role <> 'provider' FOR UPDATE", (body.answers, body.patient_id)).fetchone()
         if not task:
             raise HTTPException(409, "That referral or order was closed meanwhile. Nothing was filed: look at the patient again.")
         title = task["title"]
@@ -320,6 +376,7 @@ def file_it(document_id: UUID, body: FileIt, user=Depends(auth.require_role(*DES
     did = Did(conn, user, d, p, about, who, r)
     if task:
         conn.execute("UPDATE tasks SET report_study_id = %s, status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = %s", (sid, user["sub"], "Its report came " + ("by fax." if d["way"] == "fax" else "on paper."), task["task_id"]))
+        did._alarm("The answer to “" + task["title"] + "” came")
         did.said.append("It answers “" + task["title"] + "”, which is closed now. The doctors have it to read.")
     else:
         getattr(did, body.kind)()
@@ -348,12 +405,17 @@ class Did:
             self.said.append(f"{self.who} is on file as the referring doctor.")
         elif self.who and patients.plain(self.who) != patients.plain(self.p["referring_name"]):
             self.said.append(f"On file is another referring doctor, {self.p['referring_name']}: nothing was changed there.")
-        if calls.worrying(self.about) or self.r["urgent"]:
-            self._call(f"{words}{', marked urgent' if self.r['urgent'] else ''}: {self.about or 'read the letter'}", False)
+        self._alarm(words, calls.worrying(self.about))
+
+    def _alarm(self, words: str, also=()):
+        if also or self.r["urgent"] or self.r["words"]:
+            held = ", ".join(x for x in self.r["words"] if x not in also)
+            self._call(f"{words}{', marked urgent' if self.r['urgent'] else ''}: {self.about or 'read it under Images'}{f' (on the paper: {held})' if held else ''}", False)
             self.said.append("The doctors see it now, because it sounds urgent.")
 
     def report(self):
         self.said.append("The doctors have it to read.")
+        self._alarm("A report came" + (f" from {self.who}" if self.who else ""))
 
     other = report
 
@@ -392,14 +454,24 @@ def put_aside(document_id: UUID, body: PutAside, user=Depends(auth.require_role(
 def back_to_waiting(conn, user: dict, i: dict, reason: str) -> str:
     """A page is taken off a chart (imaging.remove): the sender has long forgotten it, so it waits again, as a copy of its own. In the caller's transaction; if it cannot be copied, nothing is removed."""
     d = conn.execute("SELECT * FROM incoming_documents WHERE study_id = %s", (i["study_id"],)).fetchone()
-    q = next((q for q in d["pages"] if q["id"] == str(i["instance_id"])), None) if d else None
-    if not q:
+    if not d:
         return ""
+    # the page itself, or a better picture of it that took its place
+    first = conn.execute("WITH RECURSIVE c AS (SELECT instance_id, replaces_instance_id FROM imaging_instances WHERE instance_id = %s UNION SELECT x.instance_id, x.replaces_instance_id FROM imaging_instances x JOIN c ON x.instance_id = c.replaces_instance_id) "
+                         "SELECT instance_id FROM c WHERE replaces_instance_id IS NULL", (i["instance_id"],)).fetchone()["instance_id"]
+    q = next((q for q in d["pages"] if q["id"] == str(i["instance_id"])), None)
+    if not q and not any(x["id"] == str(first) for x in d["pages"]):
+        return ""      # an image that somebody added to this study by hand
     store = _store()
     try:
-        new = _put(store, user["clinic"], [(store.get(i["object_key"]), q["text"])])
+        data = store.get(i["object_key"])
+        new = _put(store, user["clinic"], [(data, q["text"])] if q else [(x["png"], x["text"]) for x in pages_of(data)])
     except storage.StorageError as exc:
         raise HTTPException(503, f"image storage unavailable, so nothing was removed: {exc}") from None
+    except HTTPException as exc:
+        if exc.status_code != 422:
+            raise
+        return " No copy of it could be put back on the front desk's list: ask the sender for it again."
     p = conn.execute("SELECT p.first_name, p.last_name FROM patients p JOIN imaging_studies s USING (patient_id) WHERE s.study_id = %s", (i["study_id"],)).fetchone()
     note = f"Taken off {p['first_name']} {p['last_name']}'s chart: {reason} If something was made from it there (a visit to book, a call, a task, the referring doctor), take that back too."
     conn.execute("INSERT INTO incoming_documents (way, sender, sha256, pages, part_of, received_at, note) VALUES (%s, %s, %s, %s, %s, %s, %s)", (d["way"], d["sender"], d["sha256"], Jsonb(new), d["document_id"], d["received_at"], note[:1000]))

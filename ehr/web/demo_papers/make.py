@@ -33,7 +33,7 @@ def made() -> list[dict]:
     for p in PAPERS:
         r = reading.read(p["pages"], TODAY)
         who, doubts = reading.people(r["pages"], list(range(len(r["pages"]))))
-        out.append({**p, "read": plain({**r, "pages": [{"names": q["names"], "dobs": sorted(q["dobs"])} for q in r["pages"]], "who": who, "doubts": doubts})})
+        out.append({**p, "read": plain({**r, "pages": [{k: q[k] for k in ("names", "dobs", "odd")} for q in r["pages"]], "who": who, "doubts": doubts})})
     return out
 
 

@@ -10,7 +10,7 @@ import { TryAgain } from "@/components/TryAgain";
 import { Say, type Item, type Source } from "./Rows";
 
 /** toBook: a referral was filed, its visit is to be booked now. filed: something else was; lists that may show it read themselves again. */
-export function useFaxes(on: boolean, toBook: (recall_id: string) => unknown, filed: () => unknown): Source & { foot: React.ReactNode } {
+export function useFaxes(on: boolean, toBook: (recall_id: string) => unknown, filed: () => unknown): Source & { foot: React.ReactNode; turn: number } {
   const [all, setAll] = useState<Papers | null>(null), [lost, setLost] = useState(""), [open, setOpen] = useState(""), [aside, setAside] = useState(false), [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null), [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null), file = useRef<HTMLInputElement>(null);
   const [turn, setTurn] = useState(0);      // somebody added a paper: the list is laid out anew although its card stands open at once

@@ -48,3 +48,14 @@ CREATE TRIGGER incoming_document_rules BEFORE UPDATE ON incoming_documents FOR E
 
 -- What a filed paper is. Only a report (or one that nobody could name) waits for a physician to read it; a referral is read at the visit, and an insurer's letter is the front desk's work.
 ALTER TABLE imaging_studies ADD COLUMN paper text CHECK (paper IN ('referral', 'report', 'refill', 'insurer', 'records', 'other')), ADD CONSTRAINT imaging_studies_paper CHECK (paper IS NULL OR kind = 'outside_report');
+
+-- A key is for ONE thing: the fax line's takes in papers and cannot ask who is here today, a machine's key sends pictures and no papers.
+ALTER TABLE machine_keys ADD COLUMN opens text NOT NULL DEFAULT 'pictures' CHECK (opens IN ('pictures', 'fax'));
+CREATE OR REPLACE FUNCTION machine_key(p_hash bytea) RETURNS TABLE (key_id uuid, clinic_id uuid) LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = public AS $$
+  UPDATE machine_keys k SET last_used_at = now() WHERE k.key_hash = p_hash AND k.disabled_at IS NULL AND k.opens = 'pictures' RETURNING k.key_id, k.clinic_id
+$$;
+CREATE FUNCTION fax_key(p_hash bytea) RETURNS TABLE (key_id uuid, clinic_id uuid) LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = public AS $$
+  UPDATE machine_keys k SET last_used_at = now() WHERE k.key_hash = p_hash AND k.disabled_at IS NULL AND k.opens = 'fax' RETURNING k.key_id, k.clinic_id
+$$;
+REVOKE ALL ON FUNCTION fax_key(bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fax_key(bytea) TO ehr_app;
