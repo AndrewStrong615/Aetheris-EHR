@@ -13,6 +13,7 @@ import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
 import { FromMachine, MachineNumbers, numbers, type Machine } from "@/components/MachineNumbers";
+import { DrugOut } from "@/components/Stock";
 import { MissingTests } from "@/components/MissingTests";
 import { NotApproved } from "@/components/Approvals";
 import { NextTime } from "@/components/encounter/NextTime";
@@ -279,6 +280,7 @@ export default function Intake() {
           {v.dilation_time ? <span role="status">Given <b>{clock(v.dilation_time)}</b></span> : <span className="muted">Not given{!locked && noIop && ". Pressure first: not measured yet"}</span>}</div>
         <div className="steps">{v.dilation_time ? word("Take back", "Dilating drops not given", once("drops", () => type("dilation_time", ""))) : word("Given now", "Dilating drops given now", once("drops", () => type("dilation_time", new Date().toISOString())))}</div></div>
         {!locked && noDrops.length > 0 && <p className="warn" data-testid="before-drops">{v.dilation_time ? "Drops were given. Tell the doctor: " : "Ask the doctor before dilating drops: "}<b>{noDrops.join(" · ")}</b></p>}</div>
+      <DrugOut enc={enc} off={locked} load={() => load()} />
       </fieldset>
       <div className="box" id="images" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={(open) => { setUploading(open); if (!open) setTurn((k) => k + 1); }} changed={() => setTurn((k) => k + 1)} /></div>
       {/* always in sight: what was said about the last press, what is urgent, what is still empty, and the one button */}

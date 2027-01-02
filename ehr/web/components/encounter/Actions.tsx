@@ -10,6 +10,7 @@ import { Modal } from "./Modal";
 import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
 import { MenuItem } from "./Menu";
 import { OtherChart } from "../JoinCharts";
+import { inNote, type Drawn } from "@/lib/stock";
 import { doneToday, drugsOpen, warnsOf } from "@/lib/encounter/treatments";
 import { visionMissing } from "@/lib/encounter/injection";
 import { claimCodes, type Write } from "@/lib/encounter/model";
@@ -190,6 +191,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
   const signed = !w.open, n = w.note;
   const work = r.blockers.filter((b) => b.group !== "state").length;
   const rows = n ? doneToday(n) : [], drugs = drugAsks.filter((i) => rows[i]);
+  const taken = n ? (w.enc.context?.drawn ?? []).filter((d: Drawn) => !inNote(d, rows)) : [];      // a dose lies there for the other eye, or for a drug that is not in the note
   // The questions appear all at once, with the answer about the list: if they came one after the other, a press meant for a drug could stop a medication.
   const asks = !ml && !mlErr ? 0 : drugs.length + (ml ? ml.questions.length + (ml.unclear.length ? 1 : 0) + (ml.glasses ? 1 : 0) : 0);
   const left = drugs.filter((i) => !rows[i].drug).length + (ml ? ml.questions.filter((q) => !(q.med_id in ans)).length + (ml.unclear.length && !settled ? 1 : 0) + (ml.glasses && glassesOn === null ? 1 : 0) : 0);
@@ -225,7 +227,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
           {(asks > 0 || (ml || mlErr) && due.length > 0) && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast onKeyDown={noRepeat}>
             {drugs.length > 0 && quotes.length > 0 && <p className="heard" data-testid="drug-quotes">Said at this visit: {quotes.map((q, i) => <q key={i}>{q}</q>)}</p>}
-            {drugs.map((i) => <DrugQuestion key={`d${i}`} row={rows[i]} quotes={n.drug_quotes} heard={n.drugs_heard} past={w.enc.context?.treatments} onDrug={(drug) => { setAnswered(true); w.upd((x) => setTreatment(x, i, { drug })); }} onDone={w.flush} />)}
+            {drugs.map((i) => <DrugQuestion key={`d${i}`} row={rows[i]} quotes={n.drug_quotes} heard={n.drugs_heard} past={w.enc.context?.treatments} drawn={w.enc.context?.drawn} onDrug={(drug, lot) => { setAnswered(true); w.upd((x) => setTreatment(x, i, { drug, lot })); }} onDone={w.flush} />)}
             {ml?.questions.map((q) => <div key={q.med_id} className="ask" role="group" aria-label={`${q.label}: does it stay on the list?`} data-testid="med-question">
               <span className="q"><b>{q.label}</b> <span className="why">{q.why}</span></span>
               <span className="answers">{medButtons(q, true)}</span></div>)}
@@ -245,6 +247,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
             {([["Differs from the chart", "sum-facts", differs.filter((f) => f.kind !== "leaving")], [LEAVING, "sum-leaving", differs.filter((f) => f.kind === "leaving")]] as const).map(([title, id, all]) => all.length > 0 && <Fragment key={id}><dt>{title}</dt><dd data-testid={id}>{all.map((f) => <div key={f.id}><FactLine f={f} /></div>)}</dd></Fragment>)}
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
+            {taken.length > 0 && <><dt>Drug stock</dt><dd data-testid="sum-stock">{taken.map((d: Drawn) => <div key={d.draw_id} className="warn">Taken out for this visit, not in this note: <b>{d.drug}</b>, lot {d.lot} {d.eye !== "NA" && <EyeB eye={d.eye} />}</div>)}</dd></>}
             {noVision.length > 0 && <><dt>Vision</dt><dd data-testid="sum-vision">{noVision.map((x) => <div key={x.eye}><EyeB eye={x.eye} /> {x.text}</div>)}</dd></>}
             {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length + (ml.refills?.length ?? 0) + (ml.not_prescribed?.length ?? 0) + unasked(ml).length > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">
               {!ml && n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}

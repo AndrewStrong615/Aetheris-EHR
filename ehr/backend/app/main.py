@@ -1045,7 +1045,7 @@ def context(conn, e) -> dict:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
     return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]) + urgent.noted(lists["next_time"]), "pressure": goals,
-            "next_time": next_time.shown(conn, e), "approvals": approvals_mod.of_visit(conn, e, db.today(conn)), "alerts": alerts, "rules_version": cds.RULES_VERSION}
+            "next_time": next_time.shown(conn, e), "approvals": approvals_mod.of_visit(conn, e, db.today(conn)), "drawn": stock.drawn(conn, e, lists, lambda: said_today(conn, e, "", [])), "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
 @app.put("/encounters/{encounter_id}/findings")
@@ -2846,6 +2846,7 @@ from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans 
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import approvals as approvals_mod  # noqa: E402   # Insurer approvals that run out (migration 064): /approvals, /patients/{id}/approvals
+from . import stock, stock_routes  # noqa: E402,F401   # The stock of injection drugs (migration 071): /stock, /encounters/{id}/draws, /treatments/{id}/box
 from . import ask_insurer  # noqa: E402   # Asking the insurer for an approval electronically (migration 068): POST /patients/{id}/approvals/ask, /papers/{id}/send
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims

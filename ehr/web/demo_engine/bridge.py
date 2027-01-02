@@ -528,6 +528,12 @@ def _codes(conn, visit, body, user):
     return out
 
 
+def _drawn(conn, visit, body, user):
+    """A dose that is taken out of the drug stock, against the chart: stock.drawn."""
+    e = conn.v["encounter"]
+    return main.stock.against(main.chart_lists(conn, e["patient_id"], active_only=True), main.said_today(conn, e, "", []), body, conn.v["today"])
+
+
 def _filled(conn, visit, body, user):
     """A drug recorded after the signature, against the chart: treatment_routes.fill_treatment."""
     return drug_check.filled_in(main.chart_lists(conn, body["patient_id"], active_only=True), main._latest_draft(conn, conn.v["encounter"])["transcript"], body, conn.v["today"])
@@ -597,6 +603,7 @@ CALLS = {
     "stop-med": (dict, _stop),
     "refill-closed": (dict, _refill_closed),
     "filled": (dict, _filled),
+    "drawn": (dict, _drawn),
     "next-done": (dict, lambda conn, e, b, u: next_time.unrecorded({**main.chart_lists(conn, conn.v["encounter"]["patient_id"], active_only=True), "next_time": []}, _masked(conn, b["words"]))),      # Done on a note for the next visit
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
     "codes": (dict, _codes),

@@ -147,6 +147,15 @@ POLICY = {
     ("POST", "/desk/insurance/{appointment_id}/known"): {"frontdesk", "admin"}, ("POST", "/desk/actions/{action_id}/undo"): {"frontdesk", "admin"},
     ("GET", "/billing/done"): {"biller", "admin"}, ("PUT", "/billing/agent"): {"admin"},      # the billing agent: test_bill_agent
     ("PUT", "/desk/agent"): {"admin"}, ("GET", "/encounters/{encounter_id}/checkout"): {"frontdesk", "admin"},
+    ("GET", "/stock"): {"technician", "provider", "admin", "biller"},
+    ("GET", "/stock/given"): {"technician", "provider", "admin", "biller"},
+    ("GET", "/stock/open"): CLIN,
+    ("POST", "/stock/receive"): CLIN,
+    ("POST", "/stock/{lot_id}/count"): CLIN,
+    ("POST", "/stock/{lot_id}/correct"): CLIN,
+    ("POST", "/encounters/{encounter_id}/draws"): CLIN,
+    ("POST", "/draws/{draw_id}/end"): CLIN,
+    ("POST", "/treatments/{treatment_id}/box"): CLIN,
     ("GET", "/approvals"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/approvals"): ALL,
     ("POST", "/patients/{patient_id}/approvals"): ALL,
@@ -249,7 +258,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "lot_id", "draw_id")})
 
 
 @pytest.fixture(scope="module")
@@ -311,6 +320,8 @@ def other(env, heads):
     appt = c.post("/appointments", headers=h["provider"], json={
         "patient_id": pid, "starts_at": (dt.datetime.now() + dt.timedelta(days=1)).isoformat()}).json()
     next_id = c.post(f"/encounters/{open_eid}/next-time", headers=h["provider"], json={"next_id": str(uuid.uuid4()), "words": "check the angle"}).json()["next_time"][0]["next_id"]
+    lot = c.post("/stock/receive", headers=h["technician"], json={"product": "aflibercept (Eylea)", "lot": "THEIRS1", "expires_on": str(dt.date.today() + dt.timedelta(days=200)), "count": 3, "source": "bought"}).json()
+    draw = c.post(f"/encounters/{open_eid}/draws", headers=h["technician"], json={"lot_id": lot["lot_id"], "eye": "OD"}).json()
     recall = c.get("/recalls", headers=h["frontdesk"]).json()[0]
     task = c.get("/tasks", headers=h["technician"]).json()[0]
     w.redis_client = w_redis
@@ -328,7 +339,7 @@ def other(env, heads):
                                   "WHERE appointment_id = %s RETURNING action_id", (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
-    return {"action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -430,6 +441,11 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/patients/{patient_id}/approvals"): {"drug": "Eylea", "eye": "OD", "auth_number": "PA-1", "valid_from": str(dt.date.today()), "valid_until": str(dt.date.today() + dt.timedelta(days=100))},
         ("POST", "/patients/{patient_id}/approvals/ask"): {"drug": "Eylea", "eye": "OD"},
+        ("POST", "/stock/{lot_id}/count"): {"left": 1, "shown": 2, "reason": "counted"},
+        ("POST", "/stock/{lot_id}/correct"): {"expires_on": str(dt.date.today()), "source": "sample"},
+        ("POST", "/encounters/{encounter_id}/draws"): {"lot_id": other["lot_id"], "eye": "OD"},
+        ("POST", "/draws/{draw_id}/end"): {"how": "back"},
+        ("POST", "/treatments/{treatment_id}/box"): {"lot_id": other["lot_id"]},
         ("POST", "/approvals/{auth_id}/remove"): {"reason": "entered in error"},
         ("POST", "/patients/{patient_id}/lens-plan"): {"eye": "OD", "was": None, "charts": "", "model": "SN60WF", "power": 21.5, "target": -0.25},
         ("POST", "/patients/{patient_id}/lens-check"): {"birthday": "1950-01-01", "eye": "OD", "model": "SN60WF", "power": 21.5},
@@ -493,12 +509,13 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     assert tried > 60
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
-                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/approvals")):
+                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/approvals"),
+                       ("biller", "/stock"), ("biller", "/stock/given"), ("technician", "/stock/open")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text
         assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "second_id", "appointment_id",
-                                                       "recall_id", "auth_id")), path
+                                                       "recall_id", "auth_id", "lot_id", "draw_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
     theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",

@@ -23,7 +23,7 @@ export type Role = "provider" | "technician" | "frontdesk" | "biller" | "admin";
 export const HOME: Record<Role, string> = { provider: "/patients", technician: "/patients", frontdesk: "/patients", biller: "/claims", admin: "/patients" };
 export const NAV: Record<Role, [string, string][]> = {      // one list of patients (2026-12-31); money and settings are pages of their own
   provider: [["/patients", "Patients"]],
-  technician: [["/patients", "Patients"]],
+  technician: [["/patients", "Patients"], ["/stock", "Drug stock"]],
   frontdesk: [["/patients", "Patients"], ["/balances", "Balances"]],
   biller: [["/claims", "Claims"], ["/balances", "Balances"], ["/patients", "Patients"]],
   admin: [["/patients", "Patients"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"], ["/settings", "Settings"]],   // accounts, prices, hours and the import stand behind Settings

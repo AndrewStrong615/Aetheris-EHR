@@ -122,6 +122,7 @@ jobs:
         run: |
           units=(
             e2e/ambient_units.mjs         # speaker labels, lost words, eyes: no browser needed
+            e2e/stock_unit.mjs            # the barcode of a drug box
             e2e/readiness_unit.mjs        # when the sign button may be pressed
             e2e/scans_unit.mjs            # what stands in the read box of a scan
             e2e/late_unit.mjs             # overdue work: one row per patient
@@ -230,7 +231,7 @@ jobs:
           - { group: front desk and money, scripts: patient_list_real.js refresh_recovery_real.js sessions_real.js second_insurer_real.js recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js machine_files_real.js machine_pictures_real.js lens_plan_real.js arrivals_real.js claims_real.js billing_real.js payments_real.js statements_real.js prices_real.js auth_real.js staff_real.js lost_answer_real.js join_charts_real.js letters_real.js papers_real.js summary_real.js record_real.js approvals_real.js }
           - { group: old visit screen, screen: old, scripts: words_saved_real.js visit_words_real.js encounter_real.js imaging_real.js speech_questions_real.js recalls_real.js lost_answer_real.js unsigned_real.js arrivals_real.js new_tab_real.js }
           - { group: workspace, screen: default, scripts: scans_real.js encounter_real.js add_words_real.js refraction_real.js trends_real.js test_results_real.js eye_drawing_real.js }
-          - { group: signing and weak wireless, scripts: weak_wireless_real.js encounter_combined.js lost_saves_real.js encounter_readiness_real.js prescribe_real.js codes_real.js missed_treatment_real.js unchanged_real.js same_again_real.js plan_tasks_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
+          - { group: signing and weak wireless, scripts: weak_wireless_real.js encounter_combined.js lost_saves_real.js encounter_readiness_real.js prescribe_real.js codes_real.js missed_treatment_real.js unchanged_real.js same_again_real.js plan_tasks_real.js stock_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           # the only two groups with the real speech model and with the assistant built in (there from the beginning, off on a device when somebody turns it off)
           # speaks = a recording is understood by the real model in the page. That needs most of the processor and the answer has to come in time, so never two of these at once (they run one after the other, the rest beside them)
           # reader = the scripts whose API looks for a language model: reader_real.js plays that server; for the others named there nobody answers, and all must be as without it

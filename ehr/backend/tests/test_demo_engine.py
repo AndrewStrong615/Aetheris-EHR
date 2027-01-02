@@ -491,6 +491,30 @@ def test_a_drug_given_today_the_patient_is_allergic_to(both):
     same(both, "given", story)
 
 
+def test_a_dose_from_the_shelf_to_the_signed_note(both):
+    """The drug stock in the demo (lib/demo_stock.ts): received, taken out with the warning of the chart, signed or not, and what is asked afterwards."""
+    def story(a):
+        tech = lambda method, path, body=None: a("technician", method, path, body)      # noqa: E731
+        box = {"product": "ranibizumab (Lucentis)", "lot": "LU-77", "expires_on": str(dt.date.today() + dt.timedelta(days=10)), "count": 5, "source": "bought"}
+        out = [tech("POST", "/stock/receive", box), tech("POST", "/stock/receive", {**box, "lot": "lot lu77", "count": 1}), tech("POST", "/stock/receive", {**box, "expires_on": str(dt.date.today() + dt.timedelta(days=40))}), tech("POST", "/stock/receive", {**box, "expires_on": "2020-01-01"})]
+        out = [[s, {k: v for k, v in r.items() if k in ("detail", "product", "lot", "lot_key", "left", "source")}] for s, r in out]
+        lot = next(x for p in ok(tech("GET", "/stock"))["products"] if "Lucentis" in p["product"] for x in p["lots"])["lot_id"]
+        mine = lambda: [[p["left"], p["news"], [x["left"] for x in p["lots"]]] for p in ok(tech("GET", "/stock"))["products"] if "Lucentis" in p["product"]]      # noqa: E731
+        pid, eid = new_visit(a, {"allergies": ["Lucentis"]})
+        take = lambda eye: tech("POST", f"/encounters/{eid}/draws", {"lot_id": lot, "eye": eye})[0]      # noqa: E731
+        # the two answer 200 and 201 for "stored"
+        out += [take("OD") < 300, take("OS") < 300, take("OS"), [{k: d[k] for k in ("eye", "drug", "lot", "warn")} for d in ok(a("provider", "GET", f"/encounters/{eid}"))["context"]["drawn"]], mine()]
+        _, body = draft(a, eid, "Macula OD subretinal fluid. Lucentis injection OD today, tolerated well. Assessment: wet AMD OD. Plan: return in 4 weeks.", [WET])
+        body["billing"]["icd10_codes"], body["treatments"] = [WET], [{"code": "67028", "eye": "OD", "drug": "Lucentis", "lot": None}]
+        assert sign(a, eid, body)[-1][0] == 200
+        here = lambda: [[x["eye"], x["drug"], x["status"], x["draw_id"]] for x in ok(tech("GET", "/stock/open"))["unused"] if x["patient_id"] == pid]      # noqa: E731
+        left = here()
+        out += [chart(a, pid)["treatments"], mine(), [x[:3] for x in left], tech("POST", f"/draws/{left[0][3]}/end", {"how": "given"})[0], tech("POST", f"/draws/{left[0][3]}/end", {"how": "back"}), here(), [t for t in chart(a, pid)["tasks"] if "claim-review" not in t]]
+        out += [tech("POST", f"/stock/{lot}/count", {"left": 9, "shown": 5, "reason": "counted again"}), tech("POST", f"/stock/{lot}/count", {"left": 9, "shown": 4, "reason": "counted again"})[1]["left"], sorted([g["eye"], g["lot"], g["on"]] for g in ok(tech("GET", f"/stock/given?lot_id={lot}")))]
+        return out
+    same(both, "stock", story)
+
+
 def test_a_corrected_birthday_is_checked_again(both):
     """brimonidine is ruled out under two years of age: the warnings on the chart must follow the birthday, not an answer kept from before."""
     def story(a):

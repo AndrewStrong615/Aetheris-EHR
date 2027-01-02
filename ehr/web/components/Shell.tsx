@@ -32,6 +32,7 @@ const ICON: Record<string, string> = {
   "/patients": "M4 6h16M4 12h16M4 18h10",
   "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   "/balances": "M3 7h18v12H3zM3 11h18M7 15h4",
+  "/stock": "M9 3h6M10 3v4l-3 4v9h10v-9l-3-4V3M7 15h10",
   "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
   "/settings": "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   "/staff": "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M16 4.5a3.5 3.5 0 0 1 0 6M19 14.8c2 .8 3 2.6 3 5.2",

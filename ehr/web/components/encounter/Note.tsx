@@ -151,7 +151,7 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
             <span>{r.reason || "follow-up"} <span className={"src" + (dueWords(r, w.enc.context.alerts).late ? " late" : "")}>{dueWords(r, w.enc.context.alerts).say}</span> · Completed by this visit</span></label>)}</div>}
       </section>
 
-      <DoneToday note={note} upd={upd} editable={editable} past={w.enc?.context?.treatments} />
+      <DoneToday note={note} upd={upd} editable={editable} past={w.enc?.context?.treatments} drawn={w.enc?.context?.drawn} />
 
       <details ref={codesRef} className={"sec extras" + (billingBlocked ? " need" : "")} id="extras" data-testid="codes" open={codesOpen} onToggle={(e) => setCodesOpen((e.target as HTMLDetailsElement).open)}>
         <summary><span className="sumt">Codes, orders and prescriptions</span>

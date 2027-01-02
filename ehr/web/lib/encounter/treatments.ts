@@ -1,5 +1,6 @@
 // What was done today, per eye, read off the note's own procedure codes (the server records exactly this at Sign: backend/app/treatments.py),
 // and the arithmetic of the treatment history. Facts only: nothing here says an injection is due, late or working.
+import { sameDrug, type Drawn } from "../stock";
 import type { Code, Note } from "./model";
 
 export type Detail = { code: string; eye: string; drug: string | null; lot: string | null };
@@ -46,9 +47,12 @@ export type Quote = { text: string; drugs: { drug: string; eyes: string[]; past:
 // The order only: a drug that was stopped, or given to the other eye, stands after the others. Every drug that was named stays a button, and the sentences are shown above them.
 const later = (drug: string, eye: string, quotes: Quote[]) => Math.min(9, ...quotes.flatMap((q) => q.drugs.filter((d) => d.drug === drug)
   .map((d) => (d.past ? 4 : 0) + (d.eyes.length && !d.eyes.includes(eye) ? 2 : 0) + (d.given || /\btoday\b/i.test(q.text) ? 0 : 1))));
-export function drugOffers(r: Done, heard: string[] | undefined, past: Given[] | undefined, quotes: Quote[] = []): { drug: string; last?: string }[] {
+export type Offer = { drug: string; last?: string; lot?: string };
+export function drugOffers(r: Done, heard: string[] | undefined, past: Given[] | undefined, quotes: Quote[] = [], drawn: Drawn[] = []): Offer[] {
   const said = [...(heard ?? [])].sort((a, b) => later(a, r.eye, quotes) - later(b, r.eye, quotes)), last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t));
-  return [...said.map((drug) => ({ drug })), ...(last && !said.includes(last.drug!) ? [{ drug: last.drug!, last: last.done_on }] : [])];
+  // the box a technician has taken out for this eye (lib/stock.ts) stands first and brings its lot number: still only offered
+  const out = drawn.filter((d) => d.eye === r.eye).map((d): Offer => ({ drug: d.drug, lot: d.lot })), rest = said.filter((drug) => !out.some((o) => sameDrug(o.drug, drug)));
+  return [...out, ...rest.map((drug) => ({ drug })), ...(last && !said.includes(last.drug!) && !out.some((o) => sameDrug(o.drug, last.drug!)) ? [{ drug: last.drug!, last: last.done_on }] : [])];
 }
 
 // Typed names count too ("Avastin injection"). An injection beside or behind the eye is another matter, and so are a lens implant and a stent.

@@ -25,6 +25,7 @@ function Lines() {
     {!DEMO && <><ClinicDetails /><ClinicHours /></>}
     <Prices />
     <BillingRules />
+    <Setting id="stock" name="Drug stock" says="Injection drugs: which lots are there, until when, and who got them." href="/stock" />
     {!DEMO && <><People /><Setting id="bring" name="Patients from an old system" says="Brings patients, bookings and chart lists over from files, once, when the clinic starts." href="/bring" /></>}
   </div>;
 }
