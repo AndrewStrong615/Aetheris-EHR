@@ -224,7 +224,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     {!isToday && <button className="word" onClick={() => setDate(ymd(new Date()))}>Today</button>}
     {(several || doctor) && <select className="bare" aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
       {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}</div>;
-  const title = <span data-testid="day-title">{isToday ? "Today" : dayName}{got.day === date ? !shown.length && <span className="m"> · No appointments on this day{rows.length > 0 && " with this doctor"}</span> : !lost && <span className="m"> · Loading…</span>}
+  const title = <span data-testid="day-title">{isToday ? "Today" : dayName}{got.day === date ? !shown.length && <span className="m"> · No appointments on this day{rows.length > 0 && " with this doctor"}</span> : on && !lost && <span className="m"> · Loading…</span>}
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
     to, openWeek: () => { if (localStorage.getItem(WEEK) === null) setWeek(true); },

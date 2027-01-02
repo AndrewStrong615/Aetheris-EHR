@@ -26,6 +26,15 @@ export const READY: [string, string][] = [
 // For the patient the visit assistant knows most about: her chart says otherwise three times.
 const FOR_ASSISTANT: [string, string] = ["For the assistant: differs from the chart",
   "Glaucoma follow-up. No known allergies. Cornea clear both eyes. Lens OS 2+ nuclear sclerosis. Optic nerve OD 0.6 cup, OS 0.55 cup. Assessment: mild open angle glaucoma both eyes. Plan: start timolol 0.5% both eyes twice daily."];
+// Today's visit of the patients one is likely to open: the words fit the chart (the reason, last time's drugs, the allergy on file), so that the whole visit can be shown from the door to the signature.
+const nerve = "Cornea clear both eyes. Anterior chamber deep and quiet both eyes. ";
+const TODAY: Record<string, string> = {
+  p0: nerve + "Lens 1+ nuclear sclerosis both eyes. Optic nerve OD 0.6 cup, OS 0.7 cup. Macula flat both eyes. Assessment: primary open-angle glaucoma OU, moderate stage, stable. Plan: continue the same drops. Return in 4 months.",
+  p9: "Cornea clear both eyes. Lens 1+ nuclear sclerosis both eyes. Macula OD trace intraretinal fluid. Macula OS drusen, no fluid. Vabysmo injection OD today, tolerated well. Assessment: wet AMD OD, improving. Dry AMD OS, intermediate. Plan: return in 10 weeks with OCT.",
+  p10: nerve + "Optic nerve OD 0.6 cup, OS 0.5 cup. Assessment: mild open-angle glaucoma OU, steroid response OD. Plan: stop prednisolone. Start timolol 0.5% OD twice daily. Return in 4 weeks.",
+  p5: "Cornea clear both eyes. Lens OD 3+ nuclear sclerosis, OS 2+ nuclear sclerosis. Macula flat both eyes. Optic nerve 0.3 cup both eyes. Assessment: nuclear cataract OU, visually significant OD. Plan: cataract surgery right eye. Order biometry both eyes.",
+  p6: "Feels well, no pain. Cornea OD trace edema. Anterior chamber OD deep, 1+ cell. Lens OD intraocular lens centered. Assessment: one day after cataract surgery OD, doing well. Pressure mildly elevated OD. Plan: start timolol 0.5% OD twice daily. Return in 1 week.",
+};
 // The three patients with a special exam (lib/demo.ts p13 to p15): what their doctor would say.
 const SPECIAL: Record<string, [string, string]> = {
   p13: ["Crossed eyes of a child", "With glasses, ET 8 at distance, 10 at near. Right gaze ET 8, left gaze ET 8, upgaze ET 4, downgaze ET 14. Inferior oblique overaction 1 plus both eyes. Stereo 400 seconds. Cornea clear both eyes. Lens clear both eyes. Assessment: accommodative esotropia with amblyopia, left eye. Plan: continue glasses full time. Patch the right eye 2 hours a day. Return in 3 months."],
@@ -33,7 +42,8 @@ const SPECIAL: Record<string, [string, string]> = {
   p15: ["Before laser vision correction", "Right eye dominant. Flap 110 microns, ablation depth 75 right and 85 left. Cornea clear both eyes. Lens clear both eyes. Assessment: myopia both eyes, suspicious topography left eye. Plan: no laser surgery. Repeat topography in 6 months. Return in 6 months."],
 };
 export function ReadyDictations({ onPick, patient }: { onPick: (text: string) => void; patient?: string }) {
-  return <div className="ready"><Menu label="Dictations to try" text="Try an example" left testId="ready-dictations">{[...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...(patient && SPECIAL[patient] ? [SPECIAL[patient]] : []), ...READY].map(([name, text]) => <MenuItem key={name} onClick={() => onPick(text)}>{name}</MenuItem>)}</Menu></div>;
+  const own: [string, string][] = patient && TODAY[patient] ? [["This visit, as a doctor would say it", TODAY[patient]]] : patient && SPECIAL[patient] ? [SPECIAL[patient]] : [];
+  return <div className="ready"><Menu label="Dictations to try" text="Try an example" left testId="ready-dictations">{[...own, ...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <MenuItem key={name} onClick={() => onPick(text)}>{name}</MenuItem>)}</Menu></div>;
 }
 
 // The visit assistant without a microphone: the same questions as spoken ones. Which patient it knows most about stands in lib/demo.ts (ASSISTANT_PATIENT).

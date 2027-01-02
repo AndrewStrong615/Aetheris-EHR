@@ -40,17 +40,23 @@ for (const w of wheels) py.unpackArchive(new Uint8Array(w), "zip", { extractDir:
 const add = (from, to) => { for (const f of readdirSync(from, { withFileTypes: true })) if (f.name !== "__pycache__") { if (f.isDirectory()) { py.FS.mkdir(`${to}/${f.name}`); add(join(from, f.name), `${to}/${f.name}`); } else py.FS.writeFile(`${to}/${f.name}`, readFileSync(join(from, f.name))); } };
 add(APP, "/srv/app");
 py.FS.writeFile("/srv/bridge.py", readFileSync(join(HERE, "demo_engine/bridge.py")));
+py.FS.writeFile("/srv/quick.py", readFileSync(join(HERE, "demo_engine/quick.py")));      // the search patterns, compiled here as well
 // Compiled once here (the page would do it on every load), then tried: what cannot be imported here cannot be imported there.
 py.runPython(`
 import compileall, py_compile, sys, zipfile
 assert compileall.compile_dir('/srv', quiet=1, legacy=True, ddir='/', invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+sys.path.insert(0, '/srv')
+import re, quick
+re.purge()
+patterns = quick.record()
+import bridge
+quick.keep(patterns, '/srv/patterns.bin')
+assert len(patterns) > 1000
 with zipfile.ZipFile('/server.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for folder, _, files in os.walk('/srv'):
         for f in sorted(files):
             if '__pycache__' not in folder and not f.endswith('.py') and '.dist-info' not in folder:
                 z.write(os.path.join(folder, f), os.path.relpath(os.path.join(folder, f), '/srv'))
-sys.path.insert(0, '/srv')
-import bridge
 `);
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, "server.zip"), py.FS.readFile("/server.zip"));

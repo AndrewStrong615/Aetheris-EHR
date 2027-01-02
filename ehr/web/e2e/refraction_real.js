@@ -51,7 +51,8 @@ async function apiLogin(seeded) {
       const open = async (e) => { await page.goto(`${WEB}/visit?id=${e}`); check(await visitScreen(page) === 'workspace', 'the new visit screen'); await t('note').waitFor(); };
       const steady = () => page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-item][data-open=true] [data-testid=confirm-item]'); return b && !b.disabled; });
       const shot = (n) => page.screenshot({ path: `${SHOTS}/glasses_${n}_${name}.png`, fullPage: name === 'ipad' });
-      const signIt = async (look) => { await t('dx-offer').first().click(); await page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; }); await t('review-sign').click(); if (look) await look(); await pressSign(page); await t('signed-note').waitFor(); };
+      // the note maker files "cataract both eyes" itself (H25.13), so nothing is left to press before the signature
+      const signIt = async (look) => { check(/H25\.13/.test(await t('note').innerText()), 'the dictated cataract has its code'); await page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; }); await t('review-sign').click(); if (look) await look(); await pressSign(page); await t('signed-note').waitFor(); };
       const shown = (text) => t('signed-note').getByText(text, { exact: true }).waitFor();   // the record is read again after Sign
       const onFile = (e) => JSON.parse(psql(`SELECT json_build_array(refraction_od, refraction_os) FROM clinical_findings WHERE encounter_id = '${e}'`));
 

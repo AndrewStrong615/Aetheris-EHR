@@ -119,6 +119,12 @@ def test_what_is_only_talked_about_is_not_offered():
                             ("Cataract surgery", "cataract", None), ("phaco OD", "cataract", "OD"), ("Laser iridotomy, left eye", "lpi", "OS"), ("Intravitreal injection OD", "injection?", "OD"), ("Avastin OD", "injection", "OD"), ("wet AMD injection visit OD", "injection?", "OD"), ("Here for injection, left eye", "injection?", "OS"),
                             ("Syfovre OU", "injection_ga", "OU"), ("Iluvien OS", "injection_steroid", "OS"), ("YAG laser iridotomy OD", "lpi", "OD")):
         assert cf.named(text) == [{"form": form, "eye": eye}], text
+    # "post-op day 1, cataract surgery OD" as the whole reason names the operation that is over; one word more and it may be the one to come
+    for text in ("post-op day 1, cataract surgery OD", "Post op week 1, cataract surgery right eye", "POD 1, cataract surgery OD"):
+        assert cf.named(text) == [], text
+    for text, form, eye in (("post-op day 1 OD, cataract surgery OS", "cataract", "OS"), ("post-op day 1, Eylea OS", "injection", "OS"), ("post-op, and cataract surgery OS planned", "cataract", "OS"), ("pre-op, cataract surgery OD", "cataract", "OD"),
+                            *((f"post-op day 7, {x}", "cataract", "OS") for x in ("cataract surgery OS Monday", "cataract surgery left eye in one week", "cataract surgery OS 1/14", "2nd eye cataract surgery OS", "book cataract surgery OS", "sign for cataract surgery OS", "cataract surgery OS today"))):
+        assert cf.named(text) == [{"form": form, "eye": eye}], text
     assert cf.named("YAG capsulotomy", "OS") == [{"form": "yag", "eye": "OS"}]
     assert cf.named("Eylea OD, PRP OS") == [{"form": "injection", "eye": "OD"}, {"form": "retina_laser", "eye": "OS"}]
 
