@@ -36,6 +36,7 @@ import { Told } from "./Told";
 import { MovedAway, WrongChart } from "./WrongChart";
 import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
+import { History } from "@/components/checkin/History";
 import { NextTime } from "./NextTime";
 import { NotApproved } from "@/components/Approvals";
 import { LensLine } from "@/components/LensPlan";
@@ -45,6 +46,7 @@ import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
 import { startWriting } from "./WriteRx";
+import { GlanceDialog, yearsOf } from "./Glance";
 import { Menu, MenuItem, MenuLink } from "./Menu";
 import { CancelVisit, CancelledView } from "@/components/CancelVisit";
 import { saidAll, type Writing } from "@/lib/encounter/model";
@@ -130,7 +132,7 @@ function Inner({ id }: { id: string }) {
         w.setText((w.transcript.slice(0, at).trimEnd() + " " + w.transcript.slice(at + left.trim().length).trimStart()).trim()); await drawn(); await told.current.w.words.flush(3000); await drawn(); });      // kept first: else leaving asks about words that are saved a second later
       return left; } }).current;
   const dict = useDictation(w.onCommit, helper.can ? spoken : undefined);
-  const [cancelling, setCancelling] = useState(false);
+  const [cancelling, setCancelling] = useState(false), [years, setYears] = useState(false);
   const [finishing, setFinishing] = useState<false | "make" | "add" | "auto" | "said">(false);   // what happens once the last words are written down
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
   const amb = useAmbient({ enabled: AMBIENT_ENABLED, encounterId: id, open: w.open, provider: w.provider, note: w.note, edits: w.corrections, finalizeBasis: w.finalizeBasis, structure: w.structure, reloadLatest: w.reloadLatest, loadDraft: () => w.load() });
@@ -194,7 +196,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
-  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NotApproved rows={enc.context.approvals} />{w.open && !DEMO && <LensLine pid={enc.patient_id} />}<NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} />
+  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NotApproved rows={enc.context.approvals} />{w.open && !DEMO && <LensLine pid={enc.patient_id} />}<NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} /><History brief pid={enc.patient_id} read={!w.open || !w.provider} onChange={() => w.refreshChart()} />
     {!draft && helper.can && helper.mode !== "off" && enc.provider_id === claim("sub") && <Recap enc={enc} />}</>} />;
   // why nothing that was said may stand as the read of a scan right now (components/ScanReads.tsx notCurrent)
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."
@@ -214,6 +216,7 @@ function Inner({ id }: { id: string }) {
   const off = phase === "processing" || w.sign.status === "submitting", waits = dict.pending || w.gen.status === "processing" || w.sign.status === "submitting";
   const menu = <Menu label="More for this visit" testId="visit-menu">
     <MenuLink href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</MenuLink>
+    {w.provider && yearsOf(enc) && <MenuItem onClick={() => setYears(true)} data-testid="glance-open">{yearsOf(enc)}</MenuItem>}
     {!DEMO && <MenuLink href={link(`/lens?id=${enc.patient_id}`)}>Cataract lens plan</MenuLink>}
     {draft && <SaveExit w={w} />}
     {w.open && w.provider && <MenuItem onClick={() => setCancelling(true)} disabled={waits} hint="Opened by mistake, or the patient was not seen" data-testid="cancel-open">Cancel this visit</MenuItem>}
@@ -258,6 +261,7 @@ function Inner({ id }: { id: string }) {
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
         {w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={waits} shown={cancelling} onClose={() => setCancelling(false)} />}
+        {years && <GlanceDialog enc={enc} onClose={() => setYears(false)} />}
         <ActionBar w={w} live={live} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} />
       </div>
     </Shell>

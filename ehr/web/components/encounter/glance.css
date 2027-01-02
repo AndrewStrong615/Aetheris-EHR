@@ -3,7 +3,7 @@
 .ws .gdlg .gclose { position: absolute; top: 22px; right: 18px; z-index: 2; }
 .glance .ghead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 44px; } .ws .glance .ghead h2 { font: 620 18px/1.3 var(--sans); letter-spacing: -.014em; margin: 0; }
 .ggrid { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; } .ggrid .grow { display: contents; }
-.ggrid.pick { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: 14px; margin-top: 6px; } .ggrid.pick:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.ggrid.pick { cursor: pointer; touch-action: pan-y; user-select: none; -webkit-user-select: none; border-radius: 14px; margin-top: 6px; } .ggrid.pick { position: relative; } .gkeys { position: absolute; inset: 0; pointer-events: none; border-radius: 14px; } .gkeys:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 .ws .ggrid h3 { margin: 0 0 4px; padding-left: 34px; font: 600 14px/1.5 var(--sans); color: var(--ink); text-transform: none; letter-spacing: 0; }
 .glabel { min-width: 0; font-size: 13px; line-height: 1.3; color: var(--ink2); overflow-wrap: anywhere; } .glabel b { font-weight: 600; color: var(--ink); } .glabel small { display: block; font-size: 12px; color: var(--muted); } .pick .glabel { padding-top: 20px; } .pick .lane .glabel { padding-top: 5px; }
 .glabel .key { display: inline-block; width: 16px; border-top: 2px dashed var(--ink2); vertical-align: middle; }
@@ -27,4 +27,5 @@
 @container (max-width: 640px) { .ggrid, .gday .drow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 8px; } .ggrid > .glabel:empty, .years .glabel { display: none; } .ggrid .glabel { grid-column: 1 / -1; } .glabel small { display: inline; margin-left: 6px; } .pick .glabel, .pick .lane .glabel { padding-top: 8px; } .ws .ggrid h3 { padding-left: 0; } .gcell { padding: 0 8px 0 26px; } .lane .gcell, .years .gcell { padding-left: 26px; } .glance[data-view=retina] .gcell { padding-left: 42px; } .gx .gl i { right: calc(100% + 5px); } .dcell { padding-left: 0; } }
 @media (prefers-reduced-motion: reduce) { .gx .cur, .gx .pt::after { transition: none; } }
 @media print { .gday { background: none; padding: 0; } }
-.ws .facts button.word { margin: -9px -11px; }      /* a word among the facts under the numbers: it stands on their line and moves none of them */
+.dcell.wide { grid-column: 2 / -1; } .gday .beside { margin: 8px 0 2px; font-size: 13px; }
+@container (max-width: 640px) { .dcell.wide { grid-column: 1 / -1; } }

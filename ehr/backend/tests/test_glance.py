@@ -134,3 +134,24 @@ def test_random_charts_lose_nothing(seed):
         assert [p["on"] for p in out[side]["cup"]] == [on for on, _ in want] and all(p["raw"] in w for p, (_, w) in zip(out[side]["cup"], want))
         want = [(on, w["macula"]) for on, w in sorted(truth[side].items()) if "macula" in w and "other" not in w["macula"]]
         assert [(p["on"], f"{p['value']:.0f}" in w) for p, (_, w) in zip(out[side]["cst"], want)] == [(on, True) for on, _ in want]
+
+
+@pytest.mark.parametrize("box, words", [   # what the separate reviewer got drawn: a part of the disc as the cup, one sector as the average, an unreliable or another test
+    *[("optic_nerve", w) for w in ("thin rim 0.1", "notch, rim 0.05 inferiorly", "healthy rim 0.1 temporal", "0.3 disc hemorrhage", "0.5 ppa", "PPA 0.3 temporal", "peripapillary atrophy .5 disc", "notch 0.5", "inferior average RNFL 62, superior full",
+                                   "superior RNFL average 95", "temporal mean RNFL 55 µm", "average RNFL 62 inferior")],
+    *[("visual_fields", w) for w in ("superior hemifield MD -9.1 dB, inferior full", "no reliable field, MD -4.2", "24-2C MD -3.0", "MD +4.2")], *[("macula", w) for w in ("inferior CMT 312", "CMT 410 temporal, fovea dry", "inferior CST 340, central dry")]])
+def test_a_part_is_not_the_whole(box, words):
+    assert glance.numbers(box, glance.BOXES[box], words, "OD") == {}
+
+
+def test_what_is_only_in_words_is_named():
+    exams = [{"on": "2026-01-02", "words": {"visual_fields": "24-2 MD -3.0"}, "from": {}, "corrected": False}, {"on": "2026-06-02", "words": {"visual_fields": "MD 14.2, much worse", "optic_nerve": "cup 0.8 or 0.9", "macula": "drusen"}, "from": {}, "corrected": False},
+             {"on": "2026-07-02", "words": {"visual_fields": "MD 14.2, much worse"}, "from": {"visual_fields": "2026-06-02"}, "corrected": False}]
+    got = glance._series(exams, [], [{"eye": "OD", "on": "2026-08-01", "line": "24-2, name of the test not fully read: MD -4.21 dB"}, {"eye": "OS", "on": "2026-08-02", "line": "24-2: MD -4.21 dB"}], "OD")
+    assert [p["value"] for p in got["md"]] == [-3.0] and sorted((u["on"], u["kind"]) for u in got["unread"]) == [("2026-06-02", "cup"), ("2026-06-02", "md"), ("2026-08-01", "md")]
+
+
+def test_a_scan_without_an_eye_stands_with_both():
+    scan = {"study_id": "s", "eye": "unknown", "kind": "oct_macula", "interpretation": "CST 312", "read_outdated_at": None, "encounter_id": None, "study_local": None, "study_at": None, "created_at": dt.datetime(2026, 5, 1, tzinfo=dt.timezone.utc), "has_images": True}
+    for eye in ("OD", "OS"):
+        assert [(s["eye"], s["read"]) for s in glance._scans({"encounters": [], "imaging": [scan]}, eye)] == [(None, "CST 312")]

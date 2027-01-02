@@ -115,6 +115,10 @@ def full(env, h):
     assert a.status_code == 201, a.text
     eid, _, note, body = new_visit(c, h, f"{INJECTION} Work note for two days.", pid=pid)
     assert c.post(f"/encounters/{eid}/next-time", headers=h["provider"], json={"next_id": str(uuid.uuid4()), "words": "check the angle"}).status_code == 200
+    assert c.put("/clinic/tablet", headers=h["admin"], json={"on": True}).status_code == 200
+    assert c.post(f"/encounters/{eid}/tablet", headers=h["frontdesk"]).status_code in (200, 201)                                  # a code for the patient's own check-in
+    assert c.put("/clinic/tablet", headers=h["admin"], json={"on": False}).status_code == 200
+    assert c.post(f"/patients/{pid}/history", headers=h["technician"], json={"after": None, "said": {"family_none": True}}).status_code in (200, 201)
     s = study(c, h, pid, encounter_id=eid)
     assert up(c, h, s["study_id"], PNG, "image/png", eye="OD").status_code in (200, 201)
     r = c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "No new blood.", "image_revision": 1})

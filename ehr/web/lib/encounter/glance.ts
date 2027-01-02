@@ -6,10 +6,13 @@ import { arrange, dropName, number, todays, type Drop, type EyeData, type Given,
 export type Box = "optic_nerve" | "visual_fields" | "macula" | "vessels" | "periphery" | "vitreous";
 /** `from` = the day a finding was really described, where "exam unchanged" took it over. */
 export type Exam = { on: string; visit: string; words: Partial<Record<Box, string>>; from: Partial<Record<Box, string>>; corrected: boolean };
+/** `unread` = named that day with a number that could not be taken for certain: it stands in words only. */
+type Kind = "cup" | "rnfl" | "md" | "cst";
 export type Num = { on: string; value: number; raw: string; test: string | null; source: "note" | "read" | "file"; corrected: boolean };
 export type Scan = { on: string; study: string; kind: string; eye: string | null; read: string | null; outdated: boolean; dated: boolean };
-export type Eye = EyeData & { exams: Exam[]; scans: Scan[]; cup: Num[]; rnfl: Num[]; md: Num[]; cst: Num[] };
-export type Glance = { OD: Eye; OS: Eye; today: string };
+export type Eye = EyeData & { exams: Exam[]; scans: Scan[]; cup: Num[]; rnfl: Num[]; md: Num[]; cst: Num[]; unread: { on: string; kind: Kind }[] };
+/** `tests` = the words under "Tests", one text for both eyes, never drawn. `fixes` = what was written after a visit was signed. */
+export type Glance = { OD: Eye; OS: Eye; today: string; tests: { on: string; visit: string; text: string; corrected: boolean }[]; fixes: { on: string; visit: string; text: string }[] };
 export type View = "glaucoma" | "retina";
 export const EYES = ["OD", "OS"] as const;
 export type Side = (typeof EYES)[number];
@@ -30,7 +33,7 @@ export function views(chart: { problems?: any[]; treatments?: any[]; pressure?: 
 // ---------- what can be drawn ----------
 
 export type Dot = Point & { test?: string | null };
-export type Plot = { key: string; name: string; unit: string; tall: number; grid: { y: number; t: string }[]; eye: Record<Side, { dots: Dot[]; lines: string[]; steps: { x: number; to: number; y: number; mmhg: number; on: string }[]; note: string }> };
+export type Plot = { key: string; name: string; unit: string; tall: number; grid: { y: number; t: string }[]; eye: Record<Side, { dots: Dot[]; lines: string[]; steps: { x: number; to: number; y: number; mmhg: number; on: string }[]; note: string; empty: string }> };
 export type Mark = { x: number; on: string; say: string };
 export type Lane = { key: string; name: string; kind: "bar" | "once" | "scan" | "word"; eye: Record<Side, { bars: { x: number; to: number; open: boolean; kind: string; say: string }[]; marks: Mark[]; gaps: { x: number; weeks: number; room: number }[]; words: { x: number; t: string; on: string }[] }> };
 export type Row = { key: string; name: string; eye: Record<Side, Part[]> };
@@ -42,7 +45,7 @@ const nums = (e: Eye, k: "cup" | "rnfl" | "md" | "cst") => e[k];
 /** Days on which something of this story happened in either eye. The days of today's visit are among them (`now`). */
 function dates(e: Eye, view: View, now: Visit | null): string[] {
   const boxes: Box[] = view === "glaucoma" ? ["optic_nerve", "visual_fields"] : ["macula", "vessels", "periphery", "vitreous"];
-  return [...e.visits.map((v) => v.on), ...(now ? [now.on] : []), ...e.exams.filter((x) => boxes.some((b) => x.words[b])).map((x) => x.on), ...e.given.map((g) => g.on), ...e.scans.map((s) => s.on), ...[...e.cup, ...e.rnfl, ...e.md, ...e.cst].map((n) => n.on),
+  return [...e.visits.map((v) => v.on), ...(now ? [now.on] : []), ...e.exams.filter((x) => boxes.some((b) => x.words[b])).map((x) => x.on), ...e.given.map((g) => g.on), ...e.scans.map((s) => s.on), ...(view === "glaucoma" ? [...e.cup, ...e.rnfl, ...e.md] : e.cst).map((n) => n.on), ...e.unread.filter((u) => (u.kind === "cst") === (view === "retina")).map((u) => u.on),
     ...(view === "glaucoma" ? [...e.drops.flatMap((d) => d.lines.flatMap((l) => [l.since, ...(l.until ? [l.until] : [])])), ...e.targets.map((t) => t.on)] : [])];
 }
 
@@ -54,7 +57,7 @@ function curve(data: Glance, k: "rnfl" | "md" | "cst", X: (d: string) => number,
   return { key: k, name, unit, tall, grid, eye: both((e) => {
     const dots: Dot[] = nums(data[e], k).map((n) => ({ x: X(n.on), y: Y(n.value), v: n.raw.replace("-", "−") + star(n.corrected), on: n.on, corrected: n.corrected, now: false, label: null, test: n.test }));
     label(dots, tall, wide);
-    return { dots, lines: [...new Set(dots.map((d) => d.test))].map((t) => path(dots.filter((d) => d.test === t))).filter(Boolean), steps: [], note: "" };
+    return { dots, lines: [...new Set(dots.map((d) => d.test))].map((t) => path(dots.filter((d) => d.test === t))).filter(Boolean), steps: [], note: "", empty: data[e].unread.some((u) => u.kind === k) ? "in words only" : "not on file" };
   }) };
 }
 const path = (p: { x: number; y: number }[]) => (p.length > 1 ? p.map((d) => `${d.x * 100},${d.y * 100}`).join(" ") : "");
@@ -69,11 +72,11 @@ function label(dots: Point[], tall: number, wide: number) {
 const short = (g: { drug: string | null; name: string }) => g.drug ?? g.name, brand = (name: string) => name.match(/^.+ \(([A-Z][A-Za-z]+(?: HD)?)\)$/)?.[1] ?? name;
 /** `wide` = how many pixels one eye's drawing has: it decides which numbers find a place, never what is drawn. */
 export function screen(data: Glance, view: View, now: Record<Side, Visit | null>, wide = 300): Screen {
-  const also = EYES.flatMap((e) => dates(data[e], view, now[e])), m = view === "glaucoma" ? ("iop" as const) : ("va" as const), side = (e: Side) => (e === "OD" ? "OS" : "OD");
+  const also = [...EYES.flatMap((e) => dates(data[e], view, now[e])), ...data.tests.map((t) => t.on)], m = view === "glaucoma" ? ("iop" as const) : ("va" as const), side = (e: Side) => (e === "OD" ? "OS" : "OD");
   const a = both((e) => arrange(data[e], m, now[e], data.today, { data: data[side(e)], now: now[side(e)] }, undefined, also)), X = a.OD.X, MAIN = view === "glaucoma" ? 124 : 116;
   const main: Plot = { key: m, name: m === "iop" ? "Pressure" : "Vision", unit: m === "iop" ? "mmHg" : "", tall: MAIN, grid: a.OD.grid, eye: both((e) => {
     const dots = a[e].points.map((p) => ({ ...p, label: null as Point["label"] })); label(dots, MAIN, wide);
-    return { dots, lines: [path(dots)].filter(Boolean), steps: a[e].steps.map((t) => ({ x: t.x, to: t.to, y: t.y!, mmhg: t.mmhg!, on: t.on })), note: m === "va" ? (a[e].kind === "va_cc" ? "with correction" : "without correction") : "" };
+    return { dots, lines: [path(dots)].filter(Boolean), steps: a[e].steps.map((t) => ({ x: t.x, to: t.to, y: t.y!, mmhg: t.mmhg!, on: t.on })), note: m === "va" ? (a[e].kind === "va_cc" ? "with correction" : "without correction") : "", empty: a[e].out.length ? "in words only" : "not on file" };
   }) };
   const plots = [main, ...(view === "glaucoma" ? [curve(data, "md", X, 66, "Field loss, MD", "dB", -6, 0, 3, wide), curve(data, "rnfl", X, 56, "Nerve fiber layer", "µm", 60, 100, 20, wide)] : [curve(data, "cst", X, 92, "Macular thickness", "µm", 200, 400, 100, wide)])].filter((p): p is Plot => !!p);
 
@@ -93,10 +96,11 @@ export function screen(data: Glance, view: View, now: Record<Side, Visit | null>
   for (const e of EYES) for (const s of data[e].scans) lane("scans", "Scans", "scan").eye[e].marks.push({ x: X(s.on), on: s.on, say: scanName(s) });
 
   const days = [...new Set(also)].sort().map((on) => ({ on, x: X(on) })), corrected = EYES.some((e) => data[e].visits.some((v) => v.corrected) || data[e].exams.some((x) => x.corrected));
-  return { plots, lanes, days, years: a.OD.years.filter((y, i, l) => (l.length - 1 - i) % Math.ceil(36 / Math.max(1, l.length > 1 ? (l[1].x - l[0].x) * wide : 36)) === 0), out: EYES.flatMap((e) => a[e].out.map((o) => `${e === "OD" ? "right" : "left"} eye ${o.v}, ${o.on}`)), corrected };
+  return { plots, lanes, days, years: a.OD.years.filter((y, i, l) => (l.length - 1 - i) % Math.ceil(36 / Math.max(1, l.length > 1 ? (l[1].x - l[0].x) * wide : 36)) === 0), out: EYES.flatMap((e) => [...a[e].out.map((o) => ({ on: o.on, t: o.v })), ...data[e].unread.filter((u) => (u.kind === "cst") === (view === "retina")).map((u) => ({ on: u.on, t: NAME[u.kind] }))].map((o) => ({ on: o.on, t: `${o.t}, ${e === "OD" ? "right" : "left"} eye, ${o.on}` }))).sort((p, q) => p.on.localeCompare(q.on)).map((o) => o.t), corrected };
 }
 const back = (on: string, n: number) => new Date((day(on) - n) * 864e5).toISOString().slice(0, 10);
 const what = (g: Given) => `${g.name}${g.drug ? `: ${g.drug}` : ""}${g.no_eye ? ", eye not recorded" : ""}`;
+const NAME: Record<Kind, string> = { cup: "cup", rnfl: "nerve fiber layer", md: "field loss", cst: "macular thickness" };
 const KIND: Record<string, string> = { oct_macula: "OCT macula", oct_nerve: "OCT optic nerve", fundus_photo: "Fundus photo", visual_field: "Visual field", outside_report: "Outside report" };
 const scanName = (s: Scan) => `${KIND[s.kind] ?? s.kind.replace(/_/g, " ")}${s.eye ? "" : ", eye not recorded"}`;
 
@@ -114,22 +118,32 @@ export function dayRows(data: Glance, view: View, on: string, now: Record<Side, 
   const box = (e: Side, b: Box): Part[] => data[e].exams.filter((x) => x.on === on && x.words[b]).map((x) => ({ text: x.words[b]! + star(x.corrected), small: x.from[b] ? `unchanged, described on ${dates(x.from[b]!)}` : undefined }));
   // a number that stands in the machine's own file or in the read of a scan: the exam's words do not hold it
   const other = (e: Side, k: "md" | "cst" | "rnfl", name: string, unit: string): Part[] => nums(data[e], k).filter((n) => n.on === on && n.source !== "note").map((n) => ({ text: `${n.test ? `${n.test} ` : ""}${name} ${n.raw.replace("-", "−")} ${unit}`, small: n.source === "file" ? "from the machine's file" : "from the read of the scan" }));
-  const list = (e: Side): Part[] => data[e].drops.filter((d) => d.since <= on && (!d.until || on <= d.until)).map((d: Drop) => { const put = d.lines.filter((l) => l.since === on), off = d.until === on;
-    return { text: dropName(d), small: [off ? `taken off that day${d.why ? `: ${d.why}` : ""}` : put.length ? (put[0].known ? (d.since === on ? "put on the list that day" : "directions changed that day") : "brought from the old system that day") : "", put.at(-1)?.sig && !off ? put.at(-1)!.sig : ""].filter(Boolean).join(", ") || undefined }; });
+  // every line of the list that began, changed or was taken off that day is said, also inside one unbroken bar
+  const list = (e: Side): Part[] => data[e].drops.filter((d) => d.since <= on && (!d.until || on <= d.until)).map((d: Drop) => {
+    const put = d.lines.filter((l) => l.since === on), off = d.lines.filter((l) => l.until === on), sigs = new Set(d.lines.filter((l) => l.since < on && (!l.until || l.until >= on)).map((l) => (l.sig ?? "").toLowerCase())), why = [...new Set(off.map((l) => l.why).filter(Boolean))].join("; ");
+    const began = put.length ? [!put[0].known ? "brought from the old system that day" : d.since === on ? "put on the list that day" : put.some((l) => !sigs.has((l.sig ?? "").toLowerCase())) ? "directions changed that day" : "entered again that day", ...new Set(put.map((l) => l.sig).filter(Boolean))].join(", ") : "";
+    const ended = d.until === on ? `taken off that day${d.why || why ? `: ${d.why || why}` : ""}` : off.length && !put.length ? `one of its lines was taken off that day${why ? `: ${why}` : ""}` : off.length && why ? `the line before: ${why}` : "";
+    return { text: dropName(d), small: [began, ended].filter(Boolean).join("; ") || undefined }; });
   const done = (e: Side): Part[] => data[e].given.filter((t) => t.on === on).map((t) => ({ text: what(t), small: t.days ? `${t.days} days after the one before` : undefined }));
   const scans = (e: Side): Part[] => data[e].scans.filter((s) => s.on === on).map((s) => ({ text: scanName(s), href: s.study ? `/imaging?id=${s.study}` : undefined, small: [!s.dated && "no date of its own", s.outdated ? "read out of date" : s.read ?? "not read"].filter(Boolean).join(", ") }));
   const rows: [string, string, (e: Side) => Part[]][] = g
     ? [["iop", "Pressure", (e) => { const p = vals(e, "iop"); return p.length || data[e].targets.some((t) => t.on === on) ? [...p, ...target(e)] : []; }], ["nerve", "Optic nerve", (e) => [...box(e, "optic_nerve"), ...other(e, "rnfl", "average RNFL", "µm")]], ["field", "Visual field", (e) => [...box(e, "visual_fields"), ...other(e, "md", "MD", "dB")]],
-      ["drops", "On the list", list], ["done", "Done that day", done], ["scans", "Scans", scans], ["va", "Vision", (e) => vals(e, "va")]]
+      ["drops", "Pressure drops, steroids", list], ["done", "Done that day", done], ["scans", "Scans", scans], ["va", "Vision", (e) => vals(e, "va")]]
     : [["va", "Vision", (e) => vals(e, "va")], ["macula", "Macula", (e) => [...box(e, "macula"), ...other(e, "cst", "thickness", "µm")]], ["vessels", "Vessels", (e) => box(e, "vessels")], ["periphery", "Periphery", (e) => box(e, "periphery")], ["vitreous", "Vitreous", (e) => box(e, "vitreous")],
       ["done", "Done that day", done], ["scans", "Scans", scans], ["iop", "Pressure", (e) => vals(e, "iop")]];
   const ever: Record<string, (e: Eye) => boolean> = { iop: (e) => e.visits.some((v) => v.iop), va: (e) => e.visits.some((v) => v.va_cc || v.va_sc), nerve: (e) => e.exams.some((x) => x.words.optic_nerve) || e.rnfl.length > 0, field: (e) => e.exams.some((x) => x.words.visual_fields) || e.md.length > 0,
     drops: (e) => e.drops.length > 0, done: (e) => e.given.length > 0, scans: (e) => e.scans.length > 0, macula: (e) => e.exams.some((x) => x.words.macula) || e.cst.length > 0, vessels: (e) => e.exams.some((x) => x.words.vessels), periphery: (e) => e.exams.some((x) => x.words.periphery), vitreous: (e) => e.exams.some((x) => x.words.vitreous) };
   return rows.map(([key, name, f]) => ({ key, name, eye: both(f) })).filter((r) => EYES.some((e) => r.eye[e].length || ever[r.key](data[e])));
 }
+const OTHER: Record<View, [Box, string][]> = { glaucoma: [["macula", "macula"], ["vessels", "vessels"], ["periphery", "periphery"], ["vitreous", "vitreous"]], retina: [["optic_nerve", "optic nerve"], ["visual_fields", "visual field"]] };
+/** What belongs to both eyes of that day, and what its note holds beside the story on the screen: named, so that nobody takes the rows for everything. */
+export function dayMore(data: Glance, view: View, on: string) {
+  const beside = OTHER[view].filter(([b]) => EYES.some((e) => data[e].exams.some((x) => x.on === on && x.words[b]))).map(([, n]) => n);
+  return { tests: data.tests.filter((t) => t.on === on).map((t) => t.text + star(t.corrected)), fixes: data.fixes.filter((f) => f.on === on).map((f) => f.text), beside };
+}
 /** The signed visit of a day, to open it: none when the day had two. */
-export const visitOf = (data: Glance, on: string): string | null => { const ids = new Set(EYES.flatMap((e) => [...data[e].visits, ...data[e].exams].filter((v) => v.on === on).map((v) => v.visit))); return ids.size === 1 ? [...ids][0] : null; };
+export const visitOf = (data: Glance, on: string): string | null => { const ids = new Set(EYES.flatMap((e) => [...data[e].visits, ...data[e].exams, ...data.tests].filter((v) => v.on === on).map((v) => v.visit))); return ids.size === 1 ? [...ids][0] : null; };
 /** Worth a place on the chart: one measurement is on the page already. */
 export const worthIt = (s: Screen) => s.days.length > 1 && (s.plots.some((p) => EYES.some((e) => p.eye[e].dots.length > 1)) || s.lanes.length > 0);
 export const nearest = (days: { x: number }[], x: number) => days.reduce((b, d, i) => (Math.abs(d.x - x) <= Math.abs(days[b].x - x) ? i : b), 0);
-export const nowOf = (enc: any, noted: Record<string, unknown> | null): Record<Side, Visit | null> => both((e) => (enc && !["signed", "billed"].includes(enc.status) ? todays(enc.findings, noted, e, String(enc.date_of_service).slice(0, 10), enc.encounter_id) : null));
+export const nowOf = (enc: any, noted: Record<string, unknown> | null): Record<Side, Visit | null> => both((e) => (enc && ["queued", "in-progress"].includes(enc.status) ? todays(enc.findings, noted, e, String(enc.date_of_service).slice(0, 10), enc.encounter_id) : null));

@@ -23,10 +23,23 @@ function Lines() {
   if (role() !== "admin") return <p className="muted">An administrator sets these.</p>;
   return <div className="card slip settings">
     {!DEMO && <><ClinicDetails /><ClinicHours /></>}
+    <OnTablet />
     <Prices />
     <BillingRules />
     {!DEMO && <><People /><Setting id="bring" name="Patients from an old system" says="Brings patients, bookings and chart lists over from files, once, when the clinic starts." href="/bring" /></>}
   </div>;
+}
+
+// patients check in on the clinic's tablet (app/tablet): on or off, and how
+function OnTablet() {
+  const [on, setOn] = useState<boolean | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/tablet").then((x) => { setOn(x.on); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const set = async (to: boolean) => { if (busy || to === on) return; setBusy(true); setM(null); try { setOn((await api("/clinic/tablet", { method: "PUT", body: { on: to } })).on); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <Setting id="tablet" name="Patients check in on a tablet" says={on === null ? null : on ? "On: checking somebody in makes a code for the tablet." : "Off"} lost={lost} again={load}>
+    <span className="tray" role="group" aria-label="Patients check in on a tablet">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={on === x} disabled={busy || on === null} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
+    <p className="muted sm">On the tablet, open <b>{typeof location !== "undefined" && `${location.host}${link("/tablet")}`}</b> and do not sign in there. Lock the tablet to that one page before it goes to patients (iPad: Guided Access). The patient types the code from the patient list and the birthday, and sees only the own questions.</p>
+  </Setting>;
 }
 
 const DETAILS = [["name", "Clinic name", 60], ["phone", "Phone", 40], ["address_line", "Street address", 55], ["city", "City", 30], ["state", "State (two letters)", 2], ["zip", "ZIP code", 10]] as const;
