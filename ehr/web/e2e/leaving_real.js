@@ -63,7 +63,7 @@ async function apiLogin(seeded) {
     await line.nth(2).getByTestId('fact-seen').dblclick(); await until(2, '"Seen" pressed twice puts one away, not two');
 
     // the doctor's own reminders: below the dictation, not in the text or the note; a time of the clock is kept, and it says that nothing rings
-    const mine = page.getByTestId('reminder'), text = await page.locator('#tx').inputValue(), tell = async (t, want) => { await assistantOpen(page); await page.getByTestId('ask-box').fill(t); await page.getByTestId('ask-box').press('Enter'); await page.getByTestId('answer').filter({ hasText: want }).waitFor(); };
+    const mine = page.getByTestId('reminder'), text = await page.locator('#tx').inputValue(), tell = async (t, want) => { await assistantOpen(page); await page.getByTestId('ask-box').fill(t); await page.getByTestId('ask-box').press('Enter'); await page.getByTestId('answer').filter({ hasText: want }).waitFor(); await page.waitForTimeout(500); };      // the same question twice: the first answer stands there already, and the second one closes the questions to press once it comes
     await tell('Remind me to look at the angle again, left eye', 'Reminder: “look at the angle again, left eye”'); await tell('remind me to give her samples before she goes', 'give her samples'); await tell('remind me to give her samples before she goes', 'give her samples');
     await tell('remind me in ten minutes to check the pressure', 'It does not ring at a time'); await page.getByTestId('reminder').last().getByTestId('reminder-done').click();
     check(await mine.count() === 2 && await page.locator('#tx').inputValue() === text, 'two reminders, each once: ' + (await mine.allInnerTexts()).join(' | ').replace(/\n+/g, ' '));

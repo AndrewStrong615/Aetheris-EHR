@@ -52,6 +52,16 @@ questions and Stop are never folded away.
 floating bar, one dark bar for the next step, short movement. The eye cards carry a tint of their eye. The rules that stay: every fact once, one next step, no value broken or cut, warnings never folded away, colour means eye or urgency and nothing else.
 See "The look" in CLAUDE.md.
 
+**Calm page (2027-01-01, "your button maxing").** One question is open, the others wait as one line each with their first words (`useOneOpen` in `Note.tsx`); answering brings up the next one by itself, so no answer costs a press more than before.
+- Never cut short, open or not: a contradiction, a wrong eye, a drug or allergy warning, whatever the server refused. "Needs you n" counts all of them. What stands only inside a closed question is one press away and holds the signature until then.
+- The answers of the open question stand below each other in one tray, the whole row is the button. Black = the one that fits most often; in a tray `even` none is. Which eye = one tray of three. An answered question is one grey line with "Change".
+- A question that has just opened, by itself or by a press on its line, takes no press and no key for 0.4 s, in no part of it (`.hush *`): the second half of a double press once prescribed, and once chose an eye. "Undo" opens the question it takes back.
+- A drug or allergy warning that a press has just caused opens next. A press on a line always opens it; an open prescription form waits in its own line meanwhile and still holds the signature, a question asked in words steps back.
+- An answered warning keeps its reason, any other its quote. The diagnosis box comes back when nothing else is open, so that a second diagnosis of the assessment is not forgotten; "Done" puts it away.
+- One real button on the page (Make the note, Review & sign, Stop). Every other step is a strong word (600, `.ws :is(button.link, button.mini, a.btn)` in encounter.css), 44 px high for a finger. Around images and on the chart the class `calm` does the same.
+- A box of the note reads like the page while it holds words and shows its edge under the mouse or the cursor; an empty one always has it.
+- `e2e/doctor_pages_real.js` counts the buttons of every page. Scripts load `e2e/questions.js`: what stands in a closed question is opened first, as a person does.
+
 **Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):
 
 | | before | after |

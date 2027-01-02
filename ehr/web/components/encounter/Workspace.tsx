@@ -259,7 +259,7 @@ function Inner({ id }: { id: string }) {
         </div>
         {helper.shield && <div className="shield" />}{helper.facing && <ForPatient key={helper.facing.n} a={helper} enc={enc} f={helper.facing} />}
         {w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={waits} shown={cancelling} onClose={() => setCancelling(false)} />}
-        <ActionBar w={w} live={live} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} live={live} facts={helper.current} reminders={helper.reminders} medsLeft={takes.left} onWrite={(x) => setWriting(startWriting([x]))} />
       </div>
     </Shell>
   );

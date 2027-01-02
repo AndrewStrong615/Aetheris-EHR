@@ -9,6 +9,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const { freshCode } = require('./totp');
 const { pressSign, inMenu, menuItems } = require('./visit');
+const { openQuestion } = require('./questions');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -129,6 +130,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length >= 1, null, { timeout: 20000 });
   check(await page.isDisabled('[data-testid=review-sign]'), 'C. editing Lens OS to a value nobody dictated opens a NEW warning and blocks signing');
   const item = page.locator('[data-testid=review-item][data-open=true]').first();
+  await openQuestion(item);
   check(await item.locator('[data-testid=confirm-item]').count() === 1 && await item.locator('[data-testid=restore-item]').count() === 1 && await item.locator('[data-testid=edit-item]').count() === 1 && (await item.innerText()).includes('4+ NS'), 'C. the warning offers: confirm my correction, edit, restore the draft value; it shows the entered value');
   await SHOT(page, '4_review_resolution');
   await page.fill('#f-lens_os', '3+ NS'); await page.waitForTimeout(1800);

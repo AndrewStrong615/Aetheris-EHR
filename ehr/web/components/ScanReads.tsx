@@ -165,7 +165,7 @@ export function ScanReads(props: ReadsProps) {
   const { rows, ready, waiting, broken, loading, empty, Lost, msg, busy, save, put, urls, get, saw } = useReads(props);
   if (!rows.length) return msg || Lost.length ? <div className="scans">{msg && <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p>}{Lost}</div> : null;
   return (
-    <div className="scans" data-testid="scan-reads">
+    <div className="scans calm" data-testid="scan-reads">
       {rows.map((r) => (
         <article key={r.key} className="scan" data-testid="scan" data-study={r.key} aria-label={r.name}>
           <header><EyeTag eye={r.eye} big /> <b>{kind(r.kind)}</b><a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>
@@ -217,7 +217,7 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
   return <>
     {Err}
     <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} stale={notCurrent(w, ready, werr, null, false, "")} />
-    {other.map((s: any) => <p key={s.study_id} data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
-    {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a className="btn" href={link("/patients")}>Back to Patients</a></p>}
+    {other.map((s: any) => <p key={s.study_id} className="calm" data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
+    {!w.studies.length && <p className="calm" data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a className="btn" href={link("/patients")}>Back to Patients</a></p>}
   </>;
 }

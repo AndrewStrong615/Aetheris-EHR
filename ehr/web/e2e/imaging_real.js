@@ -161,7 +161,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       'this visit\'s study comes first, labelled OS');
     check((await studies.nth(1).innerText()).includes('OD · right eye') && (await studies.nth(1).innerText()).includes('not read'),
       'the prior study is labelled OD and not read');
-    for (let i = 0; i < 2; i++) await studies.nth(i).locator('button:has-text("Show images")').click();
+    for (let i = 0; i < 2; i++) await studies.nth(i).getByTestId('row-more').click();
     await page.waitForFunction(() => [...document.querySelectorAll('.imaging .study img')].length === 2
       && [...document.querySelectorAll('.imaging .study img')].every((x) => x.complete && x.naturalWidth > 0));
     check(true, 'both images load through signed links');
@@ -393,7 +393,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     const unIid = sql(`SELECT instance_id FROM imaging_instances WHERE study_id = ${lit(un.study_id)}`)[0].instance_id;
     const unl = await api(`/imaging/instances/${unIid}/links`, { method: 'POST', token: prov });
     const card = page.locator('.imaging .study').filter({ has: page.locator(`a[href*="${un.study_id}"]`) });
-    await card.locator('button:has-text("Show images")').click();
+    await card.getByTestId('row-more').click();
     await card.getByRole('button', { name: 'Withdraw: filed in error' }).click();
     await page.waitForSelector('text=nobody can open this image any more');
     check((await card.innerText()).includes('wrong patient (e2e)') && await card.locator('img').count() === 0, 'withdrawn: the reason is shown, the picture is not');
@@ -432,7 +432,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.waitForSelector(isNew ? '.imaging .study' : 'text=Imaging · this visit and prior');
     const gone = page.locator('.imaging .study').filter({ has: page.locator(`a[href*="${sql(`SELECT study_id FROM imaging_instances WHERE instance_id = ${lit(todayIid)}`)[0].study_id}"]`) });
     if (!isNew) check((await page.locator('.imaging .study').nth(0).innerText()) === (await gone.innerText()), "this visit's study is still the first one");
-    await gone.locator('button:has-text("Show images")').click();
+    await gone.getByTestId('row-more').click();
     await page.waitForSelector('text=file deleted from storage');
     check((await gone.innerText()).includes('entered in error (e2e)'),
       'the page shows the removal, its reason and that the file was deleted from storage');
