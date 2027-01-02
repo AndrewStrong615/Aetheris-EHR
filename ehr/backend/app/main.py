@@ -597,12 +597,12 @@ def chart_list(conn, patient_id, name, active_only=False):
 def chart_lists(conn, patient_id, active_only=False):
     """`next_time`: the words of the notes for the next visit, which every drug check reads beside the lists (said_risks.not_on_chart).
     `unchecked`: what was said about his medicines at an earlier visit and nobody has checked yet, (day, words): they count in the check of drugs with each other (drug_check.visit).
-    `tablet`: what the patient typed at check-in and nobody has looked at yet (tablet.py), read like `next_time`."""
+    `tablet`: what the patient typed at check-in and nobody has looked at yet (tablet.py), read like `next_time`. `outside`: the same out of a record from another practice (outside_records.py)."""
     lists = {n: chart_list(conn, patient_id, n, active_only) for n in LISTS}
     if not active_only:
         return lists
     typed = tablet.words(conn, patient_id)
-    return lists | {"next_time": next_time.spoken(conn, patient_id), "unchecked": told_meds_routes.unchecked(conn, patient_id) + typed["taken"], "tablet": typed["words"]}
+    return lists | {"next_time": next_time.spoken(conn, patient_id), "unchecked": told_meds_routes.unchecked(conn, patient_id) + typed["taken"], "tablet": typed["words"], "outside": typed["outside"]}
 
 
 def asked(conn, patient_id) -> dict:
@@ -1067,7 +1067,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]) + urgent.noted(lists["next_time"]) + urgent.noted(lists["tablet"], "Said at check-in"), "pressure": goals,
+    return {**lists, "other_charts": join_charts.others(conn, {**e, "patient_id": pid}, "provider"), "mixed_up": join_charts.mixed_up(conn, pid, "provider"), "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "last_exam": exam, "trend": trend, "last_refraction": glasses_mod.last(conn, e), "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]) + urgent.noted(lists["next_time"]) + urgent.noted(lists["tablet"], "Said at check-in") + urgent.noted(lists["outside"], "In a record from another practice"), "pressure": goals,
             "next_time": next_time.shown(conn, e), "approvals": approvals_mod.of_visit(conn, e, db.today(conn)), "drawn": stock.drawn(conn, e, lists, lambda: said_today(conn, e, "", [])), "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1675,7 +1675,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
     surgery_routes.not_needed(conn, user, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
-    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list, "next_time": next_time.spoken(conn, pid, encounter_id), "tablet": []}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
+    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list, "next_time": next_time.spoken(conn, pid, encounter_id), "tablet": [], "outside": []}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
     for title, said, ask in said_risks.reminders(new_allergies, new_problems):
         # said again while the first reminder is open: that one stays, with its age
         if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "
@@ -2942,5 +2942,5 @@ from . import owner  # noqa: E402,F401   # The clinic's numbers for whoever runs
 from . import quality  # noqa: E402,F401   # Medicare's quality measures, worked out from signed charts and sent nowhere: /reports/quality, /reports/quality/rows
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import documents  # noqa: E402,F401   # Papers from outside, faxed or scanned (migration 079): /documents, /machine/fax
-from . import online_booking  # noqa: E402,F401   # Patients book, move and cancel their own visits on the portal (migration 084): /portal/booking, /clinic/online-booking, /appointments/online
+from . import online_booking  # noqa: E402,F401   # Patients book, move and cancel their own visits on the portal (migration 086): /portal/booking, /clinic/online-booking, /appointments/online
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

@@ -1,4 +1,4 @@
-"""A patient books, moves or cancels their own visit on their own page (migration 084). Built on portal.py: the key in the cookie says whose page it is.
+"""A patient books, moves or cancels their own visit on their own page (migration 086). Built on portal.py: the key in the cookie says whose page it is.
 
   GET  /portal/booking               what this patient may do here       GET /portal/times?what=...&start=...   free times, a few days at once
   POST /portal/book                  {"what", "at", "provider", "words", "worse": false}

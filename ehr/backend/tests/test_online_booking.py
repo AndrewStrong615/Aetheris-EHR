@@ -1,4 +1,4 @@
-"""A patient books, moves and cancels their own visit on the portal (app/online_booking.py, migration 084). What would harm: a complaint that becomes a booking weeks away, a return visit that wanders off, a time that is
+"""A patient books, moves and cancels their own visit on the portal (app/online_booking.py, migration 086). What would harm: a complaint that becomes a booking weeks away, a return visit that wanders off, a time that is
 not free, somebody else's visit. Real PostgreSQL, made-up patients. SEED=, ONLINE_N= for more random clinics."""
 import datetime as dt
 import json

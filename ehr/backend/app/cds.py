@@ -264,8 +264,8 @@ _ONLY_STOPS = re.compile(r"\W*(?:please )?(?:stop(?:ped)?|discontinued?|d/?c'?d?
 
 
 _ALLERGY = r"\b(?:allerg(?:y|ies|ic)|(?<!contrast )(?<!light )(?:hyper)?sensitivity|intolerance)"        # on the problem list: "Allergic to iodine", "Betadine sensitivity"
-_said_in = lambda r: "in a note for the next visit" if r.get("in_note") else "by the patient at check-in, not checked yet" if r.get("at_checkin") else "today"      # noqa: E731   # app/next_time.py
-_said_by = lambda r: "note for the next visit" if r.get("in_note") else "check-in on the tablet" if r.get("at_checkin") else "today's dictation"      # noqa: E731
+_said_in = lambda r: "in a note for the next visit" if r.get("in_note") else "by the patient at check-in, not checked yet" if r.get("at_checkin") else "in a record from another practice, not checked yet" if r.get("in_record") else "today"      # noqa: E731   # app/next_time.py
+_said_by = lambda r: "note for the next visit" if r.get("in_note") else "check-in on the tablet" if r.get("at_checkin") else "record from another practice" if r.get("in_record") else "today's dictation"      # noqa: E731
 _WHOSE = "; probably a relative's"        # said_risks._relative
 
 

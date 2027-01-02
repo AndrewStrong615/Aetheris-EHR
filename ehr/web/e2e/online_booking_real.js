@@ -1,4 +1,4 @@
-// A patient books, moves and cancels a visit at home, on the REAL stack (backend/app/online_booking.py, migration 084; app/portal/Booking.tsx). The patient's telephone is a browser of its own.
+// A patient books, moves and cancels a visit at home, on the REAL stack (backend/app/online_booking.py, migration 086; app/portal/Booking.tsx). The patient's telephone is a browser of its own.
 //  B1 Settings: not before the opening hours are entered; then one press
 //  B2 before any time is shown the page asks about the eyes; "No", a day, a time, a few words: booked. Somebody quicker: the page says so, shows the times anew, and nobody is booked twice
 //  B3 the front desk sees "booked online" on the day and in its one line, with nothing to press
