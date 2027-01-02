@@ -122,6 +122,8 @@ def over_time(encounter_id: UUID, user=Depends(auth.require_role("provider")), c
 
 
 def of_patient(conn, pid) -> dict:
+    """With what was seen at the back of each eye, its scans and their numbers (glance.py): one answer for the assistant's drawing and for the overview on the chart."""
+    from . import glance      # it reads this module
     sections = main._chart(conn, pid)
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
-    return build({**{k: sections[k]() for k in ("encounters", "notes", "medications", "treatments")}, "targets": targets}, db.today(conn))
+    return glance.build({**{k: sections[k]() for k in ("encounters", "notes", "medications", "treatments", "imaging")}, "targets": targets}, db.today(conn), glance.field_files(conn, pid))

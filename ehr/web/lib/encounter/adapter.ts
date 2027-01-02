@@ -6,6 +6,7 @@ import { cannotBe, type Hours } from "@/lib/hours";
 import { contentOf, diffContent, type Content, type DraftBody } from "./drafts";
 import type { Then } from "./examBeside";
 import type { Note, Write } from "./model";
+import type { Glance } from "./glance";
 import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
 import { nextUrgent, waitsFirst } from "@/lib/urgent";
@@ -113,6 +114,8 @@ export const askChart = (patientId: string) => api<any>(`/patients/${patientId}/
 export const lookUp = (w: Where, question: string, here?: { transcript: string; told: string[] }) => api<Look>(`${at(w)}/look-up`, { body: { question, ...(w.encounter_id && here) } });
 // One eye over the years (backend/app/over_time.py; lib/encounter/overTime.ts arranges it)
 export const overTime = (w: Where) => api<Over>(`${at(w)}/over-time`);
+/** The same answer with the exams, scans and their numbers (backend/app/glance.py; lib/encounter/glance.ts arranges it). */
+export const glance = (patientId: string) => api<Glance>(`/patients/${patientId}/over-time`);
 /** Allergies and diseases said today that no list holds, and allergies the drug checks cannot read (backend/app/said_risks.py, names). */
 export type SaidToday = { allergies: string[]; problems: string[]; unread: string[] };
 export const listen = (id: string, body: string) => api<{ facts: Fact[]; said?: SaidToday }>(`/encounters/${id}/listen`, { body: JSON.parse(body), background: true, once: true });

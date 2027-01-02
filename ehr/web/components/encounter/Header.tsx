@@ -11,10 +11,11 @@ import { saidNone } from "@/components/ChartLists";
 import { byEye, what } from "@/lib/encounter/treatments";
 import { otherKind, trends, under } from "@/lib/encounter/trend";
 import { UrgentLine } from "@/components/UrgentLine";
+import { EyeB } from "./EyeB";
 import { above, PressureGoal, TargetWords, type Pressure } from "./PressureGoal";
 import { Trend } from "./Trend";
 
-export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
+export { EyeB };
 const missing = (x: unknown) => x == null || x === "";
 const many = (l?: any[]) => (l?.length ?? 0) > 5 ? "many" : undefined;   // a long list: one per line, so none is read past
 const NR = <span className="missing">not recorded</span>;

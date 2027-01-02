@@ -168,3 +168,12 @@ Below the exam table, in the same order (right eye on the left): at most two sma
 - Things look like what they are (blood, drusen, a scar) in quiet colours. Blue, violet and teal stay the eyes' colours and red / amber stay "how urgent": no mark uses them as a signal. Patterns differ, not only colours.
 - Dashed edge = the part that was named. Pale with "?" = a question about it is still open. "In words only" names every field that says more than is drawn; an eye without a picture says so, it never looks like a healthy eye.
 - It stands below the table and keeps its room while somebody types, so that nothing moves under a finger.
+
+## Years on one screen (2027-01-02, `Glance.tsx`, `glance.css`, `lib/encounter/glance.ts`)
+Glaucoma and retina over the years: a part of the doctor's chart, and one line in the visit's menu that opens it over the page. It shows itself only where a problem, a target or an injection makes it worth looking at.
+- One grid: names, right eye, left eye. Every row lies on the same time line, so what belongs together stands below each other; one line goes through all of it at the chosen day.
+- No buttons: the drawing itself is pressed, dragged or walked through with the arrow keys. The only choice is "Glaucoma | Retina", and only for a patient who has both.
+- Few numbers are written on a curve (first, highest, lowest, newest). Everything else is one press away, in words, below the drawing; the rows there are the same on every day, so nothing jumps.
+- Blue and violet are the eyes, nothing else. No red or green on a curve: it does not say what is good or bad.
+- What cannot be drawn is named under it. An empty place says "not on file" or "in words only", never nothing.
+- On a phone both eyes stay beside each other, the names move above their row.
