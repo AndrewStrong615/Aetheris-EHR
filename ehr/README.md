@@ -206,7 +206,8 @@ This is the demo only: the real EHR needs its backend and Postgres and cannot ru
   in front of Next.js must set or append the real address (nginx `proxy_set_header X-Forwarded-For
   $proxy_add_x_forwarded_for;`, Caddy and cloud load balancers do it by default). Without one, a client could invent
   addresses to dodge the per-IP limit (the per-account limits still hold). Run uvicorn with `--no-proxy-headers` so
-  the app is the only place that reads the header (`e2e/real_stack.sh` does), and list in `TRUSTED_PROXIES` the
+  the app is the only place that reads the header, and with `--timeout-keep-alive 75` (its own 5 seconds are shorter than the time Next.js
+  keeps an idle connection: a save sent at that moment would get a bare 500); `e2e/real_stack.sh` does both. List in `TRUSTED_PROXIES` the
   Next.js host and any proxy between it and the API. `APP_MODE=production` refuses to start without
   `TRUSTED_PROXIES` set (`none` trusts no proxy, which counts every request through Next.js as one address: then 30
   failures from anyone block everyone for 15 minutes, so do not use it behind Next.js).
