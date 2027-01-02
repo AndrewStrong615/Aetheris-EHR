@@ -490,8 +490,9 @@ def _oral(words: str) -> bool:
     return bool(_ORAL.search(words)) and not re.search(r"ointment|\bgel\b|drops?\b|ophthalmic|%|percent|solution|suspension", words, I)
 
 
-def _line(n: str, rx, sent: str) -> dict | None:
-    """The drug as this sentence prescribes it: {"name", "eye", "sig", "words", "keeps"}; None when it does not, or not surely."""
+def _line(n: str, rx, sent: str, bare_ok: bool = False) -> dict | None:
+    """The drug as this sentence prescribes it: {"name", "eye", "sig", "words", "keeps"}; None when it does not, or not surely.
+    bare_ok: also a new drug without any directions, with an empty sig (no_directions)."""
     drugs = _drugs(sent)
     mine = [k for k, (a, b, name) in enumerate(drugs) if name == n] or [k for k, (a, b, _) in enumerate(drugs) if rx.search(sent[a:b])]
     if len(mine) != 1 or "?" in sent:
@@ -560,7 +561,7 @@ def _line(n: str, rx, sent: str) -> dict | None:
         return None                              # "four times a day next week"
     if re.search(r"\bnext$", own, I):
         return None                              # "Restasis twice a day both eyes next"
-    if not verb and not sr.FREQ.search(own) and not _schedule(own) or _DOUBT.search(re.sub(r"\b(?:and |then )+stop\b|\btaper off\b|\b\w+ or (?=\w)|\buntil\b.*", " ", own, flags=I)):
+    if not verb and not bare_ok and not sr.FREQ.search(own) and not _schedule(own) or _DOUBT.search(re.sub(r"\b(?:and |then )+stop\b|\btaper off\b|\b\w+ or (?=\w)|\buntil\b.*", " ", own, flags=I)):
         return None
     freqs = {" ".join(f.group().lower().split()) for f in sr.FREQ.finditer(own) if f.lastgroup in ("f1", "f2", "f3", "f4", "q", "qn", "qn2")}
     if len(freqs) > 1 and len(sr.SIDE.findall(own)) < 2 and not re.search(r"\b(?:then|after|week|weeks|day (?:one|two|three|four|five|six|seven|\d+)|today|tomorrow|first|next|taper|decrease|reduce)\b", own, I):
@@ -583,13 +584,13 @@ def _line(n: str, rx, sent: str) -> dict | None:
     if verb and _CHANGES.match(word):
         sig = f"{word.lower()} {sig}".strip()
     if not sig:
-        if not re.match(r"start|begin|continu|resum|restart|refill|renew|keep|stay", word, I):
-            return None                          # "Switch to Xiidra.": no directions to show
+        if not re.match(r"continu|refill|renew|keep|stay", word, I) and not (bare_ok and not re.match(r"resum|restart", word, I)):
+            return None                          # "Start Xiidra.": nobody said how often. One press filed "Xiidra: start"; now the form asks, with this doctor's usual directions beside it (usual.py)
         if len(drugs) > 1 and (sr.FREQ.search(sent[at:]) or _schedule(sent[at:])):
             return None                          # "start moxifloxacin, right eye, and prednisolone, left eye, four times a day": whose schedule?
         if at < len(sent) and any(re.fullmatch(r"\W*(?:and\W+)?", sent[at:d[0]]) for d in drugs if d[0] >= at):
             return None                          # "start dorzolamide, timolol twice a day"
-        sig = word.lower()
+        sig = word.lower() if not bare_ok else ""
     w0 = cut + verb.start("verb") if verb else (cut + (len(lead) - len(lead.lstrip(" ,"))) if _LEAD_EYE.search(lead + "x") else start)
     return {"name": _written(name), "eye": eye, "sig": sig, "oral": _oral(f"{name} {own}"),
             "keeps": bool(_STAYS.match(word)), "words": " ".join(sent[w0:max(stop, end)].split()).strip(" ,"), "at": (w0, max(stop, end) + len(unsure))}
@@ -646,7 +647,7 @@ def _without_papers(said: list[str], rx, eye: str) -> list[str]:
     return [new for old, new in zip(said, text.split("\n"), strict=True) if new == old or re.search(r"\w", new)]
 
 
-def prescription(n: str, sent: str, text: str, *, ask: bool = False) -> dict | None:
+def prescription(n: str, sent: str, text: str, *, ask: bool = False, bare_ok: bool = False) -> dict | None:
     """The line one press may put on the medication list for this lost drug, or None. sent: a sentence of text (the physician's words).
     ask: only enough to ask about it; what is said later may then hold words this does not know, but no correction and not the drug itself."""
     rx = _known(n)
@@ -657,7 +658,7 @@ def prescription(n: str, sent: str, text: str, *, ask: bool = False) -> dict | N
     if sent not in spans:
         return None
     k = len(spans) - 1 - spans[::-1].index(sent)
-    line = _line(n, rx, sent)
+    line = _line(n, rx, sent, bare_ok)
     # "Prednisolone four times a day for a week. Then twice a day for a week.": the steps of a taper are one instruction
     if line and k + 1 < len(spans) and (m := re.match(r"\W*(?:and )?then stop\b(?: it)?(?=\W*$|,)", spans[k + 1], I)):
         line = {**line, "sig": f"{line['sig']}, then stop", "words": f"{line['words']}, then stop"}
@@ -1005,6 +1006,18 @@ def _only_when(lead: str, timed: bool = True) -> bool:
     return (_schedule(rest) or not timed) and all(w in _DIR or w.isdigit() for w in re.findall(r"[a-z0-9./]*[a-z0-9]", rest.lower()))
 
 
+def no_directions(n: str, sent: str, text: str) -> bool:
+    """Was surely NOTHING said about how this drug is to be used, in its sentence or around it? Every word must be known, as for a one-press prescription: only then may the form show how
+    this doctor usually writes it (usual.py). "Start prednisolone right eye. Around the clock.", "All drops twice a day. Start ..." are not such."""
+    line = prescription(n, " ".join(sent.split()), text, bare_ok=True)
+    k = text.find(sent)
+    # what was said before the drug is looked at from its heading on only; a schedule for "drops" or "everything" may stand further up
+    return line is not None and not line["sig"] and not re.search(r"\d", re.sub(_STRENGTH, " ", sent, flags=I)) and not any(_FOR_ALL.search(t) and _schedule(t) for t in re.split(r"(?<=[.;!?])\s+", text[:k] if k > 0 else ""))
+
+
+_FOR_ALL = re.compile(r"^\W*(?:\w+ (?:times|hours?)|twice|once|every|hourly|daily)\b|\b(?:drops?|all|everything|both|these|them|it|medications?|medicines?)\b", I)
+
+
 def as_said(n: str, own: str, said: str = "") -> dict:
     """The words about this drug laid out as a prescription (name, eye, directions) for the physician to correct and confirm. Never a line one press files: that is prescription().
     What is not plain stays blank (an eye to choose, directions to write) instead of guessed. said: the words around them, shown with the form."""
@@ -1079,7 +1092,7 @@ def not_prescribed(plan: str | None, meds, active) -> list[dict]:
             own = own_part(f"medications[{n}]", sent)
             if not to_use(n, own):
                 continue
-            line = {**as_said(n, own, _around(sent, plan)), "also": ""}
+            line = {**as_said(n, own, _around(sent, plan)), "also": "", "open": no_directions(n, sent, plan)}
             eyes = sr.sides(own)
             # latanoprost on the list is not Rocklatan; a name the table does not know is compared by its substance
             same = lambda x: any(d[2] == n for d in _drugs(x)) if _drugs(x) else (med_list.drugs(x) - _LOOKS) & (med_list.drugs(line["name"]) - _LOOKS)  # noqa: B023, E731
@@ -1116,7 +1129,8 @@ def extras(field: str | None, message: str, text: str, others=None, filed: str =
             for x, q in zip(lines, quotes):
                 x["also"] = beside(field, q, x["words"], others, filed)
         elif all(to_use(field[field.index("[") + 1:-1], p["words"]) for p in out["own"]):
-            out["write"] = [{**as_said(field[field.index("[") + 1:-1], p["words"], _around(" ".join(q.split()), text)), "words": p["words"], "also": p["also"]} for p, q in zip(out["own"], quotes)]
+            out["write"] = [{**as_said(field[field.index("[") + 1:-1], p["words"], _around(" ".join(q.split()), text)), "words": p["words"], "also": p["also"],
+                             "open": no_directions(field[field.index("[") + 1:-1], q, text)} for p, q in zip(out["own"], quotes)]
     return out
 
 

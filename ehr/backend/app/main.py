@@ -2925,6 +2925,7 @@ from . import bill_agent  # noqa: E402,F401   # The billing agent and its record
 from . import desk  # noqa: E402,F401   # The front desk agent and its record (migration 067), and what is left to do at check out: /desk/*, /encounters/{id}/checkout
 from . import missing_tests  # noqa: E402,F401   # Tests nobody has done for long, for the technician before the doctor comes in: GET .../missing-tests, /missing-tests
 from . import own_plan_routes  # noqa: E402,F401   # A doctor's own saved plans (migration 060): /own-plans, POST .../keep-plan, .../use-plan
+from . import usual  # noqa: E402,F401   # What this doctor usually writes, counted in their own signed notes: GET /usual-choices
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import approvals as approvals_mod  # noqa: E402   # Insurer approvals that run out (migration 064): /approvals, /patients/{id}/approvals

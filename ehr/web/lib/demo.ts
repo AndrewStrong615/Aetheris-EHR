@@ -28,6 +28,7 @@ import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } f
 import type { Hours } from "@/lib/hours";
 import { ownerNumbers } from "@/lib/demo_reports";
 import { brought, notCome, portalRoutes, seedPortal } from "@/lib/demo_portal";
+import { usualRows } from "@/lib/demo_usual";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
   "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
@@ -552,7 +553,7 @@ const SECTIONS: Record<string, string[]> = { frontdesk: ["encounters", "appointm
 // ---- the endpoints ----
 const checking = new Set<string>(), failed = new Map<string, string>();
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
-  if (!/\/(process|listen|said-meds|told|correct|own-plans|keep-plan|use-plan|recap|look-up|over-time|get-ready|missing-tests|scan-words|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
+  if (!/\/(process|listen|said-meds|told|correct|own-plans|keep-plan|use-plan|usual-choices|recap|look-up|over-time|get-ready|missing-tests|scan-words|add-words|check-meds|medication-list|physician-draft|sign|ask)(\?|$)/.test(path)) await new Promise((r) => setTimeout(r, 120));   // feel like a network call; these take their own time
   let db = load();
   const url = new URL(path, "http://x"), p = url.pathname.split("/").filter(Boolean), q = url.searchParams;
   const done = <T,>(x: T) => (save(db), x);
@@ -1187,6 +1188,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       unsigned: [...new Set(db.encounters.filter((x) => x.patient_id === patient_id && ["queued", "in-progress"].includes(x.status)).map((x) => x.date_of_service as string))].sort() };
   }
   if (p[2] === "listen" || p[2] === "said-meds" || p[2] === "told" || p[2] === "fact" || (p[0] === "encounters" && p[2] === "correct") || p[2] === "recap" || p[2] === "look-up" || p[2] === "over-time") { need(role, "provider"); openEnc(p[1]); return ask(p[2], body, p[1]); }      // the visit assistant: it only reads
+  if (p[0] === "usual-choices") { need(role, "provider"); return ask("usual-choices", {}, undefined, { usual_rows: usualRows(db.encounters, db.notes, me.sub, today()) }); }      // what this doctor usually writes
   if (p[0] === "own-plans" || p[2] === "keep-plan" || p[2] === "use-plan") {      // the doctor's own plans
     need(role, "provider"); const mine = { own_plans: db.own_plans ?? [] }, eid = p[0] === "encounters" ? p[1] : body?.encounter_id;
     if (eid) { openEnc(eid); return ask(p[2] ?? "save-plan", body, eid, mine); }

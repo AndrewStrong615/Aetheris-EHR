@@ -98,7 +98,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -941,6 +941,7 @@ CALLS = {
     "said-meds": (told_meds_routes.SaidMeds, lambda conn, e, b, u: told_meds_routes.said_meds(e, b, u, conn)),      # what he really takes, against the list
     "told": (main.told_mod.Told, lambda conn, e, b, u: main.told_the_assistant(e, b, u, conn)),      # what a press on an instruction files
     "own-plans": (dict, lambda conn, e, b, u: own_plans.own_plans(u, conn)),
+    "usual-choices": (dict, lambda conn, e, b, u: usual.of(conn.v["usual_rows"])),
     "keep-plan": (own_plans.Note, lambda conn, e, b, u: own_plans.keep_plan(e, b, u, conn)),
     "save-plan": (own_plans.Save, lambda conn, e, b, u: own_plans.save_plan(b, u, conn)),
     "use-plan": (own_plans.Use, lambda conn, e, b, u: own_plans.use_plan(e, b, u, conn)),

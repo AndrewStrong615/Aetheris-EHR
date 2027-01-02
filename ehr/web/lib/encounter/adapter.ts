@@ -9,6 +9,7 @@ import type { Note, Write } from "./model";
 import type { Glance } from "./glance";
 import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
+import type { Usual } from "./usual";
 import { nextUrgent, waitsFirst } from "@/lib/urgent";
 
 export const getEncounter = (id: string, background = false, once = false) => api(`/encounters/${id}`, { background, once });
@@ -34,6 +35,8 @@ type Out = { label: string; why: string }[];
 export type KeepPlan = { rows: (KeptRow & { label: string; tick: boolean; /** words that may be about this patient: the row is not ticked */ new?: string[] })[]; left: Out };
 /** A plan beside this patient. told: what goes into the note's `told` with the row; said: a sentence of today about the same thing. */
 export type UsePlan = { name: string; eyed: boolean; eye: string | null; rows: { row: FiledRow; label: string; told: string; tick: boolean; said: string | null; tips: string[] }[]; out: Out; /** what else was said today and may speak against it */ also: string[] };
+/** What this doctor usually writes, counted in their own signed notes of the last year (backend/app/usual.py). Names no patient. */
+export const usualChoices = () => api<Usual>("/usual-choices");
 export const ownPlans = () => api<{ plan_id: string; name: string; eyed: boolean; rows: string[] }[]>("/own-plans");
 export const keepPlan = (id: string, n: Note) => api<KeepPlan>(`/encounters/${id}/keep-plan`, { body: ofNote(n) });
 export const usePlan = (id: string, plan_id: string, eye: string | null, n: Note | null, transcript: string) => api<UsePlan>(`/encounters/${id}/use-plan`, { body: { plan_id, eye, ...ofNote(n), ...(transcript.trim() && { transcript }) } });
