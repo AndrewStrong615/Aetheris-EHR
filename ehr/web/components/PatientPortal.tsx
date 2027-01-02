@@ -8,6 +8,7 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { dateWords } from "@/lib/time";
 import { useReturn } from "@/lib/useReturn";
 import { KINDS } from "./Imaging";
+import { Conversation } from "./Messages";
 import { TryAgain } from "./TryAgain";
 
 type Study = { study_id: string; kind: string; eye: string; image_revision: number; release_id: string | null; interpretation: string; taken_on: string; words: string | null; released_on: string | null; released_by: string | null; released: boolean };
@@ -42,6 +43,7 @@ export function PatientPortal({ pid, line, calm }: { pid: string; line?: boolean
       <div className="acts">{!live && invite}{live && !doctor && invite.length > 0 && <details className="crare"><summary>More</summary><div className="crare-in">{invite}{word("End access", () => confirm("Nobody can sign in for this patient any more. End the access?") && press("/end", {}, "The access is over."))}</div></details>}
         {live && !doctor && !invite.length && word("End access", () => confirm("Nobody can sign in for this patient any more. End the access?") && press("/end", {}, "The access is over."))}
         {DEMO && live && <a className={step} href={link(`/portal?as=${pid}`)}>Open as the patient</a>}</div></div>
+    {of.account && <Conversation pid={pid} name="Patient" calm={calm} />}
     {doctor && <div className="line"><div className="what"><h3>Results for the patient</h3>
       {out.length === 0 && <div className="muted">{may.length ? "None released yet" : "No scan with your reading yet"}</div>}
       {out.map((s) => <div key={s.study_id} className="item" data-testid="released">{scan(s)}<span className="muted">, released {dateWords(s.released_on!)}</span> {word("Hide again", () => press("/hide", { study_id: s.study_id, release_id: s.release_id }, `${scan(s)}: hidden from the patient.`), `Hide ${scan(s)} again`)}</div>)}</div>

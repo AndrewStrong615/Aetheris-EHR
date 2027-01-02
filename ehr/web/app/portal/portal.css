@@ -10,3 +10,8 @@
 .portal .help { color: var(--ink2); } .portal .back { margin-left: -12px !important; } .tablet.portal .summary { margin: 0; text-align: left; }
 .portal .summary header { min-height: 0; font-weight: 400; } .portal .summary section { display: block; padding-top: 0; } .portal .summary h1 { font-size: 24px; } .portal .summary h2 { font-size: 18px; margin-top: 14px; } .portal .summary footer { position: static; display: block; background: none; box-shadow: none; padding: 6px 0 0; }
 @media (max-width: 620px) { .portal .card { padding: 18px; margin-inline: -4px; } }
+/* messages and the bill (Talk.tsx) */
+.portal .fresh { box-shadow: 0 0 0 2px var(--ink), var(--shadow); } .portal .cut { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; } .portal .sum b { font-size: 34px; letter-spacing: -.01em; }
+.tablet.portal .talk { width: 100%; max-width: none; } .portal .talk p { font-size: 18px; line-height: 1.45; } .portal .after { display: grid; gap: 14px; width: 100%; } .portal .after:empty { display: none; } .portal .after p { margin: 0; } .portal .picks2 { width: 100%; }
+.portal .sums { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; margin: 0; } .portal .sums dt, .portal .sums dd { margin: 0; } .portal .sums dd { text-align: right; font-variant-numeric: tabular-nums; } .portal .sums .of { grid-column: 1 / -1; font-weight: 620; padding-top: 6px; }
+.portal a[href^="tel:"] { white-space: nowrap; }

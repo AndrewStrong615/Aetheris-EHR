@@ -4,6 +4,7 @@
 // /tasks/overlooked: each leaves when they close it, book it or choose a new day).
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, type Role } from "@/lib/api";
+import { Write } from "@/components/Messages";
 import { day, EYE } from "@/components/Shell";
 import { callsChanged, justMoved, MOVED, moved, NewsBar, TASKS } from "@/components/Calls";
 import { leaveWith } from "@/lib/assistant/handover";
@@ -71,8 +72,9 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   useLists("unread", (x) => { setUnread(x); setUnreadErr(""); }); useLists("overlooked", (x) => { setLate(x); setLateErr(""); });
   const read = useRef(0);   // when this list itself last asked: an older answer of the menu's must not bring a closed task back
   const [open, setOpen] = useState<Form | null>(null);
+  const [sending, setSending] = useState("");      // the doctor's answer to a call, about to be sent on the patient's own page (portal_messages.py)
   const [busy, setBusy] = useState(false);
-  const now = useRef({ open, busy, rows, known }); now.current = { open, busy, rows, known };   // rows: set by put() as well, or the menu's equal answer, coming before the page is drawn, counts as a changed list and the next press is refused
+  const now = useRef({ open: open || sending, busy, rows, known }); now.current = { open: open || sending, busy, rows, known };   // rows: set by put() as well, or the menu's equal answer, coming before the page is drawn, counts as a changed list and the next press is refused
   useEffect(() => {   // an answer to a call must not wait for a reload. While a form is open nothing moves
     const news = (e: Event) => {
       const x = (e as CustomEvent).detail, n = now.current;
@@ -86,7 +88,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   }, []);
   // the task of the open form is not in the list any more: closed or changed by somebody else. What was typed is not thrown away in silence
   const over = (x: any[], failed = false) => { if (!open || x.some((t) => t.task_id === open.id)) return ""; setOpen(null); return ` This task is not open any more${failed ? ": it was probably saved, look at the patient's chart" : ""}.${open.text.trim() && open.text !== "Patient told" ? ` You had written: “${open.text.trim()}”` : ""}`; };
-  const show = () => { const x = fresh ?? rows, gone = over(x); if (gone) setMsg({ text: gone.trim(), cls: "bad" }); moved(); put(x); setTurn((n) => n + 1); };
+  const show = () => { const x = fresh ?? rows, gone = over(x); if (sending && !x.some((t) => t.task_id === sending && t.portal)) { setSending(""); setMsg({ text: "This task has changed or is done meanwhile. Nothing was sent.", cls: "bad" }); } if (gone) setMsg({ text: gone.trim(), cls: "bad" }); moved(); put(x); setTurn((n) => n + 1); };
   // "Try again" while a form is open: the newer list waits for "Show", like the menu's
   const again = () => !now.current.open ? load() : api("/tasks").then((x) => { if (!now.current.open) return void put(x); setStale(""); setFresh(JSON.stringify(x) === JSON.stringify(now.current.rows) ? null : x); }).catch((x) => setStale(errText(x)));
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
@@ -108,12 +110,13 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
   const isToday = (t: any) => t.title === "Call the patient: come today";   // the server allows "later today" only
-  const start = (t: any, how: How) => justMoved() ? setMsg({ text: MOVED, cls: "bad" }) : setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id && open!.text !== "Patient told" ? open!.text : t.kind === "call" && how === "done" ? "Patient told" : "", on: t.kind === "call" ? (isToday(t) ? today : ahead(1)) : ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
+  const start = (t: any, how: How) => sending ? undefined : justMoved() ? setMsg({ text: MOVED, cls: "bad" }) : setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id && open!.text !== "Patient told" ? open!.text : t.kind === "call" && how === "done" ? "Patient told" : "", on: t.kind === "call" ? (isToday(t) ? today : ahead(1)) : ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
 
   const task = (t: any): Item => {
     const who = `${t.last_name}, ${t.first_name}`, over = t.due_on && t.due_on < today, call = t.kind === "call" ? `, ${t.first_name} ${t.last_name}` : "";
     // from the usual one to the rare ones: the first is the row's button, the others stand behind the three dots
     const acts: Act[] = [
+      ...(t.portal ? [{ label: "Send it", aria: `Send the doctor's answer to ${t.first_name} ${t.last_name} on the portal`, open: sending === t.task_id, off: !!sending, run: () => { if (justMoved()) return setMsg({ text: MOVED, cls: "bad" }); setOpen(null); setMsg(null); setSending(t.task_id); } }] : []),
       ...(t.kind === "follow-up" || t.title.startsWith("Call the patient: come") ? [{ label: "Book", aria: `Book ${who}`, run: () => t.call_id ? go(`/patients?call=${t.call_id}&task=${t.task_id}`) : leaveWith("/patients", { to: "book", p: t }) }] : []),
       ...(t.paper_id ? [{ label: "Open paper", aria: `Open the paper of ${who}`, run: () => go(`/paper?id=${t.paper_id}`) }] : []),
       ...(t.letter_id ? [{ label: "Open letter", aria: `Open the letter of ${who}`, run: () => go(`/letter?id=${t.letter_id}`) }] : []),
@@ -129,7 +132,8 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
         {(t.due_on || t.detail) && <span className="sub2" style={{ whiteSpace: "pre-line" }}>{[t.due_on && `${over ? "overdue since" : "due"} ${dateWords(t.due_on)}`, t.detail].filter(Boolean).join(" · ")}</span>}
         {t.wait && <span className="bad sub3" role="alert" data-testid="wait"><b>WAIT, ask the doctor before it is called in.</b> New on the chart since it was ordered: {t.wait}</span>}</>,
       pill: t.urgent ? ["urgent", "bad"] : over ? ["late", "warn"] : undefined, act: acts[0], menu: acts.slice(1),
-      form: open?.id === t.task_id && <form className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      form: sending === t.task_id && t.portal ? <Write pid={t.patient_id} name={`${t.first_name} ${t.last_name}`} seen={t.portal.seen} task={t.task_id} start={t.portal.words} label={`To ${t.first_name} ${t.last_name}: the doctor’s answer, as the patient will read it`}
+        done={() => { setSending(""); setMsg({ text: `Sent to ${t.first_name} ${t.last_name}. If it is not read within a few hours, you will be asked to call.`, cls: "ok" }); void load(); callsChanged(); }} close={() => { setSending(""); if (fresh) { moved(); put(fresh); } }} /> : open?.id === t.task_id && <form className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <label style={{ flex: "1 1 240px" }}>{t.kind === "call" && <b>{t.first_name} {t.last_name}: </b>}{words(t.kind).ask[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={words(t.kind).hint[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
         {open!.how === "waiting" && <label>Check again on{t.kind === "call" ? (isToday(t) ? " (today)" : " (within 3 days)") : open!.urgent ? " (within 7 days)" : ""}<input type="date" required min={today} max={t.kind === "call" ? (isToday(t) ? today : ahead(3)) : ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
         {open!.how === "done" && ["referral", "order"].includes(t.kind) && !DEMO && <label>The report itself (PDF or photos; check the name on it)<input type="file" multiple accept="application/pdf,image/jpeg,image/png" onChange={(e) => setOpen({ ...open!, files: Array.from(e.target.files ?? []) })} /></label>}
@@ -158,7 +162,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
   const w = open && fresh?.find((t) => t.task_id === open.id)?.wait, isNew = w && w !== rows.find((t) => t.task_id === open!.id)?.wait;   // the open form is about a drug that the chart has just ruled out
   return {
     items: [...rows.map(task), ...(doctor ? scanEntries(unread).map(scan) : []), ...(doctor ? byPatient(late).flatMap(sameWords).map(behind) : [])],
-    busy: !!open || busy, turn, load, ready: (known || !!stale) && looked, lost: !!(stale || unreadErr || lateErr),
+    busy: !!open || !!sending || busy, turn, load, ready: (known || !!stale) && looked, lost: !!(stale || unreadErr || lateErr),
     news: fresh && open && <NewsBar hot={!!isNew} onShow={show}>{isNew ? <b>WAIT, ask the doctor before it is called in. {w}</b> : "The tasks have changed"}</NewsBar>,
     head: <><Say m={msg} />
       <TryAgain what={known ? "Could not refresh the tasks." : "The tasks could not be loaded."} err={stale} again={again} />
