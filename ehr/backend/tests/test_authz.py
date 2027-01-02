@@ -144,6 +144,8 @@ POLICY = {
     ("POST", "/tasks/{task_id}/done"): ALL,       # own queue only: tested in test_rbac
     ("POST", "/claims/{claim_id}/approve"): {"biller", "admin"},
     ("GET", "/reports/metrics"): {"admin"},
+    ("GET", "/reports/owner"): {"admin"},
+    ("GET", "/reports/owner/rows"): {"admin"},
     ("GET", "/audit"): {"admin"},
     ("GET", "/claims"): {"biller", "admin", "provider"},
     ("GET", "/claims/count"): {"biller", "admin"},
@@ -551,7 +553,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"), ("frontdesk", "/surgeries/open"),
                        ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/approvals"),
-                       ("biller", "/stock"), ("biller", "/stock/given"), ("technician", "/stock/open")):
+                       ("biller", "/stock"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text
