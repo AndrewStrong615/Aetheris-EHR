@@ -10,6 +10,7 @@ import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
 import { TryAgain } from "@/components/TryAgain";
 import { HeldPictures } from "@/components/Arrivals";
+import { Arrow, onRow } from "@/components/list/Rows";
 
 export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field", outside_report: "Outside report" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
@@ -116,10 +117,10 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
 
   const unread = encounterId && role() === "provider" ? d.studies.filter((s: any) => s.encounter_id === encounterId && s.read_status === "none" && s.status === "available").length : 0;
   return (
-    <div className="imaging">
+    <div className="imaging calm">
       <div className="row between">
         <h3 style={{ margin: 0 }}>Imaging {encounterId ? "· this visit and prior" : ""}</h3>
-        {canUpload && <button onClick={() => setForm(form ? null : { study: "", kind: "", eye: "", encounter: encounterId ? "yes" : "" })}>{form ? "Cancel upload" : "Add images"}</button>}
+        {canUpload && <button className="word" onClick={() => setForm(form ? null : { study: "", kind: "", eye: "", encounter: encounterId ? "yes" : "" })}>{form ? "Cancel upload" : "Add images"}</button>}
       </div>
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />{again}
@@ -131,12 +132,13 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       {studies.map((s: any) => {
         const live = s.instances.filter((i: any) => !["deleted", "replaced", "withdrawn"].includes(i.status));
         const signed = ["signed", "billed"].includes(s.encounter_status), canWithdraw = signed && role() === "provider";
-        const [st, cls] = STATUS[s.status];
+        const [st, cls] = STATUS[s.status], flip = () => setOpen({ ...open, [s.study_id]: !open[s.study_id] }), some = s.instances.length > 0;
         return (
           <div key={s.study_id} className={"study" + (s.encounter_id && s.encounter_id === encounterId ? " current" : "")}>
-            <div className="row between">
+            {/* the row itself opens its pictures, its name opens the viewer (components/list/DESIGN.md) */}
+            <div className={"row between shead" + (some ? " goes" : "")} onClick={some ? onRow(flip) : undefined}>
               <div>
-                <EyeTag eye={s.eye} big /> <b>{KINDS[s.kind] ?? s.kind}</b> {s.modality && <span className="src">{s.modality}</span>}
+                <EyeTag eye={s.eye} big /> <b><a href={link(`/imaging?id=${s.study_id}`)} title="Open viewer">{KINDS[s.kind] ?? s.kind}</a></b> {s.modality && <span className="src">{s.modality}</span>}
                 <div className="studydate">{studyDate(s)}</div>
               </div>
               <div className="row" style={{ gap: 4 }}>
@@ -144,13 +146,10 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
                   : s.encounter_id ? <a className="pill" href={link(`/visit?id=${s.encounter_id}`)}>visit {s.date_of_service}</a> : <span className="pill">no visit</span>}
                 <span className={"pill " + cls}>{st}</span>
                 <ReadPill s={s} />
+                {some && <><span className="src">{live.length} image{live.length === 1 ? "" : "s"}{live.length < s.instances.length && `, ${s.instances.length - live.length} removed or replaced`}</span><Arrow open={!!open[s.study_id]} of={`${KINDS[s.kind] ?? s.kind} ${s.eye}`} text="" flip={flip} /></>}
               </div>
             </div>
             {!compact && <div className="src">{[s.accession_number && `Accession ${s.accession_number}`, s.source_device, s.performing_organization, s.ordering_provider && `ordered by ${s.ordering_provider}`, s.description].filter(Boolean).join(" · ")}</div>}
-            <div className="row" style={{ gap: 6, marginTop: 6 }}>
-              {s.instances.length > 0 && <button className="link" onClick={() => setOpen({ ...open, [s.study_id]: !open[s.study_id] })}>{open[s.study_id] ? "Hide" : "Show"} images ({live.length}{live.length < s.instances.length ? `, ${s.instances.length - live.length} removed or replaced` : ""})</button>}
-              <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>Open viewer</a>
-            </div>
             {open[s.study_id] && <div className="tiles">
               {s.instances.filter((i: any) => i.status !== "replaced" || !compact).map((i: any) => (
                 <div key={i.instance_id}>

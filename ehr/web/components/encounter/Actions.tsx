@@ -53,8 +53,8 @@ function goToFirst(w: E) {
   if (!b) return;
   const el = b.fix === "identity" ? document.querySelector<HTMLElement>("[data-testid=identity-banner] button:not([disabled])")
     : b.fix === "conversation" ? document.querySelector<HTMLElement>("[data-testid=ambient] button.primary:not([disabled])")
-    : b.group === "review" ? document.querySelector<HTMLElement>("[data-testid=review-item][data-open=true] button:not([disabled])")
-    : document.querySelector<HTMLElement>(`[data-testid=requirement][data-fix="${b.fix}"] button:not([disabled])`) ?? document.getElementById("before-signing");
+    : document.querySelector<HTMLElement>("[data-testid=review] .rv.now :is(.acts, .which, .dxpick, .writerx) :is(button, input):not([disabled])")      // the question that is unfolded
+      ?? document.getElementById("before-signing");
   el?.scrollIntoView({ block: "center" }); el?.focus();
 }
 
@@ -65,10 +65,6 @@ export function SaveExit({ w }: { w: E }) {
     title={w.mode === "on" ? "" : "The server cannot keep a draft yet. Sign, or leave and unsaved edits are lost (you will be asked)."}>Save and leave</MenuItem>;
 }
 
-// One coloured dot per thing left before signing: amber = review questions, blue = billing, red = clinical or server problems.
-const DOT: Record<string, string> = { review: "", billing: "b", clinical: "r", server: "r" };
-// review questions coloured like their card: a mismatch with the technician red, a safety alert blue, the rest amber
-const KIND_DOT: Record<string, string> = { contradiction: "r", alert: "b", allergy: "b" };
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 // Signing must be its own deliberate act. A held key auto-repeats (keydown with e.repeat) and a button acts on Enter at
@@ -93,7 +89,7 @@ function dueNow(w: E): Due[] {
   return [...out.values()];
 }
 
-export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onWrite }: { w: E; /** the dictation is on: the button in this bar is its Stop, also when its card is out of sight */ live: boolean; reminders: Reminder[]; /** "Not needed" pressed on what the patient takes (useTakes.ts) */ medsLeft: string[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onOpenNext: () => void; onWrite: (x: Write) => void }) {
+export function ActionBar({ w, live, facts, reminders, medsLeft, onWrite }: { w: E; /** the dictation is on: the button in this bar is its Stop, also when its card is out of sight */ live: boolean; reminders: Reminder[]; /** "Not needed" pressed on what the patient takes (useTakes.ts) */ medsLeft: string[]; facts: (ms: number, others: Promise<unknown>) => Promise<Fact[]>; onWrite: (x: Write) => void }) {
   const [dlg, setDlgState] = useState(false);
   // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
   const [drugAsks, setDrugAsks] = useState<number[]>([]), [answered, setAnswered] = useState(false), [words, setWords] = useState(false);
@@ -199,25 +195,24 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
   const warnings = w.rows.filter((x) => x.kind === "alert" && x.state === "open"), aboveToo = warnings.every((x) => drugs.some((i) => warnsOf(x.id, rows[i].drug)));
   const isDone = (d: Due) => d.ids.every((x) => w.fulfil?.has(x));
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
-  const [one, rest] = r.headline.split(/(?<=to resolve before signing)(?=:)/);   // one row: which kinds they are is said by the dots beside it, and read aloud
+  const [one, rest] = r.headline.split(/(?<=to resolve before signing)(?=:)/);   // one row: which kinds they are is said by the questions themselves, and read aloud
+  // the signed record says so on top, with the next patient beside it: no bar, only the words for a screen reader
+  if (signed) return <div className="sr" role="region" aria-label="Encounter actions" data-testid="actions"><b data-testid="action-signed">Signed. This record is read-only.</b></div>;
   return (
-    <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
+    <div className={"actions" + (!n && !live ? " none" : "")} role="region" aria-label="Encounter actions" data-testid="actions">
       <div className="why2" aria-live="polite">
-        {signed ? <b className="ok" data-testid="action-signed">Signed. This record is read-only.</b>
-          : <>{w.provider && <button className={"mic" + (live ? " live" : "")} onClick={(e) => { if (e.detail > 1) return; const t = document.querySelector<HTMLButtonElement>("[data-testid=amb-pause],[data-testid=amb-resume],[data-testid=amb-start],[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
-                aria-label={live ? "Stop dictation" : "Start or stop dictation"} title={live ? "Stop dictation" : "Start or stop dictation"} data-testid="dock-mic" />}
-            {work > 0 && <span className="dots" aria-hidden="true">{r.blockers.filter((b) => b.group !== "state").slice(0, 6).map((b, i) => <i key={i} className={b.group === "review" ? KIND_DOT[w.rows.find((x) => "review:" + x.id === b.id)?.kind ?? ""] ?? "" : DOT[b.group] ?? "r"} />)}</span>}
+        {<>{w.provider && <button className={"mic" + (live ? " live" : "")} onClick={(e) => { if (e.detail > 1) return; const t = document.querySelector<HTMLButtonElement>("[data-testid=amb-pause],[data-testid=amb-resume],[data-testid=amb-start],[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
+                aria-label={live ? "Stop dictation" : "Start or stop dictation"} title={live ? "Stop dictation" : "Start or stop dictation"} data-testid="dock-mic"><span>{live ? "Stop" : "Dictate more"}</span></button>}
             {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{one}{rest && <span className="sr">{rest}</span>}</span>}
             {r.ready && <span className="ok" data-testid="ready">Ready to sign.</span>}
-            {work > 0 && <button className="link go" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}
-            {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Codes on the claim">{[...claimCodes(n.billing), ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
+            {work > 0 && <button className="word go" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}
+          </>}
       </div>
       {/* one button at a time: while something is open, the way to it; then Sign */}
-      {!signed && <>
+      <>
         <button className={"primary" + (work > 0 && !submitting ? " later" : "")} disabled={!r.ready || submitting} onClick={() => { setDlg(true); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
         {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
-      </>}
-      {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}
+      </>
       {dlg && n && (
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
           <div onClickCapture={touched} onInputCapture={touched}>
@@ -266,7 +261,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
               {mlErr && <div className="warn">The question about a glasses prescription could not be asked, so none is written. You can write one on the signed note.</div>}</dd></>}
             <dt>Codes</dt><dd data-testid="sum-codes"><b className="code">{claimCodes(n.billing).join(" · ")}</b></dd>
           </dl>
-          <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>
+          <div className="again" data-tablast><button className="word" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words"><i className="tri" aria-hidden="true" />Assessment and plan</button>
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
           <div className="signfoot">
@@ -284,7 +279,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onOpenNext, onW
               if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();   // a drug name still being typed counts (an iPad leaves the field focused at a tap)
               if (ml || mlErr) void signPressed(); else pressed.current = true;
             }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? chosenReads.n ? `Sign and save ${chosenReads.n} read${chosenReads.n > 1 ? "s" : ""}` : <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the chart…"}</button>
-            <button onClick={() => setDlg(false)} onKeyDown={noRepeat} data-testid="sign-back">Back to note</button>
+            <button className="word" onClick={() => setDlg(false)} onKeyDown={noRepeat} data-testid="sign-back">Back to note</button>
             <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>
           </div>
           </div>

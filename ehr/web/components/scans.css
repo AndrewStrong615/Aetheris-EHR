@@ -11,7 +11,7 @@
 .scan .then { margin: 0; font-size: 13px; color: var(--muted); }
 .scan label { display: block; } .scan .from { color: var(--muted); font-size: 12px; font-weight: 400; }
 .scan textarea { width: 100%; min-height: 42px; field-sizing: content; margin-top: 4px; font-size: 15px; }
-.scan .offer { display: block; width: 100%; text-align: left; margin-top: 6px; min-height: 40px; font-weight: 400; white-space: normal; border-style: dashed; } .scan .offer .from { display: block; }
+.scan .offer { display: block; width: 100%; text-align: left; margin-top: 6px; min-height: 40px; font-weight: 500; white-space: normal; border: 0; border-radius: 12px; background: #eef1f7; box-shadow: none; } .scan .offer:hover:not(:disabled) { background: #e3e7f0; } .scan .offer .from { display: block; }
 .scan p.sm { margin: 6px 0 0; }
 .scans .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; border-top: 1px solid var(--line); padding-top: 12px; } .scans .savebar span { flex: 1 1 260px; }
 @container (max-width: 420px) { .scan .pair { grid-template-columns: 1fr; } }

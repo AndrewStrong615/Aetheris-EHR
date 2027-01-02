@@ -432,6 +432,40 @@ def test_the_same_file_many_times_at_once(env, h, key):  # noqa: F811
     assert len(s["instances"]) == 1
 
 
+def test_filed_between_two_questions(env, h, key, monkeypatch):  # noqa: F811
+    """Is it on a chart? Is it waiting? Asked one after the other, a picture filed in between stood in neither, and its second copy waited for a person (seen once on GitHub)."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from app import machine_pictures as mp
+    p = patient(env)
+    visit(env, p)
+    data = scan(p, at=5)
+    stored, looked, filed = threading.Event(), threading.Event(), threading.Event()
+    decide, plain = mp.decide, psycopg.Connection.execute
+
+    def waits(*a):      # the first copy: its file is stored, and it is filed only once the second one has asked its first question
+        if not stored.is_set():
+            stored.set()
+            assert looked.wait(10)
+        return decide(*a)
+
+    def asks(self, query, *a, **k):
+        got = plain(self, query, *a, **k)
+        if stored.is_set() and not looked.is_set() and "FROM imaging_instances WHERE sop_instance_uid" in str(query):
+            looked.set()
+            assert filed.wait(10)
+        return got
+    monkeypatch.setattr(mp, "decide", waits)
+    monkeypatch.setattr(psycopg.Connection, "execute", asks)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(send, env, key, data)
+        first.add_done_callback(lambda _: filed.set())
+        assert stored.wait(10)
+        second = pool.submit(send, env, key, data)
+        assert (first.result(), second.result()) == ("filed", "already")
+    assert looked.is_set() and len(chart(env, h, p)) == 1 and not held(env, h, p)
+
+
 def test_a_file_that_cannot_be_read_is_told(env, key):  # noqa: F811
     p = patient(env)
     assert send(env, key, b"nonsense") == 415 and send(env, key, scan(p, modality="CT", at=5)) == 415 and send(env, key, scan(p, modality="CT", at=5)) == 415

@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
+require('./questions');
 
 const AXE = process.env.AXE_PATH || '/tmp/axe/node_modules/axe-core/axe.min.js';
 if (!fs.existsSync(AXE)) { console.log('SKIPPED: axe-core not found at ' + AXE); process.exit(process.env.AXE_PATH ? 1 : 0); }   // asked for by path = it must be there
