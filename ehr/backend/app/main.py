@@ -882,7 +882,7 @@ class FindingsIn(BaseModel):
     periphery_od: str | None = None
     periphery_os: str | None = None
     test_results: str | None = Field(None, max_length=test_results.MOST)
-    special_tests: Annotated[str, Field(max_length=2000), AfterValidator(_special)] | None = None      # typed before the note: how the eyes stand, eyelids, shape of the cornea, laser vision (migration 076)
+    special_tests: Annotated[str, Field(max_length=2000), AfterValidator(_special)] | None = None      # typed before the note: how the eyes stand, eyelids, shape of the cornea, laser vision (migration 077)
     assessment_text: str | None = None
     plan_text: str | None = None
 

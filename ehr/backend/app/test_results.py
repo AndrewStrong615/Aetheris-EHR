@@ -400,6 +400,14 @@ def _mixed(words: str, tests) -> bool:
     return bool({"ultrasound", "electrophysiology"} & set(tests)) and any(BACK.search(p) and sr.sides(p) for p in _parts(left)[1:])      # "B scan right eye normal, left eye horseshoe tear"
 
 
+PATCH = re.compile(r"^(?:plan\W+)?(?:continue |start |keep |begin )?patch(?:ing)?\b.*\b(?:hours?|full[- ]time|daily|(?:a|per) day)\b", I)
+
+
+def _patching(t: str) -> bool:
+    """An order ("Patch the right eye 2 hours a day.") or wholly a measurement of a special exam ("Right gaze ET 8."): it corrects no number of another test."""
+    return not TAKEN_BACK.search(t) and (bool(PATCH.search(t)) or "".join(w for _, w in special_exams.found(t)) == t)
+
+
 @lru_cache(8)
 def pieces(text: str) -> tuple[Piece, ...]:
     """Every result of a test in the physician's words."""
@@ -500,13 +508,10 @@ def pieces(text: str) -> tuple[Piece, ...]:
             plain = clear and not mixed and not begun[k] and not SECTION.search(whole[:max(whole.find(own), 0)]) and not _elsewhen(words) and _known(words) and not TAKEN_BACK.search(s) and talk is None
             few = len(re.findall(r"\d+(?:\.\d+)?", left)) < 2
             foreign = not_ours(whole) or bool(OTHER_DAY.search(COMPARED.sub(" ", words)) and "today" not in _words(words))
-            found.append(Piece(words, tests, eyes, alone or not eyes and not no_eye and few, set(tests) <= OURS and not foreign, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN], bool(plain), mixed))
+            found.append(Piece(words, tests, eyes, tests != ("stereo",) and (alone or not eyes and not no_eye and few), set(tests) <= OURS and not foreign, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)) if not _patching(x))[:3 * MOST_SHOWN], bool(plain), mixed))
     if any(p.tests[0] not in TESTS for p in found):      # in the order they were said
         found.sort(key=lambda p: (p.at, spoken[p.at].find(p.words[:40])))
     return tuple(found)
-
-
-PATCH = re.compile(r"\bpatch\w*\b.*\b(?:hours?|full[- ]time|daily|(?:a|per) day)\b", I)      # "Patch the right eye 2 hours a day." orders something, it corrects no number
 
 
 def _special(kind, words, s, spoken, k, opened, gone) -> Piece:
@@ -519,7 +524,7 @@ def _special(kind, words, s, spoken, k, opened, gone) -> Piece:
             gone.add(n)
         else:
             break
-    may = [x for j, x in enumerate(spoken) if not PATCH.search(x) and not k <= j <= last and (_may_speak(special_exams.GAZE.sub(" ", x[:LONG]), (), False) and not special_exams.found(x) or TAKEN_BACK.search(x))]
+    may = [x for j, x in enumerate(spoken) if not _patching(x) and not k <= j <= last and (_may_speak(special_exams.GAZE.sub(" ", x[:LONG]), (), False) and not special_exams.found(x) or TAKEN_BACK.search(x))]
     near = [spoken[j] for j in (k - 1, last + 1) if 0 <= j < len(spoken) and _elsewhen(spoken[j])]
     also = ([s] if s != words and (TAKEN_BACK.search(s) or _elsewhen(s.replace(words, " "))) else []) + ([spoken[opened[k]]] if k in opened else []) + near + may
     return Piece(words, (kind,), special_exams.eyes(kind, words), special_exams.pick(kind, words), False, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN])

@@ -39,7 +39,7 @@ eyes face facial fact faint fall fallen false family fan far farm farsightedness
 few fiber field fields fifteen fifty fight figure file files fill filled film final finals find finding findings fine finger fingernail finish finished fire firm first fish fit
 fits five fix fixation flag flags flakes flaky flare flashes flat floater floaters floor floppy flower fluid fluorescein flush fly flying focus fog foggy fold follicles follow
 followed following follows food foot for forbidden forehead foreign forget forgot form formal formed fortified forty forward found four fourteen fovea foveal freckle free
-freeze frequencies frequency fresh fresnel friday fridge friend from front frosty fruit fuchs full fully fun fundus funny further future game ganglion gap garbled garden
+freeze frequencies frequency fresh fresnel friday fridge friend from function functions front frosty fruit fuchs full fully fun fundus funny further future game ganglion gap garbled garden
 gardening gas gate gave gel general geographic get gets getting giant gift girl give given glad gland glands glare glass glasses glaucoma glaucomatous glove glucose go goes
 going gold gone gonioscopy good got gotten grade grades grading gram grandfather grandpa grass gray great greater green greys grid grinding gritty grossly ground group groups
 grow growth guess guessed guttae guttata guy ha had hair half hall halos hand hands happen happens happy hard harder harmless has hasn hat hate have haven having hazy he head
@@ -82,7 +82,7 @@ reason reasonable reassigned reassurance reassured rebound recheck recognizer re
 reduced refer reference referral referred referring reflex refraction regimen regressing rejected related relative relax relay relays reliability reliable relief relievers
 remains remember remind removal remove removed rent repair repeat repeated repeats replace replaced report reported reports request requested resident resolution resolved
 resolving responder responding response rest restart restated restatement restriction result results retina retinal retinas retinopathy retinopexy retraction retrobulbar return
-returns reversal reversed reverses review reviewed reviewer rheumatologist rhythm rice rich ride right rim rims ring rise risk risks river rnfl road robber rock room root rough
+returns reversal reversed reverses review reviewed reviewer rheumatologist rhythm rice rich ride right rim rims ring rise rises risk risks river rnfl road robber rock room root rough
 round routine row rows rtc rub rubbing rule ruled run rupture rush rust rx sac sad safe safest said salad sale saline salt same sand sat satisfy saturday save saw say says
 scalp scan scans scar scars scattered schedule scheduled schema schisis school science scleral sclerals sclerosis scored scorer scotoma scratch scratched scratchy screen
 screening scribe scrubs sea sealed season seasonal seat second secondary seconds secret section sed see seeing seem seen segment selective self sell send sensation sense

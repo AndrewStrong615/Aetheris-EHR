@@ -102,6 +102,15 @@ const PATIENTS: Pt[] = [
     problems: [["H40.1112", "Primary open-angle glaucoma, right eye, moderate stage", "OD", 1462], ["H40.1121", "Primary open-angle glaucoma, left eye, mild stage", "OS", 1462], ["H35.3112", "Nonexudative AMD, intermediate dry stage", "OD", 820], ["H35.3221", "Exudative AMD with active CNV", "OS", 820]],
     history: WALTER().map(([days, reason, iop_od, iop_os, va_sc_od, va_sc_os, more, assessment_text, plan_text]) => ({ days, reason, secs: 52, findings: { va_sc_od, va_sc_os, iop_od, iop_os, ...more, assessment_text, plan_text },
       codes: [["H40.1112", "Primary open-angle glaucoma, right eye, moderate stage", "OD"], ["H40.1121", "Primary open-angle glaucoma, left eye, mild stage", "OS"], ...(days <= 820 ? [["H35.3221", "Exudative AMD with active choroidal neovascularization", "OS"]] : [])] as [string, string, string][] })) },
+  // the special exams (components/encounter/SpecialExam.tsx): a small child whose eyes cross, a drooping lid, somebody who asks about laser vision correction
+  { id: "p12", first: "Milo", last: "Madeupson", dob: "2023-02-11", sex: "M", problems: [["H50.43", "Accommodative component in esotropia", "NA", 190], ["H53.032", "Strabismic amblyopia, left eye", "OS", 190]],
+    history: [{ days: 190, reason: "eyes cross since last winter", secs: 58, codes: [["H50.43", "Accommodative component in esotropia", "NA"], ["H53.032", "Strabismic amblyopia, left eye", "OS"]],
+      findings: { va_sc_od: "CSM", va_sc_os: "CSNM", cornea_od: "clear", cornea_os: "clear", lens_od: "clear", lens_os: "clear", refraction_od: "+4.00", refraction_os: "+4.50", test_results: "Without glasses, ET 30 at distance, ET 40 at near.", assessment_text: "Accommodative esotropia with amblyopia, left eye", plan_text: "glasses full time, return in 3 months" } },
+    { days: 91, reason: "crossed eyes, first check with glasses", secs: 51, codes: [["H50.43", "Accommodative component in esotropia", "NA"], ["H53.032", "Strabismic amblyopia, left eye", "OS"]],
+      findings: { va_cc_od: "CSM", va_cc_os: "CSNM", test_results: "With glasses, ET 14 at distance, ET 18 at near. Inferior oblique overaction 2+ both eyes.", assessment_text: "Accommodative esotropia with amblyopia, left eye, better with glasses", plan_text: "glasses full time, patch the right eye 2 hours a day, return in 3 months" } }] },
+  { id: "p13", first: "Greta", last: "Pretendly", dob: "1954-09-27", sex: "F", insured: true, problems: [["H25.13", "Age-related nuclear cataract, bilateral", "OU", 400]],
+    history: [{ days: 400, reason: "eye exam", secs: 44, codes: [["H25.13", "Age-related nuclear cataract, bilateral", "OU"]], findings: { va_cc_od: "20/25", va_cc_os: "20/25", iop_od: 15, iop_os: 15, lens_od: "1+ nuclear sclerosis", lens_os: "1+ nuclear sclerosis", special_tests: "MRD1 3 right, 4 left.", assessment_text: "Mild cataract both eyes", plan_text: "return in one year" } }] },
+  { id: "p14", first: "Theo", last: "Inventley", dob: "1997-05-06", sex: "M" },
 ];
 // His visits: days ago, reason, pressure and vision (right, left), what was seen, assessment, plan. Made up, like everything here.
 type Seen = [number, string, number, number, string, string, Row, string, string];
@@ -143,6 +152,11 @@ const DAY: Visit[] = [
   { pid: "p5", reason: "cataract evaluation, glare driving at night", ago: 21, intake: 6, tech: { va_sc_od: "20/60", va_sc_os: "20/30", iop_od: 17, iop_os: 16 } },
   { pid: "p10", reason: "glaucoma follow-up", ago: 18, intake: 4, tech: { va_sc_od: "20/30", va_sc_os: "20/20", iop_od: 28, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL" } },
   { pid: "p11", reason: "wet AMD injection visit, left eye, and visual field", ago: 15, intake: 3, tech: { va_sc_od: "20/30", va_sc_os: "20/40", iop_od: 16, iop_os: 15, pupils_od: "PERRL", pupils_os: "PERRL" } },
+  { pid: "p12", reason: "crossed eyes, check with glasses", ago: 14, intake: 3, tech: { va_cc_od: "CSM", va_cc_os: "CSM" } },
+  { pid: "p13", reason: "droopy right upper lid", ago: 13, intake: 2, tech: { va_cc_od: "20/25", va_cc_os: "20/25", iop_od: 15, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL",
+    special_tests: "MRD1 1 right, 4 left.\nPalpebral fissure 6 right, 9 left.\nLevator function 13 right, 15 left.\nLid crease 11 right, 8 left.\nLagophthalmos none both eyes." } },
+  { pid: "p14", reason: "LASIK evaluation", ago: 12, intake: 2, tech: { va_sc_od: "20/400", va_sc_os: "20/400", va_cc_od: "20/20", va_cc_os: "20/25", iop_od: 14, iop_os: 14,
+    special_tests: "Keratometry 44.5 / 46.2 right, 44.0 / 47.8 left.\nK max 47.1 right, 50.6 left.\nPachymetry 522 right, 482 left.\nDark pupils 6.5 both eyes.\nContact lenses out for 2 weeks." } },
   { pid: "p4", reason: "dry eye, burning OU", ago: 12 },
   { pid: "p3", reason: "new floaters OD", ago: 4 },
   { pid: "p1", reason: "wet AMD injection visit", later: 5 },     // at the front desk now: check-in, then intake (the demo's walk-through)
@@ -216,7 +230,7 @@ function treatWalter(db: Db) {      // after seedTreatments; counted from his fi
 
 function seedToday(db: Db) {
   db.meta ??= { days: [] };
-  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
+  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11", "p12", "p13", "p14"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
   if (opened && !late.length) return false;
   for (const p of PATIENTS) addPatient(db, p);
   if (late.includes(ASSISTANT_PATIENT)) seedNora(db);

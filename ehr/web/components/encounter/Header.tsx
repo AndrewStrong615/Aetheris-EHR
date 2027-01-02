@@ -2,6 +2,7 @@
 // The patient at the door: who and why, the allergies on a line of their own, what they have and take, and today's measurements per eye
 // with the change since the last visit. Everything shown is what the chart holds; a missing value stays visibly missing ("not recorded")
 // and is never replaced by a normal one. Right eye (OD) left, left eye (OS) right, as in the exam table. Each fact appears once.
+import { LastSpecial, SpecialExam } from "./SpecialExam";
 import { UseWords } from "@/components/UseWords";
 import { ageOn, mmss } from "@/lib/encounter/model";
 import { clock, dateWords } from "@/lib/time";
@@ -115,5 +116,7 @@ export function Measurements({ enc, chart, edit }: { enc: any; chart?: boolean; 
       {!chart && <><span>Pupils: {pupils}</span><span>Dilated: {f.dilation_time ? clock(f.dilation_time) : NR}</span></>}
       {!chart && !enc.intake_done_at && <span className="missing" data-testid="intake-missing">Not finished by the technician: blank means not measured, never normal.</span>}
       {el && !el.active && <span className="bad">Insurance not active, checked {dateWords(el.checked_at)}</span>}
-    </p></>;
+    </p>
+    {!chart && (f.special_tests ? <SpecialExam text={f.special_tests} before={(enc.context.mixed_up ?? []).length ? undefined : enc.context.previous} />
+      : !["signed", "billed", "cancelled"].includes(enc.status) && !(enc.context.mixed_up ?? []).length && <LastSpecial before={enc.context.previous} reason={enc.chief_complaint} problems={enc.context.problems} age={ageOn(enc.dob)} />)}</>;
 }
