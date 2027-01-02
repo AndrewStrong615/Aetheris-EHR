@@ -13,6 +13,7 @@ import { ChartLists } from "./ChartLists";
 import { FollowUps, LastVisit } from "./encounter/Context";
 import { EXAM } from "@/lib/encounter/model";
 import { notPrinted, rxLine } from "./encounter/Glasses";
+import { Glance } from "./encounter/Glance";
 import { EyeB, Measurements } from "./encounter/Header";
 import { ImagingPanel, KINDS } from "./Imaging";
 import { HeldPictures } from "./Arrivals";
@@ -98,6 +99,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
           <tbody>{measured.map((v) => <tr key={v.encounter_id}><td>{dateWords(v.date_of_service)}{v.amended && " *"}</td>{["_od", "_os"].flatMap((e) => NUMBERS.map(([k]) => <td key={k + e}>{v[k + e] ?? <span className="muted">–</span>}</td>))}</tr>)}</tbody></table></div>
           {measured.some((v) => v.amended) && <p className="muted small">* This visit&apos;s note was amended after signing: the numbers are as signed, read the amendment below.</p>}</details>
       </section> : <p className="muted">No signed measurements yet.</p>}
+      <Glance pid={id} chart={p} fresh={p} />
       <section className="ctx wide" aria-label="Where things stand">
         {last && <LastVisit last={last} ago={daysBetween(last.date_of_service, today)} exam={EXAM.some(([k]) => last[`${k}_od`] || last[`${k}_os`]) && { on: last.date_of_service, provider: "", findings: last, since: last.since, amended: last.corrected }} />}
         <section data-testid="ctx-treatments"><Editable name="treatments">{(edit) => edit ? <TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider />
