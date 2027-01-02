@@ -116,7 +116,7 @@ def _no_text(_request, exc):
 @app.exception_handler(RequestValidationError)
 def _invalid(request, exc):
     """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code. Nor is a whole conversation sent back."""
-    hide = {"input", "ctx"} if request.url.path.startswith(("/auth/", "/assistant/", "/tablet/", "/portal/")) else set()
+    hide = {"input", "ctx"} if request.url.path.startswith(("/auth/", "/assistant/", "/tablet/", "/portal/", "/feedback/")) else set()
     return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
 
 
@@ -2912,6 +2912,7 @@ from . import tablet  # noqa: E402   # The patient checks in on a tablet, and th
 from . import consents  # noqa: E402   # Consent forms the patient signs on the tablet (migration 074): /patients/{id}/consents, /consents/{id}, /tablet/sign, /consent-forms
 from . import portal  # noqa: E402,F401   # The patient's own page from home (migration 082): /portal/*, /patients/{id}/portal, /clinic/portal
 from . import portal_messages  # noqa: E402   # A patient and the clinic write to each other, and the bill to read at home (migration 083): /portal/messages, /portal/bill, /messages, /patients/{id}/messages
+from . import feedback  # noqa: E402,F401   # "How was your visit?" and notices to a group (migration 089, test sender only): /feedback/*, /surveys, /notices, /clinic/surveys, /reports/feedback
 from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up

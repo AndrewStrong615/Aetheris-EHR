@@ -98,7 +98,7 @@ _stand_ins()
 
 from pydantic import TypeAdapter, ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, glasses_shop, glasses_shop_routes, hours, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, online_booking, own_plan_routes as own_plans, papers, payment_plans, physician_drafts, portal_messages, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_day_routes, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, feedback, get_ready, glance, glasses_shop, glasses_shop_routes, hours, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, online_booking, own_plan_routes as own_plans, papers, payment_plans, physician_drafts, portal_messages, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_day_routes, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
 
 # ---------- a patient books for themselves (online_booking.py): the rules over the facts that lib/demo_online.ts gathers ----------
 
@@ -117,6 +117,17 @@ def _online(conn, e, b, u):
     r = p and p["recall"]
     was = r and not r["ordered"] and (r["was"] or r["last"] or at(b["at"]))
     return {"any": bool(any_), "stays": bool(any_ and any_["visit"] and online_booking.stays(f, any_["visit"])), "kind": p["kind"] if p else None, "recall": r and str(r["id"]) or None, "was": was.isoformat() if was else None, "moves": r["moves"] if r else 0}
+
+
+# ---------- "How was your visit?" and notices (feedback.py): what an answer means, and what to read once more ----------
+
+
+def _feedback(conn, e, b, u):
+    if b["ask"] == "look":
+        feedback.no_price(b["kind"], b["words"])
+        return feedback.look_again(b["kind"], b["words"])
+    n = min(((dt.date.fromisoformat(b["today"]) - dt.date.fromisoformat(d)).days for d in b["treated"]), default=None)
+    return feedback.weigh(b["s"], b["told"], b["rating"], b["worse"], feedback._trim(b["words"]), f"treated {calls._ago(n)}" if n is not None and 0 <= n <= calls.AFTER_TREATMENT else None, {"demo", "provider"})
 
 
 # ---------- the patient's own page: messages and the bill (portal_messages.py) ----------
@@ -1039,7 +1050,7 @@ CALLS = {
     "tablet-known": (dict, _tablet_known),      # the patient's own check-in
     "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
     "portal-answers": (checkin_answers.Answers, lambda conn, e, b, u: {**_contact(conn, e, a := b.model_dump(mode="json")), "strong": tablet.portal._strong(a), "told": tablet.portal._told(a)}),      # the same questions, answered at home (portal.py)
-    "online": (dict, _online), "portal-message": (dict, _message), "portal-bill": (dict, _bill),
+    "online": (dict, _online), "portal-message": (dict, _message), "portal-bill": (dict, _bill), "feedback": (dict, _feedback),
     "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),
     "tablet-end": (dict, _tablet_end),
     "tablet-waiting": (dict, lambda conn, e, b, u: tablet.history(b["patient_id"], None, u, conn)["checkin"]),

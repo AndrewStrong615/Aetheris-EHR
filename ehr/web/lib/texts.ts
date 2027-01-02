@@ -22,5 +22,5 @@ export function when(starts_at: string, provider: string, now = new Date()): str
   const d = new Date(starts_at), t = new Date(now); t.setDate(t.getDate() + 1);
   return `${day(d) === day(t) ? "tomorrow, " : ""}${d.toLocaleDateString("en-US", { weekday: "long" })}, ${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} at ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} with ${provider}`;
 }
-export const text = (key: keyof typeof W.texts, clinic: { name: string; phone: string }, more: { first?: string; when?: string } = {}) =>
+export const text = (key: keyof typeof W.texts, clinic: { name: string; phone: string }, more: { first?: string; when?: string; link?: string; words?: string } = {}) =>
   W.texts[key].replace(/\{(\w+)\}/g, (_, k: string) => ({ clinic: clinic.name, phone: clinic.phone, ...more })[k] ?? "");

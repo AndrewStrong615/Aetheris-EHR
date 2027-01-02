@@ -14,6 +14,8 @@
     "other": "Thank you. Somebody reads this when the clinic is open and will call you. If something is wrong with your eye, do not wait for us: call {phone} now. Emergency: 911.",
     "stop": "{clinic}: you will get no more texts from us. Questions: call {phone}.",
     "start": "{clinic}: you will get texts before your visits again.",
-    "wrong": "Sorry about that. We will not text this number again."
+    "wrong": "Sorry about that. We will not text this number again.",
+    "survey": "{clinic}: {first}, how was your visit on {when}? Please tell us, it takes one minute: {link} If something is wrong with your eye, do not wait for us: call {phone}. Reply STOP for no more texts.",
+    "notice": "{clinic}: {words} Questions: call {phone}. Reply STOP for no more texts."
   }
 }
