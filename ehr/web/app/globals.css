@@ -421,3 +421,8 @@ button.wkb { position: absolute; z-index: 1; display: block; min-height: 0; min-
 }
 /* small steps beside each other, in words (the account of a patient), and a balance paid in parts */
 .words { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; } .words > .word:first-child { margin-left: -11px; } .planline { padding: 8px 0; border-bottom: 1px solid var(--line2); font-size: 14px; } .planform { display: grid; gap: 10px; margin-top: 12px; justify-items: start; } .planform p { margin: 0; }
+/* ---- the glasses shop (app/glasses) ---- */
+.gorder { max-width: 760px; } .gorder h2 { margin: 0; } .gnum { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 8px; font-variant-numeric: tabular-nums; font-weight: 600; } .gnum i { font-style: normal; margin-right: 6px; } .gnum .od { color: var(--od); } .gnum .os { color: var(--os); }
+.gpd { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: start; } .gorder .fld:has(> .tray) { display: grid; grid-template-columns: 74px auto; align-items: center; justify-content: start; gap: 4px 10px; } .gpd .gnote { grid-column: span 2; } .receive .gfound { display: grid; justify-items: start; margin: 6px 0 0 -11px; } .gfound .muted { padding-left: 11px; } .gform { display: grid; gap: 12px; padding: 6px 0 4px; max-width: 760px; } .gform .sm { display: block; margin-top: 4px; }
+.gsteps span { display: block; } .pairs .more p { margin: 6px 0 0; } .frames > .fld { max-width: 420px; margin-bottom: 14px; }
+@media (max-width: 600px) { .gpd .gnote { grid-column: auto; } .gorder .fld:has(> .tray) { grid-template-columns: 1fr; } .gorder .tray { flex-wrap: wrap; } }

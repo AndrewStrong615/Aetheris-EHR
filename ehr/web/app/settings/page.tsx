@@ -28,6 +28,7 @@ function Lines() {
     <ConsentForms />
     <Prices />
     <BillingRules />
+    <GlassesShop />
     <Setting id="stock" name="Drug stock" says="Injection drugs: which lots are there, until when, and who got them." href="/stock" />
     {!DEMO && <><People /><Setting id="bring" name="Patients from an old system" says="Brings patients, bookings and chart lists over from files, once, when the clinic starts." href="/bring" /></>}
   </div>;
@@ -67,6 +68,18 @@ function OwnPage() {
   return <Setting id="portal" name="Patient portal" says={of && (of.on ? "On: patients who were invited see their own page at home." : "Off")} warn={of?.on && "No real text or e-mail is sent: codes go to a test sender."} lost={lost} again={load}>
     <span className="tray" role="group" aria-label="Patient portal">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={of?.on === x} disabled={busy || !of} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
     <p className="muted sm">Patients open <b>{typeof location !== "undefined" && `${location.host}${link("/portal")}`}</b> and sign in with a code. They see their next visits, the take-home pages that were printed, and the scans a doctor released; before a visit they answer the check-in questions. The front desk invites each patient on the patient's page. Off signs everybody out at once.</p>
+  </Setting>;
+}
+
+// the clinic's own glasses shop (app/glasses_shop): on or off. Off: nobody sees anything of it
+function GlassesShop() {
+  const [of, setOf] = useState<{ on: boolean; open: number } | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/glasses-shop").then((x) => { setOf(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const set = async (to: boolean) => { if (busy || to === of?.on) return; setBusy(true); setM(null); try { setOf(await api("/clinic/glasses-shop", { method: "PUT", body: { on: to } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <Setting id="glasses" name="Glasses shop" says={of && (of.on ? `On: ${many(of.open, "pair", "pairs")} on the way or ready to pick up.` : "Off")} lost={lost} again={load}>
+    <span className="tray" role="group" aria-label="Glasses shop">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={of?.on === x} disabled={busy || !of} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
+    <p className="muted sm">For a clinic that sells glasses itself. The front desk and the technicians order a pair from the signed prescription, check the lenses when they come, and see which frames are left. The order is printed for the lab; nothing is sent. {of?.on && <a href={link("/glasses")}>Open the glasses shop</a>}</p>
   </Setting>;
 }
 

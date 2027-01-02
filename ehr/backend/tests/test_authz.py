@@ -19,6 +19,7 @@ from tests import paper_maker
 ROLES = ("provider", "technician", "frontdesk", "biller", "admin")
 ALL = set(ROLES)
 DESK = {"frontdesk", "admin"}
+SHOP = {"frontdesk", "technician", "admin"}
 FRONT = {"frontdesk", "provider", "technician", "admin"}
 CLIN = {"provider", "technician", "admin"}
 
@@ -66,6 +67,8 @@ POLICY = {
     ("GET", "/texts"): DESK, ("POST", "/texts/{text_id}/over"): DESK, ("POST", "/texts/{text_id}/doctors"): DESK, ("GET", "/patients/{patient_id}/texts"): DESK, ("PUT", "/patients/{patient_id}/texts"): DESK,      # texts before a visit: test_reminders
     ("POST", "/patients/{patient_id}/texts/answer"): DESK, ("POST", "/appointments/{appointment_id}/confirm"): DESK, ("GET", "/clinic/reminders"): DESK, ("PUT", "/clinic/reminders"): {"admin"},
     ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
+    ("GET", "/clinic/glasses-shop"): SHOP, ("PUT", "/clinic/glasses-shop"): {"admin"}, ("GET", "/glasses-shop"): SHOP, ("GET", "/glasses-shop/open"): SHOP, ("GET", "/patients/{patient_id}/glasses"): SHOP,      # the glasses shop, nothing for doctors: test_glasses_shop
+    ("POST", "/encounters/{encounter_id}/glasses-orders"): SHOP, ("POST", "/glasses-orders/{order_id}/steps"): SHOP, ("GET", "/frames"): SHOP, ("POST", "/frames/receive"): SHOP, ("POST", "/frames/{frame_id}/count"): SHOP, ("POST", "/frames/{frame_id}/correct"): SHOP,
     ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
     ("POST", "/patients/{patient_id}/portal/end"): FRONT, ("POST", "/patients/{patient_id}/portal/release"): {"provider"}, ("POST", "/patients/{patient_id}/portal/hide"): {"provider"},
@@ -303,7 +306,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "document_id", "n", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id", "order_id", "frame_id")})
 
 
 @pytest.fixture(scope="module")
@@ -391,13 +394,20 @@ def other(env, heads):
                                    "WHERE encounter_id = %s RETURNING consent_id", (open_eid,)).fetchone()[0])
         text = str(conn.execute("INSERT INTO patient_texts (clinic_id, patient_id, way, phone, body, state, appointment_id, starts_at, read_as, result) SELECT clinic_id, patient_id, 'in', '2145550123', 'x', 'open', appointment_id, starts_at, 'other', 'desk' "
                                 "FROM appointments WHERE appointment_id = %s RETURNING text_id", (appt["appointment_id"],)).fetchone()[0])
+        frame = str(conn.execute("INSERT INTO frames (clinic_id, brand, model, added_by) SELECT clinic_id, 'Theirs', 'X1', provider_id FROM encounters WHERE encounter_id = %s RETURNING frame_id", (open_eid,)).fetchone()[0])
+        conn.execute("SELECT set_config('app.user_id', provider_id::text, true) FROM encounters WHERE encounter_id = %s", (open_eid,))
+        made_from = conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, expires_on, written_by) SELECT clinic_id, encounter_id, 'glasses', '{\"sph\": -1}', '{\"sph\": -1}', current_date + 300, provider_id FROM encounters WHERE encounter_id = %s RETURNING rx_id", (open_eid,)).fetchone()[0]
+        order = str(conn.execute("INSERT INTO glasses_orders (clinic_id, number, encounter_id, rx_id, od, os, use, material, pd_od, pd_os, frame_id, due, ordered_by) SELECT clinic_id, 1001, encounter_id, %s, '{\"sph\": -1}', '{\"sph\": -1}', 'distance', 'trivex', 31, 31, %s, current_date - 2, provider_id "
+                                 "FROM encounters WHERE encounter_id = %s RETURNING order_id", (made_from, frame, open_eid)).fetchone()[0])
+        conn.execute("INSERT INTO glasses_order_steps (clinic_id, order_id, n, kind, due, done_by) SELECT clinic_id, order_id, 1, 'lab', due, ordered_by FROM glasses_orders WHERE order_id = %s", (order,))
+        conn.execute("UPDATE clinics SET glasses_shop = true")
         freed = str(conn.execute("INSERT INTO freed_times (clinic_id, provider_id, starts_at) SELECT clinic_id, provider_id, now() + interval '20 days' FROM appointments WHERE appointment_id = %s RETURNING freed_id",
                                  (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"order_id": order, "frame_id": frame, "text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -465,6 +475,9 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/documents/{document_id}/file"): {"patient_id": other["patient_id"], "kind": "referral", "pages": [0]},
         ("POST", "/record-copies/{copy_id}/given"): {"to": "Rosa Marchetti"},
         ("POST", "/patients/{patient_id}/statement"): {"statement_id": str(uuid.uuid4()), "version": "x", "last": None},
+        ("POST", "/encounters/{encounter_id}/glasses-orders"): {"rx_id": other["order_id"], "use": "distance", "material": "trivex", "pd_od": 31, "pd_os": 31, "frame_id": other["frame_id"], "due": str(dt.date.today() + dt.timedelta(days=5))},
+        ("POST", "/glasses-orders/{order_id}/steps"): {"step": 1, "kind": "cancelled", "reason": "not theirs", "frame_back": True},
+        ("POST", "/frames/{frame_id}/count"): {"left": 1, "shown": 2, "reason": "counted"}, ("POST", "/frames/{frame_id}/correct"): {"brand": "Not", "model": "Theirs", "shown": {"brand": "Not", "model": "Theirs"}},
         ("POST", "/encounters/{encounter_id}/contact-lenses"): {"was": None, "final": True, "reason": "x x x", "od": {"brand": "MyDay", "bc": "8.4", "dia": "14.2", "sph": "-2.00"}},
         ("POST", "/encounters/{encounter_id}/glasses"): {"withdrawn": True, "reason": "x x x", "was": None, "note_version": 1},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
@@ -586,12 +599,12 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"), ("frontdesk", "/surgeries/open"),
                        ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/payment-plans/late"), ("biller", "/approvals"),
-                       ("biller", "/stock"), ("frontdesk", "/documents"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled"), ("admin", "/reports/quality"), ("admin", "/reports/quality/rows?measure=130&group=not")):
+                       ("biller", "/stock"), ("frontdesk", "/documents"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("frontdesk", "/glasses-shop"), ("frontdesk", "/glasses-shop/open"), ("frontdesk", "/frames"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled"), ("admin", "/reports/quality"), ("admin", "/reports/quality/rows?measure=130&group=not")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text
         assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "second_id", "appointment_id",
-                                                       "recall_id", "auth_id", "lot_id", "draw_id", "document_id")), path
+                                                       "recall_id", "auth_id", "lot_id", "draw_id", "document_id", "order_id", "frame_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
     theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",

@@ -1244,6 +1244,33 @@ def test_contact_lenses_are_tried_prescribed_and_corrected(both):
     same(both, "contact lenses", story)
 
 
+def test_the_glasses_shop_of_the_demo(both):
+    """lib/demo_glasses.ts keeps the orders as the routes of glasses_shop_routes.py do. The demo writes no prescriptions, so the numbers of a pair it already has are signed on the server first."""
+    _, other = both
+    desk = lambda method, path, body=None: other("frontdesk", method, path, body)      # noqa: E731
+    assert ok(other("admin", "GET", "/clinic/glasses-shop"))["on"] is True and desk("PUT", "/clinic/glasses-shop", {"on": False})[0] == 403 and other("provider", "GET", "/glasses-shop")[0] == 403
+    ben = ok(desk("GET", "/patients/p1/glasses"))
+    rx, frames = ben["rx"], ok(desk("GET", "/frames"))
+    body = {"rx_id": rx["rx_id"], "use": "progressive", "material": "plastic", "extras": [], "pd_od": "32", "pd_os": "31.5", "height_od": "18", "height_os": "18", "frame_id": frames[0]["frame_id"], "own_frame": None, "note": None, "due": str(dt.date.today() + dt.timedelta(days=9)), "looked": []}
+    assert desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", {**body, "height_od": None})[0] == 422
+    status, no = desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", {**body, "pd_os": "36"})
+    assert status == 409 and "differ by 4 mm" in str(no)
+    o = ok(desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", body))
+    assert (o["state"], o["right"], o["left"]) == ("lab", "+1.25 -0.50 x 095 add +2.50", "+1.00 -0.75 x 085 add +2.50") and ok(desk("GET", "/frames"))[0]["left"] == frames[0]["left"] - 1
+    go = lambda n, **w: desk("POST", f"/glasses-orders/{o['order_id']}/steps", {"step": n, **w})      # noqa: E731
+    status, no = go(1, kind="came", right=o["left"], left=o["right"])
+    assert status == 409 and "exchanged" in str(no)
+    assert go(1, kind="picked")[0] == 409 and ok(go(1, kind="came", right=o["right"], left=o["left"]))["todo"]["what"] == "tell" and go(1, kind="told")[0] == 409
+    assert ok(go(2, kind="told"))["state"] == "told" and ok(go(3, kind="picked"))["state"] == "picked" and ok(go(4, kind="back"))["state"] == "told"
+    assert ok(go(5, kind="cancelled", reason="changed their mind", frame_back=True))["state"] == "cancelled" and ok(desk("GET", "/frames"))[0]["left"] == frames[0]["left"]
+    for r in ok(desk("GET", "/glasses-shop"))["open"]:       # the words of the seeded pairs are the server's own
+        from app import glasses, glasses_shop
+        raw = {"od": glasses_shop.reading(r["od"]), "os": glasses_shop.reading(r["os"])}
+        raw = {k: {"sph": x.sphere, "cyl": x.cyl, "axis": x.axis, "add": x.add, "prism": []} for k, x in raw.items()}
+        assert [glasses.line(raw["od"]), glasses.line(raw["os"]), str(glasses_shop.made(raw["od"], r["use"])), str(glasses_shop.made(raw["os"], r["use"]))] == [r["od"], r["os"], r["right"], r["left"]]
+        assert r["cells"] == [["Right eye (OD)", *glasses._cells(raw["od"])], ["Left eye (OS)", *glasses._cells(raw["os"])]]
+
+
 def test_cost_estimates_and_a_balance_in_parts(both):
     """The same sheet, sums, refusals and plan as the server's (app/estimates.py, app/payment_plans.py)."""
     def story(a):
