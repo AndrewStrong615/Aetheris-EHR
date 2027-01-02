@@ -28,6 +28,8 @@ from tests.test_unanswered_claims import put, remit
 
 SAY = "Cornea OD clear. Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, return in 1 year."
 
+STANDARD = ["for-another-practice/record-ccda.xml", "for-another-practice/record-fhir.json"]
+
 
 @pytest.fixture(scope="module")
 def h(env, store):  # noqa: F811
@@ -170,6 +172,8 @@ def test_the_file_holds_every_picture_as_it_was_stored(env, h):
     r = make(env, h, pid, "file")
     files = unzip(r)
     page = files.pop("record.html").decode()
+    for name in STANDARD:      # what these two hold: tests/test_record_standard.py
+        assert b"photo" in files.pop(name).lower()
     assert photo in files.values() and all(n.startswith("pictures/") and n.split("/")[1] in page for n in files)
     assert page.count("<img ") == len(files) and "src='data:image/jpeg;base64," in page and "http" not in page          # whole wherever it is opened, and it asks nobody for anything
     assert r.headers["content-disposition"] == 'attachment; filename="record.zip"'      # no name of a patient in a file's name
@@ -214,7 +218,11 @@ def test_what_was_taken_off_as_a_mistake_is_not_in_it(env, h):
     t = words(paper(env, h, pid))
     for piece in ("penicillin", "Myasthenia", "pilocarpine", "Cataract surgery", "contact lens", "somebody else", "Photo of the retina", "wrong chart"):
         assert piece not in t, piece
-    assert [n for n in unzip(make(env, h, pid, "file"))] == ["record.html"]
+    files = unzip(make(env, h, pid, "file"))
+    assert list(files) == [*STANDARD, "record.html"]
+    for name in STANDARD:
+        for piece in ("penicillin", "Myasthenia", "pilocarpine", "Cataract surgery", "contact lens", "somebody else", "Photo of the retina", "wrong chart"):
+            assert piece not in files[name].decode(), (name, piece)
 
 
 def test_words_about_a_picture_that_was_withdrawn_are_not_in_it(env, h):
@@ -548,7 +556,7 @@ def test_a_picture_that_cannot_be_shown_or_is_damaged_keeps_nobody_from_the_reco
     for bad in (b"", photo[:300], b"<html>gateway</html>"):      # storage answers, but not with what was stored
         with monkeypatch.context() as m:
             m.setattr(storage.backend(), "get", lambda key, bad=bad: bad)
-            assert list(unzip(make(env, h, pid, "file"))) == ["pictures/001_missing.txt", "record.html"]
+            assert list(unzip(make(env, h, pid, "file"))) == ["pictures/001_missing.txt", *STANDARD, "record.html"]
             assert "This picture is missing here" in words(paper(env, h, pid))
         assert state(env, h, pid)["copies"][0]["contents"]["missing"] == 1
 

@@ -243,7 +243,7 @@ def _respelled(words: str) -> list[dict]:
 
 def look(words: str, lists: dict) -> dict:
     """{counts, reads, rows, there, unread} of what was told in one go. `lists` = the chart (chart_lists); notes for the next visit have nothing to do with it. `unread`: an allergy in it that the drug checks cannot read."""
-    chart, nothing = {**lists, "next_time": [], "tablet": []}, {"allergies": [], "problems": [], "next_time": []}
+    chart, nothing = {**lists, "next_time": [], "tablet": [], "outside": []}, {"allergies": [], "problems": [], "next_time": []}
     if _asks(words):
         return {"counts": False, "reads": [], "rows": [], "there": [], "unread": []}
     words = spelling.illness(spelling.allergic(words))

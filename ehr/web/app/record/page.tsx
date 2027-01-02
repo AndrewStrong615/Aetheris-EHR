@@ -108,7 +108,7 @@ export default function RecordPage() {
           {HINT[who] && <p className="warn">{HINT[who]}</p>}
           <div className="acts"><button type="button" className="primary" disabled={!!busy || unnamed || early} onClick={() => void make("file")}>{busy === "file" ? "Making the file..." : "Save as a file"}</button>
             <button type="button" disabled={!!busy || unnamed || early} onClick={() => void make("paper")}>{busy === "paper" ? "Making the pages..." : "Print"}</button></div>
-          <p className="muted sm">The file holds the page and every picture as it was taken. It has no password: do not e-mail it.</p>
+          <p className="muted sm">The file holds the page and every picture as it was taken, and the record in the two forms another practice’s computer reads. It has no password: do not e-mail it.</p>
         </form>
         <Msg m={msg} />{again}
         {s.copies.length > 0 && <div className="box" data-testid="copies"><h3>Copies made</h3>{s.copies.map((c: any) => <div key={c.copy_id} className="copy" data-testid="copy">

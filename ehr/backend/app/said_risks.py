@@ -711,17 +711,17 @@ def unread_lines(lists: dict, text: str, meds: list[dict]) -> list[dict]:
     """One quiet line per allergy the drug checks cannot compare with what is prescribed or given today: silence would look like "checked"."""
     if not any((m.get("name") or "").strip() and not cds.only_stops(str(m.get("sig") or "")) for m in meds):
         return []
-    said = [x for t in (text, *(lists.get("next_time") or ()), *(lists.get("tablet") or ())) for x in unread(t)]
+    said = [x for t in (text, *(lists.get("next_time") or ()), *(lists.get("tablet") or ()), *(lists.get("outside") or ())) for x in unread(t)]
     chart = [a["substance"] for a in lists["allergies"] if cds.unread(a["substance"])]
     return [*({"id": f"cds:unread:said:{x.lower()[:40]}", "severity": "info", "message": f"An allergy was told that the drug checks could not read: \u201c{x}\u201d. Nothing was compared with it.", "source": f"today's words; {cds.RULES_VERSION}"} for x in dict.fromkeys(said) if not any(x.lower() in c.lower() for c in chart)),
             *({"id": f"cds:unread:chart:{x.lower().strip()[:40]}", "severity": "info", "message": f"The drug checks cannot read this entry of the allergy list: \u201c{x}\u201d. Nothing was compared with it.", "source": f"allergy list; {cds.RULES_VERSION}"} for x in dict.fromkeys(chart))]
 
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
-    """(allergies, problems) said today, in a note for the next visit that is still open (next_time.py), or typed by the patient at check-in and not looked at yet (tablet.py), and not covered by the chart, shaped like its records for cds.alerts.
+    """(allergies, problems) said today, in a note for the next visit that is still open (next_time.py), or typed by the patient at check-in or standing in a record from another practice and not looked at yet (tablet.py, outside_records.py), and not covered by the chart, shaped like its records for cds.alerts.
     Each note is read by itself, so that it can neither soften nor take back what was dictated, nor the other way round."""
     new, found = _not_on_chart(lists, text)
-    for words, where in [*((w, "in_note") for w in lists.get("next_time") or ()), *((w, "at_checkin") for w in lists.get("tablet") or ())]:
+    for words, where in [*((w, "in_note") for w in lists.get("next_time") or ()), *((w, "at_checkin") for w in lists.get("tablet") or ()), *((w, "in_record") for w in lists.get("outside") or ())]:
         more, ill = _not_on_chart(lists, words)
         for x in more + ill:
             x[where] = True
@@ -783,7 +783,7 @@ def as_read(a: dict) -> str:
 
 def names(lists: dict, text: str) -> dict:
     """What was said today and is not on the chart, for the page: {"allergies", "problems", "unread"}. The drug checks look for the first two; relatives' are left out."""
-    al, pr = ([x for x in found if not x.get("kin")] for found in not_on_chart({**lists, "next_time": [], "tablet": []}, text))
+    al, pr = ([x for x in found if not x.get("kin")] for found in not_on_chart({**lists, "next_time": [], "tablet": [], "outside": []}, text))
     return {"allergies": [as_read(a) for a in al], "problems": list(dict.fromkeys(p["description"] for p in pr)), "unread": list(dict.fromkeys(unread(text)))}
 
 
