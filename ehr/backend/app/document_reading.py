@@ -95,7 +95,8 @@ _REASON = re.compile(r"(?:^|\n|  )[ \t]*(?:reason(?: for (?:the )?(?:referral|vi
 _DIAGNOSIS = re.compile(r"(?:^|\n|  )[ \t]*(?:diagnos[ie]s|dx)" + _LINE, re.I)
 _DRUG = re.compile(r"(?:^|\n|  )[ \t]*(?:medication|drug|prescription|rx|medicine)(?: name)?" + _LINE, re.I)
 _FROM = re.compile(r"(?:^|\n|  )[ \t]*(?:referring (?:provider|physician|doctor|clinician)(?: name)?|referred by|from|requesting (?:provider|physician)|pharmacy(?: name)?|sincerely,?|signed(?: by)?|insurance company|health plan)" + _LINE, re.I)
-_DOCTOR = re.compile(r"(?P<t>dr\.? )?(?P<n>[A-Z][\w'’.-]*(?: [A-Z][\w'’.-]*){0,3})(?P<g>,? (?:M\.?D|D\.?O|O\.?D)\b\.?)?")
+_NAMES = r"[A-Z][\w'’.-]*(?: [A-Z][\w'’.-]*)"
+_DOCTOR = re.compile(rf"(?:[Dd][Rr]\.? (?P<n>{_NAMES}{{0,3}})|(?P<m>{_NAMES}{{0,3}}?),? (?:M\.?D|D\.?O|O\.?D)\b)")
 _PHONE = re.compile(r"(?:^|\n|  |\t)[ \t]*(?:patient(?:['’]?s)? (?:phone|tel(?:ephone)?|cell|mobile)|(?:home|cell|mobile) ?(?:phone|tel)?|best (?:phone|number))(?: number| no\.?)?[ \t]*:?[ \t]*(?P<v>\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4})(?!\d)", re.I)
 _SEX = re.compile(r"(?<![A-Za-z])(?:sex|gender)[ \t]*:[ \t]*(?P<v>female|male|f|m)(?![A-Za-z/])", re.I)
 _MEMBER = re.compile(r"(?<![A-Za-z])(?:member|policy|subscriber)(?: id)?(?: number| no\.?| #)?[ \t]*[:#][ \t]*(?P<v>(?=[A-Z0-9-]*\d)[A-Z0-9-]{5,20})(?![A-Z0-9])", re.I)
@@ -127,8 +128,8 @@ def doctor(text: str) -> str | None:
     """"Dr. Ada Lee": whoever is named as the sender and is surely a doctor."""
     for m in _FROM.finditer(text):
         v = m["v"].strip() or text[m.end():].lstrip("\n").split("\n", 1)[0].strip()
-        if (d := _DOCTOR.match(v)) and (d["t"] or d["g"]) and d["n"].lower() not in ("dr", "dr."):
-            return ("Dr. " + re.sub(r"^Dr\.? ", "", d["n"]).strip(" ,."))[:80]
+        if d := _DOCTOR.match(v):
+            return ("Dr. " + re.sub(r",? (?:M\.?D|D\.?O|O\.?D)\.?$", "", d["n"] or d["m"]).strip(" ,."))[:80]
     return None
 
 

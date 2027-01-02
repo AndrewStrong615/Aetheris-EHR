@@ -372,3 +372,8 @@ def test_the_papers_of_the_demo_are_read_as_the_server_reads_them():
     spec = importlib.util.spec_from_file_location("demo_papers_make", made / "make.py")
     spec.loader.exec_module(m := importlib.util.module_from_spec(spec))
     assert json.loads((made / "papers.json").read_text()) == json.loads(json.dumps(m.made()))
+
+
+@pytest.mark.parametrize("said, doctor", [("Dr. Ellen Sampleworth", "Dr. Ellen Sampleworth"), ("Dr. Ellen Sampleworth, OD", "Dr. Ellen Sampleworth"), ("Ellen Sample MD", "Dr. Ellen Sample"), ("Ellen Sample", None), ("Drew Carr", None)])
+def test_who_surely_is_a_doctor(said, doctor):
+    assert reading.doctor("Referring provider: " + said) == doctor

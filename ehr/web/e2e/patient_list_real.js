@@ -50,6 +50,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (['frontdesk', 'biller', 'admin'].includes(role)) { add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]); add(await g('/payment-plans/late'), 'a payment of a plan that did not come', () => ['A payment did not come']); }
     if (['frontdesk', 'admin', 'provider'].includes(role)) { const o = await g('/surgeries/open'), me = role === 'provider';
       add(o.rows.filter((x) => me ? x.surgeon === doc && x.planned_on && x.planned_on <= o.today : !x.planned_on), me ? 'an operation of today, or one whose note is missing' : 'an operation without a day', (x) => [me ? x.planned_on < o.today ? 'Operative note missing:' : 'Operation today:' : 'Operation to book:', x.called]); }
+    if (['frontdesk', 'admin'].includes(role)) add((await g('/documents')).papers.map((d) => ({ ...d, patient_id: d.patient?.patient_id ?? '+' + d.document_id })), 'a paper that came in', () => ['1 page']);
     if (['frontdesk', 'admin'].includes(role)) add(await g('/desk/insurance'), 'a plan that is not active before the visit', () => ['Insurance not active for the visit on']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
@@ -104,7 +105,9 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (SHOTS) for (const r of ROLES) await pages[r].screenshot({ path: `${SHOTS}/list_${r}.png`, fullPage: true });
 
     // ---- L2: a day, step by step; Lea (four things already) is booked for today, too
-    const late = `${day(0)}T23:45:00Z`, A = await book(rita, late, 'pressure check'), B = await book(lea, late, 'follow-up'), C = await book(bo, late, 'dry eye'); await nobodyLost('L2 three bookings');
+    const late = `${day(0)}T23:45:00Z`, A = await book(rita, late, 'pressure check'), B = await book(lea, late, 'follow-up'), C = await book(bo, late, 'dry eye'); const sheet = (words) => execFileSync('python', ['-c', 'import sys; sys.path.insert(0, "tests"); from paper_maker import pdf; sys.stdout.buffer.write(pdf(sys.argv[1]))', words], { cwd: require('path').join(__dirname, '../../backend') });      // two papers came in: one that is surely Rita's, one about nobody
+    for (const words of [`LABORATORY REPORT\nPatient: Rita Rlist${tag}\nDate of birth: 05/14/1954`, `A word to everybody ${tag}`]) { const r = await fetch(WEB + '/api/documents', { method: 'POST', headers: { authorization: 'Bearer ' + T.frontdesk, 'content-type': 'application/pdf' }, body: sheet(words) }); if (r.status !== 201) throw new Error(await r.text()); }
+    await nobodyLost('L2 three bookings, two papers from outside');
     check(await group('frontdesk', rita) === 'day', 'booked: among the bookings of today');
     const R = (await api(`/appointments/${A}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter; await nobodyLost('one is checked in'); check(await group('provider', rita) === 'here' && await group('technician', rita) === 'here', 'here now, for the doctor and the technician'); check((await api('/missing-tests', { token: T.technician })).some((x) => x.patient_id === rita), 'with a test nobody has done for long, which the technician reads there');
     await api(`/encounters/${R.encounter_id}/findings`, { method: 'PUT', token: T.technician, body: { iop_od: 44, iop_os: 16 } }); await nobodyLost('a pressure of 44'); check(await group('provider', rita) === 'first', 'measured and urgent: on top');

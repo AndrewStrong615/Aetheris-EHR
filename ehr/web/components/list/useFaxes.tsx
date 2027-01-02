@@ -13,6 +13,7 @@ import { Say, type Item, type Source } from "./Rows";
 export function useFaxes(on: boolean, toBook: (recall_id: string) => unknown, filed: () => unknown): Source & { foot: React.ReactNode } {
   const [all, setAll] = useState<Papers | null>(null), [lost, setLost] = useState(""), [open, setOpen] = useState(""), [aside, setAside] = useState(false), [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null), [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null), file = useRef<HTMLInputElement>(null);
+  const [turn, setTurn] = useState(0);      // somebody added a paper: the list is laid out anew although its card stands open at once
   const load = () => api<Papers>("/documents").then((x) => { mine(); setAll(x); setLost(""); }).catch((x) => setLost(errText(x)));
   const mine = useLists("papers", (x) => { if (on) { setAll(x as unknown as Papers); setLost(""); } });
   useEffect(() => { if (on) void load(); }, []);      // eslint-disable-line react-hooks/exhaustive-deps
@@ -24,13 +25,13 @@ export function useFaxes(on: boolean, toBook: (recall_id: string) => unknown, fi
     if (!f || busy) return;
     setBusy(true); setMsg({ text: `Reading ${f.name}…`, cls: "" }); setUndo(null);
     try { const r = await api<{ status: string; was?: string; document_id?: string }>("/documents", { raw: f, type: f.type || "application/pdf" });
-      await load(); if (r.document_id && r.was !== "filed") setOpen(r.document_id);
+      await load(); if (r.document_id && r.was !== "filed") { setOpen(r.document_id); setTurn((n) => n + 1); }
       setMsg(r.status === "waiting" ? null : { text: r.was === "filed" ? "This very paper is on a chart already, so it was not added again." : "This very paper waits on the list already.", cls: "warn" }); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy(false); if (file.current) file.current.value = "";
   };
   const papers = all?.papers ?? [];
-  return {
+  return { turn,
     items: papers.map((d): Item => { const it = open === d.document_id, hot = urgent(d), who = d.patient ?? d.who;
       return { key: `paper ${d.document_id}`, pid: d.patient?.patient_id ?? null, p: d.patient, name: d.who ? `“${d.who.first_name} ${d.who.last_name}”` : "No patient’s name", testid: "paper-row", group: hot ? "first" : d.patient ? "away" : "none", rank: 0, at: d.received_at,
         what: d.kind === "referral" ? "referral to file" : "paper to file", hot,

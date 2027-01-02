@@ -74,7 +74,7 @@ function List() {
   useEffect(() => { reached.current ||= come.current && met.current; });      // it stands on the page, not only in an answer; brought into sight once, never again when a list is read anew
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
-  const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${day}`, [shown, show] = useState(0);
+  const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${faxes.turn} ${day}`, [shown, show] = useState(0);
   const last = useRef<{ view: string; rows: Row<Item>[] } | null>(null), was = last.current, here = `${view} ${shown}`;
   let rows: Row<Item>[], fresh: Item[] = [];
   if (busy && come.current && was?.view === here) ({ rows, fresh } = hold(was.rows, all, (a, b) => ({ ...b, next: a.next })));
