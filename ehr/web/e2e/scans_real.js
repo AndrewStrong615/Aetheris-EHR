@@ -207,6 +207,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   // another window made the note again: this window's words are refused by the server
   await api(`/encounters/${E7}/process`, { token: prov, body: { transcript: 'OCT macula left eye cystoid edema. Assessment: wet AMD OS.' } });
   await save(page).click(); await card(page, zL).getByText('says something else about this scan now').waitFor();
+  await page.waitForFunction((x) => document.querySelector(`[data-study="${x}"] textarea`)?.value === '', zL);      // the box is emptied when the newer words have come, a moment after the message
   check(!reads([zL])[zL] && await box(page, zL).inputValue() === '', 'made again in another window: refused, nothing recorded, and the old words are gone');
   await box(page, zL).fill('typed');
   await again('OCT macula left eye dry. Assessment: wet AMD OS.');      // that note is another window's: it is looked at first, never replaced unseen

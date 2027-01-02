@@ -1,7 +1,7 @@
 "use client";
 // The bookings of one day as entries of the patient list, and the form that books, moves and checks in: the front desk's work. Check-in runs the insurance check and opens the visit for
 // the technician in one step. A doctor or technician sees it only when they ask for it (`on`).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clock } from "@/lib/time";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { handed, HANDED } from "@/lib/assistant/handover";
@@ -10,18 +10,21 @@ import { askBeforeLeaving } from "@/lib/keys";
 import { usd } from "@/components/Account";
 import { money } from "@/components/CheckOut";
 import { Receipt, usePaper } from "@/components/Paper";
-import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
-import { clinicClosed, closedDay, doctorAway, type Hours } from "@/lib/hours";
+import { alsoThen, BookingTime, canBook, dayWords, slotBody, ymd, type Doctor, type Slot } from "@/components/BookingTime";
+import { clinicClosed, closedDay, doctorAway, visitMinutes, type Hours } from "@/lib/hours";
 import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
+import { WeekCalendar, weekWords } from "@/components/WeekCalendar";
+import { aboutOf, kindOf, lasting } from "@/lib/visitTypes";
 import { TryAgain } from "@/components/TryAgain";
 import { InSight, nameOf, type Act, type Item, type Source, Say } from "./Rows";
 import { TOLD } from "./useFollowUps";
 
+const WEEK = "aetheris_week";      // on this device: the week stands above the list
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
 
 /** desk: whose work this is; then what is over goes to the end of the list. booked: something was booked, the follow-ups are read again. */
-export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean) => void; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
+export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean) => void; openWeek: () => void; weekly: ReactNode; to?: { key: string; n: number }; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
   const [date, setDate] = useState(local().slice(0, 10));
   const [got, setGot] = useState<{ day: string; rows: any[] }>({ day: "", rows: [] });
   const rows = got.day === date ? got.rows : [];   // never one day's list under another date
@@ -43,6 +46,9 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
   const [hours, setHours] = useState<Hours | null>(null);
+  const [week, setWeek] = useState(() => localStorage.getItem(WEEK) === "1"), [place, setPlace] = useState(""), [to, setTo] = useState<{ key: string; n: number; day: string }>();   // the week stands above the list. place: a time pressed there, before the patient is chosen. to: a booking pressed there, its row below is brought into sight
+  useEffect(() => { if (to && to.day !== date) setTo(undefined); }, [date]);      // another day was chosen: coming back later must not jump there again
+  const see = (w: boolean) => { localStorage.setItem(WEEK, w ? "1" : "0"); setWeek(w); };
   const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) { setGot({ day, rows: r }); setLost(""); } })
     .catch((x) => { if (n === asked.current && !background) setLost(errText(x)); });
   useEffect(() => {
@@ -94,8 +100,8 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     const b = booking!, starts_at = new Date(b.at).toISOString(), provider_id = b.provider;
     setBusy(true);
     try {
-      const r: any = b.move ? await api(`/appointments/${b.move}/move`, { body: { starts_at, provider_id } })
-        : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, provider_id, starts_at, reason: b.reason || undefined, ...(eye.current && { eye_problem: true }), ...(b.call && { call_task: b.call.task }) } });
+      const r: any = b.move ? await api(`/appointments/${b.move}/move`, { body: slotBody(b, b.reason) })
+        : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, ...slotBody(b, b.reason, b.p.fresh), reason: b.reason || undefined, ...(eye.current && { eye_problem: true }), ...(b.call && { call_task: b.call.task }) } });
       if (r?.appointment_id) { const t = local(new Date(starts_at)); booked(b.p.patient_id, r.appointment_id, t.slice(0, 10), t.slice(11, 16)); }      // "no, Friday": this very booking is meant, as it was saved
       setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.called ? " The doctors see it now: tell one yourself as well if nobody answers within a few minutes." : eye.current && !b.move ? " The doctors have these words already." : ""}${b.call ? " The task to call them is closed." : ""}${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length || r.unusual ? "warn" : "ok" });
       if (doctor && doctor !== provider_id) setDoctor(provider_id);   // the row just made is never hidden
@@ -108,14 +114,17 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   // the doctor whose day is shown, else the patient's own, else the only one there is; one who has left the clinic is never filled in
   const own = (p: Patient, moving = false) => (moving ? [p.provider_id] : [doctor, p.provider_id, providers.length === 1 ? providers[0].user_id : ""]).find((x) => x && providers.some((d) => d.user_id === x)) ?? "";
   // the day on screen (today when it is over)
-  const start = (p: Patient, more: Partial<NonNullable<typeof booking>> = {}) => { setMsg(null); change({ p, at: `${date > ymd(new Date()) ? date : ymd(new Date())}T09:00`, auto: "looking", reason: "", provider: own(p), ...more }); };
+  const start = (p: Patient, more: Partial<NonNullable<typeof booking>> = {}) => { setMsg(null); setPlace(""); change({ p, at: `${date > ymd(new Date()) ? date : ymd(new Date())}T09:00`, auto: "looking", reason: "", provider: own(p), ...(place && { at: place, auto: undefined }), ...more }); };
   const form = useRef(""); form.current = booking && !booking.move && !busy && booking.reason.trim() && booking.reason.trim() !== booking.call?.said ? `The booking of ${booking.p.first_name} ${booking.p.last_name} is not saved yet. Leave anyway?` : "";
   useEffect(() => askBeforeLeaving(() => form.current), []);
-  const close = () => { setBooking(null); setAdding(false); setSecond(null); };
+  const close = () => { setBooking(null); setPlace(""); setAdding(false); setSecond(null); };
   const change = (b: typeof booking) => { setBooking(b); setSecond(null); };
-  const edit = (x: Partial<NonNullable<typeof booking>>) => { setBooking((b) => b && { ...b, ...x }); setSecond(null); };
+  const edit = (x: Partial<NonNullable<typeof booking>>) => { setBooking((b) => b && (x.auto === "ours" && b.auto !== "looking" ? b /* the search for a free time answers after somebody has pressed one in the week */ : { ...b, ...x })); setSecond(null); };
+  // an empty place of the week: the time of the form that is open, or a new booking. A booking dragged there: the form to move it, with that time
+  const at = (t: string) => { setMsg(null); setDate(t.slice(0, 10)); if (booking) return edit({ at: t, auto: undefined }); setAdding(true); setPlace(t); };
+  const drop = (a: any, t: string) => { if (adding && booking?.move !== a.appointment_id) return setMsg({ text: "Another booking is open above. Finish or close it first.", cls: "warn" }); if (!adding) move(a); edit({ at: t, auto: undefined }); setDate(t.slice(0, 10)); };
   // free: the day is closed or the doctor away, so the first free time after it is looked for
-  const move = (a: any, free = false) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id }); };
+  const move = (a: any, free = false) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id, kind: a.visit_type ?? undefined, sooner: a.sooner_since ? a.sooner_note ?? "" : undefined, was: a.sooner_since ? a.sooner_note ?? "" : null }); };
   async function checkIn(a: any, was?: boolean) {
     setSeen(null);
     try {
@@ -137,6 +146,11 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   async function mark(a: any, status: string) {
     try { await api(`/appointments/${a.appointment_id}/status`, { body: { status } }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     load(); again();
+  }
+
+  async function sooner(a: any, on: boolean) {
+    try { await api(`/appointments/${a.appointment_id}/sooner`, { body: { sooner: on ? "" : null } }); setMsg({ text: on ? `${a.first_name} ${a.last_name} is asked when an earlier time opens with ${a.provider}.` : `${a.first_name} ${a.last_name} does not wait for an earlier time any more.`, cls: "ok" }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    load();
   }
 
   // once the technician is done the code is hardly needed any more: then it stands in the row only when somebody asked for it
@@ -171,7 +185,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
       : mayTake && a.copay_due && a.status === "checked-in" && !seen ? { label: taking?.of === a.appointment_id ? "Close" : `Take ${money(a.copay_due)}`, aria: `Take the copay of ${who}, ${money(a.copay_due)}`, off: busy, open: taking?.of === a.appointment_id, run: () => { setTook(null); setTaking(taking?.of === a.appointment_id ? null : { of: a.appointment_id, id: crypto.randomUUID() }); } }
       : mayTake && !a.copay_due && a.copay_open && a.status === "checked-in" && !seen ? { label: `Copay ${money(a.copay_open)}`, aria: `Copay of ${who}, ${money(a.copay_open)}: the account is not at zero, look at it first`, run: () => go(`/patient?id=${a.patient_id}#account`) } : undefined;
     // someone who comes on another day is moved to today first, then checked in
-    const menu: Act[] = a.status === "scheduled" ? [...(a.days_away >= 0 ? [{ label: "Move", off: busy, run: () => move(a) }] : []), ...(a.days_away <= 0 ? [{ label: "No-show", run: () => mark(a, "no-show") }] : []), { label: "Cancel", run: () => mark(a, "cancelled") }]
+    const menu: Act[] = a.status === "scheduled" ? [...(a.days_away >= 0 ? [{ label: "Move", off: busy, run: () => move(a) }] : []), ...(a.days_away <= 0 ? [{ label: "No-show", run: () => mark(a, "no-show") }] : []), ...(a.days_away > 0 ? [a.sooner_since ? { label: "Stop asking for an earlier time", aria: `Stop asking ${who} about an earlier time`, run: () => sooner(a, false) } : { label: "Wants to come sooner", aria: `${who} wants to come sooner`, run: () => sooner(a, true) }] : []), { label: "Cancel", run: () => mark(a, "cancelled") }]
       : a.status === "checked-in" && !seen && !a.note_started ? [{ label: "Left", run: () => left(a) }] : out && !DEMO ? [{ label: "Print summary", aria: `Print summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }] : [];
     const t = a.status === "checked-in" && !seen ? a.tablet : null, told: any[] = a.tablet?.contact ?? [], mayTell = ["frontdesk", "admin", "technician"].includes(role() ?? "");
     if (mayTell && told.some((c) => c.key !== "insurance")) menu.unshift({ label: "Take over the new details", aria: `Take over the new details of ${who}`, run: () => takeOver(a, true) });
@@ -185,8 +199,9 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     return {
       key: `booking ${a.appointment_id}`, pid: a.patient_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
       what: `${a.status === "scheduled" ? "booked" : pill?.[0]} ${clock(a.starts_at)}${isToday ? "" : `, ${dayName}`}`,
-      line: <><span>{a.reason || "visit"}</span>
+      line: <><span>{aboutOf(a)}</span>
         {several && <span className="sub2">{a.provider}</span>}
+        {a.status === "scheduled" && a.days_away > 0 && a.sooner_since && <span className="sub2">Wants to come sooner{a.sooner_note && `: “${a.sooner_note}”`}</span>}
         {a.insurance_active === false && <span className="bad sub3">Insurance not active: ask for a new card or self-pay before the doctor sees them.</span>}
         {a.insurance_active && !over && a.status === "checked-in" && a.second_payer && <span className="sub2">Insurance active, then {a.second_payer}</span>}
         {mayTell && t?.code && !quiet && <span className="sub2" data-testid="tablet">{t.state === "waiting" ? "Tablet code" : "Filling in on the tablet, code"} <b className="code8">{t.code.slice(0, 4)} {t.code.slice(4)}</b>{DEMO && <> <a href={link(`/tablet?code=${t.code}`)} target="_blank" rel="noreferrer" aria-label={`Open the tablet of ${who}`}>open the tablet</a></>}</span>}
@@ -200,16 +215,20 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     };
   };
   const day1 = useRef<HTMLInputElement>(null);
-  const tools = <div className="daynav"><button className="arrow back" onClick={() => shift(-1)} aria-label="Previous day"><i className="tri" aria-hidden="true" /></button>
+  const tools = <div className="daynav"><button className="arrow back" onClick={() => shift(week ? -7 : -1)} aria-label={week ? "Previous week" : "Previous day"}><i className="tri" aria-hidden="true" /></button>
     {/* the day in words; the browser's own calendar opens on it */}
-    <label className="daypick" onClick={() => { try { day1.current?.showPicker(); } catch { /* an older browser: it can be typed */ } }}><span aria-hidden="true">{dayName}</span><input ref={day1} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" /></label>
-    <button className="arrow on" onClick={() => shift(1)} aria-label="Next day"><i className="tri" aria-hidden="true" /></button>
+    <label className="daypick" onClick={() => { try { day1.current?.showPicker(); } catch { /* an older browser: it can be typed */ } }}><span aria-hidden="true">{week && date ? weekWords(date) : dayName}</span><input ref={day1} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" /></label>
+    <button className="arrow on" onClick={() => shift(week ? 7 : 1)} aria-label={week ? "Next week" : "Next day"}><i className="tri" aria-hidden="true" /></button>
+    <span className="tray small" role="group" aria-label="Show">{[false, true].map((w) => <button key={String(w)} type="button" aria-pressed={week === w} onClick={() => see(w)}>{w ? "Week" : "Day"}</button>)}</span>
     {!isToday && <button className="word" onClick={() => setDate(ymd(new Date()))}>Today</button>}
     {(several || doctor) && <select className="bare" aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
       {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}</div>;
   const title = <span data-testid="day-title">{isToday ? "Today" : dayName}{got.day === date ? !shown.length && <span className="m"> · No appointments on this day{rows.length > 0 && " with this doctor"}</span> : !lost && <span className="m"> · Loading…</span>}
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
+    to, openWeek: () => { if (localStorage.getItem(WEEK) === null) setWeek(true); },
+    weekly: on && week && !!date && <WeekCalendar date={date} setDate={setDate} doctor={doctor} providers={providers} hours={hours} rev={got} placing={adding} onPlace={at} onMove={drop} onOpen={(a) => { setDate(local(new Date(a.starts_at)).slice(0, 10)); setTo((x) => ({ key: `booking ${a.appointment_id}`, n: (x?.n ?? 0) + 1, day: local(new Date(a.starts_at)).slice(0, 10) })); }}
+      picked={booking?.at && booking.auto !== "looking" ? { at: booking.at, minutes: visitMinutes(lasting(hours ?? { hours: null, closures: [] }, booking.kind ?? kindOf(booking.reason, booking.p.fresh)), booking.provider), id: booking.move } : place ? { at: place, minutes: 20 } : null} />,
     items: on ? shown.map(item) : [], rows, isToday, got, load: () => load(), adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy || !!taking, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
     add: <button disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,
     head: on && <>
@@ -223,11 +242,12 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
           <button className="mini" onClick={() => checkIn(seen.a, false)}>No, here for another visit</button><button className="link" onClick={() => setSeen(null)}>Cancel</button></div></div>}</InSight>
       {adding && (
         <div className="card">
+          {!booking && place && <p className="muted" style={{ marginTop: 0 }} data-testid="placed">{dayWords(place)}, {clock(place)}. Who is it for?</p>}
           {!booking ? <PatientPicker action="Book" onPick={(p) => start(p)} /> : (
             <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>
               <div className="grid">
-                <BookingTime key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} due={booking.move ? booking.p.due_on : undefined} limit={booking.move ? booking.p.late_after : undefined} roll={!booking.call?.today} autoFocus />
+                <BookingTime reason={booking.reason} fresh={booking.p.fresh} key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} due={booking.move ? booking.p.due_on : undefined} limit={booking.move ? booking.p.late_after : undefined} roll={!booking.call?.today} autoFocus />
                 <label>Reason<input value={booking.reason} disabled={!!booking.move} onChange={(e) => edit({ reason: e.target.value })} placeholder="e.g. glaucoma follow-up" /></label>
               </div>
               {second && <div className="callout" role="alert" style={{ marginTop: 14 }}><b>Already booked that day:</b>

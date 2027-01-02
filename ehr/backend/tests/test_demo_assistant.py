@@ -40,7 +40,7 @@ class Charts:
         for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by", "use_by"):
             if row.get(k) or k in self.columns[table] and k in ("provider_id", "created_by", "recorded_by"):
                 row[k] = self.doctor
-        row = {k: Jsonb(v) if isinstance(v, dict | list) else v for k, v in row.items() if k in self.columns[table]}
+        row = {k: v if k == "sooner_no" else Jsonb(v) if isinstance(v, dict | list) else v for k, v in row.items() if k in self.columns[table]}
         conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})", list(row.values()))
 
     def load(self, db):

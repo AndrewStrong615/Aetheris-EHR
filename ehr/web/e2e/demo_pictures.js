@@ -15,7 +15,7 @@ const errs = [];
     page.on('pageerror', (e) => errs.push('pageerror ' + e.message)); page.on('console', (m) => { if (m.type() === 'error') errs.push('console ' + m.text()); });
     page.on('response', (r) => { if (r.status() >= 400) errs.push('http ' + r.status() + ' ' + r.url()); }); page.on('dialog', (d) => d.accept());
     await page.goto(B + '/'); await page.fill('input[autocomplete=username]', role + '@demo.example'); await page.fill('input[type=password]', 'x'); await page.click('text=Continue');
-    await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !/\/Aetheris-EHR\/?$/.test(u.pathname)); await page.waitForLoadState('networkidle');
+    await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !/\/Aetheris-EHR\/?$/.test(u.pathname)); await page.waitForLoadState('networkidle', { timeout: 30000 });   // the note maker loads (10 MB): as long as in demo.js and demo_workspace.js
     return page;
   }
   const db = (page) => page.evaluate(() => JSON.parse(Object.entries(localStorage).find(([, v]) => v.startsWith('{') && v.includes('"scans"'))[1]));

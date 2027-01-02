@@ -3,10 +3,11 @@
 import { readFileSync } from 'node:fs';
 import { cannotBe, days, dayWith, nextOpen, oddTime, offers, places, plusDays, returnDay } from '../lib/hours.ts';
 
-const { clinics, odd, places: spots, returns, offers: choices, cannot } = JSON.parse(readFileSync(new URL('../../backend/tests/hours_cases.json', import.meta.url)));
+const { clinics, odd, takes, places: spots, returns, offers: choices, cannot } = JSON.parse(readFileSync(new URL('../../backend/tests/hours_cases.json', import.meta.url)));
 let n = 0;
 const is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) { console.error(`FAILED: ${what} -> ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); process.exit(1); } n++; };
 for (const [c, at, who, want] of odd) is(`${c} ${at} ${who}`, oddTime(clinics[c], at, who), want);
+for (const [c, at, who, n, want] of takes) is(`${c} ${at} ${who} ${n} minutes`, oddTime({ ...clinics[c], takes: n }, at, who), want);
 for (const [c, day, who, count, first, last] of spots) { const p = places(clinics[c], day, who); is(`places ${c} ${day} ${who}`, [p.length, p[0]?.slice(11) ?? null, p.at(-1)?.slice(11) ?? null], [count, first, last]); for (const at of p) is(`place ${at}`, oddTime(clinics[c], at, who), ''); }
 for (const [c, due, first, who, limit, want] of returns) is(`return ${c} ${due} from ${first} ${who}`, returnDay(clinics[c], due, first, who, limit), want);
 for (const [c, due, first, who, limit, want] of choices) is(`offers ${c} ${due} from ${first} ${who}`, offers(clinics[c], due, first, who, ['D1', 'D2', 'D3'], limit).map((x) => [x.day, x.provider]), want);

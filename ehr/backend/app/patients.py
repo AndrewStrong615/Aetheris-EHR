@@ -456,5 +456,5 @@ def also_then(conn, appointment: dict) -> list[dict]:
     return audit.read(conn, "patients", conn.execute(
         "SELECT p.patient_id, p.first_name, p.last_name, a.starts_at FROM appointments a JOIN patients p USING (patient_id, clinic_id) WHERE a.provider_id = %(provider_id)s "
         "AND a.appointment_id <> %(appointment_id)s AND a.status NOT IN ('cancelled', 'no-show', 'left') "
-        "AND a.starts_at > %(starts_at)s::timestamptz - make_interval(mins => %(minutes)s) AND a.starts_at < %(starts_at)s::timestamptz + make_interval(mins => %(minutes)s) ORDER BY a.starts_at",
-        {**appointment, "minutes": hours.minutes(hours.load(conn), appointment["provider_id"])}).fetchall(), "patient_id")
+        "AND a.starts_at + make_interval(mins => coalesce(a.minutes, %(usual)s)) > %(starts_at)s::timestamptz AND a.starts_at < %(starts_at)s::timestamptz + make_interval(mins => coalesce(%(minutes)s, %(usual)s)) ORDER BY a.starts_at",
+        {**appointment, "usual": hours.minutes(hours.load(conn), appointment["provider_id"])}).fetchall(), "patient_id")
