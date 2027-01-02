@@ -3,7 +3,7 @@
 // Nobody sees or sets another person's password: adding and resetting give a one-time code to hand over in person. Every rule is
 // the server's (app/staff.py, migration 042); what gives access asks for the administrator's own 6-digit code when the last one is
 // over 15 minutes old (the server answers 428), and then carries on where it was.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { askBeforeLeaving } from "@/lib/keys";
 import { api, claim, errText, link, type Role } from "@/lib/api";
 import { Msg, ROLE_NAME, Shell } from "@/components/Shell";
@@ -25,7 +25,7 @@ export default function Staff() {
   const [ask, setAsk] = useState<((ok: boolean) => void) | null>(null);   // the 6-digit question, while one is waiting
   const load = () => api<any[]>("/users").then((x) => { setRows(x); setLost(""); }).catch((x) => { setRows(null); setLost(errText(x)); });
   useEffect(() => void load(), []);
-  useEffect(() => { if (issued) return askBeforeLeaving(() => "The one-time code is not shown again. Leave without it?") as () => void; }, [issued]);
+  useLayoutEffect(() => { if (issued) return askBeforeLeaving(() => "The one-time code is not shown again. Leave without it?") as () => void; }, [issued]);   // together with the code: an effect after painting left a moment without the question
 
   // Send it; if the server first wants to know that it is really the administrator, ask and send the same thing once more.
   const send = async (path: string, body?: unknown, method = "POST") => {
