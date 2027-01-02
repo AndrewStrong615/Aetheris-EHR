@@ -2892,6 +2892,7 @@ from . import lens_plan_routes  # noqa: E402,F401   # The lens chosen for a cata
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import waiting  # noqa: E402   # The week at a glance, and the waiting list (migration 075): /appointments/week, /waiting, /appointments/{id}/sooner, /freed-times/{id}
+from . import reminders  # noqa: E402,F401   # Texts before a visit and what patients answer (migration 080, test sender only): /texts, /patients/{id}/texts, /clinic/reminders
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import papers  # noqa: E402   # Notes for work or school, facts for the insurer (migration 061): GET /papers/{id}, POST .../told, .../given
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details

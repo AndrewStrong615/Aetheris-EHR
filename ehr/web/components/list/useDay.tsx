@@ -24,13 +24,13 @@ const WEEK = "aetheris_week";      // on this device: the week stands above the 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
 
 /** desk: whose work this is; then what is over goes to the end of the list. booked: something was booked, the follow-ups are read again. */
-export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean) => void; openWeek: () => void; weekly: ReactNode; to?: { key: string; n: number }; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
+export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean, text?: { id: string; said: string }) => void; openWeek: () => void; weekly: ReactNode; to?: { key: string; n: number }; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
   const [date, setDate] = useState(local().slice(0, 10));
   const [got, setGot] = useState<{ day: string; rows: any[] }>({ day: "", rows: [] });
   const rows = got.day === date ? got.rows : [];   // never one day's list under another date
   const [providers, setProviders] = useState<Doctor[]>([]);
   const [doctor, setDoctor] = useState("");   // whose day is shown; "" = everybody's
-  const [booking, setBooking] = useState<Slot & { p: Patient; reason: string; move?: string; call?: { task: string; said: string; today: boolean } } | null>(null);   // move: the appointment that gets another time; call: from the task "Call the patient: come today", which the booking ends
+  const [booking, setBooking] = useState<Slot & { p: Patient; reason: string; move?: string; call?: { task: string; said: string; today: boolean }; text?: { id: string; said: string } } | null>(null);   // text: what the patient wrote, dealt with once the booking has moved; move: the appointment that gets another time; call: from the task "Call the patient: come today", which the booking ends
   const [second, setSecond] = useState<any[] | null>(null);   // the patient's other bookings that day: asked before a second one
   const [asking, setAsking] = useState<{ of: string; ask: boolean }>({ of: "", ask: false });   // may this reason of this patient (of) be a complaint nobody has a word for? The desk says so with one press
   const eye = useRef(false);   // what was pressed there
@@ -104,6 +104,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
         : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, ...slotBody(b, b.reason, b.p.fresh), reason: b.reason || undefined, ...(eye.current && { eye_problem: true }), ...(b.call && { call_task: b.call.task }) } });
       if (r?.appointment_id) { const t = local(new Date(starts_at)); booked(b.p.patient_id, r.appointment_id, t.slice(0, 10), t.slice(11, 16)); }      // "no, Friday": this very booking is meant, as it was saved
       setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.called ? " The doctors see it now: tell one yourself as well if nobody answers within a few minutes." : eye.current && !b.move ? " The doctors have these words already." : ""}${b.call ? " The task to call them is closed." : ""}${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length || r.unusual ? "warn" : "ok" });
+      if (b.text) await api(`/texts/${b.text.id}/over`, { body: { how: "dealt" } }).catch(() => {});      // no answer: the row stays, and a person closes it
       if (doctor && doctor !== provider_id) setDoctor(provider_id);   // the row just made is never hidden
       close(); setDate(b.at.slice(0, 10)); load(); again();
     } catch (x: any) {
@@ -124,7 +125,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const at = (t: string) => { setMsg(null); setDate(t.slice(0, 10)); if (booking) return edit({ at: t, auto: undefined }); setAdding(true); setPlace(t); };
   const drop = (a: any, t: string) => { if (adding && booking?.move !== a.appointment_id) return setMsg({ text: "Another booking is open above. Finish or close it first.", cls: "warn" }); if (!adding) move(a); edit({ at: t, auto: undefined }); setDate(t.slice(0, 10)); };
   // free: the day is closed or the doctor away, so the first free time after it is looked for
-  const move = (a: any, free = false) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id, kind: a.visit_type ?? undefined, sooner: a.sooner_since ? a.sooner_note ?? "" : undefined, was: a.sooner_since ? a.sooner_note ?? "" : null }); };
+  const move = (a: any, free = false, text?: { id: string; said: string }) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id, text, kind: a.visit_type ?? undefined, sooner: a.sooner_since ? a.sooner_note ?? "" : undefined, was: a.sooner_since ? a.sooner_note ?? "" : null }); };
   async function checkIn(a: any, was?: boolean) {
     setSeen(null);
     try {
@@ -194,7 +195,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     if (mayTell && quiet) menu.push({ label: "Tablet code", aria: `Tablet code for ${who}`, run: () => setCodeFor((x) => [...x, a.encounter_id]) });
     if (mayTell && t && !a.note_started && t.state !== "waiting") menu.push({ label: t.state === "none" ? "Ask on the tablet" : "New tablet code", aria: `Tablet code for ${who}`, run: () => tabletCode(a) });
     // beside "Check in" nobody needs to read "not here yet"
-    const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? ["booked"] : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
+    const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? (a.confirmed_at ? ["confirmed", "ok"] : ["booked"]) : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
       : seen ? [out ? "seen" : "ready to leave", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
     return {
       key: `booking ${a.appointment_id}`, pid: a.patient_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
@@ -245,7 +246,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
           {!booking && place && <p className="muted" style={{ marginTop: 0 }} data-testid="placed">{dayWords(place)}, {clock(place)}. Who is it for?</p>}
           {!booking ? <PatientPicker action="Book" onPick={(p) => start(p)} /> : (
             <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-              <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>
+              <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>{booking.text && <p className="muted sm">Wrote: “{booking.text.said}”</p>}
               <div className="grid">
                 <BookingTime reason={booking.reason} fresh={booking.p.fresh} key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} due={booking.move ? booking.p.due_on : undefined} limit={booking.move ? booking.p.late_after : undefined} roll={!booking.call?.today} autoFocus />
                 <label>Reason<input value={booking.reason} disabled={!!booking.move} onChange={(e) => edit({ reason: e.target.value })} placeholder="e.g. glaucoma follow-up" /></label>

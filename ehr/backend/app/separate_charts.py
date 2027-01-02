@@ -202,6 +202,8 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
     for x in since("patient_calls", "call_id"):
         clinical.append(f"Phone call of {_on(conn, x['taken_at'])} (\u201c{x['said']}\u201d): stands on {{kept}}.")
         desk.append(clinical[-1])
+    for x in since("patient_texts", "text_id", "way = 'in'"):
+        desk.append(f"Text message of {_on(conn, x['at'])} (\u201c{x['body']}\u201d): stands on {{kept}}.")
     for x in next_time.separated(conn, (kept, other), at):
         clinical.append(f"Note for the next visit (\u201c{x['words']}\u201d) was ticked off or put off while the charts were one: it stands on {where[x['patient_id']]} again.")
     for x in conn.execute("SELECT * FROM next_time_notes WHERE encounter_id = ANY(%s) AND end_kind IS DISTINCT FROM 'taken back' ORDER BY written_at", ([v["encounter_id"] for v in doubtful],)).fetchall():

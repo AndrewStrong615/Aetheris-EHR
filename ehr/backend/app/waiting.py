@@ -100,7 +100,7 @@ class GiveIn(BaseModel):
 def week(day: dt.date = Query(ge=dt.date(2000, 1, 1), le=dt.date(2100, 1, 1)), user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Every booking of the week (Sunday to Saturday, as the calendar on the wall) of this day: as much as a calendar needs, and the form to move one that is dragged."""
     first = day - dt.timedelta(days=day.isoweekday() % 7)
-    rows = conn.execute(f"SELECT a.appointment_id, a.patient_id, a.provider_id, a.starts_at, a.minutes, a.visit_type, a.reason, a.status, a.sooner_since, a.sooner_note, a.recall_id, {RETURN_OF}, e.status AS visit_status, "
+    rows = conn.execute(f"SELECT a.appointment_id, a.patient_id, a.provider_id, a.starts_at, a.minutes, a.visit_type, a.reason, a.status, a.confirmed_at, a.sooner_since, a.sooner_note, a.recall_id, {RETURN_OF}, e.status AS visit_status, "
                         "p.first_name, p.last_name, u.full_name AS provider FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
                         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id WHERE a.starts_at >= %s::date AND a.starts_at < %s::date ORDER BY a.starts_at, a.appointment_id",
                         (first, first + dt.timedelta(days=7))).fetchall()
