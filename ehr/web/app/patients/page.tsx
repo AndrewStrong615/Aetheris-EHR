@@ -79,11 +79,12 @@ function List() {
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
   const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${faxes.turn} ${day}`, [shown, show] = useState(0);
-  const last = useRef<{ view: string; rows: Row<Item>[] } | null>(null), was = last.current, here = `${view} ${shown}`;
+  const last = useRef<{ view: string; rows: Row<Item>[]; lost: boolean } | null>(null), was = last.current, here = `${view} ${shown}`;
   let rows: Row<Item>[], fresh: Item[] = [];
-  if (busy && come.current && was?.view === here) ({ rows, fresh } = hold(was.rows, all, (a, b) => ({ ...b, next: a.next })));
+  // what did not load at first and is here now, after "Try again", was asked for: it is shown, not announced
+  if (busy && come.current && was?.view === here && !(was.lost && !lost)) ({ rows, fresh } = hold(was.rows, all, (a, b) => ({ ...b, next: a.next })));
   else rows = arrange(all);
-  if (come.current) last.current = { view: here, rows };
+  if (come.current) last.current = { view: here, rows, lost };
   const hot = fresh.find((x) => x.group === "first" && x.p?.last_name);
 
   // ---------- a press right after something moved was meant for what stood there before

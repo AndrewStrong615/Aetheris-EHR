@@ -77,6 +77,7 @@ const shot = async (p, name, fullPage) => { if (SHOTS) { fs.mkdirSync(SHOTS, { r
   await page.emulateMedia({ media: 'print' }); const sheet = page.getByTestId('lab-sheet'); await sheet.waitFor(); const on = (await sheet.innerText()).replace(/\s+/g, ' ');
   check(/-2\.25 -0\.50 090 none \+2\.00 31\.0 mm 18\.0 mm/.test(on) && /-3\.00 none none none \+2\.00 30\.5 mm/.test(on) && /Madeup Harbor tortoise \(enclosed\)/.test(on) && /Progressive/.test(on), 'the sheet for the lab holds every number: ' + on.slice(0, 400)); await shot(page, 'glasses_sheet'); await page.emulateMedia({ media: null });
   const pair = page.getByTestId('pair').filter({ hasText: 'Ines' }); await pair.waitFor();
+  const state = (is) => page.locator(`[data-testid=pair][data-state=${is}]`).filter({ hasText: 'Ines' }).waitFor();      // the list is read anew after the words of the press
   const left = async () => (await api('/frames', { token: desk }))[0].left; check(await left() === 1, 'the frame is off the shelf');
 
   // ---- 4. the lenses come: exchanged, then right
@@ -85,13 +86,13 @@ const shot = async (p, name, fullPage) => { if (SHOTS) { fs.mkdirSync(SHOTS, { r
   check((await pair.getAttribute('data-state')) === 'lab' && await pair.getByRole('button', { name: 'Keep them all the same' }).count() === 0, 'exchanged lenses are not filed as here, and nobody can keep them');
   await pair.getByLabel(/What is done about it/).fill('the lab swaps them'); await pair.getByRole('button', { name: 'Send them back' }).click(); await page.getByText('goes back to the lab').waitFor(); await page.waitForTimeout(750);
   await pair.getByRole('button', { name: /^They came/ }).click(); await pair.getByLabel(/^Right lens reads/).fill('-2.28 -0.50 x 92 add 2.00'); await pair.getByLabel(/^Left lens reads/).fill('-3.02 add 2.00'); await pair.getByRole('button', { name: 'Compare and save' }).click();
-  await page.getByText('can be told').waitFor(); check((await pair.getAttribute('data-state')) === 'came', 'lenses within the tolerance are here');
+  await page.getByText('can be told').waitFor(); await state('came'); check(true, 'lenses within the tolerance are here');
 
   // ---- 5. the patient list says so, one press each
   await page.goto(`${WEB}/patients`); const row = page.locator('[data-testid=glasses-row]').filter({ hasText: 'Ines' }); await row.waitFor(); await shot(page, 'glasses_list');
   check(/They are here\. Tell the patient\./.test(await row.innerText()) && /555-0177/.test(await row.innerText()), 'the patient list names them, with the phone number');
   await page.waitForTimeout(750); await row.getByRole('button', { name: /^Told them/ }).click(); await row.waitFor({ state: 'detached' }); check(/1 pair on the way or ready/.test(await page.getByTestId('glasses-foot').innerText()), 'told: off the list, one line leads to the shop');
-  await page.goto(`${WEB}/glasses`); await pair.getByRole('button', { name: /^Picked up/ }).click(); await page.getByText('picked up by').waitFor(); await page.getByText('Finished: 1').click(); check((await pair.getAttribute('data-state')) === 'picked', 'picked up: finished');
+  await page.goto(`${WEB}/glasses`); await pair.getByRole('button', { name: /^Picked up/ }).click(); await page.getByText('picked up by').waitFor(); await page.getByText('Finished: 1').click(); await state('picked'); check(true, 'picked up: finished');
 
   // ---- 6. the doctor corrects a prescription while the glasses are made
   await page.goto(`${WEB}/glasses?for=${B.patient_id}`); await form.waitFor(); for (const b of ['Distance', 'Polycarbonate']) await form.getByRole('button', { name: b, exact: true }).click();
