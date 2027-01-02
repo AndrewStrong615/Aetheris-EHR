@@ -21,7 +21,7 @@ export function SignScans(props: ReadsProps) {
     const live = rows.find((x) => x.key === was.key), r = live ?? was, words = options.length ? choice[r.key] ?? "" : was.text, now = studies.find((s: any) => s.study_id === r.key);
     const changed = !!live && (live.moved || (options.length ? !!words && !live.chips.some((c) => c.text === words) : live.text !== was.text));
     return { ...r, options, prior, from, words, changed, gone: !live, read: !live && (readHere(r.key) || now?.read_status === "current" && now.interpretation === words.trim()),
-      can: !!live && !changed && !r.viewer && !!words.trim(), left: out.includes(r.key), none: !options.length && !words.trim() };
+      can: !!live && !changed && !r.viewer && !r.alone && !!words.trim(), left: out.includes(r.key), none: !options.length && !words.trim() };
   });
   const mine = list.filter((r) => r.can && !r.left), ready = mine.filter((r) => r.shown), open = list.filter((r) => !r.gone).length, wait = ready.length < mine.length, off = busy || !mine.length || wait;
   const chosen = list.filter((r) => r.options.length && r.words && !r.gone);

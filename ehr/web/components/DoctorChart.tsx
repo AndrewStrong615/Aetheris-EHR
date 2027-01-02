@@ -117,7 +117,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         {rows.length === 0 && <p className="muted">Nothing yet.</p>}
         {rows.map((r) => <div key={r.key} className="visit">{r.href ? <a href={r.href} aria-label={r.say}>{dateWords(r.at)}</a> : <span>{dateWords(r.at)}</span>}<div>{r.body}</div></div>)}</section>
     </div></div>
-    <details className="fold" data-testid="fold-images"><summary>Images: show, compare, add or remove</summary><ImagingPanel pid={id} changed={load} canUpload canRemove heldElsewhere /></details>
+    <details className="fold" data-testid="fold-images"><summary>{DEMO ? "Images: show and compare" : "Images: show, compare, add or remove"}</summary><ImagingPanel pid={id} changed={load} canUpload canRemove heldElsewhere /></details>
     {children}</>
   );
 }

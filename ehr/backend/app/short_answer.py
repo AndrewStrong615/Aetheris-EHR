@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-from . import cds, kinds, look_up, over_time, pressure, story, told_meds, worked_out
+from . import cds, dicom, kinds, look_up, over_time, pressure, story, told_meds, worked_out
 from .look_up import _day, _on
 
 I = re.I
@@ -807,6 +807,8 @@ def _scan(q: _Q, c: _Chart, out: dict):
                            (r"(?:visual )?fields?(?: tests?)?|hvfs?|vfs?", ("visual_field",)), (r"(?:fundus |retinal )?(?:photos?|pictures?)", ("fundus_photo",))) if q.only(x[0], "last latest first most recent compare taken take scan scans two number stored previous")), None)
     if not m or q.dated:
         return None
+    if m[1] == ("fundus_photo",) and any(s["kind"] in dicom.MORE for s in c.rows["imaging"]):
+        return None                          # "the last photo" may be one of the other kinds of pictures
     by: dict = {}
     for s in c.rows["imaging"]:
         if s["kind"] in m[1] and not s.get("no_images_left"):

@@ -25,11 +25,16 @@ import unicodedata
 from . import visual_field
 
 SUPPORTED = {"OP": "ophthalmic photography", "OPT": "ophthalmic tomography (OCT)", "OPV": "visual field",
-             "OPM": "ophthalmic mapping", "XC": "external camera photo", "OT": "other", "SC": "secondary capture"}
+             "OPM": "ophthalmic mapping", "US": "ultrasound", "XC": "external camera photo", "OT": "other", "SC": "secondary capture"}
 # A study's declared type and the modalities its files may have (an OCT study also holds its OP reference image).
 KIND_MODALITIES = {"fundus_photo": {"OP", "XC", "SC", "OT"}, "oct_macula": {"OPT", "OP", "SC", "OT"},
                    "oct_nerve": {"OPT", "OP", "SC", "OT"}, "visual_field": {"OPV", "OPM", "SC", "OT"},
-                   "outside_report": set()}
+                   "outside_report": set(),
+                   # only a person files a picture as one of these: no rule here knows from a file that it is one (machine_pictures.kind_of)
+                   "autofluorescence": {"OP", "SC", "OT"}, "angiography": {"OP", "OPT", "SC", "OT"}, "front_photo": {"OP", "XC", "SC", "OT"},
+                   "topography": {"OPM", "OP", "SC", "OT"}, "ultrasound": {"US", "SC", "OT"}}
+MORE = {"autofluorescence": "Autofluorescence photo", "angiography": "Angiography", "front_photo": "Photo of the front of the eye", "topography": "Corneal topography", "ultrasound": "Ultrasound of the eye"}
+OF_THE_RETINA = {"fundus_photo", "autofluorescence", "angiography"}      # each of them is a photo of the retina, for whoever says that there is none
 LATERALITY = {"R": "OD", "L": "OS", "B": "OU", "U": "unknown"}
 UID = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 MAX_PIXELS = 60_000_000          # decompression-bomb guard for photos and previews
@@ -240,6 +245,57 @@ def _dicom_preview(ds):
         return None, f"preview not available for this file ({type(exc).__name__})"
 
 
+def _spacing(item) -> list[float] | None:
+    """PixelSpacing of one item: [mm down, mm across] of one pixel."""
+    v = item.get("PixelSpacing") if item is not None else None
+    try:
+        v = [float(x) for x in v] if v is not None and not isinstance(v, str) and len(v) == 2 else None
+    except (TypeError, ValueError):
+        v = None
+    return v
+
+
+# The kinds of files (SOP classes) whose PixelSpacing is a size in the eye: photos of the eye with 8 or 16 bits, and the OCT. In every other kind it may be that of a screen, a printer or a detector.
+MEASURABLE = {"OP": {"1.2.840.10008.5.1.4.1.1.77.1.5.1", "1.2.840.10008.5.1.4.1.1.77.1.5.2"}, "OPT": {"1.2.840.10008.5.1.4.1.1.77.1.5.4"}}
+
+
+def _measures(group) -> list:
+    """The pixel measures of one functional group: [] when it has none; several are all given back, so that two that differ are noticed."""
+    return [m for m in (group.get("PixelMeasuresSequence") or [])] if group is not None else []
+
+
+def _scale(ds, modality) -> dict:
+    """How large one pixel of the SHOWN frame is, only when the file states it for certain: {"PixelSpacingMm": [down, across]}, or nothing at all.
+    A MEASUREMENT IN MILLIMETRES RESTS ON THIS. Only the machine's own OCT and its own photo of the retina count (MEASURABLE). In an OCT the depth is measured, while the size across is worked out for an average
+    eye, as both sizes of a photo are ("PixelSpacingNominal"): the viewer then says "about". A photo of the front of the eye, a screenshot, a report, a scan of a printout or a picture worked out from others has
+    no size, whatever number stands in it. Two places that do not say the same, a number that cannot be one (0, negative, not a number, 1 mm for one pixel), or a file without rows and columns: no size.
+    "PixelsNotSquare": a pixel is (or may be) longer than it is high, so that not even two lines on it can be compared."""
+    if "PixelData" not in ds or not ds.get("Rows") or not ds.get("Columns"):
+        return {}
+    frames = int(ds.get("NumberOfFrames", 1) or 1)
+    each, shared = ds.get("PerFrameFunctionalGroupsSequence"), ds.get("SharedFunctionalGroupsSequence") or []
+    shown = each[frames // 2] if each and len(each) == frames else None      # the frame of the preview
+    places = [p for p in (ds, *(m for g in shared for m in _measures(g)), *_measures(shown)) if "PixelSpacing" in p]
+    said = [_spacing(p) for p in places]
+    wrong = None in said or any(abs(v[k] - said[0][k]) > 0.01 * abs(said[0][k]) for v in said for k in (0, 1)) or not all(0.0005 <= x <= 0.2 for v in said for x in v)      # NaN fails the last test
+    # the shape of a pixel, in every way in which a file can say it
+    shapes, square = [_spacing(p) for p in places], True
+    for name in ("ImagerPixelSpacing", "NominalScannedPixelSpacing", "PixelAspectRatio"):
+        if name in ds:
+            shapes.append(_spacing({"PixelSpacing": ds.get(name)}))
+    for v in shapes:
+        square = square and v is not None and v[0] > 0 and v[1] > 0 and abs(v[0] / v[1] - 1) <= 0.01
+    odd = {} if square else {"PixelsNotSquare": True}
+    ratio = _spacing({"PixelSpacing": ds.get("PixelAspectRatio")}) if "PixelAspectRatio" in ds else None
+    own = not ({"DERIVED", "SECONDARY"} & {str(x).strip().upper() for x in (ds.get("ImageType") or [])[:2]}) and str(ds.get("BurnedInAnnotation") or "NO").strip().upper() == "NO" and not any(
+        name in ds for name in ("ConversionType", "ImagerPixelSpacing", "NominalScannedPixelSpacing"))
+    if not said or wrong or not own or str(ds.get("SOPClassUID")) not in MEASURABLE.get(modality, ()) or each and shown is None:
+        return odd
+    if "PixelAspectRatio" in ds and (not ratio or not ratio[1] or not said[0][0] or not abs(ratio[0] / ratio[1] * said[0][1] / said[0][0] - 1) <= 0.01):      # the same thing in another way
+        return odd
+    return {"PixelSpacingMm": said[0], **({"PixelSpacingNominal": True} if modality == "OP" else {}), **(odd if modality == "OP" else {})}
+
+
 def _inspect_dicom(data):
     import pydicom
     from pydicom.errors import InvalidDicomError
@@ -292,6 +348,10 @@ def _inspect_dicom(data):
                                    "Device", "AccessionNumber") if not meta.get(k)]
     if mea_lat:
         meta["MeasurementLaterality"] = mea_lat
+    try:
+        meta.update(_scale(ds, modality))
+    except Exception:      # a malformed scale is no scale: the picture is stored all the same
+        pass
     if not img_lat and not ser_lat and not mea_lat:
         meta["missing"].append("Laterality")
     born = _txt(ds.get("PatientBirthDate"))

@@ -10,7 +10,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tests.test_demo_engine import MILD, STORIES, WET, both, differences, draft, listed, new_visit, ok, plain, sign  # noqa: F401
+from tests.test_demo_engine import MILD, STORIES, WEB, WET, both, differences, draft, listed, new_visit, ok, plain, sign  # noqa: F401
 from tests.test_integrity import h  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 
@@ -24,6 +24,8 @@ ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", 
 ASK_ALL = ["problem=glaucoma", "problem=glaucoma&target=true", "problem=diabetes&untested=dilated&when=1 year", "untested=field&when=this year", "drug=latanoprost", "drug=beta blocker&unbooked=true", "drug=eylea", "allergy=sulfa", "above=20", "above=20&when=1 year", "given=injection&when=1 year",
            "given=injection&when=this year&count=true", "given=laser&when=3 years", "seen=true&when=last month&count=true", "seen=true&when=this year", "seen=true&when=1 year", "away=true&when=8 weeks", "away=true&unbooked=true", "unbooked=true", "referrals=true", "planned=cataract", "planned=surgery"]
 
+SCANS = json.loads((WEB / "demo_scans/scans.json").read_text())
+
 
 class Charts:
     """Rows as the demo keeps them, put into the demo's store and into Postgres."""
@@ -31,7 +33,7 @@ class Charts:
         self.env, (self.real, self.demo) = env, both
         with psycopg.connect(env["owner"]) as conn:
             self.clinic, self.doctor = conn.execute("SELECT clinic_id, user_id FROM users WHERE email = 'provider@demo.example'").fetchone()
-            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "billing_claims", "eligibility_checks", "patient_histories", "tablet_checkins")}
+            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "imaging_studies", "imaging_instances", "billing_claims", "eligibility_checks", "patient_histories", "tablet_checkins")}
 
     def put(self, conn, table, row, **more):
         row = {**row, **more, "clinic_id": self.clinic}
@@ -70,6 +72,9 @@ class Charts:
             for t in ("medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
                 for r in db[t]:
                     self.put(conn, t, r)
+            for x in db.get("scans", ()):      # the demo's made-up pictures
+                self.put(conn, "imaging_studies", {**x, "image_revision": 1, "provenance": {}, "modality": "OP", "reviewed_by": x["reviewed_at"] and self.doctor})
+                self.put(conn, "imaging_instances", {"instance_id": x["instance_id"], "study_id": x["study_id"], "laterality": x["eye"], "status": "stored", "format": "dicom", "content_type": "application/dicom", "size_bytes": 1, "sha256": "0" * 64, "object_key": x["instance_id"], "laterality_source": "file", "identity_check": "match", "created_by": self.doctor, "metadata": {"VisualField": SCANS[x["file"]]["words"]} if "words" in SCANS[x["file"]] else {}})
             for h in db.get("histories", ()):
                 self.put(conn, "patient_histories", h)
             for t in db.get("tablets", ()):      # what a patient typed at check-in and nobody has looked at
@@ -115,9 +120,16 @@ def notes_of(a, eid, say):
     return {"transcript": say, **{k: n[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}}
 
 
+def own_patients(charts):
+    """The demo as a visitor finds it, in both places."""
+    if not hasattr(charts, "own"):
+        ok(charts.demo("provider", "GET", "/encounters"))      # the first visit fills it
+        charts.own = charts.load(ok(charts.demo("store", "GET", "")))
+    return charts.own
+
+
 def test_the_demos_own_patients(charts):
-    ok(charts.demo("provider", "GET", "/encounters"))      # the first visit fills it
-    db = charts.load(ok(charts.demo("store", "GET", "")))
+    db = own_patients(charts)
     told, missing = {}, {}
     for e in db["encounters"]:
         if e["status"] not in ("queued", "in-progress"):
@@ -151,7 +163,7 @@ def test_the_demos_own_patients(charts):
     # (a year back, not "this year": in the first days of January nobody has been here yet this year)
     assert named["problem=glaucoma"] > 1 and named["drug=latanoprost"] > 1 and named["seen=true&when=1 year"] + named["away=true&when=8 weeks"] > 1, named
     # the tests missing for long, as the technician reads them: on the intake page, and on their list for everybody who still waits for them
-    assert missing["Nora"][0] == "OCT of the macula or visual field: none stored or billed here" and missing["Ada"] == ["Visual field: none stored or billed here"] and missing["Omar"] == [], missing
+    assert missing["Nora"][0] == "OCT of the macula or visual field: none stored or billed here" and missing["Ada"][0].startswith("Visual field: the last one here is of ") and missing["Omar"] == [], missing      # (her old fields are among the demo's pictures)
     real, demo = (plain([x for x in ok(a("technician", "GET", "/missing-tests")) if x["patient_id"] in charts.ids]) for a in (charts.real, charts.demo))
     assert real == demo and [[t["text"] for t in x["tests"]] for x in real] == [["Exam or photo of the retina: none stored or billed here"]], real      # Dev, who waits for the technician: what a visitor of the demo sees
     lines, facts = told["Nora"]      # the patient made for it: what a visitor is told to try has to work
@@ -183,12 +195,55 @@ def earlier(charts, a, pid, days=40):
         conn.execute("SET session_replication_role = replica")
         for t in charts.columns:
             when = [c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s AND data_type IN ('date', 'timestamp with time zone') AND column_name <> 'dob'", (t,))]
-            whose = "patient_id = %(p)s" if "patient_id" in charts.columns[t] else "encounter_id IN (SELECT encounter_id FROM encounters WHERE patient_id = %(p)s)"
+            whose = "patient_id = %(p)s" if "patient_id" in charts.columns[t] else "study_id IN (SELECT study_id FROM imaging_studies WHERE patient_id = %(p)s)" if t == "imaging_instances" else "encounter_id IN (SELECT encounter_id FROM encounters WHERE patient_id = %(p)s)"
             if when:
                 conn.execute(f"UPDATE {t} SET {', '.join(f'{c} = {c} - make_interval(days => {days})' for c in when)} WHERE {whose}", {"p": pid})
 
 
 INJECTED = {"injected": ("Macula OS subretinal fluid. Eylea injection left eye today, tolerated well. Assessment: wet AMD left eye. Plan: return in 4 weeks.", {}, True, {**WET, "code": "H35.3221", "eye": "OS"})}
+
+
+def test_the_pictures_of_the_demo(charts):
+    """Its made-up scans: on the chart, in the visit, with the words said about them, and read by the server's own rules."""
+    db = own_patients(charts)
+    today = {x["study_id"]: x for x in db["scans"] if x["read_revision"] is None}
+    assert len(today) == 6 and len(db["scans"]) == 21, db["scans"]
+    visit = {next(p["first_name"] for p in db["patients"] if p["patient_id"] == x["patient_id"]): x["encounter_id"] for x in today.values()}
+    say = "Wet AMD follow-up. OCT macula right eye no fluid. OCT macula left eye drusen, no fluid. Assessment: wet AMD right eye. Plan: faricimab right eye today, return in 8 weeks."
+    at = f"/encounters/{visit['Omar']}"
+    charts.same("before a note", "GET", f"{at}/scan-words")
+    notes_of(charts.real, visit["Omar"], say), notes_of(charts.demo, visit["Omar"], say)
+    words = charts.same("with a note", "GET", f"{at}/scan-words")
+    right, left = (next(o for o in words["studies"] if o["eye"] == e) for e in ("OD", "OS"))
+    assert right["pick"] == left["pick"] == "said", words
+    study = lambda a, sid: {k: v for k, v in ok(a("provider", "GET", f"/imaging/{sid}")).items() if k in ("interpretation", "read_status", "read_after_signing", "kind", "eye", "date_of_service", "encounter_status", "status", "image_revision", "reviewed_by_name", "description")}      # noqa: E731
+    same = lambda sid: (lambda r, d: (r | {"reviewed_by_name": None}) == (d | {"reviewed_by_name": None}) and r)(*(study(a, sid) for a in (charts.real, charts.demo)))      # noqa: E731
+    exam = lambda o: [x["text"] for x in o["exam"]]      # noqa: E731
+    for body, status in (({"interpretation": "Dry.", "image_revision": 0}, 409),                                                                                     # the pictures have changed
+                         ({"interpretation": "  ", "image_revision": 1}, 422),
+                         ({"interpretation": "Large hole.", "image_revision": 1, "words": "picked", "note": words["note"], "exam": exam(right)}, 409),               # nobody said that
+                         ({"interpretation": right["said"][0], "image_revision": 1, "words": "filled", "note": words["note"], "exam": exam(right)}, 200),
+                         ({"interpretation": "Something else.", "image_revision": 1}, 409)):                                                                         # read already
+        answers = [a("provider", "PUT", f"/imaging/{right['study_id']}", body) for a in (charts.real, charts.demo)]
+        assert [a[0] for a in answers] == [status, status], (body, answers)
+        assert status != 409 or answers[0][1]["detail"]["code"] == answers[1][1]["detail"]["code"], answers
+    assert same(right["study_id"])["read_status"] == "current" and same(left["study_id"])["read_status"] == "none"
+    assert len(charts.same("one is left", "GET", f"{at}/scan-words")["studies"]) == 1
+    assert all(same(x["study_id"]) for x in db["scans"])
+    # nothing of today is on the unread list while the visit is open
+    assert ok(charts.demo("provider", "GET", "/imaging/unread")) == []
+    # what the demo cannot do is said, and the desk sees no pictures
+    assert charts.demo("technician", "POST", f"/patients/{right_patient(db, right)}/imaging", {"kind": "oct_macula"})[0] == 422
+    assert charts.demo("frontdesk", "GET", f"/imaging/{right['study_id']}")[0] == 403 and charts.demo("technician", "PUT", f"/imaging/{left['study_id']}", {"interpretation": "x", "image_revision": 1})[0] == 403
+    # every picture is there, and its size in the chart is the size it was drawn with
+    for x in db["scans"]:
+        url = ok(charts.demo("provider", "POST", f"/imaging/instances/{x['instance_id']}/links"))["view_url"]
+        assert url == f"/scans/{x['file']}.webp" and (WEB / "demo_scans" / f"{x['file']}.webp").exists()
+
+
+def right_patient(db, o):
+    return next(x["patient_id"] for x in db["scans"] if x["study_id"] == o["study_id"])
+
 
 
 @pytest.mark.parametrize("name", [*STORIES, *INJECTED])

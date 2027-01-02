@@ -131,7 +131,7 @@
 .ws .interp { margin: 3px 0 0; font-size: 14px; color: var(--ink2); }
 .ws .timeline { list-style: none; margin: 8px 0 0; padding: 0 0 0 12px; border-left: 2px solid var(--line); }
 .ws .timeline li { padding: 4px 0 4px 8px; }
-.ws .tiles2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
+.ws .tiles2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 8px; margin-top: 6px; }
 .ws .imaging .tile { margin: 0; } .ws .imaging .tile img { width: 100%; border-radius: 6px; background: #0b0f14; display: block; }
 .ws .imaging .tile figcaption { font-size: 13px; } .ws .imaging .tile figcaption .src { font-size: 12px; }
 .ws .eyetag.big { font-size: 13.5px; }

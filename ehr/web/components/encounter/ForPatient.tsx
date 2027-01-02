@@ -10,7 +10,8 @@ import { useState } from "react";
 import type { Helper } from "./Assistant";
 import { Modal } from "./Modal";
 
-const SIDE: Record<string, string> = { OD: "Right eye", OS: "Left eye", OU: "Both eyes", NA: "Your eye" }, KIND: Record<string, string> = { oct_macula: "Scan of the retina", oct_nerve: "Scan of the optic nerve", fundus_photo: "Photo of the back of the eye", visual_field: "Test of side vision" }, P = (n: number) => `${n * 100}%`;
+const SIDE: Record<string, string> = { OD: "Right eye", OS: "Left eye", OU: "Both eyes", NA: "Your eye" }, KIND: Record<string, string> = { oct_macula: "Scan of the retina", oct_nerve: "Scan of the optic nerve", fundus_photo: "Photo of the back of the eye", visual_field: "Test of side vision",
+  autofluorescence: "Photo of the back of the eye, in special light", angiography: "Picture of the blood vessels of the eye", front_photo: "Photo of the front of the eye", topography: "Map of the cornea", ultrasound: "Ultrasound of the eye" }, P = (n: number) => `${n * 100}%`;
 
 function Eye({ data, eye, m, now, today, beside, sure }: { data: EyeData; eye: "OD" | "OS"; m: Measure; now: Visit | null; today: string; beside: { data: EyeData; now: Visit | null } | null; sure: boolean }) {
   const x = forPatient(data, m, now, today, dateWords, beside, sure), a = x.a;

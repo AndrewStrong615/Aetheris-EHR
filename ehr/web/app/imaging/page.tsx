@@ -10,6 +10,8 @@ import { VisitScans, type Scans } from "@/components/ScanReads";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
 import { TryAgain } from "@/components/TryAgain";
+import { into } from "@/lib/encounter/measure";
+import { Pictures, usePictures, type Write } from "@/components/PictureView";
 
 // /imaging?visit=<encounter id>: every unread scan of one visit, each beside the last one, one button to save the reads.
 /** A machine, a person, or both: a machine sent it and a person said whose it is. */
@@ -18,7 +20,7 @@ const filer = (x: any) => [x.sent_by, x.created_by_name].filter(Boolean).join(",
 export default function Imaging() {
   const [visit, setVisit] = useState<string | null>(null);
   useEffect(() => setVisit(qs("visit") ?? ""), []);
-  return visit === null ? null : visit && !DEMO ? <Visit id={visit} /> : <Viewer />;
+  return visit === null ? null : visit ? <Visit id={visit} /> : <Viewer />;
 }
 
 function Visit({ id }: { id: string }) {
@@ -53,7 +55,6 @@ function Viewer() {
       .catch((x) => { if (mine === loadSeq.current) setLost(errText(x)); return false; });
   };
   useEffect(() => {
-    if (DEMO) { setMsg({ text: "Imaging needs the real server; it is not part of this browser demo.", cls: "warn" }); return; }
     load();
   }, []);
   useEffect(() => setAck(false), [s?.image_revision]);   // a new image set needs a new explicit re-review
@@ -106,17 +107,17 @@ function Viewer() {
         <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{KINDS[s.kind] ?? s.kind} · <EyeTag eye={s.eye} /></h1>
           <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {filer(s)} {when(s.created_at)}</div></div></div>
         <Msg m={msg} />{again}
-        {!s.storage.production_ready && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
+        {!s.storage.production_ready && !DEMO && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
         <h2 className="sr">Images</h2>
         {s.instances.length === 0 && <p className="muted">No images in this study yet.</p>}
-        <div className="tiles big calm">{s.instances.map((i: any) => (
+        <Pictures patient={p}><Box id={s.study_id} put={canRead ? (words, old) => { const t = into(text, words, old); if (t !== null) setText(t); return t !== null; } : null} /><div className="tiles big calm">{s.instances.map((i: any) => (
           <div key={i.instance_id}>
             <ImageTile i={i} urls={urls} get={get} big />
             {i.format === "dicom" && <details><summary className="muted">File metadata</summary>
-              <table><tbody>{Object.entries(i.metadata).filter(([k]) => k !== "missing").map(([k, v]) => <tr key={k}><td className="muted">{k}</td><td>{v === null ? <span className="muted">not in the file</span> : String(v)}</td></tr>)}</tbody></table>
+              <table><tbody>{Object.entries(i.metadata).filter(([k]) => k !== "missing").map(([k, v]) => <tr key={k}><td className="muted">{k === "PixelSpacingMm" ? "Size of a pixel in mm (down × across)" : k === "PixelSpacingNominal" ? "Size worked out for an average eye" : k === "PixelsNotSquare" ? "Pixels longer than high, or their shape not clear" : k}</td><td>{v === null ? <span className="muted">not in the file</span> : Array.isArray(v) ? v.join(" × ") : v === true ? "yes" : String(v)}</td></tr>)}</tbody></table>
               {i.metadata.missing?.length > 0 && <p className="warn">Not in the file: {i.metadata.missing.join(", ")}</p>}</details>}
-            <div className="src">{i.sent_by ? "Sent" : "Uploaded"} by {filer(i)} · {when(i.created_at)} · {(i.size_bytes / 1024).toFixed(0)} KB · sha256 {i.sha256.slice(0, 12)}...</div>
-          </div>))}</div>
+            <div className="src">{i.sent_by ? "Sent" : "Uploaded"} by {filer(i)} · {when(i.created_at)}{i.size_bytes ? ` · ${(i.size_bytes / 1024).toFixed(0)} KB · sha256 ${i.sha256.slice(0, 12)}...` : ""}</div>
+          </div>))}</div></Pictures>
       </div>
       <aside className="chartside">
         {idCheck && <div className={"callout " + (idCheck === "match" ? "bl" : "r")}><b>Identity {idCheck === "match" ? "checked" : idCheck}:</b> {idCheck === "match" ? "name and date of birth in the file match the chart." : "see the image details."}</div>}
@@ -141,4 +142,11 @@ function Viewer() {
         </details>
       </aside></div>
     </Shell>);
+}
+
+/** Tells the large view where measured words may go: the read box of this page, while a read can be written. */
+function Box({ id, put }: { id: string; put: Write | null }) {
+  const boxes = usePictures()?.boxes;
+  useEffect(() => { const here = boxes?.current; if (put) here?.set(id, put); return () => { here?.delete(id); }; });
+  return null;
 }
