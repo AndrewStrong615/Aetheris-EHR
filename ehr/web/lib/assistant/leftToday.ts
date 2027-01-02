@@ -5,7 +5,7 @@
 //   leftAnswer(lists, …)  = the answer. What counts is decided in lib/unfinished.ts and lib/urgent.ts, the rules of the patient list itself, and by the server, so the two cannot disagree.
 // It counts rows. It never says "yes, go home", what to do first, or that something can wait; what it did not count, it says.
 import { byPatient } from "../late.ts";
-import { dayName, left as leftOf, type OpenSurgeries } from "../surgery.ts";
+import { dayName, surgeryWork, type OpenSurgeries } from "../surgery.ts";
 import { clock, dateWords, span } from "../time.ts";
 import { pressing, scanEntries, signed, stage, toClaims } from "../unfinished.ts";
 import { say, waitsFirst } from "../urgent.ts";
@@ -86,7 +86,7 @@ export const callRow = (c: any, r: Rules): LeftRow => { const day = dayOf(c.take
 export const scanRows = (all: any[], r: Rules): LeftRow[] => scanEntries(all).map((s) => ({ key: s.scans.length ? `scans ${s.encounter_id} ${!!s.urgent}` : `scan ${s.study_id}`, name: nameOf(s), when: dayWords(s.signed_visit ?? dayOf(s.created_at, r), r), urgent: !!s.urgent, href: s.scans.length ? `/imaging?visit=${s.encounter_id}` : `/imaging?id=${s.study_id}`,
   text: (s.scans.length ? s.scans : [s]).map((x: any) => `${KIND[x.kind] ?? x.kind} ${x.eye === "unknown" ? "eye unknown" : x.eye}${x.read_outdated_at ? " (images changed after the read)" : ""}`).join(", ") }));
 /** Operations of this doctor: a note to write, a lens to choose, no day found yet (lib/surgery.ts). */
-export const surgeryRows = (x: OpenSurgeries, me: string): LeftRow[] => x.rows.flatMap((s) => { const w = leftOf(s, "provider", me, x.today); return w ? [{ key: `surgery ${s.surgery_id}`, name: nameOf(s), when: s.planned_on ? dayName(s.planned_on) : undefined, text: w.text, tag: w.sub || undefined, urgent: w.hot, href: `/surgery?id=${s.patient_id}&op=${s.surgery_id}` }] : []; });
+export const surgeryRows = (x: OpenSurgeries, me: string): LeftRow[] => surgeryWork(x, "provider", me).map(({ s, w, day, mine }) => ({ key: `surgery ${day ? "day " : ""}${s.surgery_id}`, name: nameOf(s), when: s.planned_on ? dayName(s.planned_on) : undefined, text: w.text, tag: w.sub || undefined, urgent: w.hot, href: `/surgery${mine ? "/day" : ""}?id=${s.patient_id}&op=${s.surgery_id}` }));
 /** One row per patient, however many things the staff are late with. */
 export const lateRows = (all: any[], r: Rules): LeftRow[] => byPatient(all).map((g) => ({ key: `late ${g[0].patient_id}`, name: nameOf(g[0]), when: dateWords(g.map((t) => String(t.due_on ?? dayOf(t.created_at, r))).sort()[0]), text: g.map((t) => `${t.title}${t.eye && t.eye !== "NA" ? ` ${t.eye}` : ""}${t.kind === "recall" && t.detail ? ` (${t.detail})` : ""}`).join(" · "), tag: `late with the ${[...new Set(g.map((t) => (t.role === "frontdesk" ? "front desk" : t.role ?? "staff")))].join(" and the ")}`, urgent: g.some((t) => t.urgent), href: `/patient?id=${g[0].patient_id}` }));
 

@@ -111,6 +111,8 @@ def full(env, h):
     op = c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "pterygium", "eye": "OS"}).json()["operations"][0]
     assert c.post(f"/surgeries/{op['surgery_id']}/note", headers=h["provider"], json={"rev": op["rev"], "day": str(dt.date.today()), "diagnosis": "Pterygium", "anesthesia": "topical", "description": "Removed, conjunctiva closed with glue.",
                   "no_complications": True, "seen": ["There is another operative note."]}).status_code == 201
+    with psycopg.connect(env["owner"]) as o:                      # the day in the surgery center: test_surgery_day.py
+        o.execute("INSERT INTO surgery_entries (clinic_id, patient_id, encounter_id, surgery_id, day, part, content, recorded_by) SELECT clinic_id, patient_id, encounter_id, surgery_id, planned_on, 'moment', '{\"what\": \"in_room\", \"at\": \"08:00\"}', surgeon FROM surgeries WHERE surgery_id = %s", (op["surgery_id"],))
     assert c.post(f"/patients/{pid}/eligibility", headers=h["frontdesk"]).status_code == 200
     assert c.post(f"/patients/{pid}/prior-auths", headers=h["biller"], json={"cpt_code": "67028"}).status_code == 201
     assert c.post(f"/patients/{pid}/payments", headers=h["frontdesk"], json={"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": 40, "method": "cash"}).status_code == 201

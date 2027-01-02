@@ -7,15 +7,16 @@ const INK = [[[140, 250], [170, 150], [215, 90], [235, 130], [205, 220], [180, 2
 
 /** What the made-up patients have signed at earlier visits. Omar's form for today's injection is missing on purpose, and two patients have not been here since the clinic began to ask for the general one. */
 export function seedConsents(db: Db, h: Help) {
-  if (db.consents) return;
-  const c: DemoConsents = { off: false, rows: [], texts: [] };
+  const late = db.consents, c: DemoConsents = late ?? { off: false, rows: [], texts: [] };
   const signed = (pid: string, form: string, title: string, eye: string, ago: number) => {
     const e = db.encounters.filter((x) => x.patient_id === pid).sort((a, b) => b.date_of_service.localeCompare(a.date_of_service))[ago ? 1 : 0] ?? db.encounters.find((x) => x.patient_id === pid), p = db.patients.find((x) => x.patient_id === pid);
     if (e && p) c.rows.push({ consent_id: h.uid(), patient_id: pid, encounter_id: e.encounter_id, form, title, eye, doctor: h.doctor, asked_by: h.desk, asked_at: h.at(ago), signed_at: h.at(ago), signed_how: "tablet", patient_name: `${p.first_name} ${p.last_name}`, signer: `${p.first_name} ${p.last_name}`, signer_is: "patient", ink: INK });
   };
+  const selma = () => signed("p16", "cataract", "Cataract operation with a new lens", "OS", 16);      // operated on today, as p12 (demo_surgery.ts)
+  if (late) { if (!c.rows.some((r) => r.patient_id === "p16")) selma(); return; }
   for (const [pid, ago] of [["p0", 91], ["p2", 200], ["p4", 196], ["p5", 120], ["p6", 15], ["p7", 90], ["p9", 56], ["p10", 104], ["p3", 0]] as const) signed(pid, "general", "Treatment, privacy and payment", "NA", ago);
   signed("p6", "cataract", "Cataract operation with a new lens", "OD", 15);
-  signed("p12", "cataract", "Cataract operation with a new lens", "OD", 20);   // operated on today (demo_surgery.ts)
+  signed("p12", "cataract", "Cataract operation with a new lens", "OD", 20); selma();
   db.consents = c;
 }
 

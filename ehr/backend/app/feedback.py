@@ -1,4 +1,4 @@
-""" "How was your visit?", and a short notice to a group of patients (migration 087). Fixed rules, no AI, switched on per clinic in Settings; the texts go the way of the reminders (reminders.py).
+""" "How was your visit?", and a short notice to a group of patients (migration 088). Fixed rules, no AI, switched on per clinic in Settings; the texts go the way of the reminders (reminders.py).
 
 THERE IS ONLY THE TEST SENDER: nothing leaves the building, and production refuses both until a real sender exists (a contract, a BAA and andrew's yes). No review site is connected.
 

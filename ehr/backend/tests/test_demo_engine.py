@@ -59,6 +59,7 @@ class Demo:
 def both(env, h):  # noqa: F811
     demo, real = Demo(), Real(env, h)
     ok(real("admin", "PUT", "/clinic/consents", {"on": True}))      # as in the demo
+    ok(real("admin", "PUT", "/clinic/surgery-center", {"on": True}))
     yield real, demo
     demo.p.kill()
 
@@ -1325,6 +1326,56 @@ def test_an_operation_from_its_order_to_the_visits_afterwards(both):
             text = text.replace(name, role)
         return json.loads(text)
     same(both, "an operation", story)
+
+
+def test_the_day_of_an_operation(both):
+    """Arrival, anesthesia, time-out, what was measured and given, going home (app/surgery_day_routes.py): the same page, lists, refusals and corrections as the server's."""
+    wrist, no = "1957-03-14", lambda r: [r[0], r[1].get("detail") if isinstance(r[1], dict) else None]      # noqa: E731
+
+    def story(a):
+        names = {ok(a(r, "GET", "/auth/me"))["full_name"]: r.upper() for r in ("provider", "technician")}
+        today = ok(a("provider", "GET", "/surgeries/open"))["today"]
+        pid, eid = new_visit(a, {"medications": [("tamsulosin 0.4 mg", "NA", "daily"), ("Ozempic", "NA", "weekly")], "problems": [("H25.11", "Age-related nuclear cataract", "OD"), ("J45.909", "Asthma", "NA")], "allergies": ["latex", "povidone-iodine"]})
+        op = ok(a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "cataract", "eye": "OD"}))["operations"][0]
+        sid = op["surgery_id"]
+        rev = lambda: ok(a("provider", "GET", f"/patients/{pid}/surgeries"))["operations"][0]["rev"]      # noqa: E731
+
+        def page(r=None, role="technician"):
+            p = dict(r or ok(a(role, "GET", f"/surgeries/{sid}/day")))
+            p.pop("clock")
+            return {**p, "physicians": len(p["physicians"]), **{k: [{x: v for x, v in e.items() if x not in ("recorded_at", "entry_id", "late")} for e in p[k]] for k in ("entries", "past")}}
+
+        def put(part, role="technician", agree=True, **body):
+            full = {"part": part, "rev": rev(), "at": "00:00", **body}
+            r = a(role, "POST", f"/surgeries/{sid}/day", full)
+            if r[0] == 409 and agree and isinstance(r[1]["detail"], dict) and r[1]["detail"]["code"] == "look":
+                first = r[1]["detail"]
+                r = a(role, "POST", f"/surgeries/{sid}/day", {**full, "seen": [x["text"] for x in first["lines"]], **({"despite": "asked the surgeon"} if part == "timeout" and first["stops"] else {})})
+                return [first, page(r[1]) if r[0] in (200, 201) else no(r)]
+            return page(r[1]) if r[0] in (200, 201) else no(r)
+        entry = lambda part: next(e["entry_id"] for e in ok(a("provider", "GET", f"/surgeries/{sid}/day"))["entries"] if e["part"] == part)      # noqa: E731
+        lists = lambda: {role: [{k: v for k, v in x.items() if k not in ("arrived", "home")} for x in ok(a(role, "GET", "/surgeries/open"))["days"] if x["patient_id"] == pid] for role in ("provider", "technician", "frontdesk")}      # noqa: E731
+        chart_line = lambda: ok(a("provider", "GET", f"/patients/{pid}/surgeries"))["operations"][0]["center"]      # noqa: E731
+        here = {"birthday": wrist, "says": "OD", "marked": "OD", "sys": 192, "dia": 90, "pulse": 70, "spo2": 97, "ate": "00:00", "escort": "his son"}
+        out = [page(), lists(), put("arrival", **here)]
+        ok(a("frontdesk", "POST", f"/surgeries/{sid}/change", {"rev": rev(), "planned_on": today, "place": "Lakeside"}))
+        out += [page(), lists(), chart_line(), put("arrival", **{**here, "birthday": "1957-03-15"}), put("arrival", agree=False, **{**here, "says": "OS"}), put("arrival", **{**here, "says": "OS", "marked": None}), put("arrival", **here)]
+        out += [put("anesthesia", kind="sedation", asa=2), put("anesthesia", "provider", kind="sedation", asa=3, airway=2, agreed=True), lists(), chart_line()]
+        out += [put("timeout", birthday=wrist, eye="OS", present="all"), put("timeout", birthday=wrist, eye="OD", present="surgeon, nurse"), put("vitals"), put("vitals", sys=130, dia=70, sugar=60)]
+        out += [put("arrival", corrects=entry("arrival"), reason="marked now", **{k: v for k, v in here.items() if k != "birthday"})]
+        out += [put("drug", name="povidone-iodine 5%", dose="1 drop", route="drops"), put("drug", name="Flubbox", dose="1", route="iv"), *(put("moment", what=w) for w in ("in_room", "surgery_start", "surgery_end"))]
+        out += [put("release"), put("release", "provider"), put("home", escort="his son", pain=2, told=True), lists(), chart_line()]
+        out += [page(a("technician", "POST", f"/surgeries/{sid}/day/take-back", {"rev": rev(), "entry_id": entry("home"), "reason": "still here"})[1]), lists(), no(a("technician", "POST", f"/surgeries/{sid}/day/take-back", {"rev": rev(), "entry_id": entry("release"), "reason": "not mine"}))]
+        out += [a("frontdesk", "GET", f"/surgeries/{sid}/day")[0], a("frontdesk", "POST", f"/surgeries/{sid}/change", {"rev": rev(), "planned_on": str(dt.date.fromisoformat(today) + dt.timedelta(days=3))})]
+        out.append(a("provider", "POST", f"/surgeries/{sid}/note", {"rev": rev(), "day": today, "place": "Lakeside", "diagnosis": "Nuclear cataract, right eye", "anesthesia": "topical", "no_implant": True, "description": "Phacoemulsification, no lens was placed today.", "no_complications": True}))
+        out[-1][1].pop("places", None)      # the demo's patients have places of their own
+        text = json.dumps(out).replace(ok(a("frontdesk", "GET", f"/patients/{pid}"))["last_name"], "Visitor")
+        for name, role in names.items():
+            text = text.replace(name, role)
+        return json.loads(text)
+    same(both, "the day of an operation", story)
+    for a in both:      # switched off: no page of it, and back on
+        assert [a("admin", "PUT", "/clinic/surgery-center", {"on": x}) for x in (False, True)] == [(200, {"on": False}), (200, {"on": True})]
 
 
 def test_contact_lenses_are_tried_prescribed_and_corrected(both):
