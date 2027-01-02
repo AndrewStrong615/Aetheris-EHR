@@ -171,8 +171,12 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     const cmp = await large.innerText();
     check(cmp.includes(last) && cmp.includes('DOB 1961-07-04') && cmp.includes('nothing is compared or read for you') && cmp.includes('Two different eyes.'), 'side by side: names the patient, says that these are two eyes, claims no comparison');
     const heads = await large.locator('figcaption').allInnerTexts();
-    check(heads.length === 2 && heads[0].includes('OD · right eye') && heads[0].includes('prior') && heads[1].includes('OS · left eye')
-      && heads[1].includes('this visit'), 'oldest first, each image with its own eye and visit label');
+    // today's photo is a PNG: nobody recorded its day. Then it stands on the left and the page says that the order is not known
+    // (pictures WITH a day, oldest first: demo_pictures.js)
+    check(heads.length === 2 && heads[0].includes('OS · left eye') && heads[0].includes('this visit') && !heads[0].includes('prior')
+      && heads[1].includes('OD · right eye') && heads[1].includes('prior') && !heads[1].includes('this visit')
+      && cmp.includes('The day of the left picture is not recorded, so which one is older is not known.'),
+      'each image with its own eye and visit label; one without a day is never shown as the newer one, and the page says so');
     // neither file says how large it is: a line is never given in millimetres
     await large.getByText('Measure', { exact: true }).click();
     for (const n of [0, 1]) { const b = await large.locator('[data-pane]').nth(n).locator('img').boundingBox(); await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.4); await page.mouse.down(); await page.mouse.move(b.x + b.width * 0.6, b.y + b.height * 0.4, { steps: 3 }); await page.mouse.up(); }
