@@ -18,7 +18,7 @@ import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
 import { ScanHint, useUnread } from "./ScanHint";
 import { chosenReads, readsSaving, scansHere, unknownScans } from "@/components/ScanReads";
-import { canComplete, dateWords, dueWords } from "@/lib/time";
+import { birthWords, canComplete, dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type Fact, type MedList, type PaperChoice } from "@/lib/encounter/adapter";
 import { PaperRows } from "@/components/encounter/Papers";
@@ -223,7 +223,7 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onWrite }: { w:
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
           <div onClickCapture={touched} onInputCapture={touched}>
           <h2>Sign this note?</h2>
-          <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · born {dateWords(w.enc.dob)} · visit of {dateWords(w.enc.date_of_service)}</p>
+          <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · born {birthWords(w.enc.dob)} · visit of {dateWords(w.enc.date_of_service)}</p>
           {(asks > 0 || (ml || mlErr) && due.length > 0) && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast onKeyDown={noRepeat}>
             {drugs.length > 0 && quotes.length > 0 && <p className="heard" data-testid="drug-quotes">Said at this visit: {quotes.map((q, i) => <q key={i}>{q}</q>)}</p>}
             {drugs.map((i) => <DrugQuestion key={`d${i}`} row={rows[i]} quotes={n.drug_quotes} heard={n.drugs_heard} past={w.enc.context?.treatments} drawn={w.enc.context?.drawn} onDrug={(drug, lot) => { setAnswered(true); w.upd((x) => setTreatment(x, i, { drug, lot })); }} onDone={w.flush} />)}

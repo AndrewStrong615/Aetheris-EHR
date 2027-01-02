@@ -62,8 +62,7 @@ def test_a_scan_for_the_next_visit_is_asked_about_and_not_billed():
 
 @pytest.mark.parametrize("text, codes", [
     ("Type 2 diabetes. Assessment: mild nonproliferative diabetic retinopathy OD without macular edema. Plan: return in 12 months.", [("E11.3291", "OD")]),
-    ("Type 2 diabetes. Assessment: moderate nonproliferative diabetic retinopathy with macular edema, left eye. Plan: Eylea next week.", [("E11.3312", "OS")]),
-    ("Type 2 diabetes. Assessment: severe NPDR OU, without macular edema, stable. Diabetes control discussed.", [("E11.3493", "OU")]),
+    ("Type 2 diabetes, last A1c 7.6. Macula flat both eyes, no edema. Periphery OS few dot hemorrhages, OD flat. Assessment: moderate NPDR, left eye, without macular edema. Plan: letter to PCP. Return in 6 months.", [("E11.3392", "OS")]),
     # one thing unclear: the plain code stays, and the review asks about it
     ("Diabetes. Assessment: mild nonproliferative diabetic retinopathy OD without macular edema.", [("E11.9", "NA")]),                       # which type was not said
     ("Type 1 diabetes, not type 2 diabetes. Assessment: mild nonproliferative diabetic retinopathy OD without macular edema.", [("E11.9", "NA")]),
@@ -86,7 +85,37 @@ def test_a_retinopathy_said_in_full_gets_its_own_code(text, codes):
     ("one year after cataract surgery OD", "92012"), ("cataract surgery OD planned", "92012"), ("dry eye, one day after cataract surgery OD", "92012"), ("one day before cataract surgery OD", "92012"),
 ])
 def test_a_visit_after_cataract_surgery_is_inside_its_fee(assessment, code):
-    assert made(f"Cornea OD clear. Assessment: {assessment}. Plan: return in 1 week.")[3].billing.visit_code.code == code
+    assert made(f"Cornea clear both eyes. Assessment: {assessment}. Plan: return in 1 week.")[3].billing.visit_code.code == code
+
+
+NPDR = "Type 2 diabetes. Assessment: mild nonproliferative diabetic retinopathy OD without macular edema."
+
+
+@pytest.mark.parametrize("text", [
+    *(f"{NPDR} {x}" for x in ("Moderate OS.", "Left eye moderate.", "OS: severe, no edema.", "Proliferative OS.", "Same OS.", "Also OS.", "Both eyes the same.", "It is the left eye.", "Left, that is.", "Now moderate.",
+      "Progressed to severe.", "Resolved.", "Edema is present after all.", "Center-involving edema OD.", "Plan: treat the left eye, which has the disease.", "Plan: Eylea OD today for the edema.", "Plan: return in 12 months. Left eye worse, severe.")),
+    *(NPDR.replace("Type 2 diabetes. ", x + " ") + " Plan: return in 12 months." for x in ("Mother has type 2 diabetes. Patient has type I diabetes.", "T1DM. Father type 2 diabetes.", "She has type-1 diabetes. Not type 2 diabetes.",
+      "Denies type 2 diabetes.", "Possible type 2 diabetes.", "Steroid induced diabetes. Brother has type 2 diabetes.", "Type 2 diabetes. Periphery OD flat. Periphery OS dot hemorrhages.", "Type 2 diabetes. Periphery OS few dot hemorrhages, OD flat.",
+      "Type 2 diabetes. Macula OD cystoid edema.", "Type 2 diabetes. OCT OD center-involving fluid.", "Type 2 diabetes. Retina OD neovascularization elsewhere.")),
+])
+def test_one_sentence_more_about_the_retinopathy_keeps_the_question(text):
+    """A separate reviewer's sentences: each got a code that was wrong, and the question was gone (the first version listed words that speak against it)."""
+    ai = made(text)[3]
+    assert not any(d.code.startswith("E11.3") for d in ai.billing.icd10_codes)
+
+
+@pytest.mark.parametrize("assessment", [
+    "one day after cataract surgery was cancelled", "one day after cataract surgery OD was refused", "2 weeks after cataract surgery was planned", "2 days after cataract surgery evaluation", "one week after cataract surgery? No, never operated",
+    "one day after cataract surgery of his wife. Dry eye OU", "three weeks after cataract surgery in her sister, she wants the same", "one week after cataract surgery OD by Dr. Smith in Ohio", "one week after cataract surgery OD at another practice",
+    "one week after cataract surgery OD done elsewhere", "one week after cataract surgery OS. Corneal abrasion OD, new", "one week after cataract surgery OD. Foreign body OS", "one week after cataract surgery OD, flashes OS with horseshoe tear OS",
+    "one week after cataract surgery, sorry, one year after cataract surgery", "one day after cataract surgery OD, doing well. Pressure elevated OS"])
+def test_no_own_operation_or_a_new_problem_is_an_ordinary_visit(assessment):
+    assert made(f"Cornea clear both eyes. Assessment: {assessment}. Plan: return in 1 week.")[3].billing.visit_code.code == "92012"
+
+
+def test_an_operation_by_somebody_else_is_an_ordinary_visit():
+    for before in ("Operated by Dr. Smith.", "Surgery was at another practice.", "Cornea OS abrasion."):
+        assert made(f"{before} Assessment: one week after cataract surgery OD, doing well. Plan: return in 1 week.")[3].billing.visit_code.code == "92012"
 
 
 def test_the_demos_own_dictations_make_a_note_without_a_needless_question():

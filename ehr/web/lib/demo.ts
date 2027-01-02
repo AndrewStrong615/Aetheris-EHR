@@ -265,7 +265,7 @@ function seedToday(db: Db) {
     const slot = new Date(arrive); slot.setMinutes(Math.floor(slot.getMinutes() / 15) * 15, 0, 0);
     const a = { appointment_id: uid(), patient_id: v.pid, provider_id: PROVIDER, starts_at: slot.toISOString(), reason: v.reason, status: "scheduled", encounter_id: null };
     db.appointments.push(a);
-    const back = db.recalls.filter((r) => r.patient_id === v.pid && r.status === "due" && r.due_on <= d);      // the return visit that was due is this one: booked from it, so nobody is asked about it again
+    const back = db.recalls.filter((r) => r.patient_id === v.pid && r.status === "due" && r.due_on <= d && !r.surgery_id);      // the return visit that was due is this one: booked from it, so nobody is asked about it again
     if (back.length === 1) Object.assign(a, { recall_id: back[0].recall_id }), back[0].status = "scheduled";
     if (v.later != null) return;
     const { encounter: e } = checkIn(db, a);

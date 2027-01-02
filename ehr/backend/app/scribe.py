@@ -578,26 +578,48 @@ def _staged(dx: list, text: str) -> list:
     return [Diagnosis(code=d.code[:-1] + stage[0], description=f"Primary open-angle glaucoma, {stage[1]} stage", eye=d.eye) if d.code.startswith("H40.11") else d for d in dx]
 
 
-# "Assessment: mild nonproliferative diabetic retinopathy OD without macular edema": stage, eye and macular edema all said, in whole. One word more, another mention of the disease, or no "type 2" in
-# the dictation, and the plain diabetes code stays, which the review asks about.
-_NPDR = re.compile(r"(mild|moderate|severe) (?:nonproliferative diabetic retinopathy|NPDR)(?:,? (OD|OS|OU|right eye|left eye|both eyes))?,? (with|without) macular edema(?:,? (OD|OS|OU|right eye|left eye|both eyes))?(?:, stable)?\.?", re.IGNORECASE)
+# A diabetic exam dictated in whole known sentences, from the first to the last: stage, one eye and "without macular edema". One sentence that is not known ("Left eye moderate.", "Mother has type 2
+# diabetes.", edema in the exam), and the plain diabetes code stays, which the review asks about. A list of words that speak against it was walked past in review: add whole harmless sentences only.
+_NPDR = re.compile(r"(mild|moderate|severe) (?:nonproliferative diabetic retinopathy|NPDR),? (OD|OS|right eye|left eye),? without macular edema", re.IGNORECASE)
+_DIABETIC_EXAM = re.compile(r"(?:dilated exam|fundus photos)(?: done)? today|(?:cornea|lens|conjunctiva|vitreous|periphery)(?: clear| flat| quiet) both eyes|anterior chamber deep and quiet both eyes|macula flat both eyes(?:, no edema)?"
+                            r"|optic nerves? 0\.\d cup both eyes", re.IGNORECASE)
+_DOT_BLEEDS = re.compile(r"periphery (OD|OS) (?:a )?few dot hemorrhages, (OD|OS) flat", re.IGNORECASE)
+_DIABETIC_PLAN = re.compile(r"letter to (?:primary care|PCP)|return in (?:\d+|one|two|three|four|six|twelve) (?:weeks?|months?|year)", re.IGNORECASE)
 
 
 def _retinopathy(dx: list, text: str) -> list:
-    heads = list(re.finditer(r"\b(?:assessment|impression)\s*:\s*", text, re.IGNORECASE))
-    if len(heads) != 1 or [d.code for d in dx if d.code.startswith("E")] != ["E11.9"] or not re.search(r"\btype 2 diabet", text, re.IGNORECASE) or re.search(r"\btype (?:1|one)\b", text, re.IGNORECASE):
+    if [d.code for d in dx if d.code.startswith("E")] != ["E11.9"]:
         return dx
-    rest = text[heads[0].end():]
-    m = _NPDR.fullmatch(re.split(r"(?<=\.)\s+|\n", rest, maxsplit=1)[0].strip())
-    if not m or bool(m[2]) == bool(m[4]) or len(re.findall(r"retinopath|NPDR|\bPDR\b", text, re.IGNORECASE)) != 1 or len(re.findall(r"macular (?:o?edema)|\bC?S?ME\b|\bDME\b", rest, re.IGNORECASE)) != 1 or _TAKEN_BACK.search(rest):
+    said = [x.strip(" .") for x in re.split(r"(?<=\.)\s+|\n+", text) if x.strip(" .")]
+    at = [n for n, x in enumerate(said) if re.match(r"assessment\s*:", x, re.IGNORECASE)]
+    if len(at) != 1 or len(said) < at[0] + 2 or not re.fullmatch(r"type 2 diabetes(?:, last A1c \d+(?:\.\d)?)?", said[0], re.IGNORECASE) or not re.match(r"plan\s*:", said[at[0] + 1], re.IGNORECASE):
         return dx
-    eye = {"r": "OD", "l": "OS", "b": "OU"}.get((m[2] or m[4]).lower()[0]) or (m[2] or m[4]).upper()
-    code = "E11.3" + {"mild": "2", "moderate": "3", "severe": "4"}[m[1].lower()] + ("1" if m[3].lower() == "with" else "9") + {"OD": "1", "OS": "2", "OU": "3"}[eye]
-    return [Diagnosis(code=code, description=f"Type 2 diabetes with {m[1].lower()} nonproliferative diabetic retinopathy {m[3].lower()} macular edema", eye=eye) if d.code == "E11.9" else d for d in dx]
+    m = _NPDR.fullmatch(re.sub(r"^assessment\s*:\s*", "", said[at[0]], flags=re.IGNORECASE))
+    if not m or not all(_DIABETIC_PLAN.fullmatch(re.sub(r"^plan\s*:\s*", "", x, flags=re.IGNORECASE)) for x in said[at[0] + 1:]):
+        return dx
+    eye = {"r": "OD", "l": "OS"}.get(m[2].lower()[0]) or m[2].upper()
+    for x in said[1:at[0]]:      # bleeding belongs to the eye of the diagnosis, and the other one is flat
+        dots = _DOT_BLEEDS.fullmatch(x)
+        if not _DIABETIC_EXAM.fullmatch(x) and not (dots and dots[1].upper() == eye != dots[2].upper()):
+            return dx
+    code = "E11.3" + {"mild": "2", "moderate": "3", "severe": "4"}[m[1].lower()] + "9" + {"OD": "1", "OS": "2"}[eye]
+    return [Diagnosis(code=code, description=f"Type 2 diabetes with {m[1].lower()} nonproliferative diabetic retinopathy without macular edema", eye=eye) if d.code == "E11.9" else d for d in dx]
 
 
-# A visit whose assessment begins as the one after cataract surgery, within its 90 days: 99024, nothing to charge (held for the biller like every visit after surgery).
-_AFTER_CATARACT = re.compile(r"\s*(?:post-?\s?op(?:erative)? (?:day|week) (?:one|two|three|four|[1-9])|(?:one|two|three|four|[1-9]) (?:days?|weeks?) after)(?: uncomplicated)? cataract surgery\b(?! (?:planned|scheduled|elsewhere))", re.IGNORECASE)
+# The visit after cataract surgery, within its 90 days: 99024, nothing to charge (held for the biller like every visit after surgery). The WHOLE assessment is this one thing, for one eye, and nothing else in
+# the dictation speaks of an operation, a doctor or the other eye by itself: an operation that was cancelled, somebody else's or done elsewhere, and a new problem, stay an ordinary visit.
+_AFTER_CATARACT = re.compile(r"\s*(?:post-?\s?op(?:erative)? (?:day|week) (?:one|two|three|four|[1-9])|(?:one|two|three|four|[1-9]) (?:days?|weeks?) after)(?: uncomplicated)? cataract surgery,? (OD|OS|right eye|left eye)"
+                             r"(?:, (?:doing|healing) well)?\.?(?: Pressure (?:mildly )?elevated (OD|OS|right eye|left eye)\.?)?\s*", re.IGNORECASE)
+
+
+def _after_cataract(assessment: str | None, text: str) -> bool:
+    m = _AFTER_CATARACT.fullmatch(assessment or "")
+    if not m:
+        return False
+    side = lambda x: "OD" if x.lower() in ("od", "right eye") else "OS"
+    other = r"\b(?:OS|left)\b" if side(m[1]) == "OD" else r"\b(?:OD|right)\b"
+    return not (m[2] and side(m[2]) != side(m[1])) and not re.search(other, text, re.IGNORECASE) and len(re.findall(r"surg|operat|post-?\s?op", text, re.IGNORECASE)) == len(re.findall(r"surg|operat|post-?\s?op", assessment, re.IGNORECASE)) \
+        and not re.search(r"\bdr\b|doctor|elsewhere|outside|another|practice|clinic|wife|husband|mother|father|sister|brother|\bnew\b", text, re.IGNORECASE) and not _TAKEN_BACK.search(text)
 
 
 # "OCT nerve both eyes next visit", in whole: the review asks about it as an order. Every other sentence with an OCT keeps its line and its question
@@ -706,7 +728,7 @@ def _mock(text):
     elements = sum(1 for k in exam if k[:-3] in EXAM)
     visit = "92014" if elements >= 6 else "92012"
     dx = _retinopathy(dx, text)
-    after = _AFTER_CATARACT.match(exam.get("assessment_text") or "")
+    after = _after_cataract(exam.get("assessment_text"), text)
     return ScribeResult(findings=Exam(**exam), billing=Billing(
         visit_code=Code(code="99024", description="Visit after surgery, inside its fee", modifiers=[]) if after else Code(code=visit, description="Eye exam, established patient", modifiers=[]),
         procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[]),
