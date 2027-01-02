@@ -387,15 +387,15 @@ def purge_saves(url=None) -> int:
 
 
 def agents() -> None:
-    """The front desk agent (app/desk.py), the texts before a visit (app/reminders.py) and the billing agent (app/bill_agent.py), one after the other. Loaded here and not at the top: they are part of the API's code, and billing goes on when they cannot be loaded."""
+    """The front desk agent (app/desk.py), the texts before a visit (app/reminders.py), the question after it and notices (app/feedback.py) and the billing agent (app/bill_agent.py), one after the other. Loaded here and not at the top: they are part of the API's code, and billing goes on when they cannot be loaded."""
     if not config.DATABASE_URL:
         return print("agents: not running, they need DATABASE_URL (role ehr_app) beside WORKER_DATABASE_URL")
     try:
         from . import main  # noqa: F401   # first: its parts import each other
-        from . import bill_agent, desk, reminders
+        from . import bill_agent, desk, feedback, reminders
     except Exception as exc:
         return print("agents failed to load, will retry:", logsafe.error(exc))
-    for name, agent in (("front desk agent", desk), ("reminders", reminders), ("billing agent", bill_agent)):      # one that fails does not stop the other
+    for name, agent in (("front desk agent", desk), ("reminders", reminders), ("questions after visits and notices", feedback), ("billing agent", bill_agent)):      # one that fails does not stop the other
         try:
             if n := agent.run_due():
                 print(f"{name}: did", n, "things")

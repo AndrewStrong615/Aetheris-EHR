@@ -239,6 +239,9 @@ def _rather_ask(conn, t: dict, a: list[dict]) -> str | None:
     return None
 
 
+_ASKED = re.compile(r"\?|\b(?:reply (?:yes|no|if|with|to)|yes or no|answer)\b", re.I)
+
+
 def _whose(conn, phone: str) -> list:
     """Everybody a text from this number may come from: whose chart has it, and who was ever written to on it."""
     like = conn.execute("SELECT patient_id, phone FROM patients WHERE right(regexp_replace(phone, '\\D', '', 'g'), 10) = %s", (phone,)).fetchall()
@@ -276,7 +279,14 @@ def incoming(conn, phone: str, said: str) -> dict:
     ahead = [t for i, t in enumerate(told) if t["starts_at"] > now and (not again(i, t) or left(i, t))]
     others = [x for x in ahead if x is not t and not off(x)]
     unread = conn.execute("SELECT 1 FROM patient_texts WHERE phone = %s AND state = 'open'", (phone,)).fetchone()
-    if heard and last["sentence"] or kind == "thanks" and not unread and all(sure(x) for x in ahead):
+    # a text of ours that was not about a visit (feedback.py): a YES or NO may answer that one. As our last text it stops both; sent in the last days, with a reminder behind it, it stops a NO, and a YES if it asked something
+    beside, lately = last["sentence"] in ("survey", "notice"), [x for x in ours if x["sentence"] in ("survey", "notice") and x["at"] > now - dt.timedelta(days=3)]
+    beside = beside or bool(lately) and (kind == "no" or any(x["sentence"] == "notice" and _ASKED.search(x["body"]) for x in lately))
+    if heard and kind == "yes" and last["sentence"] == "survey" and _plain(said) not in ("ok", "okay", "k"):
+        why = "says yes: to our question after the visit, or is something wrong with the eye?"
+    elif heard and last["sentence"] in ("survey", "notice") and not all(sure(x) for x in ahead):
+        why = "answers our other text, or the reminder? Ask whether they come"
+    elif heard and last["sentence"] or kind == "thanks" and not unread and all(sure(x) for x in ahead):
         result = "none"
     elif kind == "start":
         if before == "wrong":      # the stranger who has that number
@@ -291,6 +301,8 @@ def incoming(conn, phone: str, said: str) -> dict:
             why = f"says {kind}. Something else they wrote has not been dealt with yet"
         elif last["sentence"] == "other":
             why = f"says {kind}: to the visit, or to our sentence about the eye?"
+        elif beside:
+            why = f"says {kind}: " + ("to the visit, or to our other text?" if ahead else "to our question after the visit, or is something wrong with the eye?" if last["sentence"] == "survey" else "to our notice")
         elif t not in ahead:
             why = f"says {kind}, and no reminder is open"
         elif off(t):
@@ -444,11 +456,12 @@ def confirm(appointment_id: UUID, body: Confirm, user=Depends(auth.current_user)
 @app.get("/patients/{patient_id}/texts", dependencies=[Depends(auth.require_role(*DESK))])
 def of_patient(patient_id: UUID, conn=conn_for):
     """Everything that was written in both directions. test: the page may answer in the patient's place (there is no real sender)."""
+    from . import feedback      # it is built on this file
     _patient_exists(conn, patient_id)
     p = conn.execute("SELECT phone, language, needs_interpreter FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()
     s = conn.execute("SELECT why FROM text_stops WHERE phone = %s AND over_at IS NULL", (number(p["phone"]),)).fetchone()
     rows = audit.read(conn, "patient_texts", conn.execute("SELECT text_id, way, body, at, state, why, result, over_at, phone FROM patient_texts WHERE patient_id = %s ORDER BY at, text_id", (patient_id,)).fetchall(), "text_id")
-    return {"on": _clinic(conn)["reminders"], "texts": rows, "stop": s and s["why"], "cannot": cannot(p, s and s["why"]), "test": possible() and any(t["way"] == "out" and t["phone"] == number(p["phone"]) for t in rows)}
+    return {"on": _clinic(conn)["reminders"], "texts": rows, "stop": s and s["why"], "cannot": cannot(p, s and s["why"]), "test": possible() and any(t["way"] == "out" and t["phone"] == number(p["phone"]) for t in rows), **feedback.of_chart(conn, patient_id, number(p["phone"]))}
 
 
 class Wants(BaseModel):

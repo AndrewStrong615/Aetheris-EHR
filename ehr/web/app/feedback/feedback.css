@@ -1,0 +1,8 @@
+/* "How was your visit?" (page.tsx): the tablet's large letters (components/checkin/checkin.css), first of all for a telephone. */
+.tablet.feedback { max-width: 640px; padding-bottom: 48px; } .feedback section { gap: 22px; } .feedback .primary { width: 100%; }
+.feedback .rate { display: grid; gap: 10px; width: 100%; margin: 0; padding: 0; border: 0; min-width: 0; } .feedback .rate legend { padding: 0 0 10px; font-size: 20px; font-weight: 600; color: var(--ink); } .feedback .rate .now { margin: 4px 0 0; }
+.tablet.feedback .tray { display: flex; width: 100%; } .tablet.feedback .tray button { flex: 1 1 0; padding: 8px 6px; }
+.feedback label textarea { display: block; width: 100%; margin-top: 8px; } .feedback .review { width: 100%; display: grid; gap: 12px; margin-top: 18px; padding: 22px 24px; border-radius: 24px; background: #fff; box-shadow: var(--shadow); } .feedback .review h2 { margin: 0; font-size: 22px; } .feedback .review p { margin: 0; }
+.feedback a[href^="tel:"] { white-space: nowrap; }
+/* on a telephone the five stand below each other, or the longest words would not fit */
+@media (max-width: 560px) { .tablet.feedback .rate:first-of-type .tray:has(:nth-child(5)) { flex-direction: column; } .tablet.feedback .tray:has(:nth-child(5)) button { flex: none; } }

@@ -131,7 +131,7 @@ _AT_VISIT = ("(EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = a.encou
              "AND NOT EXISTS (SELECT 1 FROM call_answers x WHERE x.call_id = c.call_id AND x.answer = 'again' AND x.answered_at > e.created_at)))")
 _WAITS = f"(w.answer IS NULL OR w.answer IN ('callback', 'again')) AND NOT {_AT_VISIT}"
 _ROWS = (f"SELECT c.*, w.*, a.starts_at, a.status AS booking, p.first_name, p.last_name, p.dob, coalesce(c.phone, p.phone) AS call_back, p.language, p.needs_interpreter, "
-         f"coalesce(t.full_name, CASE WHEN c.on_portal THEN 'the patient, on the portal' ELSE 'the patient, by text message' END) AS taken_by_name, {_DOCTOR} AS doctor_id, "
+         f"coalesce(t.full_name, CASE WHEN c.on_portal THEN 'the patient, on the portal' WHEN c.survey_id IS NOT NULL THEN 'the patient, in the answer after a visit' ELSE 'the patient, by text message' END) AS taken_by_name, {_DOCTOR} AS doctor_id, "
          # what comes after somebody on the phone: the patient has come in since, or is booked for today with these words
          f"{_CAME.format(p='c.patient_id', answered='coalesce(w.answered_at, c.taken_at)', taken='coalesce(w.answered_at, c.taken_at)')} AS came, {_AT_VISIT} AS at_visit, coalesce(a.status = 'scheduled' AND a.starts_at::date = current_date, false) AS coming, "
          "(SELECT min(k.created_at) FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.role <> 'provider' AND k.status = 'open' AND k.news IS NULL AND (k.urgent OR w.answer = 'week') AND coalesce(k.due_on, current_date) <= current_date "

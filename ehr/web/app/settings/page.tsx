@@ -24,6 +24,8 @@ function Lines() {
   return <div className="card slip settings">
     {!DEMO && <><ClinicDetails /><ClinicHours /></>}
       <Reminders />
+      <Surveys />
+      <Setting id="notices" name="Notices to patients" says="One short text to many patients, for example a closed day. Test only." href="/notices" />
       <OnTablet /><OwnPage />
     <ConsentForms />
     <SurgeryCenter />
@@ -45,6 +47,22 @@ function Reminders() {
     <span className="tray" role="group" aria-label="Visit reminders by text">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={r?.on === x} disabled={busy || r === null} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
     {r && <p className="texts"><span className="out">{r.example}</span></p>}
     <p className="muted sm">Three days before a visit, and once more the day before if nobody answered, between 9 AM and 7 PM. YES confirms the booking. NO cancels it, and the time is offered to whoever waits. Any other answer comes to the front desk. Patients have to agree to texts first.</p>
+  </Setting>;
+}
+
+// "How was your visit?" the day after (app/feedback): on or off, and whether the page also shows the way to a public review
+function Surveys() {
+  const [r, setR] = useState<{ on: boolean; reviews: boolean; example: string } | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/surveys").then((x) => { setR(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const set = async (to: { on?: boolean; reviews?: boolean }) => { if (busy || !r) return; setBusy(true); setM(null); try { setR(await api("/clinic/surveys", { method: "PUT", body: { on: r.on, reviews: r.reviews, ...to } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  const tray = (name: string, now: boolean | undefined, press: (x: boolean) => unknown) => <span className="tray" role="group" aria-label={name}>{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={now === x} disabled={busy || r === null} onClick={() => { if (now !== x) void press(x); }}>{t}</button>)}</span>;
+  return <Setting id="surveys" name="“How was your visit?” after a visit" says={r && (r.on ? `On, test only${r.reviews ? ", with the invitation to write a public review" : ""}.` : "Off")} lost={lost} again={load}>
+    {tray("Ask after a visit", r?.on, (on) => set({ on }))}<Msg m={m} />
+    {r && <p className="texts"><span className="out">{r.example}</span></p>}
+    <p className="muted sm">The day after a visit, to everybody who can get a text, at most once in 90 days. If the eyes got worse, the doctors have it at once and the page says to call. A poor visit, or anything that is not plain praise, comes to the front desk. While something a patient wrote still waits for us, the question waits, too.</p>
+    {r?.on && <><h3>Invitation to write a public review</h3>{tray("Invitation to write a public review", r.reviews, (reviews) => set({ reviews }))}
+      <p className="muted sm">Everybody who answers sees it, happy or not: asking only happy patients is against federal rules, and so is a reward for a good one. No review site is connected yet. Never answer a public review with anything about the person, not even that they were here.</p></>}
   </Setting>;
 }
 
