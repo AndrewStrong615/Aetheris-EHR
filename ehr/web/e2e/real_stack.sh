@@ -61,7 +61,10 @@ lane() {   # takes the next script off the queue until there is none left
   (cd "$dir" && API_URL="http://localhost:$((API_PORT + n))" exec setsid npx next start -p $((WEB_PORT + n)) --keepAliveTimeout 60000 >"$LOGS/web$n.log" 2>&1) & echo $! >"$WORK/web$n.pid"
   up "http://localhost:$((WEB_PORT + n))/" "$LOGS/web$n.log" || { echo "lane $n" >>"$WORK/failed"; return; }
   next() { flock "$WORK/lock" sh -c 'head -n 1 "$1"; sed -i 1d "$1"' - "$1"; }
-  while s=$([ "$n" != 0 ] || next "$WORK/speaks"); s=${s:-$(next "$WORK/queue")}; [ -n "$s" ]; do   # only the first lane takes those that speak, and takes them first
+  # Only the first lane takes the scripts that speak, and takes them first. Until they are done only ONE lane works beside it: with two, a slower machine of GitHub
+  # understood the words after 8 s, too late for the answer to be said aloud, and main was red twice in a row (2027-01-02). If the first lane breaks off, nobody waits for it.
+  [ "$n" -lt 2 ] || while [ ! -e "$WORK/spoken" ] && kill -0 "${lanes[0]}" 2>/dev/null; do sleep 1; done
+  while s=$([ "$n" != 0 ] || next "$WORK/speaks"); [ -n "$s" ] || { [ "$n" != 0 ] || touch "$WORK/spoken"; s=$(next "$WORK/queue"); }; [ -n "$s" ]; do
     t=$SECONDS; out="$WORK/$s.out"; [ "${E2E_HOLD:-0}" = 1 ] && out=/dev/stdout
     # what a script says is printed in one piece when it has ended (GitHub folds it, unless it failed)
     if one "$n" "$s" >"$out" 2>&1; then
