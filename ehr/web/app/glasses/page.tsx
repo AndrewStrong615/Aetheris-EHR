@@ -67,7 +67,7 @@ function Room() {
       done={async (o) => { setForm(null); sheet(o); history.replaceState(null, "", location.pathname); await said(`Order ${o.number} for ${nameOf(o)} is saved. Nothing was sent: give the printed sheet and the frame to the lab.`); }} />}
     {!d && !lost && <Loading />}
     {d && tab === "orders" && <div className="qlist one pairs">
-      {!all.length && !form && <p className="muted">No open orders.</p>}
+      {!all.length && !form && <p className="muted">No open orders. “New order” turns a patient’s signed glasses prescription into a printed sheet for the lab. From then on the pair stands here until it is picked up.</p>}
       {needs.length > 0 && <section><h2 className="grp"><span>Needs you</span><em>{needs.length}</em></h2><div className="rows">{needs.map(row)}</div></section>}
       {rest.length > 0 && <section><h2 className="grp"><span>On the way, or waiting for the patient</span><em>{rest.length}</em></h2><div className="rows">{rest.map(row)}</div></section>}
       {d.done.length > 0 && <details className="fold" open={d.done.some((o) => o.order_id === qs("order")) || undefined}><summary>Finished: {d.done.length === 40 ? "the last 40" : d.done.length}</summary><div className="rows">{d.done.map(row)}</div></details>}</div>}

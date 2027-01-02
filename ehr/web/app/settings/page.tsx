@@ -79,7 +79,8 @@ function GlassesShop() {
   const set = async (to: boolean) => { if (busy || to === of?.on) return; setBusy(true); setM(null); try { setOf(await api("/clinic/glasses-shop", { method: "PUT", body: { on: to } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
   return <Setting id="glasses" name="Glasses shop" says={of && (of.on ? `On: ${many(of.open, "pair", "pairs")} on the way or ready to pick up.` : "Off")} lost={lost} again={load}>
     <span className="tray" role="group" aria-label="Glasses shop">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={of?.on === x} disabled={busy || !of} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
-    <p className="muted sm">For a clinic that sells glasses itself. The front desk and the technicians order a pair from the signed prescription, check the lenses when they come, and see which frames are left. The order is printed for the lab; nothing is sent. {of?.on && <a href={link("/glasses")}>Open the glasses shop</a>}</p>
+    <p className="muted sm">For a clinic that sells glasses itself. The front desk and the technicians order a pair from the signed prescription, check the lenses when they come, and see which frames are left. The order is printed for the lab; nothing is sent.</p>
+    {of?.on && <p><a className="btn mini" href={link("/glasses")}>Open the glasses shop</a></p>}
   </Setting>;
 }
 
