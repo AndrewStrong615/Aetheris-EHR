@@ -57,8 +57,9 @@ class Demo:
 
 @pytest.fixture(scope="module")
 def both(env, h):  # noqa: F811
-    demo = Demo()
-    yield Real(env, h), demo
+    demo, real = Demo(), Real(env, h)
+    ok(real("admin", "PUT", "/clinic/consents", {"on": True}))      # as in the demo
+    yield real, demo
     demo.p.kill()
 
 
@@ -884,6 +885,7 @@ def test_a_patient_checks_in_on_the_tablet(both):
     def story(a):      # noqa: E306
         if isinstance(a, Real):
             ok(a("admin", "PUT", "/clinic/tablet", {"on": True}))
+        ok(a("admin", "PUT", "/clinic/consents", {"on": False}))      # the forms have a story of their own below
         tab = lambda method, path, body=None, key="": (r.status_code, r.json()) if isinstance(a, Real) and (r := a.c.request(method, "/tablet" + path, headers={"Authorization": f"Bearer {key}"}, json=body)) is not None else a("tablet:" + key, method, "/tablet" + path, body)      # noqa: E731
         pid, old = new_visit(a, {"medications": [("Latanoprost 0.005%", "OU", "at bedtime"), ("Warfarin 5 mg", "NA", "daily")], "allergies": ["penicillin"], "problems": [("I10", "High blood pressure", "NA")]})
         ok(a("provider", "POST", f"/encounters/{old}/cancel", {"reason": "opened by mistake", "seen": ["measurements"]}))
@@ -952,8 +954,76 @@ def test_a_patient_checks_in_on_the_tablet(both):
         ok(tab("PUT", "/answers", {"allergies_added": [{"substance": "NKDA"}, {"substance": "iodine"}]}, key))
         ok(a("frontdesk", "POST", f"/appointments/{booked}/status", {"status": "left"}))
         out += [known, tab("PUT", "/answers", {}, key), look()[1:], {k: row()[k] for k in PICK}, chart(a, pid)]
+        ok(a("admin", "PUT", "/clinic/consents", {"on": True}))
         return out
     same(both, "tablet", story)
+
+
+def test_a_patient_signs_consent_forms_on_the_tablet(both):
+    """The demo's consent forms: the same forms, lines, refusals and papers as the server's (app/consents.py)."""
+    INK, WHO = [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]], {"signer_is": "patient", "signer": "", "relation": "", "interpreter": "", "ink": [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]]}
+    def story(a):      # noqa: E306
+        ok(a("admin", "PUT", "/clinic/tablet", {"on": True}))
+        tab = lambda path, body=None, key="": (r.status_code, r.json()) if isinstance(a, Real) and (r := a.c.request("PUT" if path == "/answers" else "POST", "/tablet" + path, headers={"Authorization": f"Bearer {key}"}, json=body)) is not None else a("tablet:" + key, "PUT" if path == "/answers" else "POST", "/tablet" + path, body)      # noqa: E731
+        pid, old = new_visit(a, {"problems": [("H35.3211", "Exudative AMD with active CNV", "OD")]})
+        ok(a("provider", "POST", f"/encounters/{old}/cancel", {"reason": "opened by mistake", "seen": ["measurements"]}))
+        doctor, soon = ok(a("frontdesk", "GET", "/providers"))[0]["user_id"], dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        out = [ok(a("frontdesk", "GET", f"/patients/{pid}/consents")), a("frontdesk", "POST", f"/patients/{pid}/consents", {"form": "slt", "eye": "OD"}), ok(a("admin", "GET", "/clinic/consents"))]
+        booked = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": soon, "reason": "Eylea injection right eye"}))["appointment_id"]
+        eid = ok(a("frontdesk", "POST", f"/appointments/{booked}/check-in"))["encounter"]["encounter_id"]
+        codes = []
+
+        def look():
+            r = ok(a("technician", "GET", f"/patients/{pid}/consents?visit={eid}"))
+            codes.append(r["code"])
+            return {**r, "code": bool(r["code"])}
+        opened = lambda: ok(tab("/open", {"dob": "1957-03-14"}, ok(tab("/start", {"code": codes[-1]}))["token"]))      # noqa: E731
+        bare = lambda r: {**r, "forms": [{k: v for k, v in f.items() if k != "mark"} for f in r["forms"]]}      # noqa: E731
+        out.append(look())      # the general form waits by itself, the injection's is missing
+        for form, eye in (("injection", "OD"), ("injection", "NA"), ("cataract", "OU"), ("nothing", "NA"), ("injection", "OD")):
+            out.append(a("technician", "POST", f"/patients/{pid}/consents", {"form": form, "eye": eye}))
+        out.append(look())
+        known = opened()
+        key, forms = known["key"], known["forms"]
+        out += [bare({"forms": forms}), known["minor"], known["interpreter"], known["forms_only"], tab("/done", None, key)]
+        out.append(bare(ok(tab("/answers", {"reason": "shot"}, key))))
+        out.append(bare(ok(tab("/done", None, key))))
+        out += [tab("/sign", {**WHO, "mark": "x"}, key), tab("/sign", {**WHO, "mark": forms[0]["mark"], "ink": [[[1, 1]]]}, key)[0], tab("/sign", {**WHO, "mark": forms[0]["mark"], "signer_is": "representative"}, key)]
+        out += [bare(ok(tab("/sign", {**WHO, "mark": forms[0]["mark"]}, key))), bare(ok(tab("/sign", {**WHO, "mark": forms[0]["mark"]}, key))), bare(ok(tab("/question", {"mark": forms[1]["mark"]}, key))), tab("/sign", {**WHO, "mark": forms[1]["mark"]}, key)]
+        out += [ok(tab("/done", None, key)), look()]
+        # talked about: the questions are over, so a code of its own opens this form alone
+        ok(a("technician", "POST", f"/patients/{pid}/consents", {"form": "injection", "eye": "OD", "visit": eid}))
+        out.append(look())
+        known = opened()
+        key = known.pop("key")
+        out += [bare(known), tab("/answers", {"reason": "x"}, key)]
+        ok(tab("/sign", {**WHO, "mark": known["forms"][0]["mark"], "signer_is": "representative", "signer": "Ann Sample", "relation": "daughter"}, key))
+        out += [ok(tab("/done", None, key)), look()]
+        paper = lambda i: {k: v for k, v in ok(a("frontdesk", "GET", f"/consents/{i}")).items() if k not in ("recorded_name", "ended_name", "clinic")}      # noqa: E731
+        done = out[-1]["signed"]
+        out += [sorted((paper(x["id"]) for x in done), key=lambda x: x["title"]), a("frontdesk", "POST", f"/consents/{done[0]['id']}/end", {"kind": "withdrawn", "why": "changed her mind"}), a("technician", "POST", f"/consents/{done[0]['id']}/end", {"kind": "withdrawn"})]
+        inj = next(x["id"] for x in done if x["eye"] == "OD")
+        out += [ok(a("technician", "POST", f"/consents/{inj}/end", {"kind": "withdrawn", "why": "changed her mind"})), paper(inj), look()]
+        # on paper, not needed, and the clinic's own words
+        new = {"sheet": "## What it is\nOur own words about this laser, long enough to be taken by the program.", "statement": "I have read this page and I agree.", "approved_by": "Dr. Lee"}
+        out += [a("frontdesk", "PUT", "/consent-forms/slt", new)[0], a("admin", "PUT", "/consent-forms/slt", {**new, "approved_by": " "})[0], next(f for f in ok(a("admin", "PUT", "/consent-forms/slt", new)) if f["form"] == "slt"), ok(a("admin", "GET", "/clinic/consents"))]
+        for form in ("slt", "yag"):
+            ok(a("frontdesk", "POST", f"/patients/{pid}/consents", {"form": form, "eye": "OS"}))
+        ids = {x["form"]: x["id"] for x in look()["lines"] if x["state"] == "waiting"}
+        out += [ok(a("frontdesk", "POST", f"/consents/{ids['slt']}/paper")), a("frontdesk", "POST", f"/consents/{ids['slt']}/paper"), paper(ids["slt"]), ok(a("frontdesk", "POST", f"/consents/{ids['yag']}/end", {"kind": "not needed"})), look()]
+        # signing: one quiet line for the injection of today that has no form, and one for none
+        ok(a("technician", "PUT", f"/encounters/{eid}/findings", BASE))
+        _, body = draft(a, eid, "Eylea injection right eye today. Assessment: wet AMD, right eye. Plan: return in 4 weeks.", [{"code": "H35.3211", "description": "Exudative AMD with active CNV", "eye": "OD"}])
+        ask = {"medications": [], "plan_text": "", "follow_up": "", "orders": []}
+        out.append(ok(a("provider", "POST", f"/encounters/{eid}/medication-list", ask))["consents"])
+        out += [sign(a, eid, body)[-1][0], look()]
+        ok(a("admin", "PUT", "/clinic/consents", {"on": False}))
+        out += [a("frontdesk", "POST", f"/patients/{pid}/consents", {"form": "yag", "eye": "OD"}), look()]
+        ok(a("admin", "PUT", "/clinic/consents", {"on": True}))
+        name = ok(a("frontdesk", "GET", f"/patients/{pid}"))["last_name"]
+        return json.loads(json.dumps(out).replace(name, "Visitor").replace("Dr. Demo", "Demo"))
+    assert WHO["ink"] == INK
+    same(both, "consents", story)
 
 
 def test_the_histories_of_the_demos_patients_read_as_the_server_writes_them(both):

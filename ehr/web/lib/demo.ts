@@ -18,9 +18,10 @@ import { detailText } from "./api";
 import { engine, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
+import { askGeneral, consentData, liveCode, openForms, seedConsents, visitHere, type DemoConsents } from "./demo_consents";
 import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStock, shelf, type DemoStock } from "./demo_stock";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; stock?: DemoStock; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; stock?: DemoStock; consents?: DemoConsents; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -221,8 +222,8 @@ function load(): Db {
   try { const x = JSON.parse(page ?? localStorage.getItem(KEY) ?? ""); if (x.appointments) d = x; } catch { /* first visit */ }
   if (!d) try { localStorage.removeItem(OLD_KEY); } catch { /* nothing stored */ }
   d ??= empty();
-  const more = seedToday(d) || !d.treatments || !d.stock;
-  seedTreatments(d); seedStock(d, FOR_STOCK);
+  const more = seedToday(d) || !d.treatments || !d.stock || !d.consents;
+  seedTreatments(d); seedStock(d, FOR_STOCK); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
   if (more) save(d);
   return d;
 }
@@ -273,11 +274,12 @@ const tabletsOf = (db: Db, pid: string) => (db.tablets ?? []).filter((t) => t.pa
 const historiesOf = (db: Db, pid: string) => (db.histories ?? []).filter((h) => h.patient_id === pid).reverse().map(timed);
 const openVisit = (e?: Row) => !!e && ["queued", "in-progress"].includes(e.status);
 /** A code for this visit; an older one is over, what was answered with it stays until somebody has looked at it. */
-function tabletCode(db: Db, e: Row) {
-  if (db.tablet_off || !openVisit(e)) return;
+function tabletCode(db: Db, e: Row, forms_only = false) {
+  if (!forms_only && (db.tablet_off || !openVisit(e))) return;
   for (const t of db.tablets ?? []) if (t.encounter_id === e.encounter_id && !t.done_at) t.closed_at ??= now();
-  (db.tablets ??= []).push({ checkin_id: uid(), patient_id: e.patient_id, encounter_id: e.encounter_id, code: String(1e7 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9e7)), key: null, wrong: 0, answers: null, shown: null, contact: [], contact_state: null,
+  (db.tablets ??= []).push({ checkin_id: uid(), forms_only, patient_id: e.patient_id, encounter_id: e.encounter_id, code: String(1e7 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9e7)), key: null, wrong: 0, answers: null, shown: null, contact: [], contact_state: null,
     made_at: now(), opened_at: null, saved_at: null, done_at: null, closed_at: null, reviewed_at: null, contact_at: null });
+  if (!forms_only) askGeneral(db, e, { uid, now: now(), yearAgo: addDays(-365).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
 }
 const tabletOver = (db: Db, t: Row) => !!(t.done_at || t.closed_at || t.reviewed_at) || !openVisit(db.encounters.find((x) => x.encounter_id === t.encounter_id));
 /** The new contact details of a visit that wait for the front desk, of its newest check-in that is over (tablet.of_visits). ended: as if the visit were over now. */
@@ -291,7 +293,7 @@ function contactOf(db: Db, eid: string | null, ended = false): Row | null {
 }
 /** What the patient list says about it (tablet.shown). */
 function tabletAt(db: Db, eid: string | null): Row | null {
-  const e = db.encounters.find((x) => x.encounter_id === eid), t = (db.tablets ?? []).filter((x) => x.encounter_id === eid).at(-1);
+  const e = db.encounters.find((x) => x.encounter_id === eid), t = (db.tablets ?? []).filter((x) => x.encounter_id === eid && !x.forms_only).at(-1);
   if (!t) return e && openVisit(e) && !db.tablet_off ? { state: "none", code: null, contact: [] } : null;
   const state = t.done_at ? "done" : tabletOver(db, t) || db.tablet_off ? "over" : t.opened_at ? "filling in" : "waiting", c = contactOf(db, eid);
   return { checkin_id: t.checkin_id, state, code: ["waiting", "filling in"].includes(state) ? t.code : null, done_at: t.done_at, seen: !!t.reviewed_at, contact: c?.contact ?? [], contact_id: c?.checkin_id ?? null, contact_state: c?.contact_state ?? null };
@@ -315,6 +317,7 @@ function visitOf(db: Db, e: Row, user: string) {
     // for "exam unchanged" (backend/app/unchanged.py: history)
     exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
       amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
+    consent: consentData(db, pid, e, localIso, USERS),
     given: (db.treatments ?? []).filter((t) => t.patient_id === pid && !t.removed_at).map((t) => ({ code: t.code, name: t.name, eye: t.eye, on: t.done_on })),
     seen: seenAt(db, e.encounter_id), away: awayOf(db, e.encounter_id), last_revision: db.moved?.[e.encounter_id]?.revision ?? 0, moved_revision: db.moved?.[e.encounter_id]?.revision ?? 0,
     ai_draft: draft ?? null, last_version: lastVersion(db, e.encounter_id), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
@@ -467,6 +470,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const at_once = now();   // one answer, one time: rows a moment apart would change places in a list
     if (r.status) fail(detailText(r.detail), r.status, r.detail);
     for (const [table, row] of r.rows ?? []) {
+      if (table === "consents") { const c = db.consents!; c.rows = [...c.rows.filter((x) => x.consent_id !== row.consent_id), row]; continue; }
+      if (table === "consent_texts") { db.consents!.texts.push(row); continue; }
       if (eid) openEnc(eid);
       if (table === "own_plans") { db.own_plans = [...(db.own_plans ?? []).filter((x) => x.plan_id !== row.plan_id), row]; continue; }
       if (table === "spoken_words") { keep(row.encounter_id, row.words, row.draft_version, true); continue; }      // moved to another visit (wrong_chart.py)
@@ -491,6 +496,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (r.rows?.length && name !== "sign") save(db);   // a signature is stored whole, or not at all
     return r.answer;
   };
+  /** Consent forms: every route is the server's own (bridge.py: _consents). pid and e: whose, and at which visit. */
+  const consent = (what: string, more: Row = {}, pid?: string, e?: Row | null, tab?: Row) => ask("consents", { do: what, role, patient: pid, ...more }, undefined, { ...(e ? visitOf(db, enc(e.encounter_id), me.sub) : { patient: pid ? pat(pid) : {} }), consent: { ...consentData(db, pid ?? "", e ?? null, localIso, USERS), tablet: tab && { ...timed(tab), dob: pat(tab.patient_id).dob } } });
   const met = (ids: string[]) => db.tasks.filter((t) => ids.includes(t.task_id)).forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: t.title.endsWith(ASK_MEDS) ? "the medication list says so now" : "recorded on the chart" }));
   /** The medication list was changed: the reminder to check it is over when the list says all that was said (the server's words decide). */
   const medsDone = async (pid: string, x: Row) => {
@@ -499,23 +506,44 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return done(x);
   };
   if (tablet) {
-    const say = (why: string, status: number) => fail(why, status), old = () => say("please start again", 401), able = (t?: Row) => !!t && !t.done_at && !t.closed_at && !t.reviewed_at && !db.tablet_off && openVisit(db.encounters.find((e) => e.encounter_id === t.encounter_id));
+    const say = (why: string, status: number) => fail(why, status), old = () => say("please start again", 401), able = (t?: Row) => !!t && !t.done_at && !t.closed_at && !t.reviewed_at && !(t.forms_only ? db.consents!.off : db.tablet_off) && openForms(t, db.encounters.find((e) => e.encounter_id === t.encounter_id));
     if (p[1] === "start") { const t = (db.tablets ?? []).find((x) => x.code === String(body.code).replace(/\D/g, "")); if (!able(t)) say("That code is not in use. Please ask at the front desk.", 404); t!.key = null; save(db); return { token: "code " + t!.checkin_id, hint: pat(t!.patient_id).dob }; }
     const open = p[1] === "open", find = () => (db.tablets ?? []).find((x) => (open ? `code ${x.checkin_id}` === auth : !!x.key && x.key === auth && Date.parse(x.key_until) > Date.now())), t = find()!;
-    if (p[1] === "done" && t?.done_at && !t.reviewed_at) return { urgent: t.urgent };      // asked again, because the first answer got lost
+    if (p[1] === "done" && t?.done_at && !t.reviewed_at) return { urgent: !!t.urgent, forms: [] };      // asked again, because the first answer got lost
     if (!able(t)) old();
     const more = { whole: { phone: null, email: null, address_line: null, city: null, state: null, zip: null, emergency_contact: null, language: null, needs_interpreter: null, insurance_payer_id: null, ...pat(t.patient_id) }, tablet: timed(t) }, until = (m: number) => new Date(Date.now() + m * 6e4).toISOString(), sent = (x: Row) => ({ t: timed(x) });
     const stored = (x: Row) => { const at = find() ?? old(); if (!able(at)) old(); Object.assign(at!, x); save(db); };      // the note maker took its time: looked up anew
+    const waiting = (x: Row) => consent("waiting", {}, x.patient_id, { encounter_id: x.encounter_id }, x);
+    if (p[1] === "sign" || p[1] === "question") { const r = await consent(p[1], { body }, t.patient_id, { encounter_id: t.encounter_id }, t); stored({ key_until: until(15) }); return r; }
     if (open) {
       if (pat(t.patient_id).dob !== body.dob) { t.wrong++; if (t.wrong >= 5) t.closed_at = now(); save(db); say(`That is not the birthday we have. Please ${t.wrong < 5 ? "try again" : "ask at the front desk"}.`, 403); }
-      const key = "key " + uid(), { shown, ...known } = await ask("tablet-known", sent(t), t.encounter_id, more);
+      const key = "key " + uid();
+      if (t.forms_only) { const forms = await waiting(t); stored({ key, key_until: until(15), wrong: 0, opened_at: t.opened_at ?? now() }); return { key, first_name: pat(t.patient_id).first_name, ...forms, forms_only: true }; }
+      const forms = await waiting(t), { shown, ...known } = await ask("tablet-known", sent(t), t.encounter_id, more);
       stored({ key, key_until: until(15), wrong: 0, opened_at: t.opened_at ?? now(), shown });
-      return { key, ...known };
+      return { key, ...known, ...forms, forms_only: false };
     }
-    if (p[1] === "answers") { const r = await ask("tablet-answers", body, t.encounter_id, more); stored({ answers: r.answers, contact: r.contact, contact_state: r.contact_state, saved_at: now(), key_until: until(15) }); return { urgent: r.urgent }; }
-    if (!t.answers) say("nothing has been answered yet", 409);
-    const r = await ask("tablet-done", sent(t), t.encounter_id, more);
-    stored({ done_at: now(), contact: r.contact, contact_state: r.contact_state, urgent: r.urgent, key_until: until(5) }); return { urgent: r.urgent };
+    if (p[1] === "answers" && t.forms_only) say("there is nothing to answer here", 409);
+    if (p[1] === "answers") { const r = await ask("tablet-answers", body, t.encounter_id, more); stored({ answers: r.answers, contact: r.contact, contact_state: r.contact_state, saved_at: now(), key_until: until(15) }); return { urgent: r.urgent, ...(await waiting(find() ?? old()!)) }; }
+    if (!t.answers && !t.forms_only) say("nothing has been answered yet", 409);
+    const r = t.forms_only ? { contact: [], contact_state: null, urgent: false } : await ask("tablet-done", sent(t), t.encounter_id, more), left = await waiting(t);
+    if (left.forms.length) return { urgent: r.urgent, ...left };
+    stored({ done_at: now(), contact: r.contact, contact_state: r.contact_state, urgent: r.urgent, key_until: until(5) }); return { urgent: r.urgent, forms: [] };
+  }
+  if (path === "/clinic/consents") { need(role, "frontdesk", "technician", "provider", "admin"); if (method === "PUT") { need(role, "admin"); db.consents!.off = !body.on; save(db); } return consent("switch"); }
+  if (p[0] === "consent-forms") { need(role, "admin"); return p[1] ? consent("save", { id: p[1], body }) : consent("forms"); }
+  if (p[0] === "patients" && p[2] === "consents") {
+    need(role, "frontdesk", "technician", "provider", "admin"); pat(p[1]);
+    const id = method === "GET" ? q.get("visit") : body.visit, e = id ? enc(id) : visitHere(db, p[1], today()), rows = db.consents!.rows.filter((r) => r.patient_id === p[1]);
+    if (method === "GET") return !e && !rows.length ? { on: !db.consents!.off, visit: null, lines: [], code: null, forms: [], interpreter: false, signed: [] } : consent("list", { id }, p[1], e);      // nothing to say: the page does not wait for the server's code
+    const r = await consent("ask", { body }, p[1], e), at = enc(e!.encounter_id);
+    if (!liveCode(db, at)) { tabletCode(db, at, true); save(db); }
+    return r;
+  }
+  if (p[0] === "consents") {
+    need(role, "frontdesk", "technician", "provider", "admin");
+    const c = db.consents!.rows.find((r) => r.consent_id === p[1]) ?? fail("form not found", 404);
+    return consent(p[2] ?? "one", { id: p[1], body }, c.patient_id, { encounter_id: c.encounter_id });
   }
   if (path === "/clinic/tablet") { need(role, "frontdesk", "technician", "admin"); if (method === "PUT") { need(role, "admin"); db.tablet_off = !body.on; } return done({ on: !db.tablet_off }); }
   if (p[0] === "encounters" && p[2] === "tablet") {
