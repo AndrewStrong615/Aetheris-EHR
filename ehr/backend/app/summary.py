@@ -604,7 +604,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     if re.search(r"\[[A-Z]{3,}\]", f"{plan} {back} {fixes}"):
         tell.append("A date, name or number is hidden in the doctor's words (in square brackets). Write it on the paper by hand.")
     if not e["phone"]:
-        tell.append("The clinic's phone number is not on file, so the page does not say where to call. An administrator can add it under Balances.")
+        tell.append("The clinic's phone number is not on file, so the page does not say where to call. An administrator can add it in Settings.")
     return {**page, "version": hashlib.sha256(repr(page).encode()).hexdigest()[:16]}, tell
 
 

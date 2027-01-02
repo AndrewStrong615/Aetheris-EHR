@@ -1,4 +1,4 @@
-"""When the clinic is open, and when a doctor is away (migration 052). The administrator enters it once, on the Balances page. The booking form
+"""When the clinic is open, and when a doctor is away (migration 052). The administrator enters it once, on the Settings page. The booking form
 (web/lib/hours.ts, the same rules: tests/hours_cases.json holds both to them) offers only free times inside it. Any other time can still be booked, for a
 patient in need: the answer says why it is unusual, never "no". Patients who are booked on a day that is closed afterwards are listed for the front desk."""
 import datetime as dt

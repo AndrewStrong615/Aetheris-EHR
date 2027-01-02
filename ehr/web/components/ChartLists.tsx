@@ -3,6 +3,7 @@
 import { UseWords } from "@/components/UseWords";
 import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
+import { Arrow } from "./list/Rows";
 import { day, EYE } from "./Shell";
 
 type Lists = { allergies: any[]; medications: any[]; problems?: any[]; asked?: Record<string, any> };   // problems: absent for the front desk
@@ -10,10 +11,12 @@ type Lists = { allergies: any[]; medications: any[]; problems?: any[]; asked?: R
 // An empty list means "none" only if the patient was asked: then who asked and when, else null.
 export const saidNone = (lists: any, list: "allergies" | "medications") => (lists.asked?.[list]?.known_none ? lists.asked[list] : null);
 
-export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, onTyping }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean; onTyping?: (unsaved: boolean) => void }) {
+/** `calm`: each list is one part of a slip (components/list/DESIGN.md): what is on it, the step in words; where an entry came from and what takes it off wait behind its arrow. */
+export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, onTyping, calm = false }: { calm?: boolean; pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean; onTyping?: (unsaved: boolean) => void }) {
   const [add, setAdd] = useState<"" | "allergies" | "medications" | "problems">("");
   const [v, setV] = useState<Record<string, string>>({});
   const [err, setErr] = useState(""), [busy, setBusy] = useState<string[]>([]);   // the saves under way: only the button that was pressed is grey
+  const [open, setOpen] = useState<string[]>([]), full = (k: string) => edit && (!calm || open.includes(k)), step = calm ? "word" : "link";
   const typing = !!add && !!(v.a?.trim() || v.b?.trim());
   useEffect(() => onTyping?.(typing), [typing]);
   async function send(path: string, body: object, then?: () => void) {
@@ -49,22 +52,24 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   // under each list: when it was last gone through with the patient, and the button that records it
   const review = (list: "allergies" | "medications", shown: string[], none: string) => {
     const a = lists.asked?.[list], known = shown.length ? (a?.holds ? a : null) : saidNone(lists, list);
-    return <div className="row between">
-      <span className={edit || shown.length || known ? "muted" : "warn"}>{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
-        : known ? `${none}: asked ${a.asked_on} (${a.by}).` : a?.mentioned ? "None recorded, but a note since speaks of an allergy: read it and ask the patient." : "None recorded: ask the patient."}</span>
-      {edit && !known?.today && add !== list && <button className="mini" disabled={busy.includes(own("asked"))} onClick={() => asked(list, shown)}>{shown.length ? "Checked with the patient" : `Patient says: ${none.toLowerCase()}`}</button>}
-    </div>;
+    const text = <span className={edit || shown.length || known ? "muted" : "warn"}>{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
+        : known ? `${none}: asked ${a.asked_on} (${a.by}).` : a?.mentioned ? "None recorded, but a note since speaks of an allergy: read it and ask the patient." : "None recorded: ask the patient."}</span>;
+    const yes = edit && !known?.today && add !== list && <button className={calm ? "word" : "mini"} disabled={busy.includes(own("asked"))} onClick={() => asked(list, shown)}>{shown.length ? "Checked with the patient" : `Patient says: ${none.toLowerCase()}`}</button>;
+    return { text, yes, below: <div className="row between">{text}{yes}</div> };
   };
   // edit={false}: to read. Where an entry came from and what is over wait behind Edit or one line
-  const over = (list: any[], word: (over: any[]) => string, row: (x: any) => React.ReactNode) => edit ? list.map(row) : <>{list.filter((x) => x.status === "active").map(row)}
+  const over = (k: string, list: any[], word: (over: any[]) => string, row: (x: any) => React.ReactNode) => full(k) ? list.map(row) : <>{list.filter((x) => x.status === "active").map(row)}
     {list.some((x) => x.status !== "active") && <details><summary>{word(list.filter((x) => x.status !== "active"))}</summary>{list.filter((x) => x.status !== "active").map(row)}</details>}</>;
   // a drug that was only changed is still being taken, one entered by mistake never was: neither is named among the stopped ones
   const gone = (l: any[]) => { const off = l.filter((m) => !m.replaced_by && !m.mistake), slips = l.filter((m) => m.mistake).length, n = l.length - off.length - slips;
     return [off.length && `Stopped: ${off.map((m) => m.name + (["OD", "OS", "OU"].includes(m.eye) ? ` ${m.eye}` : "")).join(", ")}`, n && `${n} changed`, slips && `${slips} entered by mistake`].filter(Boolean).join(" · "); };
-  const src = (r: any) => edit && <span className="src">{r.source} · {day(r.recorded_at)}</span>;
-  const head = (k: typeof add, label: string) => (
-    <div className="row between"><h3>{label}</h3>{edit && <button className="link" disabled={saving} onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
-  );
+  const src = (k: string, r: any) => full(k) && <span className="src">{r.source} · {day(r.recorded_at)}</span>;
+  const adder = (k: typeof add, label: string) => edit && <button className={step} data-testid={`add-${k}`} aria-label={calm ? `${add === k ? "Cancel" : "Add"}: ${label}` : undefined} disabled={saving || (!!add && add !== k && typing)} onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>;
+  // one list: its name, its form while something is added, its rows, and when it was last gone through with the patient
+  const part = (k: "allergies" | "medications" | "problems", label: string, typed: React.ReactNode, rows: React.ReactNode, any: boolean, asked?: { text: React.ReactNode; yes: React.ReactNode; below: React.ReactNode }) => calm
+    ? <section className="part" key={k}><div className="line"><div className="what"><h3>{label}</h3>{rows}{asked?.text}</div>
+        <div className="steps">{asked?.yes}{adder(k, label)}{any && <Arrow open={open.includes(k)} of={label} flip={() => setOpen((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k]))} />}</div></div>{add === k && typed}</section>
+    : <section key={k}><div className="row between"><h3>{label}</h3>{adder(k, label)}</div>{add === k && typed}{rows}{asked?.below}</section>;
   // while it is being saved nobody can type over it
   const form = (a: string, b: string, eye = false) => (
     <fieldset className="row" disabled={saving} aria-busy={saving} style={{ border: 0, padding: 0, margin: "0 0 8px", minWidth: 0 }}>
@@ -78,33 +83,25 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   return (
     <div className="lists">
       {err && <p className="bad" role="alert">{err}</p>}
-      <section>
-        {head("allergies", "Allergies")}
-        {add === "allergies" && form("Substance (e.g. sulfa)", "Reaction")}
-        {lists.allergies.map((a) => <div key={a.allergy_id} className="item"><span className="chip bad">{a.substance}</span> {a.reaction} {src(a)}
-          {edit && canStop && <button className="link" disabled={busy.includes(`/allergies/${a.allergy_id}/remove`)} onClick={() => off(a)}>Entered by mistake</button>}</div>)}
-        {review("allergies", lists.allergies.map((a) => a.allergy_id), "No known allergies")}
-      </section>
-      <section>
-        {head("medications", "Medications")}
-        {add === "medications" && form("Medication", "Directions (sig)", true)}
-        {over(lists.medications, gone, (m) => (
+      {part("allergies", "Allergies", form("Substance (e.g. sulfa)", "Reaction"),
+        lists.allergies.map((a) => <div key={a.allergy_id} className="item"><span className="chip bad">{a.substance}</span> {a.reaction} {src("allergies", a)}
+          {full("allergies") && canStop && <button className={step} disabled={busy.includes(`/allergies/${a.allergy_id}/remove`)} onClick={() => off(a)}>Entered by mistake</button>}</div>),
+        lists.allergies.length > 0, review("allergies", lists.allergies.map((a) => a.allergy_id), "No known allergies"))}
+      {part("medications", "Medications", form("Medication", "Directions (sig)", true),
+        over("medications", lists.medications, gone, (m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
-              <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}{m.status === "active" && <UseWords m={m} />}
+              <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src("medications", m)}{m.status === "active" && <UseWords m={m} />}
               {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : m.mistake ? "entered by mistake, taken off" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
               {m.status === "active" && (m.erx_status === "not-sent" || m.erx_status === "failed") ? <span className="chip warn">not sent to pharmacy</span> : null}
-              {edit && canStop && m.status === "active" && <><button className="link" disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m)}>Stop</button>{m.use_kind && <> <button className="link" disabled={busy.includes(`/medications/${m.med_id}/use`)} onClick={() => void send(`/medications/${m.med_id}/use`, { seen: m.use_words })}>Used as listed again</button></>}{!m.encounter_id && <> <button className="link" disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m, true)}>Entered by mistake</button></>}</>}
-            </div>))}
-        {review("medications", lists.medications.filter((m) => m.status === "active").map((m) => m.med_id), "No medications")}
-      </section>
-      {lists.problems && <section>
-        {head("problems", "Problems / diagnoses")}
-        {add === "problems" && form("Problem", "ICD-10 (optional)", true)}
-        {lists.problems.length === 0 ? <p className="muted">None recorded.</p> :
-          over(lists.problems, (l) => `${l.length} ended`, (p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}
+              {full("medications") && canStop && m.status === "active" && <><button className={step} disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m)}>Stop</button>{m.use_kind && <> <button className={step} disabled={busy.includes(`/medications/${m.med_id}/use`)} onClick={() => void send(`/medications/${m.med_id}/use`, { seen: m.use_words })}>Used as listed again</button></>}{!m.encounter_id && <> <button className={step} disabled={busy.includes(`/medications/${m.med_id}/stop`)} onClick={() => stop(m, true)}>Entered by mistake</button></>}</>}
+            </div>)),
+        lists.medications.length > 0, review("medications", lists.medications.filter((m) => m.status === "active").map((m) => m.med_id), "No medications"))}
+      {lists.problems && part("problems", "Problems / diagnoses", form("Problem", "ICD-10 (optional)", true),
+        lists.problems.length === 0 ? <p className="muted">None recorded.</p> :
+          over("problems", lists.problems, (l) => `${l.length} ended`, (p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src("problems", p)}
             {p.status !== "active" && <span className="src"> · {({ resolved: "resolved", mistake: "entered by mistake", replaced: "replaced" } as Record<string, string>)[p.status]}{p.ended_at ? ` ${day(p.ended_at)}: ${p.ended_reason}` : ""}</span>}
-            {edit && canStop && p.status === "active" && <><button className="link" disabled={busy.includes(`/problems/${p.problem_id}/end`)} onClick={() => end(p, "resolved")}>Resolved</button><button className="link" disabled={busy.includes(`/problems/${p.problem_id}/end`)} onClick={() => end(p, "mistake")}>Entered by mistake</button></>}</div>)}
-      </section>}
+            {full("problems") && canStop && p.status === "active" && <><button className={step} disabled={busy.includes(`/problems/${p.problem_id}/end`)} onClick={() => end(p, "resolved")}>Resolved</button><button className={step} disabled={busy.includes(`/problems/${p.problem_id}/end`)} onClick={() => end(p, "mistake")}>Entered by mistake</button></>}</div>),
+        lists.problems.length > 0)}
     </div>
   );
 }

@@ -296,7 +296,7 @@ This is the demo only: the real EHR needs its backend and Postgres and cannot ru
   claim's share stands until the payer pays the new one, and stays if the new one is denied: if the payer also took its first
   payment back, the biller has to sort that out by hand. Not built: statements to patients, payment
   plans, receipts.
-- **Write-offs and self-pay** (migration 037; rules on the Balances page, changed by an admin): a biller may write off what a
+- **Write-offs and self-pay** (migration 037; rules on the Settings page, set by an admin): a biller may write off what a
   patient owes, with a reason, up to `clinics.writeoff_limit` ($50 by default) per patient in 365 days, an admin above that; never
   more than is owed now, never automatically. It is a row of `patient_payments` with method `writeoff`, so it never counts as
   money received and cannot be refunded; it belongs to one visit's charge and ends when a corrected claim replaces that charge or an insurer answers it. A visit signed without an insurer on the chart waits in review and is not sent; the

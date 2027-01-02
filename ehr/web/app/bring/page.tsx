@@ -2,7 +2,7 @@
 // A clinic brings its patients along from its old system (backend/app/bring_over.py, migration 056). The administrator chooses CSV files; the server says how it understood every column,
 // what it cannot read, and who may be here already. Nothing is stored before "Bring in", and then exactly what stands here (`state`). The page holds the files, the server keeps nothing of them.
 import { useEffect, useRef, useState } from "react";
-import { api, errText } from "@/lib/api";
+import { link, api, errText } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { dateWords } from "@/lib/time";
 import { Modal } from "@/components/encounter/Modal";
@@ -104,7 +104,7 @@ export default function Bring() {
   const open = x ? x.payers.filter((p: any) => !p.payer_id).length + x.doctors.filter((d: any) => !d.provider_id).length + x.words.filter((w: any) => !w.is).length + x.asking : 0;
 
   return (
-    <Shell crumb={<b>Bring patients</b>}>
+    <Shell crumb={<><a href={link("/settings")}>Settings</a><span aria-hidden="true">›</span><b>Bring patients</b></>}>
       <div className="bring">
         <div className="ph"><div><h1>Bring patients from an old system</h1>
           <div className="sub">Let the old system write CSV files: one with the patients and, if it can, one each for bookings, allergies, medicines and diagnoses. You see everything before it is stored.</div></div></div>

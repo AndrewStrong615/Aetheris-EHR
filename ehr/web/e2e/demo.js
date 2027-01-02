@@ -99,7 +99,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForSelector('text=TEST claim: not sent to a payer'); await shot('12_claims_acks');
   // a role cannot open another role's queue by changing the URL
   // admin reports + chart
-  await login('admin'); await page.goto(B + '/reports/'); await page.waitForSelector('text=Median active physician time'); await shot('13_reports');
+  await login('admin'); await page.goto(B + '/reports/'); await page.waitForSelector("text=A doctor's time per visit"); await shot('13_reports');
   await page.goto(B + '/patients/?show=find'); await page.fill('input[aria-label="Search patients"]', 'Synth'); await page.click('button:has-text("Open chart")');
   await page.waitForSelector('text=Timeline'); await shot('14_chart');
   console.log('errors', JSON.stringify(errs));

@@ -61,7 +61,7 @@ const letters = () => Array.from(crypto.randomBytes(7), (b) => 'abcdefghklmnoprs
   try {
     // ---- E1: every page of every role
     const PAGES = { [DOC]: ['/patients', '/sessions', `/patient?id=${A}`, `/visit?id=${OLD}`], [TECH]: ['/patients', `/patient?id=${A}`, `/intake?id=${E}`], [DESK]: ['/patients', '/balances', `/patient?id=${A}`, `/summary?id=${OLD}`, `/record?id=${A}`, `/statement?id=${A}`], [BILL]: ['/claims', '/balances', '/patients', `/patient?id=${A}`],
-      [ADMIN]: ['/patients', '/claims', '/claims/prices', '/balances', '/reports', '/staff', '/bring', '/sessions'] };
+      [ADMIN]: ['/patients', '/claims', '/claims/prices', '/balances', '/reports', '/staff', '/settings', '/bring', '/sessions'] };
     await Promise.all(Object.entries(PAGES).map(async ([email, paths]) => {
       const p = await open(email), role = sql(`SELECT role FROM users WHERE email = ${lit(email)}`);
       for (const path of paths) {
