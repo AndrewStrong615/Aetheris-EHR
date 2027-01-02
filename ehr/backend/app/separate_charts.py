@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, checkin_answers, claims, db, deid, insured, lens_plan, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, surgery, told as told_mod, told_meds
+from . import auth, checkin_answers, claims, db, deid, insured, lens_plan, letters, med_list, next_time, outside_records, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, surgery, told as told_mod, told_meds
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -208,6 +208,16 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"Note for the next visit (\u201c{x['words']}\u201d) was ticked off or put off while the charts were one: it stands on {where[x['patient_id']]} again.")
     for x in conn.execute("SELECT * FROM next_time_notes WHERE encounter_id = ANY(%s) AND end_kind IS DISTINCT FROM 'taken back' ORDER BY written_at", ([v["encounter_id"] for v in doubtful],)).fetchall():
         clinical.append(f"Note for the next visit, said on {_on(conn, x['written_at'])} (\u201c{x['words']}\u201d): stands on {where[x['patient_id']]}. An allergy or a disease in it may be either patient's: ask both.")
+    for r in outside_records.unread(conn, kept):      # filed while they were joined and not looked at yet: its name fits one of them, and nobody has said which
+        if r["decided_at"] <= at:
+            continue
+        for tab, rows in outside_records.on_lists(r["record"]).items():
+            for x in rows:
+                once(tab, x, other)
+                clinical.append(f"{'Allergy' if tab == 'allergies' else 'Problem'} {x['substance'] if tab == 'allergies' else x['description'] + _eye(x)}, from a record of another practice: now on {{other}} too.")
+        taken = [w.removeprefix("He takes ").rstrip(".") for w in outside_records.words(r["record"])["taken"]]
+        clinical.append(f"A record from another practice ({r['record']['from'] or 'no name'}), filed on {_on(conn, r['decided_at'])} and not looked at yet, stands on {{kept}}"
+                        + (f", with these medicines: {'; '.join(taken)}" if taken else "") + ". Ask whose it is. If it is {other}'s, have it taken off and filed there.")
     for s in since("imaging_studies", "study_id", "encounter_id IS NULL"):
         clinical.append(f"Images ({s['kind']}{_eye(s)}) filed on {_on(conn, s['created_at'])}: stand on {{kept}}.")
     for v in doubtful:

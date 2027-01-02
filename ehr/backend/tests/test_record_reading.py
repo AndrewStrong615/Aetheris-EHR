@@ -14,6 +14,7 @@ from tests import record_maker as maker
 REC = {"allergies": [{"what": "Penicillin", "state": "now", "how": "hives"}, {"what": "Latex", "state": "denied"}, {"what": "Codeine", "state": "over"}, {"what": "Sulfa", "state": "vague"}],
        "medications": [{"what": "Latanoprost 0.005%", "state": "now", "how": "1 drop at bedtime", "eye": "OU"}, {"what": "Timolol 0.5%", "state": "over"}, {"what": "Aspirin 81 mg", "state": "vague"}],
        "problems": [{"what": "Asthma", "state": "now", "code": "J45.909"}, {"what": "Cataract", "state": "now", "eye": "OS", "code": "H25.12"}, {"what": "Iritis", "state": "over"}]}
+PEN = {"what": "Penicillin", "state": "now"}
 BOTH = pytest.mark.parametrize("make", [maker.ccda, maker.fhir], ids=["ccda", "fhir"])
 
 
@@ -228,3 +229,86 @@ def test_random_records(make):
             assert all(any(x["what"] in d for d in r["denied"]) for x in items if x["state"] == "denied")
             assert {x["what"]: x.get("eye") for x in r[k]} == {x["what"]: x.get("eye") for x in items if x["state"] != "denied"}
         assert not any(r["quoted"].values()) or any(x["state"] == "denied" for v in rec.values() for x in v)
+
+
+# ---------- what the separate reviewer forced: no word of a list may vanish ----------
+
+def told(kind, lines, *entries):
+    """A C-CDA whose section has these lines above these entries."""
+    return read(maker.ccda({kind: list(entries), "said": {kind: lines}}))
+
+
+def nameless(data, name):
+    return data.replace(f'displayName="{name}"'.encode(), b"").replace(f'"text": "{name}"'.encode(), b'"text": ""')
+
+
+@BOTH
+def test_an_entry_without_a_name_is_said(make):
+    r = read(nameless(make({"allergies": [{"what": "Penicillin", "state": "now"}], "medications": [{"what": "Warfarin", "state": "now"}], "said": {"allergies": [], "medications": ["eliquis, 1 tab BID"]}}), "Penicillin").replace(b"Warfarin", b""))
+    assert r["allergies"][0]["what"].startswith("an entry without a name") and r["allergies"][0]["state"] == "unsure"
+    assert r["medications"][0]["what"].startswith("an entry without a name") and (make is maker.fhir or r["quoted"]["medications"] == ["eliquis, 1 tab BID"])
+
+
+def test_every_name_of_a_line_is_accounted_for():
+    pen = {"what": "Penicillin", "state": "now"}
+    assert told("allergies", ["Penicillin, Sulfa, Codeine"], pen)["quoted"]["allergies"] == ["Penicillin, Sulfa, Codeine"]
+    assert told("problems", ["Asthma; COPD; Heart block"], {"what": "Asthma", "state": "now"})["quoted"]["problems"] == ["Asthma; COPD; Heart block"]
+    assert not told("allergies", ["Allergy to Penicillin (active)"], pen)["quoted"]["allergies"]
+
+
+@pytest.mark.parametrize("line", ["Warfarin 5 mg - on hold until surgery", "Warfarin 5 mg, patient reports not taking", "Warfarin 5 mg: d/c'd by the surgeon", "Warfarin 5 mg, discontinued"])
+def test_what_speaks_against_a_medicine(line):
+    assert told("medications", [line], {"what": "Warfarin 5 mg", "state": "now"})["medications"][0]["state"] == "unsure"
+
+
+def changed(kind, **more):
+    """A bundle of one entry with these fields changed."""
+    return lambda b: [e["resource"].update(more) for e in b["entry"] if e["resource"]["resourceType"] == kind]
+
+
+@pytest.mark.parametrize("kind,lists,more", [
+    ("Condition", {"problems": [{"what": "Asthma", "state": "now"}]}, {"note": [{"text": "patient denies, entered wrong"}]}),
+    ("AllergyIntolerance", {"allergies": [PEN]}, {"note": [{"text": "Patient tolerated amoxicillin, not allergic"}]}),
+    ("AllergyIntolerance", {"allergies": [PEN]}, {"text": {"status": "generated", "div": "<div>Penicillin: refuted</div>"}}),
+    ("MedicationStatement", {"medications": [{"what": "Warfarin", "state": "now"}]}, {"effectivePeriod": {"end": "2019"}}),
+    ("MedicationStatement", {"medications": [{"what": "Warfarin", "state": "now"}]}, {"status": "on-hold"}),
+    ("MedicationStatement", {"medications": [{"what": "Warfarin", "state": "now"}]}, {"dosage": [{"text": "qid", "timing": {"repeat": {"boundsPeriod": {"end": "2020-01-10"}}}}]}),
+    ("MedicationStatement", {"medications": [{"what": "Warfarin", "state": "now"}]}, {"resourceType": "MedicationDispense", "status": "completed"})])
+def test_what_speaks_against_an_entry_of_fhir(kind, lists, more):
+    r = read(maker.fhir(lists, changed(kind, **more)))
+    x = next(x for k in lists for x in r[k])
+    assert x["state"] in ("unsure", "over") and x["why"], x
+
+
+def test_an_end_given_as_a_year_or_a_month():
+    for end in ("202101", "2021"):
+        r = read(maker.ccda({"medications": [{"what": "Metformin 500 mg", "state": "now", "end": end}]}))
+        assert r["medications"][0]["state"] != "now", r["medications"]
+
+
+def test_other_directions_for_the_other_eye_are_a_line_each():
+    r = read(maker.fhir({"medications": [{"what": "Prednisolone", "state": "now"}]}, changed("MedicationStatement", dosage=[{"text": "qid", "site": {"text": "right eye"}}, {"text": "bid", "site": {"text": "left eye"}}])))
+    assert sorted((x["eye"], x["how"]) for x in r["medications"]) == [("OD", "qid"), ("OS", "bid")]
+
+
+def test_lists_of_a_stay_are_no_list_of_today():
+    r = read(maker.ccda({"medications": [{"what": "Warfarin", "state": "now"}]}).replace(b"10160-0", b"10183-2"))
+    assert r["medications"][0]["state"] == "unsure"
+
+
+def test_a_denied_latex_allergy_is_not_no_allergies_at_all():
+    r = read(maker.ccda({"allergies": [{"what": "Latex", "state": "denied"}]}))
+    assert "allergies" not in r["none"] and any("Latex" in x for x in r["denied"])
+
+
+def test_nothing_known_about_a_list_is_no_entry():
+    for x in ("No information about allergies", "Patient is not taking any medications"):
+        kind = "allergies" if "allerg" in x else "medications"
+        r = read(maker.fhir({kind: [{"what": x, "state": "now"}]}))
+        assert not r[kind], r[kind]
+
+
+def test_half_a_letter_does_not_stop_the_reading():
+    r = read(maker.fhir({"problems": [{"what": "GlaucomaXX", "state": "now"}]}).replace(b"XX", b"\\ud800"))
+    json.dumps(r, ensure_ascii=False).encode()      # a lone half cannot be written
+    assert "Glaucoma" in r["problems"][0]["what"]

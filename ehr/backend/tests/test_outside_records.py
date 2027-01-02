@@ -1,4 +1,4 @@
-"""A record from another practice on a chart (app/outside_records.py, migration 083): whose it is, that nothing enters a chart without the press, that the drug checks count it until then, and that taking the wrong one off
+"""A record from another practice on a chart (app/outside_records.py, migration 084): whose it is, that nothing enters a chart without the press, that the drug checks count it until then, and that taking the wrong one off
 takes all of it off. Real PostgreSQL, made-up patients and records."""
 import datetime as dt
 import random
@@ -7,8 +7,9 @@ import psycopg
 import pytest
 
 from app import outside_records, record_reading
-from tests import record_maker as maker
+from tests import record_maker as maker, test_join_charts as joins
 from tests.test_documents import asked, file_it, paper, patient, q, store, who  # noqa: F401
+from tests.test_join_charts import h  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 
 PEN = {"what": "Penicillin", "state": "now", "how": "hives"}
@@ -315,3 +316,66 @@ def test_an_eye_the_chart_lacks_is_asked_about():
     for x in rec["medications"] + rec["problems"]:
         x["eye"] = "OS"
     assert not outside_records.rows(rec, have)[0]
+
+
+# ---------- what the separate reviewer forced ----------
+
+def put_rows(**lists):
+    r = record_reading.main(maker.ccda(lists))["record"]
+    return r, outside_records.rows(r, {"allergies": [], "medications": [], "problems": [], "off": {"allergies": [], "medications": [], "problems": []}})[0]
+
+
+def test_a_code_that_says_something_else_is_not_ticked():
+    _, rows = put_rows(problems=[{"what": "Cataract", "state": "now", "code": "H40.1131"}, {"what": "Glaucoma", "state": "now", "code": "H40.1131"}])
+    wrong, right = rows
+    assert not wrong["on"] and "stands for" in wrong["why"] and "stands for" not in (right["why"] or "")
+
+
+def test_an_entry_without_a_name_can_never_be_put_on_a_list():
+    r, rows = put_rows(allergies=[{"what": "", "state": "now"}], said={"allergies": []})
+    assert r["allergies"] and [x["put"] for x in rows] == [None] and "without a name" in rows[0]["text"]
+    assert outside_records.words(r)["allergies"] == []
+
+
+def test_medicines_that_stand_only_in_words_count_in_the_checks():
+    from app import told_meds
+    r, rows = put_rows(medications=[], said={"medications": ["eliquis, 1 tab BID"]})
+    assert any("eliquis" in x["text"] for x in rows) and any(told_meds.taken(w, []) for w in outside_records.words(r)["taken"])
+
+
+def test_a_record_filed_while_two_charts_were_one(env, who, h):  # noqa: F811
+    """Nobody has said yet whose it is: after the separation its allergies and diseases count on both charts, and the technician hears of all of it."""
+    a, b = joins.two(env, h)
+    number = joins.joined(env, h, a, b)
+    p = {**q(env, "SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", a)[0], "id": str(a)}
+    filed(env, who, p, allergies=[PEN], medications=[{"what": "Warfarin 5 mg", "state": "now"}], problems=[{"what": "Asthma", "state": "now"}, {"what": "Iritis", "state": "over"}])
+    assert joins.separate(env, h, number).status_code == 200
+    for pid in (a, b):
+        said = stops(env, who, visit(env, who, {"id": pid}), "amoxicillin", "timolol")
+        assert "penicillin" in said and "asthma" in said, (pid == a, said)
+        t = q(env, "SELECT detail FROM tasks WHERE patient_id = %s AND role = 'technician' AND status = 'open'", pid)
+        assert any("Penicillin" in x["detail"] and "Warfarin 5 mg" in x["detail"] and "Asthma" in x["detail"] and "another practice" in x["detail"] for x in t), t
+    assert box(env, who, p) and not box(env, who, {"id": b})
+
+
+def png():
+    import io
+    from PIL import Image
+    f = io.BytesIO()
+    Image.new("RGB", (60, 60), (200, 200, 200)).save(f, "PNG")
+    return f.getvalue()
+
+
+@pytest.mark.parametrize("many", [0, 70])
+def test_a_page_that_was_replaced_takes_the_whole_record_along(env, who, many):  # noqa: F811
+    p = patient(env)
+    doc, eid = filed(env, who, p, allergies=[PEN], problems=[{"what": f"Finding number {i} of many", "state": "now"} for i in range(many)]), visit(env, who, p)
+    row = q(env, "SELECT study_id, pages FROM incoming_documents WHERE document_id = %s", doc)[0]
+    r = env["client"].post(f"/imaging/{row['study_id']}/instances?replaces={row['pages'][0]['id']}", headers={**who["tech"], "Content-Type": "image/png"}, content=png())
+    assert r.status_code == 201, r.text
+    assert box(env, who, p) and "penicillin" in stops(env, who, eid, "amoxicillin")
+    new = q(env, "SELECT instance_id FROM imaging_instances WHERE replaces_instance_id = %s", row["pages"][0]["id"])[0]["instance_id"]
+    r = env["client"].post(f"/imaging/instances/{new}/remove", headers=who["admin"], json={"reason": "wrong patient"})
+    assert r.status_code == 200 and "whole record" in r.json()["message"], r.text
+    assert box(env, who, p) is None and stops(env, who, eid, "amoxicillin") == ""
+    assert len(q(env, "SELECT 1 FROM incoming_documents WHERE part_of = %s AND jsonb_array_length(pages) = %s", doc, len(row["pages"]))) == 1

@@ -1,4 +1,4 @@
-// A record from another practice's computer on the REAL stack (backend/app/record_reading.py, outside_records.py, migration 083; components/IncomingPaper.tsx, checkin/History.tsx). Made-up files only.
+// A record from another practice's computer on the REAL stack (backend/app/record_reading.py, outside_records.py, migration 084; components/IncomingPaper.tsx, checkin/History.tsx). Made-up files only.
 //  R1 a file that fits exactly: one press of the front desk files it; nothing of it is on the chart's lists yet
 //  R2 meanwhile the doctor sees it on the open visit, and the drug check counts it
 //  R3 the technician unticks one line and puts the rest on the chart with one press

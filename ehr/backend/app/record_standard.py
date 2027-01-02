@@ -12,7 +12,7 @@ import json
 import re
 import uuid
 
-from . import coding
+from . import coding, med_list, told_meds
 from .record_copy import EYES, PAIRS, TURNS, _drug, day, of_day
 
 FOLDER = "for-another-practice/"
@@ -178,7 +178,7 @@ def _nobody_has_any(d) -> bool:
 
 def _medicines(d) -> list[tuple[dict, int]]:
     """(the line, the number of its row in the section's words)"""
-    between = len(d["said"]["stops"]) + len(d["said"]["taken"])
+    between = len(d["said"]["stops"]) + len(d["said"]["taken"]) + len(d["said"]["elsewhere"])
     return [(m, i + 1) for i, m in enumerate(d["medications"])] + [(m, len(d["medications"]) + between + i + 1) for i, m in enumerate(d["earlier"])]
 
 
@@ -256,12 +256,20 @@ def _cda_allergy(a, i) -> str:
                                                     _tag("statusCode", {"code": "active"}), _tag("effectiveTime", None, _tag("low", {"value": _when(a["recorded_at"])} if a else {"nullFlavor": "UNK"})), _tag("entryRelationship", {"typeCode": "SUBJ"}, observation)))
 
 
-def _cda_medicine(m, i) -> str:
+def _how_now(d, m) -> tuple[bool, str]:
+    """(nobody says that it is not used now, how to use it with what speaks against it): the patient's own words on the line, and a doctor's plan that may have stopped it. The word "active" must not stand there alone."""
+    open_ = m["status"] == "active" and any(med_list.drugs(m["name"]) & med_list.drugs(x) or any(w in x.lower() for w in med_list.drugs(m["name"])) for x in d["said"]["stops"])
+    words = (m["sig"], told_meds.used(m), "A doctor's plan may have stopped or changed it, and that is not settled yet" if open_ else "")
+    return m.get("use_kind") != "not using", ". ".join(x.rstrip(".") for x in words if x)
+
+
+def _cda_medicine(d, m, i) -> str:
     ref, on = f"medicines{i}", m["status"] == "active"
-    sig = _tag("entryRelationship", {"typeCode": "COMP"}, _tag("substanceAdministration", {"classCode": "SBADM", "moodCode": "EVN"}, _t("2.16.840.1.113883.10.20.22.4.147"), _code("code", "76662-6", "Medication Instructions"), _tag("text", None, _esc(m["sig"])),
-               _tag("consumable", None, _tag("manufacturedProduct", None, _tag("manufacturedLabeledDrug", {"nullFlavor": "NA"}))))) if m["sig"] else ""
+    used, how = _how_now(d, m)
+    sig = _tag("entryRelationship", {"typeCode": "COMP"}, _tag("substanceAdministration", {"classCode": "SBADM", "moodCode": "EVN"}, _t("2.16.840.1.113883.10.20.22.4.147"), _code("code", "76662-6", "Medication Instructions"), _tag("text", None, _esc(how)),
+               _tag("consumable", None, _tag("manufacturedProduct", None, _tag("manufacturedLabeledDrug", {"nullFlavor": "NA"}))))) if how else ""
     return _tag("entry", {"typeCode": "DRIV"}, _tag("substanceAdministration", {"classCode": "SBADM", "moodCode": "EVN"}, _t("2.16.840.1.113883.10.20.22.4.16", "2014-06-09"), _tag("id", {"root": _id(m["med_id"])}), _tag("text", None, _tag("reference", {"value": f"#{ref}"})),
-                                                    _tag("statusCode", {"code": "active" if on else "aborted"}), _tag("effectiveTime", {"xsi:type": "IVL_TS"}, _tag("low", {"nullFlavor": "UNK"}), "" if on else _tag("high", {"value": _when(m["stopped_at"])} if m["stopped_at"] else {"nullFlavor": "UNK"})),
+                                                    _tag("statusCode", {"code": "aborted" if not on else "active" if used else "suspended"}), _tag("effectiveTime", {"xsi:type": "IVL_TS"}, _tag("low", {"nullFlavor": "UNK"}), "" if on else _tag("high", {"value": _when(m["stopped_at"])} if m["stopped_at"] else {"nullFlavor": "UNK"})),
                                                     _sites("approachSiteCode", m["eye"]), _tag("doseQuantity", {"nullFlavor": "UNK"}),
                                                     _tag("consumable", None, _tag("manufacturedProduct", {"classCode": "MANU"}, _t("2.16.840.1.113883.10.20.22.4.23", "2014-06-09"), _tag("manufacturedMaterial", None, _tag("code", {"nullFlavor": "UNK"}, _said(m["name"], ref)), _tag("name", None, _esc(m["name"]))))), sig))
 
@@ -307,7 +315,7 @@ def _phone(x, use) -> str:
 
 def ccda(d: dict, page: str) -> bytes:
     p, c = d["patient"], d["clinic"]
-    entries = {"Allergies": lambda: "".join(_cda_allergy(a, i + 1) for i, a in enumerate(d["allergies"])) or (_cda_allergy(None, 0) if _nobody_has_any(d) else ""), "Medicines": lambda: "".join(_cda_medicine(m, i) for m, i in _medicines(d)),
+    entries = {"Allergies": lambda: "".join(_cda_allergy(a, i + 1) for i, a in enumerate(d["allergies"])) or (_cda_allergy(None, 0) if _nobody_has_any(d) else ""), "Medicines": lambda: "".join(_cda_medicine(d, m, i) for m, i in _medicines(d)),
                "Problems": lambda: "".join(_cda_problem(x, i) for x, i in _problems(d)), "Measurements": lambda: _cda_results(d), "Treatments": lambda: "".join(_cda_treatment(t, i + 1) for i, t in enumerate(d["treatments"]))}
     sections = []
     for s in _both(d, page):
@@ -379,10 +387,10 @@ def fhir(d: dict, page: str) -> bytes:
     if _nobody_has_any(d):
         refs["Allergies"].append(put("AllergyIntolerance", _id(p["patient_id"], "none"), {"clinicalStatus": _concept("Active", (STATUS + "allergyintolerance-clinical", "active", "Active")), "code": _concept("The patient said that there are no known allergies", (SNOMED[1], "716186003", "No known allergy")), "patient": subject}))
     for m, _ in _medicines(d):
-        on = m["status"] == "active"
-        refs["Medicines"].append(put("MedicationStatement", _id(m["med_id"]), {"status": "active" if on else "stopped", "statusReason": [_concept(m["stopped_reason"])] if not on and m["stopped_reason"] else None, "medicationCodeableConcept": _concept(m["name"]), "subject": subject,
+        on, (used, how) = m["status"] == "active", _how_now(d, m)
+        refs["Medicines"].append(put("MedicationStatement", _id(m["med_id"]), {"status": "stopped" if not on else "active" if used else "on-hold", "statusReason": [_concept(m["stopped_reason"])] if not on and m["stopped_reason"] else None, "medicationCodeableConcept": _concept(m["name"]), "subject": subject,
                                      **({"effectivePeriod": {"end": iso(m["stopped_at"])}} if m["stopped_at"] else {"_effectiveDateTime": UNKNOWN}), "dateAsserted": iso(m["recorded_at"]),
-                                     "dosage": [_bare({"text": _text(m["sig"]) if m["sig"] else None, "site": _concept(EYES[m["eye"]], *((SNOMED[1], *x) for x in SITE[m["eye"]] if m["eye"] != "OU")) if m["eye"] in EYES else None})] if m["sig"] or m["eye"] in EYES else None}))
+                                     "dosage": [_bare({"text": _text(how) if how else None, "site": _concept(EYES[m["eye"]], *((SNOMED[1], *x) for x in SITE[m["eye"]] if m["eye"] != "OU")) if m["eye"] in EYES else None})] if how or m["eye"] in EYES else None}))
     for x, _ in _problems(d):
         on, state = x["status"] == "active", {"active": "active", "resolved": "resolved"}.get(x["status"], "inactive")      # replaced: a newer line says it now
         refs["Problems"].append(put("Condition", _id(x["problem_id"]), {"clinicalStatus": _concept(state, (STATUS + "condition-clinical", state, None)), "category": [_concept("Problem list", (STATUS + "condition-category", "problem-list-item", "Problem List Item"))],

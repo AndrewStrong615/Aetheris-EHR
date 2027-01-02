@@ -37,7 +37,7 @@ const { loadPyodide } = await import("pyodide");
 const py = await loadPyodide();
 py.runPython("import os; os.makedirs('/srv/app')");
 for (const w of wheels) py.unpackArchive(new Uint8Array(w), "zip", { extractDir: "/srv" });
-const add = (from, to) => { for (const f of readdirSync(from, { withFileTypes: true })) if (f.name !== "__pycache__") { if (f.isDirectory()) { py.FS.mkdir(`${to}/${f.name}`); add(join(from, f.name), `${to}/${f.name}`); } else py.FS.writeFile(`${to}/${f.name}`, readFileSync(join(from, f.name))); } };
+const add = (from, to) => { for (const f of readdirSync(from, { withFileTypes: true })) if (f.name !== "__pycache__" && f.name !== "fonts") { if (f.isDirectory()) { py.FS.mkdir(`${to}/${f.name}`); add(join(from, f.name), `${to}/${f.name}`); } else py.FS.writeFile(`${to}/${f.name}`, readFileSync(join(from, f.name))); } };
 add(APP, "/srv/app");
 py.FS.writeFile("/srv/bridge.py", readFileSync(join(HERE, "demo_engine/bridge.py")));
 py.FS.writeFile("/srv/quick.py", readFileSync(join(HERE, "demo_engine/quick.py")));      // the search patterns, compiled here as well

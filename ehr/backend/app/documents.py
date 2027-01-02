@@ -523,14 +523,15 @@ def _record_back(conn, user: dict, d: dict, i: dict, reason: str) -> str:
     """One page of a record is taken off a chart: a record is one person's, so all of it goes, waits again as a whole, and its words count in no drug check any more. What somebody had put on the lists from it is named to the
     technician, because only a person can say whether it is this patient's all the same."""
     store = _store()
-    rows = conn.execute("SELECT instance_id, object_key, status FROM imaging_instances WHERE study_id = %s AND instance_id = ANY(%s::uuid[]) FOR NO KEY UPDATE", (d["study_id"], [q["id"] for q in d["pages"]])).fetchall()
-    here = {str(r["instance_id"]): r for r in rows if r["status"] == "stored"}
+    conn.execute("SELECT 1 FROM imaging_instances WHERE study_id = %s FOR NO KEY UPDATE", (d["study_id"],))
+    rows = conn.execute("WITH RECURSIVE c AS (SELECT instance_id, object_key, status FROM imaging_instances WHERE study_id = %s AND instance_id = ANY(%s::uuid[]) "
+                        "UNION SELECT x.instance_id, x.object_key, x.status FROM imaging_instances x JOIN c ON x.replaces_instance_id = c.instance_id) SELECT * FROM c", (d["study_id"], [q["id"] for q in d["pages"]])).fetchall()
+    page = {str(r["instance_id"]): r for r in rows}
+    here = [str(r["instance_id"]) for r in rows if r["status"] == "stored"]      # its pages, and better pictures that took the place of some
     if str(i["instance_id"]) not in here:
         return ""      # an image that somebody added to this study by hand
-    if len(here) != len(d["pages"]):
-        raise HTTPException(409, "A page of this record was replaced by another picture. Nothing was removed: ask an administrator.")
     try:
-        new = _put(store, user["clinic"], [(store.get(here[q["id"]]["object_key"]), q["text"]) for q in d["pages"]])
+        new = _put(store, user["clinic"], [(store.get(page[q["id"]]["object_key"]), q["text"]) for q in d["pages"]])      # as they came; a replaced page keeps its file
     except storage.StorageError as exc:
         raise HTTPException(503, f"image storage unavailable, so nothing was removed: {exc}") from None
     p = conn.execute("SELECT p.patient_id, p.first_name, p.last_name FROM patients p JOIN imaging_studies s USING (patient_id) WHERE s.study_id = %s", (d["study_id"],)).fetchone()

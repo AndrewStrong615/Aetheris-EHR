@@ -7,6 +7,9 @@ Nothing of it enters a chart without that press. Until somebody has looked, ever
 counting may be generous, an entry never. A line is ticked beforehand only when the file plainly says that it is so now, its words, code and eye agree, and nobody here has ever taken it off this chart.
 What contradicts the chart ("no known allergies" beside an allergy) is a line to ask about and changes nothing. What is over there is counted and named, never left out in silence."""
 import datetime as dt
+import functools
+import re
+import textwrap
 from uuid import UUID
 
 from fastapi import BackgroundTasks, Depends, HTTPException
@@ -19,6 +22,7 @@ KINDS = {"allergies": "allergy", "medications": "medicine", "problems": "diagnos
 MANY = {"allergies": "allergies", "medications": "medicines", "problems": "diagnoses"}
 LONGEST = {"allergies": 120, "medications": 120, "problems": 200}
 CLINICAL = ("provider", "technician")
+NAMELESS = "an entry without a name"
 
 
 # ---------- one entry, as a chart would hold it (no database) ----------
@@ -27,18 +31,40 @@ def _both(a: str, b: str) -> str:
     return f"{a} ({b})"
 
 
+def _strengths(x: str) -> set[float]:
+    """The numbers of a name; "5 mg/ml" is what an eye drop calls 0.5%."""
+    return med_list._numbers(re.sub(r"(\d+(?:\.\d+)?|\.\d+) ?mg ?/ ?(?:1 ?)?ml\b", lambda m: f"{float(m[1]) / 10:g}%", x, flags=re.I))
+
+
 def _named(kind: str, x: dict) -> tuple[str, str | None]:
     """(its name, why that is doubtful). The other practice's words first; the official name beside them when it says something else."""
-    name, other = x["what"], (x["also"] or [None])[0]
-    if not other:
+    name, others = x["what"], x["also"]
+    if not others:
         return name, None
-    if kind == "medications":
+    other = others[0]
+    if kind in ("medications", "allergies"):
         a, b = med_list.drugs(name), med_list.drugs(other)
-        if a & b and med_list._numbers(other) <= med_list._numbers(name):
-            return name, None
-        if not a & b:
+        if a and b and not a & b or kind == "medications" and not a & b:
             return _both(name, other), "the file gives it two names"
+        n, m = _strengths(name), _strengths(other)
+        if kind == "medications" and n and m and not (m <= n or n <= m):
+            return _both(name, other), "the file gives it two strengths"
+        if kind == "medications" and m <= n:
+            return name, None
     return _both(name, other), None
+
+
+@functools.lru_cache(maxsize=2000)
+def _code_says(code: str, name: str) -> str | None:
+    """The official name of a code whose words have nothing in common with the name beside it, or None. Only for codes that an eye clinic's list knows."""
+    from . import bring_over, diagnosis_search
+    official = bring_over.ICD10().get(code)
+    if not official:
+        return None
+    stems = lambda x: {w[:5] for w in re.findall(r"[a-z]{4,}", x.lower())} - {"with", "left", "right", "bilat", "unspe", "other", "disea", "disor", "stage", "both", "eyes", "type", "syndr", "condi"}      # noqa: E731
+    if stems(official) & stems(name) or any(d.code[:3] == code[:3] for d in diagnosis_search.for_words(name)[:5]):
+        return None
+    return official
 
 
 def stored(kind: str, x: dict) -> tuple[dict, str | None]:
@@ -55,7 +81,7 @@ def stored(kind: str, x: dict) -> tuple[dict, str | None]:
     else:
         cells = {"description": name, "code": x.get("code") or "", "eye": eye}
         plain = {"description": name[:200], "code": None, "eye": "NA"}
-    if x["what"] == "an entry without a name":
+    if x["what"].startswith(NAMELESS):
         return plain, "the file gives it no name"
     try:
         found = [(e, note) for e, note in bring_over.entry(kind, lambda c: cells.get(c, ""), []) if e]
@@ -72,6 +98,8 @@ def stored(kind: str, x: dict) -> tuple[dict, str | None]:
             return plain, "its words name another eye than its code"
         if ca.eye_missing({"name": e["name"], "eye": None if e["eye"] == "NA" else e["eye"]}):
             e = {**e, "sig": "; ".join(s for s in (e["sig"], "eye not said") if s)[:200]}
+    if kind == "problems" and e["code"] and (official := _code_says(e["code"], name)):
+        why = why or f"its code {e['code']} stands for \u201c{official}\u201d"
     return e, why or note or None
 
 
@@ -121,7 +149,10 @@ def rows(record: dict, chart: dict) -> tuple[list[dict], list[str]]:
                 else:
                     over.append(x["what"])
                 continue
-            why = "; ".join(w for w in (x["why"] if x["state"] == "unsure" else None, why) if w) or None
+            if x["what"].startswith(NAMELESS):      # nothing that could stand on a list
+                line("ask", f"Under {MANY[kind]} there: {x['what']}{': ' + x['how'] if x.get('how') else ''}. Look at its page, or ask the patient", of=kind)
+                continue
+            why = "; ".join(dict.fromkeys(w for w in (x["why"] if x["state"] == "unsure" else None, why) if w)) or None
             if on_list:
                 _beside(kind, x, e, on_list, why, line)
                 known += 1
@@ -140,7 +171,7 @@ def rows(record: dict, chart: dict) -> tuple[list[dict], list[str]]:
         elif none and not taken:
             quiet.append(f"It says \u201c{none}\u201d: ask the patient, nothing is entered for that.")
         elif not none and not record[kind] and not record["quoted"][kind]:
-            quiet.append(f"It names no {MANY[kind]}, and does not say that there are none.")
+            quiet.append(f"Its list of {MANY[kind]} is missing or empty, and it does not say that there are none.")
         if known:
             quiet.append(f"{known} {KINDS[kind] if known == 1 else MANY[kind]} on the list here already.")
         if over:
@@ -174,21 +205,33 @@ def _beside(kind, x, e, on_list, why, line):
 
 def words(record: dict) -> dict:
     """What every drug check reads until somebody has looked: {"allergies", "problems", "taken": [sentence]}. Everything that is not plainly over."""
-    from . import bring_over
-    live = lambda kind: [x for x in record[kind] if x["state"] != "over" and x["what"] != "an entry without a name"]      # noqa: E731
+    from . import bring_over, told_meds
+    quoted = record["quoted"]["medications"]
+    live = lambda kind: [x for x in record[kind] if x["state"] != "over" and not x["what"].startswith(NAMELESS)]      # noqa: E731
     return {"allergies": list(dict.fromkeys([f"Allergic to {n}{f' ({x['how']})' if x.get('how') and n == x['what'] else ''}." for x in live("allergies") for n in (x["what"], *x["also"])] + [f"Allergies: {ca._stop(q)}" for q in record["quoted"]["allergies"]])),
             "problems": list(dict.fromkeys([f"Patient has {n}." for x in live("problems") for n in (x["what"], *x["also"], bring_over.ICD10().get(x.get("code") or "")) if n] + [ca._stop(q) for q in record["quoted"]["problems"]])),
-            "taken": list(dict.fromkeys(f"He takes {n}{', ' + x['how'] if x.get('how') and n == x['what'] else ''}." for x in live("medications") for n in (x["what"], *x["also"])))}
+            "taken": list(dict.fromkeys(f"He takes {n}{', ' + x['how'] if x.get('how') and n == x['what'] else ''}." for x in live("medications") for n in (x["what"], *x["also"])) | dict.fromkeys(ca._stop(q) for q in quoted) | dict.fromkeys(f"He takes {n}." for q in quoted for n in sorted(med_list.drugs(q)) if told_meds.taken(f"He takes {n}.", [])))}      # a quoted line is no sentence: its drugs are named once more
+
+
+def on_lists(record: dict) -> dict:
+    """What would stand on a list of allergies or diseases if all of it counted: {"allergies": [row], "problems": [row]}, quoted lines too, in pieces of a line's length. For two charts that are separated again:
+    nobody knows yet whose record it is, and then an allergy or a disease stands on both (separate_charts._sort_out)."""
+    out = {}
+    for kind, name in (("allergies", "substance"), ("problems", "description")):
+        out[kind] = [stored(kind, x)[0] for x in record[kind] if x["state"] != "over" and not x["what"].startswith(NAMELESS)]
+        out[kind] += [{"reaction": None, "severity": None, "code": None, "eye": "NA", name: piece} for q in record["quoted"][kind] for piece in textwrap.wrap(q, LONGEST[kind])]
+    return out
 
 
 # ---------- on a chart ----------
 
 _MINE = ("SELECT d.document_id, d.study_id, d.record, d.received_at, d.decided_at FROM incoming_documents d JOIN imaging_studies s USING (study_id) WHERE s.patient_id = %s AND d.record IS NOT NULL AND d.looked_at IS NULL "
-         "AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = d.study_id AND i.status = 'stored') ORDER BY d.decided_at, d.document_id")
+         "AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = d.study_id AND i.status = 'stored') "
+         "AND NOT EXISTS (SELECT 1 FROM incoming_documents n WHERE n.part_of = d.document_id) ORDER BY d.decided_at, d.document_id")
 
 
 def unread(conn, pid) -> list[dict]:
-    """The records on this chart that nobody has compared yet, the oldest first. One that was taken off the chart again has no picture left, and counts no more."""
+    """The records on this chart that nobody has compared yet, the oldest first. One that was taken off the chart again has no picture left, or waits again as a copy of its own (documents._record_back), and counts no more."""
     return audit.read(conn, "incoming_documents", conn.execute(_MINE, (pid,)).fetchall(), "document_id")
 
 

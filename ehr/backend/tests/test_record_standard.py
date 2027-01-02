@@ -6,6 +6,8 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import psycopg
+
 from app import record_standard
 from tests.test_imaging import jpeg, store, study, up  # noqa: F401
 from tests.test_integrity import queue  # noqa: F401
@@ -144,3 +146,17 @@ def test_our_own_copy_can_be_read_back(env, h):  # noqa: F811
         glaucoma = next(x for x in r["problems"] if x["code"] == "H40.1131")
         assert (glaucoma["state"], glaucoma["eye"]) == ("now", "OU") and not any("abrasion" in x["what"] and x["state"] == "now" for x in r["problems"]), r["problems"]
         assert not any(r["quoted"].values()) and not r["odd"], (r["quoted"], r["odd"])
+
+
+def test_a_medicine_that_is_not_used_is_not_called_active(env, h):  # noqa: F811
+    """On the list, but the patient said that they do not use it: another computer must not read "active". And what another practice's record names is not "said at a visit"."""
+    from app import record_reading
+    _, pid, _ = full(env, h)
+    with psycopg.connect(env["owner"]) as c:
+        c.execute("UPDATE medications SET use_kind = 'not using', use_words = 'He stopped it himself.', use_on = current_date, use_by = (SELECT user_id FROM users WHERE role = 'technician' LIMIT 1) WHERE patient_id = %s AND name LIKE 'latanoprost%%'", (pid,))
+    z = unzip(make(env, h, pid, "file"))
+    for name in STANDARD:
+        x = {x["what"]: x for x in record_reading.main(z[name])["record"]["medications"]}
+        assert x["latanoprost 0.005%"]["state"] == "unsure" and x["metformin 500 mg"]["state"] == "now", x
+    drop = next(r for r in resources(json.loads(z[next(n for n in STANDARD if n.endswith(".json"))]), "MedicationStatement") if "latano" in json.dumps(r))
+    assert drop["status"] == "on-hold" and "Does not use it now" in json.dumps(drop)

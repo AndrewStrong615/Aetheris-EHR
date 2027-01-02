@@ -26,15 +26,36 @@ TYPE, SDTC = "http://www.w3.org/2001/XMLSchema-instance type", "urn:hl7-org:sdtc
 ICD10 = ("2.16.840.1.113883.6.90", "http://hl7.org/fhir/sid/icd-10-cm")
 RIGHT, LEFT = "18944008", "8966001"
 LISTS = {"48765-2": "allergies", "10160-0": "medications", "11450-4": "problems", "11348-0": "past"}
+ASIDE = {"10183-2": "medications", "75311-1": "medications", "42346-7": "medications", "29549-3": "medications", "46240-8": "problems", "29308-4": "problems", "51848-0": "problems", "11535-2": "problems", "78375-3": "problems", "46241-6": "problems"}      # medicines and diagnoses outside the lists: never simply "now"
 TEMPLATES = {"2.16.840.1.113883.10.20.22.2.6": "allergies", "2.16.840.1.113883.10.20.22.2.6.1": "allergies", "2.16.840.1.113883.10.20.1.2": "allergies", "2.16.840.1.113883.10.20.22.2.1": "medications", "2.16.840.1.113883.10.20.22.2.1.1": "medications",
              "2.16.840.1.113883.10.20.1.8": "medications", "2.16.840.1.113883.10.20.22.2.5": "problems", "2.16.840.1.113883.10.20.22.2.5.1": "problems", "2.16.840.1.113883.10.20.1.11": "problems", "2.16.840.1.113883.10.20.22.2.20": "past"}
 ACTIVE, INACTIVE = {"55561003"}, {"73425007", "413322009", "421139008"}      # SNOMED: active; inactive, resolved, on hold is asked about anyway
 BESIDE = {"SEV", "33999-4", "11323-3", "82606-5", "2.16.840.1.113883.10.20.22.4.8", "2.16.840.1.113883.10.20.22.4.145", "2.16.840.1.113883.10.20.22.4.64", "2.16.840.1.113883.10.20.22.4.19", "2.16.840.1.113883.10.20.22.4.113"}
 NO_NAME = re.compile(r"(?:coded )?(?:\w+ ){0,3}(?:not available|not coded|unavailable|unspecified|unknown)|unknown(?: \w+)?|clinical finding|other|free text|see (?:text|comments?)")      # written where no name was known: another name beside it is the real one
-NOTHING_KNOWN = re.compile(r"(?:the patient (?:said|says) that there are )?no (?:known )?(?:current |active |relevant )?(?:(?:drug|medication|medicine|food|environmental|latex)(?:,| and| or)? ?)*(?:allerg(?:y|ies)(?: (?:and|or) (?:adverse reactions|intolerances))?|medications?|medicines?|problems?|conditions?|disorders?)(?: known| on file)?|nkd?a|patient denies (?:any )?(?:known )?(?:drug )?allergies")
+NOTHING_KNOWN = re.compile(r"(?:the patient (?:said|says) that there are )?no (?:known )?(?:current |active |relevant )?(?:(?:drug|medication|medicine|food|environmental)(?:,| and| or)? ?)*(?:allerg(?:y|ies)(?: (?:and|or) (?:adverse reactions|intolerances))?|medications?|medicines?|problems?|conditions?|disorders?)(?: known| on file)?|nkd?a|patient denies (?:any )?(?:known )?(?:drug )?allergies|(?:the )?patient (?:is )?(?:not (?:currently )?(?:taking|on)|takes no|on no|denies taking) (?:any )?(?:current )?(?:medications?|medicines?)")
 EMPTY = re.compile(r"(?:none|none are written down|none on file|no (?:information|data|entries|records?)(?: (?:available|on file|found|recorded))?|not (?:asked|available|on file|recorded)|unknown|n a|nil|nobody has written .*|no coded entry.*)")
+GENERIC = set("drug drugs food substance substances medication medications medicine environmental propensity to adverse reaction reactions allergy allergic intolerance hypersensitivity disposition non and or finding disorder event allergen class assertion unknown other".split())
 NOT_SO = set("no not none allergy allergic to known denies denied patient of or disease diagnosis this name entered in error by mistake ruled out refuted taken reaction never had has is the a".split())      # all that may stand beside a denied name in a line nobody needs to read again
-AGAINST = re.compile(r"\b(?:error|mistake\w*|not|never|no longer|denie[sd]|resolved|stopped|discontinued|dc'?d|inactive|cancell?ed|refuted|ruled out|ended|completed|past|former|old|mother|father|brother|sister|family|history of|h/o|suspected|possible|probable)\b|\?", re.I)
+NOT_FILLED = re.compile(r"\bnot (?:available|specified|recorded|known|coded|applicable|on file|reported|documented|provided|given|asked|entered|stated|listed|found|assessed|determined)\b|\bcoded \w+ name not available\b", re.I)
+AGAINST = re.compile(r"\b(?:errors?|erroneous|mistake\w*|taken out there|not|never|no longer|no (?=\w+ allergy)|denie[sd]|tolerat\w+|outgrown|resolved|remission|stopped|stop|discontinued?|dc'?d|d/c'?d?|(?:on )?hold|held|paused|suspended|expired|inactive|cancell?ed|refuted"
+                     r"|ruled out|rule out|r/o|ended|completed|past|former|formerly|old|removed|replaced|changed to|switched to|mother|father|brother|sister|son|daughter|aunt|uncle|grand\w+|family|fh|history of|h/o|hx of|suspected|suspicion|possible|possibly|probable|probably|likely|questionable|concern for|risk (?:of|for)"
+                     r"|at risk|screening|differential|vs\.?|versus)(?!\w)|\?", re.I)
+AGAINST_HOW = re.compile(r"\b(?:entered in error|mistake\w*|not allergic|no allergy|no longer|tolerat\w+|stopped|discontinued?|dc'?d|d/c'?d?|(?:on )?hold|held|paused|suspended|expired|inactive|refuted|ruled out|ended|not (?:taking|using|settled)|denie[sd]|wrong(?:ly)?|(?:does|do|did) not (?:take|use))(?!\w)", re.I)      # directions and reactions say "not" and "stop" for other reasons
+NAMING = re.compile(r"substance|allerg|agent|medic|drug|product|problem|condition|diagnos|disease|disorder|\bname|descri|\bitem|entry|ingredient", re.I)      # a column that holds names
+REMARK, DIRECTING, REACTING = re.compile(r"comment|note|remark|detail|information", re.I), re.compile(r"\bsig\b|direction|instruction|dosage|\bdose|how to|frequency|\buse\b", re.I), re.compile(r"reaction|manifest|symptom", re.I)
+# what stands in lists beside the names. A word that is not here, and in no entry, may be a name that nobody has read: its line is quoted
+ORDINARY = set("""earlier previous previously a an the of to in on at by for from with and or as is are was were be been has have had his her their this that it its per since until up no known not none other unknown unspecified
+ status active current ongoing chronic confirmed verified unverified entered recorded reported documented updated reviewed noted onset start started begin began date dates day days month months year years week weeks time last first end ended resolved
+ inactive completed stopped discontinued comment comments note notes source patient provider author clinician physician doctor dr md od os ou np pa rn nurse pharmacy practice clinic hospital
+ allergy allergies allergen allergens allergic adverse reaction reactions intolerance hypersensitivity propensity substance substances drug drugs food medication medications medicine medicines environmental alert alerts type category class severity criticality severe moderate mild low high fatal life threatening
+ problem problems condition conditions diagnosis diagnoses diagnosed disease diseases disorder disorders finding list history summary name names description code codes coded icd icd9 icd10 snomed rxnorm ndc cm ct concern concerns
+ prescription prescriptions prescribed rx sig direction directions instruction instructions dose dosage route frequency quantity qty refill refills dispense dispensed supply form strength unit units taking take takes taken use uses used using instill place put apply inject inhale give given
+ tablet tablets tab tabs capsule capsules cap caps pill pills drop drops gtt gtts solution suspension ointment gel cream emulsion ophthalmic ophth oral orally mouth po topical subcutaneous injection spray puff puffs mg mcg g ml l iu meq mmol percent hr hrs hour hours
+ once twice three four five six times daily every each morning evening night nightly bedtime noon meals food needed prn qd bid tid qid qhs qam qpm q right left both eye eyes one two half 
+ january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec effective authored resolution age available indication indications fill generic substitution allowed
+ present absent yes n y oral product details more info additional information see text data section table column row entry entries item items following below above and/or via""".split())
+DIRECTION = set("""take takes taking instill place put apply inject inhale give use one two three four five six half a an the drop drops gtt gtts tablet tablets tab tabs capsule capsules cap caps pill pills puff puffs unit units ml mg mcg g in into to on at by of and or with for as
+ once twice times daily every each day days morning evening night nightly bedtime noon meals food needed prn po mouth orally oral qd bid tid qid qhs qam qpm q hr hrs hour hours week weeks weekly month monthly od os ou right left both eye eyes affected before after""".split())
 
 
 class Refused(Exception):
@@ -66,8 +87,26 @@ def date(x) -> dt.date | None:
         return None
 
 
+def until(x, today: dt.date) -> tuple[bool, bool, str] | None:
+    """An end, which may be a year or a month alone: (it is surely over, it may be over, its words). None: no end is named."""
+    x = x.strip() if isinstance(x, str) else ""
+    if not x:
+        return None
+    if d := date(x):
+        return d < today, d < today, said_day(d)
+    m = re.fullmatch(r"(\d{4})(?:-?(0[1-9]|1[0-2]))?", x)
+    if not m:
+        return False, True, f"written as “{one(x, 30)}”"
+    y, mo = int(m[1]), int(m[2] or 12)
+    last, first = dt.date(y + mo // 12, mo % 12 + 1, 1) - dt.timedelta(1) if 0 < y < 9999 else dt.date.max, dt.date(max(y, 1), int(m[2] or 1), 1)
+    return last < today, first <= today, f"{first:%B} {y}" if m[2] else str(y)
+
+
 def said_day(d: dt.date) -> str:
     return f"{d:%B} {d.day}, {d.year}"
+
+
+PLACE = r"(?:eyes?|retina|retinal|cornea|corneal|macula|macular|optic|lens|iris|conjunctiva|vitreous|eyelids?|lids?)"
 
 
 def eye_of(sites: list[tuple[set[str], list[str]]]) -> str | None:
@@ -77,12 +116,26 @@ def eye_of(sites: list[tuple[set[str], list[str]]]) -> str | None:
         code = {"OD" for c in codes if c == RIGHT} | {"OS" for c in codes if c == LEFT}
         said = set()
         for w in map(plain, words):
-            both = re.search(r"\b(?:both|bilateral|each)\b.*\beyes?\b|\beyes?\b.*\b(?:both|bilateral)\b|\bou\b", w)
-            said |= {"OD", "OS"} if both else {e for e, n in (("OD", "right"), ("OS", "left")) if re.search(rf"\b{n}\b.*\beye\b|\beye\b.*\b{n}\b", w)}
+            both = re.search(rf"\b(?:both|bilateral|each)\b.*\b{PLACE}\b|\b{PLACE}\b.*\b(?:both|bilateral)\b|\bou\b", w)
+            said |= {"OD", "OS"} if both else {e for e, n in (("OD", "right"), ("OS", "left")) if re.search(rf"\b{n}\b.*\b{PLACE}\b|\b{PLACE}\b.*\b{n}\b", w)}
         if code and said and code != said:
             return "?"
         seen |= code | said
     return "OU" if len(seen) == 2 else next(iter(seen), None)
+
+
+def eye_in(x: str) -> str | None:
+    """The eye that free words name, or None. "OD" counts in capitals only; it may still be "once a day", so this only raises a question."""
+    seen = set()
+    for m in re.finditer(r"\b(O\.?[DSU])\b\.?|\b(right|left|both|bilateral|each|[Rr]\.?|[Ll]\.?) (?:eyes?|eyelids?)\b|\b(bilateral)\b", x):
+        w = (m[1] or m[2] or m[3]).replace(".", "").lower()
+        seen |= {"od": {"OD"}, "os": {"OS"}, "right": {"OD"}, "r": {"OD"}, "left": {"OS"}, "l": {"OS"}}.get(w, {"OD", "OS"})
+    return "OU" if len(seen) == 2 else next(iter(seen), None)
+
+
+def against(x: str, rx=AGAINST) -> str | None:
+    m = rx.search(NOT_FILLED.sub(" ", x))
+    return m and m[0].strip()
 
 
 def nothing_known(x: str) -> bool:
@@ -100,16 +153,18 @@ class Found:
         self.none, self.denied, self.quoted, self.left = {}, [], {"allergies": [], "medications": [], "problems": []}, []
         self.lines = []       # [("h" | "p", words)]: the pages
 
-    def add(self, kind, what, state, why=None, **more):
-        """what: every name the entry has. The first is the one that is shown; another name that says something else stands beside it."""
+    def add(self, kind, what, state, why=None, refs=(), notes="", number=None, **more):
+        """what: every name the entry has. The first is the one that is shown; another name that says something else stands beside it. refs: the IDs of the words it stands for; notes: what else is written beside it."""
         names = list({plain(n): n for n in (one(w, 200) for w in what) if plain(n)}.values())
         names.sort(key=lambda n: bool(NO_NAME.fullmatch(plain(n))))
         if any(nothing_known(n) for n in names[:1]) and kind != "medications" or kind == "medications" and names and nothing_known(names[0]):
             if state != "over":
                 self.none[kind] = names[0]
             return
+        if names and re.fullmatch(r"no information(?: (?:about|on|available).*)?", plain(names[0])):
+            return
         if not names:
-            names, state, why = ["an entry without a name"], "unsure", "the file gives it no name"
+            names, state, why = ["an entry without a name" + (f" (code {one(number, 30)})" if number else "")], "unsure" if state != "over" else state, "the file gives it no name"
         if NO_NAME.fullmatch(plain(names[0])) and state == "now":
             state, why = "unsure", "the file gives it no real name"
         also = [n for n in names[1:] if plain(n) not in plain(names[0]) and plain(names[0]) not in plain(n) and not NO_NAME.fullmatch(plain(n)) and not (more.get("how") and plain(n) in plain(more["how"]))]
@@ -117,9 +172,14 @@ class Found:
             more["eye"] = None
             if state != "over":
                 state, why = "unsure", why or "its code names another eye than its words"
+        if state == "now" and (m := against("; ".join(n for n in names if not NO_NAME.fullmatch(plain(n)))) or against(notes) or against(more.get("how") or "", AGAINST_HOW)):
+            state, why = "unsure", f"its own words there say “{m}”" + (f": {one(notes, 160)}" if notes and not against("; ".join(names)) else "")
         item = {"what": names[0], "also": also[:3], "state": state, "why": why, **more}
-        if item not in self.lists[kind]:
-            self.lists[kind].append(item)
+        twin = next((i for i in self.lists[kind] if {k: v for k, v in i.items() if k != "refs"} == item and (not refs or not i["refs"] or i["refs"] == set(refs))), None)      # two rows may say more than their two entries
+        if twin:
+            twin["refs"] |= set(refs)
+        else:
+            self.lists[kind].append({**item, "refs": set(refs)})
         if len(self.lists[kind]) > MOST_ITEMS:
             raise Refused(f"this file holds more than {MOST_ITEMS} {kind}, which is no record of one patient")
 
@@ -208,16 +268,16 @@ def tidy(x: str) -> str:
     return re.sub(r"(?:\s*\|)+\s*$", "", re.sub(r"\|\s*(?=\|)", "", one(x, 4000)))
 
 
-def laid_out(text: Node | None) -> list[tuple[str, str, set[str]]]:
-    """A section's words as lines: [(kind, words, the IDs in it)]. kind: "h" heading, "p", "row" (of a list or a table)."""
+def laid_out(text: Node | None) -> list[tuple[str, str, set[str], list | None]]:
+    """A section's words as lines: [(kind, words, the IDs in it, the cells of a table whose columns have names: [(column, words)])]. kind: "h" heading, "p", "row" (of a list or a table)."""
     out = []
 
     def ids(n):
         return {n.attrs[k] for k in ("ID", "id") if k in n.attrs}.union(*(ids(k) for k in n.kids()))
 
-    def put(kind, x, i):
+    def put(kind, x, i, cells=None):
         if x := tidy(x):
-            out.append((kind, x, i))
+            out.append((kind, x, i, cells))
 
     def table(t):
         rows = [r for r in t.all("tr") if not any(r in k.all("tr") for c in t.all("td") for k in c.all("table"))]
@@ -230,8 +290,8 @@ def laid_out(text: Node | None) -> list[tuple[str, str, set[str]]]:
                 head = said
                 continue
             labelled = plain_table and len(head) == len(said)
-            put("row", " \u00b7 ".join(f"{h}: {s}" if h and labelled else s for h, s in zip(head if labelled else said, said) if s), ids(r))
-        if head and not any(k == "row" for k, _, _ in out[-len(rows):]):
+            put("row", " \u00b7 ".join(f"{h}: {s}" if h and labelled else s for h, s in zip(head if labelled else said, said) if s), ids(r), [(h, s) for h, s in zip(head, said) if s] if labelled and any(head) else None)
+        if head and not any(k[0] == "row" for k in out[-len(rows):]):
             put("p", " | ".join(head), set())
 
     def go(n):
@@ -310,34 +370,51 @@ class Cda:
         f, code = self.f, s.at("code")
         title = one(words(s.at("title")), 120) or one(code and code.get("displayName") or "Section without a title", 120)
         kind = LISTS.get(code.get("code") if code else None) or next((TEMPLATES[t.get("root")] for t in s.kids("templateId") if t.get("root") in TEMPLATES), None)
+        aside = not kind and ASIDE.get(code.get("code") if code else None)
         text = laid_out(s.at("text"))
         if s.attrs.get("negationInd") == "true":
             f.unsure(f"The section “{title}” is marked as not true there")
         f.lines.append(("h", title))
-        f.lines += [("h" if k == "h" else "p", x) for k, x, _ in text] or [("p", "No words stand in this section.")]
+        f.lines += [("h" if k == "h" else "p", x) for k, x, *_ in text] or [("p", "No words stand in this section.")]
         entries, self.near = s.kids("entry"), text
         if any(True for _ in s.all("observationMedia")):
             f.leave(f"a picture or attachment in “{title}”")
         if kind:
-            self.used = set()
-            before = {k: len(v) for k, v in f.lists.items()}
+            before = len(f.lists["problems" if kind == "past" else kind])
             for e in entries:
                 self.entry(e, kind)
-            self.compare(kind, title, text, before)
+            compare(f, kind, text, f.lists["problems" if kind == "past" else kind][before:])
+        elif aside:      # a visit's diagnoses, the medicines on leaving a hospital: they count, and nobody has said that they are so now
+            before = len(f.lists[aside])
+            for e in entries:
+                for x in e.all("substanceAdministration") if aside == "medications" else e.all("observation"):
+                    if aside == "medications" and x.at("consumable/manufacturedProduct") is not None and not any(t.get("root") == "2.16.840.1.113883.10.20.22.4.147" for t in x.kids("templateId")):
+                        self.medicine(x)
+                    elif aside == "problems" and any(t.get("root") == "2.16.840.1.113883.10.20.22.4.4" for t in x.kids("templateId")):
+                        self.observation(None, x, "problems")
+            for i in f.lists[aside][before:]:
+                if i["state"] != "over" and not i["why"]:
+                    i["state"], i["why"] = "unsure", f"it stands under “{title}” there"
+            f.lists[aside][before:] = [i for i in f.lists[aside][before:] if not any(plain(i["what"]) == plain(o["what"]) and i.get("eye") == o.get("eye") and o["state"] != "over" for o in f.lists[aside][:before])]
+            if text and len(f.lists[aside]) == before and (code.get("code") not in ("46240-8", "51848-0") or re.search("diagnos", " ".join(x for _, x, *_ in text), re.I)) and not all(EMPTY.fullmatch(plain(x)) or nothing_known(x) for k, x, *_ in text if k != "h"):
+                f.leave(f"what “{title}” says about {'medicines' if aside == 'medications' else 'diagnoses'} (read its page)")
         elif entries and not text:
             f.leave(f"coded entries in “{title}” that no words stand for")
         for c in s.kids("component"):
             for x in c.kids("section"):
                 self.section(x, level + 1)
 
-    def refer(self, n: Node | None) -> str:
-        """The words a reference points at, in the same section. Two places with one ID are no place."""
+    def refer(self, n: Node | None, name=False) -> str:
+        """The words a reference points at, in the same section. Two places with one ID are no place. name: of a whole row, only what its column of names says, or its first cell."""
         if n is None or not (r := (n.get("value") or "").lstrip("#")):
             return ""
-        hits = [x for x in self.near if r in x[2]]
-        self.used.add(r)
-        exact = [k for s in [self.top] for k in self._by_id(s, r)]
-        return tidy(words(exact[0])) if len(hits) == 1 and len(exact) == 1 else ""
+        hits, exact = [x for x in self.near if r in x[2]], self._by_id(self.top, r)
+        if len(hits) != 1 or len(exact) != 1:
+            return ""
+        said = tidy(words(exact[0]))
+        if not name or " | " not in said:
+            return said
+        return next((w for h, w in hits[0][3] or [] if NAMING.search(h) and not REMARK.search(h)), None) or next((w for w in said.split(" | ") if not re.fullmatch(r"[\d/ .:-]*", w)), "")
 
     def _by_id(self, n, r):
         if not hasattr(self, "ids"):
@@ -355,27 +432,35 @@ class Cda:
         if cd is None:
             return []
         o = cd.at("originalText")
-        own = tidy(words(o)) or self.refer(o.at("reference")) if o else ""
+        own = tidy(words(o)) or self.refer(o.at("reference"), True) if o else ""
         official = one(cd.get("displayName") or "", 200)
         # words behind a reference may be a whole row, or the wrong cell: the official name goes first
         out = [official, own] if official and (plain(official) in plain(own) or not words(o).strip()) else [own, official]
         out = [x for x in out if x]
-        return out or [one(t.get("displayName") or words(t.at("originalText")), 200) for t in cd.kids("translation")][:1]
+        return out or [w for t in cd.kids("translation") if (w := one(t.get("displayName") or words(t.at("originalText")), 200))][:1]
 
     @staticmethod
     def icd(*cds) -> list[str]:
         return list(dict.fromkeys(c.get("code").strip().upper() for cd in cds if cd for c in (cd, *cd.kids("translation")) if c.get("codeSystem") == ICD10[0] and c.get("code")))
 
     def sites(self, n: Node) -> str | None:
-        s = [x for k in ("targetSiteCode", "approachSiteCode") for x in n.kids(k)]
-        return eye_of([({y.get("code") for y in (x, *x.kids("qualifier"), *(v for q in x.kids("qualifier") for v in q.kids("value")))}, [*self.names(x), *(v.get("displayName") or "" for q in x.kids("qualifier") for v in q.kids("value"))]) for x in s])
+        out = []
+        for x in (x for k in ("targetSiteCode", "approachSiteCode") for x in n.kids(k)):
+            half = [v for q in x.kids("qualifier") for v in q.kids("value")]
+            side = " ".join(one(v.get("displayName") or {"24028007": "right", "7771000": "left", "51440002": "both"}.get(v.get("code"), ""), 60) for v in half)
+            names = self.names(x) or (["eye"] if x.get("code") in ("81745001", "244486005") else [])
+            out.append(({x.get("code"), *(v.get("code") for v in half)}, [f"{w} {side}" for w in names]))
+        return eye_of(out)
 
-    def times(self, n: Node | None) -> tuple[dt.date | None, bool]:
-        """(the day it ended, an end is named without a day)"""
+    def times(self, n: Node | None) -> tuple[tuple[bool, bool, str] | None, bool]:
+        """(the end as until() reads it, an end is named without a day)"""
+        hidden = False
         for t in n.kids("effectiveTime") if n else []:
             if (h := t.at("high")) is not None:
-                return date(h.get("value")), not h.get("value") and h.get("nullFlavor") in ("UNK", "ASKU", "NAV")
-        return None, False
+                if end := until(h.get("value"), self.today):
+                    return end, False
+                hidden = hidden or h.get("nullFlavor") in ("UNK", "ASKU", "NAV")
+        return None, hidden
 
     def status_of(self, o: Node) -> str | None:
         """An older document says "active" in an observation of its own."""
@@ -388,18 +473,18 @@ class Cda:
 
     def state(self, act: Node | None, o: Node) -> tuple[str, str | None]:
         end, hidden = self.times(o)
-        past, status = bool(end and end < self.today), (act.get("code", "statusCode") if act else None) or ""
+        past, maybe, status = bool(end and end[0]), bool(end and end[1]), (act.get("code", "statusCode") if act else None) or ""
         said = self.status_of(o)
-        ended = f"its end is {said_day(end)}" if end else "no day of its end is known"
+        ended = f"its end is {end[2]}" if end else "no day of its end is known"
         if said == "now":
-            return ("unsure", f"called active there, and {ended}") if past else ("now", None)
+            return ("unsure", f"called active there, and {ended}") if maybe else ("now", None)
         if said == "over":
             return ("unsure", "called over in one place there and active in another") if status == "active" and not past else ("over", ended)
         if said:
             return "unsure", "the file does not plainly say whether it is active"
         if status == "active":
-            return ("unsure", f"open there, and {ended}") if past else ("now", None)
-        if status in ("completed", "aborted", "cancelled", "obsolete") and (end and end <= self.today or hidden):
+            return ("unsure", f"open there, and {ended}") if maybe else ("now", None)
+        if status in ("completed", "aborted", "cancelled", "obsolete") and (maybe or end and end[2] == said_day(self.today) or hidden):
             return "over", ended
         return ("over", ended) if past else ("unsure", "the file does not plainly say whether it is active")
 
@@ -425,10 +510,13 @@ class Cda:
                 self.medicine(x)
             elif x.tag not in ("templateId",):
                 f.leave(f"a coded entry ({x.tag}) in the list of {kind}")
-        # an entry may say itself which words it stands for
-        for r in e.all("reference"):
-            if (r.get("value") or "").startswith("#"):
-                self.used.add(r.get("value")[1:])
+
+    @staticmethod
+    def refs(act, o: Node) -> set[str]:
+        """The words an entry says itself that it stands for."""
+        alone = act is not None and sum(1 for r in act.kids("entryRelationship") for _ in r.kids("observation")) == 1
+        found = [*(act if alone else o).all("reference"), *([r] if act is not None and (r := act.at("text/reference")) is not None else [])]
+        return {v[1:] for r in found if (v := r.get("value") or "").startswith("#")}
 
     def observation(self, act, o: Node, kind: str):
         f, no = self.f, o.get("negationInd") == "true"
@@ -438,28 +526,30 @@ class Cda:
             return None      # how bad, or how things stand: it belongs to the entry beside it
         if kind == "medications":
             return f.leave("a coded entry (observation) in the list of medications")
-        state, why = self.state(act, o)
+        (state, why), refs = self.state(act, o), self.refs(act, o)
         if o.get("code", "statusCode") in ("aborted", "cancelled", "nullified") or act and act.get("code", "statusCode") == "nullified":
             return f.denied.append(f"{'; '.join(self.names(o.at('value'))) or 'An entry'}: taken back there")
         value = o.at("value")
         if kind == "allergies":
             things = [q for p in o.kids("participant") for r in p.kids("participantRole") for q in r.kids("playingEntity")]
             what = [w for q in things for w in (*self.names(q.at("code")), one(words(q.at("name")), 200)) if w]
-            sort = self.names(value)
-            if not what:
-                what = [w for w in sort if not re.search(r"^(?:\w+ )*(?:allergy|intolerance|hypersensitivity|propensity|adverse reactions?|reaction)(?: to)?(?: (?:substance|drug|food|medication)s?)?(?: \(\w+\))?$", plain(w))] if not no else []
+            sort = [re.sub(r"^allergy to (?=\w)|(?<=\w) allergy$", "", w, flags=re.I) for w in self.names(value) if set(plain(w).split()) - GENERIC]      # "Penicillin allergy" names a thing, "Drug allergy" only a sort
+            own = self.refer(o.at("text/reference"), True) or tidy(words(o.at("text"))) or (self.refer(act.at("text/reference"), True) if act else "")
+            what = what or sort or ([own] if own and len(own) <= 200 else [])
             if no:
-                if what:
+                if what and not nothing_known(what[0]):
                     f.not_so += what
                     f.denied.append(f"No allergy to {what[0]}, it says")
                 elif state != "over":
-                    f.none[kind] = "No known " + ("food " if any("food" in plain(s) for s in sort) else "drug " if any(re.search("drug|medic", plain(s)) for s in sort) else "") + "allergies"
+                    kinds = plain(" ".join(self.names(value)))
+                    f.none[kind] = "No known " + ("food " if "food" in kinds else "drug " if re.search("drug|medic", kinds) else "") + "allergies"
                 return
             reactions, severe = self.reactions(o)
-            return f.add(kind, what, state, why, how="; ".join(reactions)[:200], severity=severe)
+            return f.add(kind, what, state, why, refs, how="; ".join(reactions)[:200], severity=severe, number=next((c.get("code") for q in things if (c := q.at("code")) and c.get("code")), None))
         if value is not None and value.get(TYPE, None) and not value.get(TYPE).endswith(("CD", "CE", "CV")):
-            return f.add(kind, [tidy(words(value))], "unsure", "written in an unusual way there", eye=None, code=None)
-        what, codes = self.names(value), self.icd(value)
+            return f.add(kind, [self.refer(value.at("reference"), True) or tidy(words(value))], "over" if state == "over" else "unsure", "written in an unusual way there", refs, eye=None, code=None)
+        own = self.refer(o.at("text/reference"), True) or tidy(words(o.at("text")))
+        what, codes = self.names(value) or ([own] if own and len(own) <= 200 else []), self.icd(value)
         if no:
             if nothing_known(what[0]) if what else not codes:
                 return None
@@ -470,7 +560,7 @@ class Cda:
             return f.denied.append(f"Not so, it says: {what[0]}")
         if past and state == "now":
             state, why = "unsure", "it stands under past illnesses there"
-        f.add(kind, what or codes, "unsure" if len(codes) > 1 and state == "now" else state, "the file gives it more than one diagnosis code" if len(codes) > 1 and state == "now" else why, eye=self.sites(o), code=codes[0] if len(codes) == 1 else None)
+        f.add(kind, what or codes, "unsure" if len(codes) > 1 and state == "now" else state, "the file gives it more than one diagnosis code" if len(codes) > 1 and state == "now" else why, refs, eye=self.sites(o), code=codes[0] if len(codes) == 1 else None, number=value.get("code") if value is not None else None)
 
     def reactions(self, o: Node):
         out, severe = [], None
@@ -490,7 +580,9 @@ class Cda:
         f, product = self.f, x.at("consumable/manufacturedProduct")
         material = product and (product.at("manufacturedMaterial") or product.at("manufacturedLabeledDrug"))
         what = [*self.names(material.at("code") if material else None), one(words(material.at("name")) if material else "", 200)]
-        what = [w for w in what if w] or [w for w in (tidy(words(x.at("text"))) or self.refer(x.at("text/reference")),) if w]
+        real = lambda ws: [w for w in ws if w and not {t for t in plain(w).split() if not re.search(r"\d", t)} <= DIRECTION]      # noqa: E731   # "1 tab BID" is no name
+        row = next((w for r in self.refs(None, x) for k in self.near if r in k[2] for h, w in k[3] or [] if NAMING.search(h) and not REMARK.search(h)), "")
+        what = real(what) or real([tidy(words(x.at("text"))), self.refer(x.at("text/reference"), True)][:2])[:1] or real([row])
         if x.get("negationInd") == "true":
             if what and not nothing_known(what[0]):
                 f.not_so += what
@@ -499,17 +591,17 @@ class Cda:
                 f.none["medications"] = "No medicines"
             return
         status, (end, _) = x.get("code", "statusCode") or "", self.times(x)
-        past = bool(end and end < self.today)
+        past = bool(end and end[1])
         said = self.status_of(x)
-        if status in ("aborted", "cancelled", "nullified", "obsolete") or said == "over" or status == "completed" and end and end <= self.today:
-            state, why = "over", f"its end is {said_day(end)}" if end else "stopped there"
+        if status in ("aborted", "cancelled", "nullified", "obsolete") or said == "over" or status == "completed" and end and (past or end[2] == said_day(self.today)):
+            state, why = "over", f"its end is {end[2]}" if end else "stopped there"
         elif status == "active" and not past or said == "now" and not past:
             state, why = "now", None
         else:
-            state, why = "unsure", f"its end is {said_day(end)}" if past else "on hold there" if status in ("suspended", "held") else "the file does not plainly say whether it is still taken"
+            state, why = "unsure", f"its end is {end[2]}" if past else "on hold there" if status in ("suspended", "held") else "the file does not plainly say whether it is still taken"
         if state == "now" and x.get("moodCode") not in ("EVN", "INT"):
             state, why = "unsure", "the file does not say that it was given or prescribed"
-        f.add("medications", what, state, why, how=self.directions(x), eye=self.sites(x), code=None)
+        f.add("medications", what, state, why, self.refs(None, x), how=self.directions(x), eye=self.sites(x), code=None, number=material.get("code", "code") if material else None)
 
     def directions(self, x: Node) -> str:
         """The free words when there are any, else what the coded directions plainly say."""
@@ -533,29 +625,68 @@ class Cda:
             out.append("as needed" + (f" ({w})" if (w := tidy(words(x.at("precondition/criterion/text"))) or "; ".join(self.names(x.at("precondition/criterion/value"))[:1])) else ""))
         return ", ".join(x for x in out if x)[:300]
 
-    def compare(self, kind, title, text, before):
-        compare(self.f, kind, title, text, before, self.used)
+
+def _same(w: str) -> str:
+    return w[:-1] if len(w) > 4 and w.endswith("s") else w
 
 
-def compare(f: Found, kind, title, text, before, used=frozenset()):
-    """The words of a list beside its entries: a line of words that no entry stands for is quoted, and an entry whose own words speak against it is unsure."""
+def talk_of(cells, x: str) -> str:
+    return " \u00b7 ".join(w for h, w in cells if not DIRECTING.search(h) and not REACTING.search(h)) if cells else x
+
+
+def compare(f: Found, kind, text, mine: list[dict]):
+    """The words of a list beside its entries (mine). Every word of a line must belong to an entry it stands for, or be one of the words that stand in any list: else the line is quoted, or, when the line is surely that
+    entry's own, its fuller name is put beside the entry's. An entry whose own line speaks against it, or names another eye, is unsure."""
     kind = "problems" if kind == "past" else kind
-    mine = f.lists[kind][before[kind]:]
-    for k, x, ids in text:
+    named = {id(i): [n for n in map(plain, (i["what"], *i["also"])) if n and not n.startswith("an entry without a name")] for i in mine}
+    wanted = [(n, i) for i in mine for n in named[id(i)]]
+    denied, no_words, heading = [plain(d) for d in f.denied], [n for n in map(plain, f.not_so) if n], ""
+    for k, x, ids, cells in text:
         p = plain(x)
-        if k == "h" or EMPTY.fullmatch(p):
+        if EMPTY.fullmatch(p):
             continue
         if nothing_known(x):
-            if not mine:
+            if not mine and k != "h":
                 f.none.setdefault(kind, x[:120])
             continue
-        hits = [i for i in mine if any(w and w in p for w in map(plain, (i["what"], *i["also"])))]
+        own = [i for i in mine if i["refs"] & ids]
+        hits = own or [i for n, i in wanted if n in p]
+        values = " \u00b7 ".join(w for _, w in cells) if cells else x
+        side = eye_in(values)
+        if not own and side and any(i.get("eye") == side for i in hits):      # the line of the other eye
+            hits = [i for i in hits if i.get("eye") == side]
         for i in hits:
-            if i["state"] == "now" and (m := AGAINST.search(x)) and not AGAINST.search(i["what"] + " " + (i.get("how") or "")) and len([y for y in text if plain(i["what"]) in plain(y[1])]) == 1:
-                i["state"], i["why"] = "unsure", f"the words there say “{m[0]}”: {one(x, 160)}"
-        if not hits and not ids & used and not any(p in plain(d) for d in f.denied) and not any(w and w in p and set(p.replace(w, " ").split()) <= NOT_SO for w in map(plain, f.not_so)):
-            if (q := f"{one(x, 300)}") not in f.quoted[kind]:
-                f.quoted[kind].append(q)
+            if i["state"] == "over" and own and re.search(r"(?<!in)(?<!not )\b(?:still )?active\b", talk_of(cells, x), re.I) and not against(talk_of(cells, x)):
+                i["state"], i["why"] = "unsure", f"its code says that it is over, the words there say “active”: {one(x, 160)}"
+            if i["state"] != "now" or not own and any(o["state"] != "now" and named[id(o)][:1] == named[id(i)][:1] for o in mine):
+                continue
+            how = [w for h, w in cells or [] if DIRECTING.search(h) or REACTING.search(h)] or [i.get("how") or ""]      # "stop if it burns" in directions ends nothing
+            talk = " \u00b7 ".join(w for h, w in cells if w not in how) if cells else values.replace(how[0], " ") if how[0] else values
+            if m := against(f"{heading}; {talk}") or against("; ".join(how), AGAINST_HOW):
+                i["state"], i["why"] = "unsure", f"the words there say “{m}”: {one(x, 160)}"
+            elif kind != "allergies" and side and side != (i.get("eye") or eye_in(f"{i['what']}; {i.get('how') or ''}")):
+                i["state"], i["why"] = "unsure", f"the words there name {'another' if i.get('eye') else 'an'} eye: {one(x, 160)}"
+        if len(own) == 1 and cells and kind != "problems" and not own[0].get("how"):
+            own[0]["how"] = one("; ".join(w for h, w in cells if (DIRECTING if kind == "medications" else REACTING).search(h) and not EMPTY.fullmatch(plain(w))), 200)
+        if k == "h":
+            heading = x
+        # which words has nobody accounted for?
+        names = [w for h, w in cells or [] if NAMING.search(h) and not REMARK.search(h)]
+        parts = [*names, *(w for h, w in cells if REMARK.search(h))] if names else [values]
+        known = ORDINARY | {_same(t) for i in hits for t in plain(" ".join((*named[id(i)], i.get("how") or "", i.get("severity") or "", i.get("code") or ""))).split()}
+        for n in no_words:
+            if n in p:
+                known |= {_same(t) for t in n.split()} | NOT_SO
+        if hits:
+            known |= {t for m in AGAINST.finditer(values) for t in plain(m[0]).split()}
+        rest = [w for w in parts if not NO_NAME.fullmatch(plain(w)) and any(_same(t) not in known and t not in known and (len(t) > 1 and not re.search(r"\d", t) or re.fullmatch(r"[a-z]\d\d(\.\w{1,4})?", t)) for t in plain(w).split())]
+        if not rest or p in " ; ".join(denied) and p:
+            continue
+        sure = len(own) == 1 and named[id(own[0])] and len(rest) == 1 and len(rest[0]) <= 120 and (rest[0] in names or not cells) and not re.search(r"[,;/|\u00b7]|\band\b", rest[0]) and len(own[0]["also"]) < 3
+        if sure:
+            own[0]["also"].append(one(rest[0], 120))
+        elif (q := one(x, 300)) not in f.quoted[kind]:
+            f.quoted[kind].append(q)
 
 
 # ---------- FHIR ----------
@@ -599,11 +730,10 @@ class Fhir:
         self.f.source, self.f.title = one(org.get("name") or said, 120) or None, one(c.get("title") or "", 120) or None
         self.f.made = str(d) if (d := date(c.get("date") or b.get("timestamp"))) else None
         self.mine(c)
-        before = {k: 0 for k in self.f.lists}
         for r in self.all:
             self.resource(r)
         for s in self.seq(c.get("section")):
-            self.section(s, before)
+            self.section(s)
         self.f.lines += self.listing
         for r in self.all:
             if self.odd_rules(r) and r.get("resourceType") in QUIET - {"List"}:
@@ -661,7 +791,7 @@ class Fhir:
         return [one(x, 200) for x in (c.get("text"), *names[:2]) if isinstance(x, str) and x.strip()]
 
     def codes(self, c, system) -> list[str]:
-        return list(dict.fromkeys(str(x["code"]).strip() for x in self.seq((c or {}).get("coding")) if x.get("system") == system and x.get("code")))
+        return list(dict.fromkeys(one(x["code"], 40) for x in self.seq((c or {}).get("coding") if isinstance(c, dict) else None) if x.get("system") == system and x.get("code")))
 
     def sites(self, x) -> str | None:
         s = self.seq(x)
@@ -686,11 +816,11 @@ class Fhir:
         if kind in ("Binary", "DocumentReference", "Media"):
             f.leave("an attachment" + (f" (“{t}”)" if (t := one(r.get("description") or next(iter(self.concept(r.get("type"))), ""), 80)) else ""))
         owned = self.mine(r)
-        here = {"AllergyIntolerance": self.allergy, "Condition": self.problem, "MedicationStatement": self.medicine, "MedicationRequest": self.medicine}.get(kind)
+        here = {"AllergyIntolerance": self.allergy, "Condition": self.problem, "MedicationStatement": self.medicine, "MedicationRequest": self.medicine, "MedicationDispense": self.medicine, "MedicationAdministration": self.medicine}.get(kind)
         if not owned and here:
             f.unsure("Entries in it do not say whose they are")
         if here:
-            here(r, "the file does not say whose it is" if not owned else "it holds a mark that is not known here" if self.odd_rules(r) else None)
+            here(r, "the file does not say whose it is" if not owned else "it holds a mark that is not known here" if self.odd_rules(r) else self.own_words(r))
         self.listing.append(("p", f"{re.sub(r'(?<!^)(?=[A-Z])', ' ', one(kind, 60))}: {self.flat(r)}"))
 
     def flat(self, r) -> str:
@@ -729,7 +859,7 @@ class Fhir:
 
     def clinical(self, r) -> str:
         c = [x.get("code") for x in self.seq((r.get("clinicalStatus") or {}).get("coding") if isinstance(r.get("clinicalStatus"), dict) else None)] or [plain(w) for w in self.concept(r.get("clinicalStatus"))]
-        ended = [k for k in r if k.startswith("abatement")]
+        ended = [k for k in r if k.lstrip("_").startswith("abatement")]
         now, over = bool(set(c) & {"active", "recurrence", "relapse"}), bool(set(c) & {"inactive", "resolved"})
         return "unsure" if now and (over or ended) or not now and not over and not ended or "remission" in c else "now" if now else "over"
 
@@ -752,7 +882,7 @@ class Fhir:
             return
         how = [w for x in self.seq(r.get("reaction")) for m in x.get("manifestation") or [] for w in self.concept(m)[:1]] + [one(n.get("text") or "", 160) for n in self.seq(r.get("note"))]
         severe = next((x["severity"] for x in self.seq(r.get("reaction")) if x.get("severity") in ("mild", "moderate", "severe")), None)
-        f.add("allergies", what, state, why, how="; ".join(h for h in how if h)[:200], severity=severe)
+        f.add("allergies", what, state, why, how="; ".join(h for h in how if h)[:200], severity=severe, number=next((x.get("code") for x in self.seq((c or {}).get("coding") if isinstance(c, dict) else None)), None))
 
     def problem(self, r, doubt):
         what = self.concept(r.get("code"))
@@ -760,7 +890,7 @@ class Fhir:
             return
         codes = [c.upper() for c in self.codes(r.get("code"), ICD10[1])]
         state, why = self.settle(self.clinical(r), sure, doubt or ("the file gives it more than one diagnosis code" if len(codes) > 1 else None))
-        self.f.add("problems", what or codes, state, why, eye=self.sites(r.get("bodySite")), code=codes[0] if len(codes) == 1 else None)
+        self.f.add("problems", what or codes, state, why, notes=self.notes(r), eye=self.sites(r.get("bodySite")), code=codes[0] if len(codes) == 1 else None)
 
     def medicine(self, r, doubt):
         f, m = self.f, self.find(r.get("medicationReference"), r)
@@ -771,16 +901,37 @@ class Fhir:
         if r.get("doNotPerform") is True or status == "not-taken":
             f.not_so += what
             return f.denied.append(f"Not taken, it says: {(what or ['an entry without a name'])[0]}")
-        span = r.get("effectivePeriod") if isinstance(r.get("effectivePeriod"), dict) else {}
-        end = date(span.get("end") if isinstance(span.get("end"), str) else None)
-        past = bool(end and end < self.today)
-        state = "over" if status in ("stopped", "cancelled") or status == "completed" and (end and end <= self.today or r.get("resourceType") == "MedicationRequest") else "now" if status == "active" and not past else "unsure"
-        why = doubt or ("it is only a plan there" if r.get("intent") in ("proposal", "plan") else f"its end is {said_day(end)}" if past else "on hold there" if status == "on-hold" else "the file does not plainly say whether it is still taken" if state == "unsure" else None)
         dosage = self.seq(r.get("dosage")) or self.seq(r.get("dosageInstruction"))
-        how = "; ".join(w for d in dosage if (w := one(d.get("text") or d.get("patientInstruction") or self.flat({k: v for k, v in d.items() if k not in ("site", "sequence")}), 200)))
-        return f.add("medications", what, "unsure" if state == "now" and why else state, why if state != "over" else None, how=how[:300], eye=self.sites([d["site"] for d in dosage if isinstance(d.get("site"), dict)]), code=None)
+        inner = lambda x, *ks: inner(x.get(ks[0]), *ks[1:]) if ks and isinstance(x, dict) else x      # noqa: E731
+        ends = [e for x in (inner(r, "effectivePeriod", "end"), inner(r, "dispenseRequest", "validityPeriod", "end") if r.get("status") != "active" else None, *(inner(d, "timing", "repeat", "boundsPeriod", "end") for d in dosage)) if (e := until(x, self.today))]
+        end = next((e for e in ends if e[1]), ends[0] if ends else None)
+        past, handed = bool(end and end[1]), r.get("resourceType") in ("MedicationDispense", "MedicationAdministration")
+        state = "over" if status in ("stopped", "cancelled") or status == "completed" and not handed and (end and (past or end[2] == said_day(self.today)) or r.get("resourceType") == "MedicationRequest") else "now" if status == "active" and not past and not handed else "unsure"
+        why = doubt or ("it is only a plan there" if r.get("intent") in ("proposal", "plan") else "it was handed out or given there once; the file does not say that it is taken now" if handed else f"its end is {end[2]}" if past else "on hold there" if status == "on-hold" else "the file does not plainly say whether it is still taken" if state == "unsure" else None)
+        reason = "; ".join(w for x in self.seq(r.get("statusReason")) for w in self.concept(x)[:1])
+        notes = "; ".join(w for w in (self.notes(r), reason) if w)
+        say = lambda d: one(". ".join(dict.fromkeys(w for w in (d.get("text") or d.get("patientInstruction"), *(y for a in self.seq(d.get("additionalInstruction")) for y in self.concept(a)[:1])) if isinstance(w, str) and w.strip())) if d.get("text") or d.get("patientInstruction")
+                            else self.flat({k: v for k, v in d.items() if k not in ("site", "sequence")}), 200)      # noqa: E731
+        site = lambda d: self.sites([d["site"]]) if isinstance(d.get("site"), dict) else None      # noqa: E731
+        eyes = {site(d) for d in dosage}
+        parts = [[d] for d in dosage] if len(eyes) > 1 and len({say(d) for d in dosage}) > 1 else [dosage]      # other directions for the other eye: a line each
+        for ds in parts:
+            f.add("medications", what, "unsure" if state == "now" and why else state, why if state != "over" else None, notes=notes, how="; ".join(w for d in ds if (w := say(d)))[:300], eye=self.sites([d["site"] for d in ds if isinstance(d.get("site"), dict)]), code=None)
+        return None
 
-    def section(self, s: dict, before, depth=0):
+    def own_words(self, r) -> str | None:
+        """An entry of FHIR may carry words of its own for people to read. What speaks against it there is not passed over."""
+        div = r["text"].get("div") if isinstance(r.get("text"), dict) else None
+        try:
+            said = one(words(tree(div.encode("utf-8", "replace"))), 2000) if isinstance(div, str) and div.strip() else ""
+        except Refused:
+            return "its own words there cannot be read"
+        return f"its own words there say \u201c{w}\u201d" if (w := against(said, AGAINST_HOW)) else None
+
+    def notes(self, r) -> str:
+        return "; ".join(one(n["text"], 300) for n in self.seq(r.get("note")) if isinstance(n.get("text"), str) and n["text"].strip())
+
+    def section(self, s: dict, depth=0):
         f, title = self.f, one(s.get("title") or next(iter(self.concept(s.get("code"))), "Section without a title"), 120)
         div, text = (s.get("text") or {}).get("div") if isinstance(s.get("text"), dict) else None, []
         if isinstance(div, str) and div.strip():
@@ -789,13 +940,13 @@ class Fhir:
             except Refused:
                 f.leave(f"the words of the section “{title}”, which cannot be read")
         f.lines.append(("h", title))
-        f.lines += [("h" if k == "h" else "p", x) for k, x, _ in text] or [("p", "No words stand in this section.")]
+        f.lines += [("h" if k == "h" else "p", x) for k, x, *_ in text] or [("p", "No words stand in this section.")]
         kind = next((LISTS[c] for c in self.codes(s.get("code"), "http://loinc.org") if c in LISTS), None)
         if kind:
-            compare(f, kind, title, text, before)
+            compare(f, kind, text, f.lists["problems" if kind == "past" else kind])
         if depth < 20:
             for x in self.seq(s.get("section")):
-                self.section(x, before, depth + 1)
+                self.section(x, depth + 1)
 
 
 # ---------- the pages ----------
@@ -963,7 +1114,14 @@ def main(data: bytes) -> dict:
         return {"refused": "this file is deeper than any record of one patient"}
     except (AttributeError, TypeError, KeyError, IndexError, ValueError):      # laid out like a record, with something else in a place where a list or a word must stand
         return {"refused": "this file is not laid out the way the standard says, so nothing was read"}
-    return {"pages": pages, "record": {"form": f.form, "from": f.source, "made": f.made, "title": f.title, "who": f.who, "odd": f.odd, **f.lists, "none": f.none, "denied": f.denied, "quoted": f.quoted, "left": f.left}}
+    for i in (i for k in f.lists.values() for i in k):
+        del i["refs"]
+    return {"pages": pages, "record": safe({"form": f.form, "from": f.source, "made": f.made, "title": f.title, "who": f.who, "odd": f.odd, **f.lists, "none": f.none, "denied": f.denied, "quoted": f.quoted, "left": f.left})}
+
+
+def safe(x):
+    """Half a letter (a lone surrogate) fits into no database: none leaves this program."""
+    return {k: safe(v) for k, v in x.items()} if isinstance(x, dict) else [safe(v) for v in x] if isinstance(x, (list, tuple)) else x.encode("utf-8", "ignore").decode() if isinstance(x, str) else x
 
 
 if __name__ == "__main__":

@@ -372,8 +372,8 @@ def take_contact(checkin_id: UUID, body: ContactIn, user=Depends(auth.require_ro
 
 def words(conn, pid) -> dict:
     """What the patient typed and nobody has looked at yet, for the drug checks: {"words": all but the medicines, "allergies", "problems", "taken": [(day, words)]}.
-    A record from another practice that nobody has looked at counts the same way; what it adds to "words" stands apart in "outside"."""
-    out = {"words": [], "allergies": [], "problems": [], "taken": [], "outside": []}
+    A record from another practice that nobody has looked at counts the same way; what it adds to "words" stands apart in "outside", and its medicines once more in "outside_taken"."""
+    out = {"words": [], "allergies": [], "problems": [], "taken": [], "outside": [], "outside_taken": []}
     for t in audit.read(conn, "tablet_checkins", _unread(conn, pid), "checkin_id") + portal.waiting(conn, pid):      # and at home, before the visit
         said = ca.spoken(t["answers"])
         day = (t["saved_at"] or t["made_at"]).astimezone(conn.info.timezone).date()
@@ -384,7 +384,8 @@ def words(conn, pid) -> dict:
         said = outside_records.words(d["record"])
         for k, new in (("allergies", said["allergies"]), ("problems", said["problems"]), ("outside", [*said["allergies"], *said["problems"]])):
             out[k] += [w for w in new if w not in out[k]]
-        out["taken"] += [(outside_records.day_of(d, conn.info.timezone), w) for w in said["taken"] if w not in {x for _, x in out["taken"]}]
+        new = [(outside_records.day_of(d, conn.info.timezone), w) for w in said["taken"] if w not in {x for _, x in out["taken"]}]
+        out["taken"], out["outside_taken"] = out["taken"] + new, out["outside_taken"] + new
     return out
 
 
