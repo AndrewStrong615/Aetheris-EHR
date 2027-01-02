@@ -27,7 +27,7 @@ function Visit({ id }: { id: string }) {
   return (
     <Shell wide crumb={<><span>Imaging</span>{at && <><span aria-hidden="true">›</span><a href={link(`/patient?id=${at.p.patient_id}`)}><b>{at.p.last_name}, {at.p.first_name}</b></a></>}</>}>
       {at && <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{at.p.last_name}, {at.p.first_name}</h1><div className="sub">DOB {at.p.dob} · scans of the visit of {day(at.w.date_of_service)}</div></div>
-        <div className="r"><a className="btn" href={link(`/visit?id=${id}`)}>Open the note</a></div></div>}
+        <div className="r calm"><a className="btn" href={link(`/visit?id=${id}`)}>Open the note</a></div></div>}
       <VisitScans encounterId={id} onPatient={(p, w) => setAt({ p, w })} />
     </Shell>);
 }
@@ -104,13 +104,12 @@ function Viewer() {
       right={s.image_revision != null ? <span className="chipl">Image set {s.image_revision}</span> : undefined}>
       <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{KINDS[s.kind] ?? s.kind} · <EyeTag eye={s.eye} /></h1>
-          <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {filer(s)} {when(s.created_at)}</div></div>
-          <div className="r"><a className="btn" href={link(`/patient?id=${p.patient_id}`)}>Chart</a></div></div>
+          <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {filer(s)} {when(s.created_at)}</div></div></div>
         <Msg m={msg} />{again}
         {!s.storage.production_ready && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
         <h2 className="sr">Images</h2>
         {s.instances.length === 0 && <p className="muted">No images in this study yet.</p>}
-        <div className="tiles big">{s.instances.map((i: any) => (
+        <div className="tiles big calm">{s.instances.map((i: any) => (
           <div key={i.instance_id}>
             <ImageTile i={i} urls={urls} get={get} big />
             {i.format === "dicom" && <details><summary className="muted">File metadata</summary>

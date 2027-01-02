@@ -36,7 +36,7 @@ const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "fail
 /** The dictation's own button; a double click is one press. The assistant has another one, with a small microphone, for one question. */
 function MicButton({ w, dict, phase, onStop, onStart }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void }) {
   const listening = dict.status === "listening", live = listening || dict.status === "loading", words = !!w.transcript.trim();
-  return <button type="button" className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={(e) => { if (e.detail < 2) (live ? onStop : onStart)(); }} disabled={phase === "processing" || w.sign.status === "submitting" || !live && (!!w.whose.busy || w.whose.unsure)} data-testid="dict-toggle">
+  return <button type="button" className={listening ? "rec" : w.note && !live ? "word" : words ? "" : "primary"} onClick={(e) => { if (e.detail < 2) (live ? onStop : onStart)(); }} disabled={phase === "processing" || w.sign.status === "submitting" || !live && (!!w.whose.busy || w.whose.unsure)} data-testid="dict-toggle">
     <Svg d={live ? STOP : MIC} />{live ? "Stop" : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>;
 }
 
@@ -68,6 +68,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       <div className="dhead">
         <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>{state}
       </div>
+      {/* once there is a note it stands at the end of that line, as a word; the same button all the time, so that the keyboard stays on it */}
       <div className="dctl"><MicButton w={w} dict={dict} phase={phase} onStop={onStop} onStart={onStart} />{make}</div>
       {chart}
       {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>

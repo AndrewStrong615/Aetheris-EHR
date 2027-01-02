@@ -45,7 +45,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       {!!note?.content?.told?.length && <p className="muted small" data-testid="signed-told">{toldSays(note.content.told, { findings: {}, orders: [], medications: [], ...note.content })}</p>}
       {w.provider && <div className="row" style={{ marginTop: 8 }}>
         <input style={{ flex: 1 }} value={amend} onChange={(e) => setAmend(e.target.value)} placeholder="Add an amendment (the signed version stays; the patient gets these words on paper)" aria-label="Amendment" />
-        <button onClick={() => { setSaving(true); setErr(""); w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x))).finally(() => setSaving(false)); }} disabled={saving || !amend.trim()}>Add amendment</button></div>}
+        <button className="word" onClick={() => { setSaving(true); setErr(""); w.addAmendment(amend).then(() => setAmend("")).catch((x) => setErr(String(x.message ?? x))).finally(() => setSaving(false)); }} disabled={saving || !amend.trim()}>Add amendment</button></div>}
       {err && <p className="bad" role="alert">{err}</p>}
     </section>
   );

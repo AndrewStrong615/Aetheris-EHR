@@ -21,10 +21,10 @@ function Shelf() {
   const [rows, setRows] = useState<Product[] | null>(null), [n, setN] = useState(0), [lost, setLost] = useState(""), [msg, setMsg] = useState<M>(null), [adding, setAdding] = useState(false), [open, setOpen] = useState("");
   const load = () => api("/stock").then((x) => { setRows(x.products); setN(x.unbilled); setLost(""); }).catch((x) => setLost(errText(x)));
   useEffect(() => void load(), []);
-  const here = (rows ?? []).filter((p) => p.lots.some((l) => l.left !== 0) || p.news.length), gone = (rows ?? []).filter((p) => !here.includes(p));
+  const here = (rows ?? []).filter((p) => p.lots.some((l) => l.left !== 0) || p.news.length), gone = (rows ?? []).filter((p) => !here.includes(p)), ready = here.reduce((k, p) => k + Math.max(0, p.left), 0);
   const row = (p: Product) => <ProductRow key={p.product} p={p} open={open === p.product} flip={() => setOpen(open === p.product ? "" : p.product)} done={async (m) => { await load(); setMsg(m); }} />;
   return <>
-    <div className="ph"><div><h1>Drug stock</h1><div className="sub">{rows && (here.length ? `${here.reduce((k, p) => k + Math.max(0, p.left), 0)} doses ready to use` : "Nothing received yet")}</div></div>
+    <div className="ph"><div><h1>Drug stock</h1><div className="sub">{rows && (here.length ? `${ready} ${ready === 1 ? "dose" : "doses"} ready to use` : "Nothing received yet")}</div></div>
       {keeper() && !adding && <div className="r"><button className="primary" onClick={() => { setMsg(null); setAdding(true); }}>Receive boxes</button></div>}</div>
     <Msg m={msg} />
     <TryAgain what={rows ? "The list below may be out of date." : "The drug stock could not be loaded."} err={lost} again={load} />

@@ -46,7 +46,7 @@ export function DxPick({ w, id }: { w: E; id: string }) {
         {mine && row(mine)}
         {rows.slice(0, got?.named).map(row)}
         {got && rows.length > got.named && <>{/* what the assessment names comes first; the others are a press away, or found by typing */}
-          {got.named > 0 && !q.trim() && all !== said ? <li className="near"><button className="link" aria-expanded={false} onClick={() => { const next = rows[got.named].code; setAll(said); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(`[data-code="${next}"]`)?.focus()); }} data-testid="dx-more">{rows.length - got.named} more codes</button></li> : rows.slice(got.named).map(row)}</>}
+          {got.named > 0 && !q.trim() && all !== said ? <li className="near"><button className="word" aria-expanded={false} onClick={() => { const next = rows[got.named].code; setAll(said); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(`[data-code="${next}"]`)?.focus()); }} data-testid="dx-more">{rows.length - got.named} more codes</button></li> : rows.slice(got.named).map(row)}</>}
       </ul>
       {failed && !fresh && !empty ? <p className="bad small" role="alert">The code list could not be reached.{!mine && " A code typed with its name can still be used."} <button className="link" onClick={() => { setFailed(false); setAgain(again + 1); }}>Try again</button></p>
         : <p className="muted small" role="status">{empty ? "Write the assessment, or search." : fresh && !rows.length && !mine ? (q.trim() ? (icdFormatOk(q.trim().toUpperCase()) ? <>Not in the list of eye codes. To use it anyway, type its name after it.</> : "Nothing found. Try other words.") : "No match for this assessment. Search in words.") : ""}</p>}

@@ -225,12 +225,16 @@ def _receive(m: dict, data: bytes) -> dict:
     one = {"s": info["metadata"]["SOPInstanceUID"], "h": info["sha256"]}
     with imaging._db("arrival"), db.scoped(m["clinic"], "") as conn:
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_clinic() || ' picture ' || %(s)s, 0))", one)      # the same file twice at once is one row
-        there = conn.execute("SELECT status, created_at > now() - %(t)s AS fresh FROM imaging_instances WHERE sop_instance_uid = %(s)s AND sha256 = %(h)s AND status IN ('uploading', 'stored')", {**one, "t": STUCK}).fetchone()
-        if there and there["status"] == "stored":
+        # Both places in ONE statement: asked one after the other, a picture that is filed (or taken off a chart) between the two questions stands in neither, and its second copy waited for a person for nothing.
+        at = conn.execute("SELECT i.status AS there, i.fresh, a.arrival_id, a.status FROM (SELECT 1) AS one "
+                          "LEFT JOIN (SELECT status, created_at > now() - %(t)s AS fresh FROM imaging_instances WHERE sop_instance_uid = %(s)s AND sha256 = %(h)s AND status IN ('uploading', 'stored') "
+                          "ORDER BY status = 'stored' DESC LIMIT 1) AS i ON true "
+                          "LEFT JOIN (SELECT arrival_id, status FROM imaging_arrivals WHERE sop_uid = %(s)s AND sha256 = %(h)s AND status <> 'filed') AS a ON true", {**one, "t": STUCK}).fetchone()
+        if at["there"] == "stored":
             return {"status": "already"}      # also when a person uploaded it
-        if there and there["fresh"]:      # a person is uploading it at this moment, and that may still fail: the machine keeps its picture and sends it again
+        if at["there"] and at["fresh"]:      # a person is uploading it at this moment, and that may still fail: the machine keeps its picture and sends it again
             raise HTTPException(503, "this picture is being stored by somebody else: send it again")
-        a = conn.execute("SELECT arrival_id, status FROM imaging_arrivals WHERE sop_uid = %(s)s AND sha256 = %(h)s AND status <> 'filed'", one).fetchone()
+        a = at if at["arrival_id"] else None
         if a and a["status"] == "held":
             return {"status": "already"}
         if a and a["status"] == "aside":      # somebody at the machine sent it once more: it is wanted after all

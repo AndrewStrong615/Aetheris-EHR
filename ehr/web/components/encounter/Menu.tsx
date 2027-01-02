@@ -25,7 +25,7 @@ export function Menu({ label, text, face, left, testId, children }: { label: str
     return () => { removeEventListener("keydown", key, true); removeEventListener("pointerdown", away, true); };
   }, [open]);
   return <span className={"menu" + (left ? " left" : "")} ref={root} data-menu={open ? "" : undefined} onKeyDown={noRepeat /* Enter held down opens the menu and must not press its first item */}>
-    <button type="button" ref={button} className={face ? "face" : text ? "mini" : "dotsb"} aria-haspopup="menu" aria-expanded={open} aria-label={text ? undefined : label} title={text ? undefined : label} onClick={(e) => { if (e.detail < 2) setOpen(!open); }} data-testid={testId}>{face ?? text ?? <Dots />}</button>
+    <button type="button" ref={button} className={face ? "face" : text ? "word" : "dotsb"} aria-haspopup="menu" aria-expanded={open} aria-label={text ? undefined : label} title={text ? undefined : label} onClick={(e) => { if (e.detail < 2) setOpen(!open); }} data-testid={testId}>{face ?? text ?? <Dots />}</button>
     {/* after the item has done its work: the cursor goes back to the button, unless the item puts it somewhere else */}
     {open && <span role="menu" aria-label={label} className="pop" onClick={(e) => { if ((e.target as Element).closest("[role^=menuitem]")) { setOpen(false); button.current?.focus(); } }}>{children}</span>}
   </span>;
