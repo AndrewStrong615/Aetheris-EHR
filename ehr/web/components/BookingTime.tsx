@@ -10,14 +10,14 @@ import { KINDS, kindOf, lasting, type Kind } from "@/lib/visitTypes";
 import { TryAgain } from "@/components/TryAgain";
 
 // at: YYYY-MM-DDTHH:MM here. auto: the time is not typed: "looking" for a free one (nothing can be booked yet), or found and still "ours"
-// kind: what somebody chose instead of the guess from the reason. sooner: they would like to come sooner if a time opens ("" or what they said: "mornings only"); undefined: no
-export type Slot = { at: string; provider: string; auto?: "looking" | "ours"; kind?: Kind; sooner?: string };
+// kind: what somebody chose instead of the guess from the reason. sooner: they would like to come sooner if a time opens ("" or what they said: "mornings only"); undefined: no. was: what the booking that is moved said about it (null: no), so that only a change is sent: another desk may have written something meanwhile
+export type Slot = { at: string; provider: string; auto?: "looking" | "ours"; kind?: Kind; sooner?: string; was?: string | null };
 export type Doctor = { user_id: string; full_name: string };
 export const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 /** Nothing is booked on a day that is over, at half a date, or before the first free time is known. */
 export const canBook = (s: Slot) => !!s.provider && s.auto !== "looking" && /^20\d\d-\d\d-\d\dT\d\d:\d\d/.test(s.at) && s.at.slice(0, 10) >= ymd(new Date());
 /** What is sent of it, whichever form it is: the time, the doctor, the kind of visit (its length follows from it), and whether they wait for an earlier one. */
-export const slotBody = (s: Slot, reason?: string | null, fresh?: boolean) => ({ starts_at: new Date(s.at).toISOString(), provider_id: s.provider || undefined, visit_type: s.kind ?? kindOf(reason, fresh), sooner: s.sooner?.trim() ?? null });
+export const slotBody = (s: Slot, reason?: string | null, fresh?: boolean) => ({ starts_at: new Date(s.at).toISOString(), provider_id: s.provider || undefined, visit_type: s.kind ?? kindOf(reason, fresh), sooner: s.was !== undefined && s.was === (s.sooner ?? null) ? undefined : s.sooner?.trim() ?? null });
 /** The day as it is told after booking; the year only when it is another one. */
 export const dayWords = (at: string) => { const d = new Date(at); return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) }); };
 

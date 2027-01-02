@@ -3,10 +3,10 @@
 const { offer, suits } = await import("../lib/waiting.ts"), { kindOf } = await import("../lib/visitTypes.ts");
 let bad = 0; const is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) { bad++; console.log(`FAILED: ${what} -> ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); } };
 
-const KINDS = { injection: ["Eylea, right eye", "intravitreal injection", "Avastin OS", "wet AMD, Vabysmo #3"], laser: ["SLT, right eye", "YAG capsulotomy OS", "laser for a retinal tear", "LPI both eyes"],
+const KINDS = { injection: ["Eylea, right eye", "intravitreal injection", "Avastin OS", "wet AMD, Vabysmo #3", "IVT OS", "shot in the eye", "Eylea OD, 4 weeks after cataract surgery", "post-op, Avastin left eye"], laser: ["SLT, right eye", "YAG capsulotomy OS", "laser for a retinal tear", "LPI both eyes"],
   "post-op": ["post op day 1", "post-op cataract", "after cataract surgery, one week", "1 week after surgery"], testing: ["visual field", "HVF 24-2 both eyes", "OCT of the nerve and visual field", "OCT only", "biometry"],
   glasses: ["glasses check", "refraction", "contact lens fitting", "new glasses"], new: ["new patient, cataract"],
-  "follow-up": ["", "glaucoma follow-up", "pressure check", "visual field and pressure check", "eye pain", "pain since the injection", "red eye after laser", "redness, no injections", "ulcer, contacts overnight", "sudden loss of vision", "diabetic eye exam", "test drops for allergy", "cataract evaluation"] };
+  "follow-up": ["severe pain since Eylea yesterday", "vision worse after Eylea", "red painful eye after Avastin", "red eye, conjunctival injection, pain", "eye injection and discharge", "sore and blurry since Eylea yesterday", "flashes and floaters, needs glasses", "chemical splash, wearing contacts", "post-op, red and painful", "", "glaucoma follow-up", "pressure check", "visual field and pressure check", "eye pain", "pain since the injection", "red eye after laser", "redness, no injections", "ulcer, contacts overnight", "sudden loss of vision", "diabetic eye exam", "test drops for allergy", "cataract evaluation"] };
 for (const [k, all] of Object.entries(KINDS)) for (const r of all) is(`kind of "${r}"`, kindOf(r), k);
 is("registered a moment ago", kindOf("blurry vision", true), "new"); is("new, but after surgery elsewhere", kindOf("post op day 1", true), "post-op");
 

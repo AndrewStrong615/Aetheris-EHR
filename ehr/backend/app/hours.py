@@ -141,8 +141,14 @@ def local(conn, at: dt.datetime) -> dt.datetime:
     return conn.execute("SELECT %s::timestamptz::timestamp AS t", (at,)).fetchone()["t"]
 
 
+def one_by_one(conn, provider_id) -> None:
+    """Whoever books with this doctor waits here for the one before, so each of them is told about the other (`also_then`), and a freed time goes to one patient."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('book ' || %s::text))", (provider_id,))
+
+
 def told(conn, at: dt.datetime, provider_id, kind: str | None = None) -> dict:
     """For a booking that is being made: `closed_ok` and `minutes` go on its row, `unusual` into the answer, so whoever books has always been told."""
+    one_by_one(conn, provider_id)
     known = load(conn)
     takes = length(known, provider_id, kind)
     keys, words = odd(known, local(conn, at), provider_id, takes)

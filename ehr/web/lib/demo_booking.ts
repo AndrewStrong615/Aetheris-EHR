@@ -1,11 +1,13 @@
 // The booking part of the public demo (backend/app/waiting.py and hours.py are the real one): kinds of visits, times that were given back, who waits. WHO IS OFFERED WHAT is not
 // worked out here: lib/waiting.ts does that for the demo and the real EHR alike.
+import { DRUGS, TROUBLE } from "@/lib/visitTypes";
 import { GONE, lengthOf, notFilled, oddTime, plusDays, USUAL, type Hours } from "@/lib/hours";
 
 type Row = Record<string, any>;
 type Db = { patients: Row[]; appointments: Row[]; encounters: Row[]; recalls: Row[]; treatments?: Row[]; freed?: Row[]; booked?: boolean };
 /** backend/app/hours.py TYPES; backend/tests/test_booking.py compares them. */
 export const LENGTHS: Record<string, number | null> = { "new": 40, "follow-up": null, "injection": 15, "laser": 30, "post-op": 15, "testing": 30, "glasses": 30 };
+const SHOT = new RegExp(`\\b(?:injections?|injected|intravitreal|implant|anti-?vegf|${DRUGS})\\b`, "i");
 const pad = (n: number) => String(n).padStart(2, "0"), dayOf = (at: string) => new Date(at).toLocaleDateString("en-CA"), localOf = (at: string) => { const d = new Date(at); return `${dayOf(at)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
@@ -30,17 +32,21 @@ function free(db: Db, hours: Hours, provider: string) {
 export function waiting(db: Db, hours: Hours, provider: string, limit: (r: Row) => string | null) {
   const line = db.appointments.filter((a) => a.status === "scheduled" && a.sooner_since && Date.parse(a.starts_at) > Date.now()).sort((a, b) => a.sooner_since.localeCompare(b.sooner_since) || a.appointment_id.localeCompare(b.appointment_id)).map((a) => {
     const p = db.patients.find((x) => x.patient_id === a.patient_id)!, r = db.recalls.find((x) => x.recall_id === a.recall_id && x.encounter_id && x.status === "scheduled"), day = dayOf(a.starts_at), late_after = r ? limit(r) : null;
-    const shot = a.visit_type === "injection" && (db.treatments ?? []).filter((t) => t.patient_id === a.patient_id && !t.removed_at && (t.code === "67028" || /injection/i.test(t.name))).map((t) => t.done_on).sort().pop();
+    // as line() there: nobody within four weeks of another injection, given or booked, whatever the booking calls itself; only a complaint is not held back
+    const trouble = a.visit_type !== "injection" && TROUBLE.test((a.reason ?? "").toLowerCase()), held = !trouble && (!["glasses", "testing", "laser"].includes(a.visit_type) || SHOT.test(a.reason ?? ""));
+    const shot = held && (db.treatments ?? []).filter((t) => t.patient_id === a.patient_id && !t.removed_at && (t.code === "67028" || SHOT.test(`${t.name} ${t.drug ?? ""}`))).map((t) => t.done_on).sort().pop();
+    const wanted = trouble ? null : db.recalls.filter((x) => x.patient_id === a.patient_id && x.encounter_id && x.status === "due" && x.due_on <= day).map((x) => x.due_on).sort().pop();
+    const others = open(db).filter((x) => x !== a && x.patient_id === a.patient_id && dayOf(x.starts_at) >= dayOf(new Date().toISOString())), near = held ? others.filter((x) => x.visit_type === "injection" || SHOT.test(x.reason ?? "")) : [];
     return { ...a, day, minutes: lengthOf(hours, a as any), provider, first_name: p.first_name, last_name: p.last_name, dob: p.dob, phone: p.phone, language: p.language ?? null, needs_interpreter: p.needs_interpreter ?? null, due_on: r?.due_on ?? null, late_after,
-      late: !!late_after && day > late_after, not_before: [r?.due_on, shot && plusDays(shot, 28)].filter(Boolean).sort().pop() ?? null, other_days: [...new Set(open(db).filter((x) => x !== a && x.patient_id === a.patient_id).map((x) => dayOf(x.starts_at)))] } as Row;
+      late: !!late_after && day > late_after, not_before: [r?.due_on, wanted, shot && plusDays(shot, 28)].filter(Boolean).sort().pop() ?? null, other_days: [...new Set([...others.map((x) => dayOf(x.starts_at)), ...near.flatMap((x) => Array.from({ length: 55 }, (_, n) => plusDays(dayOf(x.starts_at), n - 27)))])].sort() } as Row;
   });
   return { free: line.length ? free(db, hours, provider) : [], waiting: line };
 }
 /** Sunday to Saturday, as the calendar on the wall. */
-export function week(db: Db, day: string, provider: string) {
+export function week(db: Db, day: string, provider: string, limit: (r: Row) => string | null) {
   const first = plusDays(day, -new Date(`${day}T12:00:00Z`).getUTCDay()), last = plusDays(first, 6);
-  return db.appointments.filter((a) => { const d = dayOf(a.starts_at); return d >= first && d <= last; }).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => { const p = db.patients.find((x) => x.patient_id === a.patient_id)!;
-    return { ...a, minutes: a.minutes ?? null, visit_type: a.visit_type ?? null, sooner: !!a.sooner_since, visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, first_name: p.first_name, last_name: p.last_name, provider }; });
+  return db.appointments.filter((a) => { const d = dayOf(a.starts_at); return d >= first && d <= last; }).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => { const p = db.patients.find((x) => x.patient_id === a.patient_id)!, r = db.recalls.find((x) => x.recall_id === a.recall_id && x.encounter_id && x.status === "scheduled");
+    return { ...a, due_on: r?.due_on ?? null, late_after: r ? limit(r) : null, minutes: a.minutes ?? null, visit_type: a.visit_type ?? null, visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, first_name: p.first_name, last_name: p.last_name, provider }; });
 }
 
 // Made-up people who only have a booking: a calendar with nobody in it shows nothing. [first, last, birthday, sex, working day from now, time, kind, reason]

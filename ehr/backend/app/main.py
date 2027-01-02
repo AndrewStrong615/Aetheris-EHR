@@ -2281,8 +2281,8 @@ def _provider(conn, user, provider_id):
 def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Book. The patient already has a booking that day -> 409 naming it (confirm_second=true books another one)."""
     _patient_exists(conn, body.patient_id)   # another clinic's patient: 404 (was a foreign-key error, 500)
-    if body.call_task:   # the chart first, as a doctor's answer does
-        conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (body.patient_id,))
+    # the chart first, as a doctor's answer does, and always before the doctor's day (hours.one_by_one): else two desks may wait for each other for good
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (body.patient_id,))
     if not confirm_second:
         same = conn.execute("SELECT a.appointment_id, a.starts_at, a.reason, u.full_name AS provider FROM appointments a "
                             "JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status IN ('scheduled', 'checked-in') "

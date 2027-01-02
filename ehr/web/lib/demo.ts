@@ -13,6 +13,7 @@ const now = () => new Date().toISOString();
 const uid = () => uuid();
 
 type Row = Record<string, any>;
+import { suits } from "@/lib/waiting";
 import { doneToday, NEEDS_DRUG } from "./encounter/treatments";
 import { detailText } from "./api";
 import { engine, notKept, warm } from "./demo_engine";
@@ -868,7 +869,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
 
   // scheduling
   const end = (a: Row) => Date.parse(a.starts_at) + (a.minutes ?? 20) * 6e4, alsoThen = (a: Row) => db.appointments.filter((x) => x !== a && x.appointment_id !== a.appointment_id && !["cancelled", "no-show", "left"].includes(x.status) && Date.parse(x.starts_at) < end(a) && Date.parse(a.starts_at) < end(x)).map((x) => withName(db, x));
-  if (path.startsWith("/appointments/week")) return week(db, q.get("day")!, "Dr. Demo Provider");
+  if (path.startsWith("/appointments/week")) return week(db, q.get("day")!, "Dr. Demo Provider", (r) => waits(db, r)[1]);
   if (path === "/waiting") return waiting(db, hoursOf(), "Dr. Demo Provider", (r) => waits(db, r)[1]);
   if (p[0] === "appointments" && p[2] === "sooner" || p[0] === "freed-times") {
     const a = db.appointments.find((x) => x.appointment_id === (p[0] === "appointments" ? p[1] : body.appointment_id) && x.status === "scheduled") ?? fail("not an open appointment", 404);
@@ -877,6 +878,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const l = waiting(db, hoursOf(), "Dr. Demo Provider", (r) => waits(db, r)[1]), f = l.free.find((x) => x.freed_id === p[1]), w = l.waiting.find((x) => x.appointment_id === a.appointment_id);
     if (!w || w.starts_at !== body.starts_at) fail("this booking was changed meanwhile: nothing was moved. Look at the list again", 409);
     if (!f || f.room < w!.minutes) fail("this time is taken by now: nothing was moved", 409);
+    if (!suits(f as any, w as any)) fail("this time does not suit this patient any more, another booking was made or changed meanwhile: nothing was moved. Look at the list again", 409);
     return demoApi(`/appointments/${a.appointment_id}/move`, "POST", { starts_at: f!.starts_at, provider_id: f!.provider_id, sooner: null }, auth);
   }
   if (path.startsWith("/appointments") && p.length === 1 && method === "GET") {

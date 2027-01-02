@@ -46,7 +46,8 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
   const [hours, setHours] = useState<Hours | null>(null);
-  const [week, setWeek] = useState(() => localStorage.getItem(WEEK) === "1"), [place, setPlace] = useState(""), [to, setTo] = useState<{ key: string; n: number }>();   // the week stands above the list. place: a time pressed there, before the patient is chosen. to: a booking pressed there, its row below is brought into sight
+  const [week, setWeek] = useState(() => localStorage.getItem(WEEK) === "1"), [place, setPlace] = useState(""), [to, setTo] = useState<{ key: string; n: number; day: string }>();   // the week stands above the list. place: a time pressed there, before the patient is chosen. to: a booking pressed there, its row below is brought into sight
+  useEffect(() => { if (to && to.day !== date) setTo(undefined); }, [date]);      // another day was chosen: coming back later must not jump there again
   const see = (w: boolean) => { localStorage.setItem(WEEK, w ? "1" : "0"); setWeek(w); };
   const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) { setGot({ day, rows: r }); setLost(""); } })
     .catch((x) => { if (n === asked.current && !background) setLost(errText(x)); });
@@ -123,7 +124,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const at = (t: string) => { setMsg(null); setDate(t.slice(0, 10)); if (booking) return edit({ at: t, auto: undefined }); setAdding(true); setPlace(t); };
   const drop = (a: any, t: string) => { if (adding && booking?.move !== a.appointment_id) return setMsg({ text: "Another booking is open above. Finish or close it first.", cls: "warn" }); if (!adding) move(a); edit({ at: t, auto: undefined }); setDate(t.slice(0, 10)); };
   // free: the day is closed or the doctor away, so the first free time after it is looked for
-  const move = (a: any, free = false) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id, kind: a.visit_type ?? undefined, sooner: a.sooner_since ? a.sooner_note ?? "" : undefined }); };
+  const move = (a: any, free = false) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id, kind: a.visit_type ?? undefined, sooner: a.sooner_since ? a.sooner_note ?? "" : undefined, was: a.sooner_since ? a.sooner_note ?? "" : null }); };
   async function checkIn(a: any, was?: boolean) {
     setSeen(null);
     try {
@@ -226,7 +227,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
     to, openWeek: () => { if (localStorage.getItem(WEEK) === null) setWeek(true); },
-    weekly: on && week && !!date && <WeekCalendar date={date} setDate={setDate} doctor={doctor} providers={providers} hours={hours} rev={got} placing={adding} onPlace={at} onMove={drop} onOpen={(a) => { setDate(local(new Date(a.starts_at)).slice(0, 10)); setTo((x) => ({ key: `booking ${a.appointment_id}`, n: (x?.n ?? 0) + 1 })); }}
+    weekly: on && week && !!date && <WeekCalendar date={date} setDate={setDate} doctor={doctor} providers={providers} hours={hours} rev={got} placing={adding} onPlace={at} onMove={drop} onOpen={(a) => { setDate(local(new Date(a.starts_at)).slice(0, 10)); setTo((x) => ({ key: `booking ${a.appointment_id}`, n: (x?.n ?? 0) + 1, day: local(new Date(a.starts_at)).slice(0, 10) })); }}
       picked={booking?.at && booking.auto !== "looking" ? { at: booking.at, minutes: visitMinutes(lasting(hours ?? { hours: null, closures: [] }, booking.kind ?? kindOf(booking.reason, booking.p.fresh)), booking.provider), id: booking.move } : place ? { at: place, minutes: 20 } : null} />,
     items: on ? shown.map(item) : [], rows, isToday, got, load: () => load(), adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy || !!taking, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
     add: <button disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,

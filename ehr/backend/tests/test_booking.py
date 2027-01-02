@@ -1,7 +1,9 @@
 """Kinds of visits and their length, the week, and the waiting list (app/hours.py, app/waiting.py, migration 075). Who is offered which time: web/e2e/waiting_unit.mjs."""
 import datetime as dt
+import json
 import os
 import random
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -15,6 +17,7 @@ from tests.test_phase1 import env, pytestmark  # noqa: F401
 @pytest.fixture(autouse=True)
 def nobody(env, clinic):
     owner_rows(env, "DELETE FROM freed_times RETURNING 1")
+    owner_rows(env, "UPDATE appointments SET sooner_since = NULL WHERE sooner_since IS NOT NULL RETURNING 1")
 
 
 def holiday(day):
@@ -101,6 +104,7 @@ def test_the_week(env, h, clinic):
         rows = [x for x in r.json() if x["patient_id"] == pid]
         assert [x["appointment_id"] for x in rows] == ids[1:3]
         assert rows[0]["minutes"] == 30 and rows[0]["last_name"] == "Week" and "dob" not in rows[0]
+        assert {"sooner_since", "sooner_note", "due_on", "late_after"} <= set(rows[0])      # a row that is dragged opens the form, which must know them
     assert owner_rows(env, "SELECT count(*) AS n FROM audit_logs WHERE record_id = %s AND action = 'READ' AND detail->>'route' = '/appointments/week'", pid)[0]["n"] > 0
 
 
@@ -191,6 +195,98 @@ def test_never_before_the_day_the_doctor_wanted(env, h, clinic):
     b = book(c, h, eye, doc, at, "11:00", visit_type="injection", sooner="")
     w = next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == b["appointment_id"])
     assert w["not_before"] == str(given + dt.timedelta(days=28)) and "injected_on" not in w
+
+
+def treated(env, pid, on, name="Intravitreal injection", drug="aflibercept"):
+    owner_rows(env, "INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, done_on, source, recorded_by) SELECT clinic_id, patient_id, %s, 'OD', %s, %s, 'technician', "
+                    "(SELECT user_id FROM users WHERE email = 'provider@demo.example') FROM patients WHERE patient_id = %s RETURNING 1", name, drug, on, pid)
+
+
+def test_never_an_injection_within_four_weeks_of_another(env, h, clinic):
+    """Also when the other one is only booked, and whatever the booking calls itself."""
+    c, doc, day, today = clinic, doctor(env), monday(), dt.date.today()
+    status(c, h, book(c, h, patient(c, h, "Before"), doc, day, "10:00"))
+    [f] = owner_rows(env, "SELECT freed_id FROM freed_times")
+    give = lambda a: c.post(f"/freed-times/{f['freed_id']}/give", headers=h["frontdesk"], json={"appointment_id": a["appointment_id"], "starts_at": a["starts_at"]})
+    row = lambda a: next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == a["appointment_id"])
+    # another one is booked on the day after
+    pid = patient(c, h, "Twice")
+    other = book(c, h, pid, doc, day + dt.timedelta(days=1), "11:00", visit_type=None, reason="Vabysmo OD")
+    a = book(c, h, pid, doc, day + dt.timedelta(days=35), "11:00", visit_type="injection", sooner="")
+    assert len(row(a)["other_days"]) == 55 and str(day) in row(a)["other_days"] and str(day + dt.timedelta(days=29)) not in row(a)["other_days"]
+    assert give(a).status_code == 409 and "does not suit" in give(a).json()["detail"]
+    status(c, h, other)
+    assert row(a)["other_days"] == []
+    # one was given ten days ago: only a complaint, or a visit that is surely none, comes sooner
+    eye = patient(c, h, "Given")
+    treated(env, eye, today - dt.timedelta(days=10), "Eylea")      # typed in by hand
+    limit = str(today + dt.timedelta(days=18))
+    for n, (kind, reason, held) in enumerate([(None, "", True), ("follow-up", "eylea OS", True), ("glasses", "glasses", False), ("testing", "OCT, then Eylea", True), ("follow-up", "severe pain since Eylea", False),
+                                              ("injection", "pain last time, Eylea", True), ("post-op", "after the injection", True)]):
+        b = book(c, h, eye, doc, day + dt.timedelta(days=60 + n), "12:00", visit_type=kind, reason=reason, sooner="")
+        assert row(b)["not_before"] == (limit if held else None), (kind, reason)
+        status(c, h, b)
+
+
+def test_give_looks_at_everything_once_more(env, h, clinic):
+    """The list on the screen may be half a minute old."""
+    c, doc, day = clinic, doctor(env), monday()
+    status(c, h, book(c, h, patient(c, h, "Before"), doc, day, "10:00"))
+    f = owner_rows(env, "SELECT freed_id FROM freed_times")[0]
+    give = lambda a: c.post(f"/freed-times/{f['freed_id']}/give", headers=h["frontdesk"], json={"appointment_id": a["appointment_id"], "starts_at": a["starts_at"]}).status_code
+    pid = patient(c, h, "Here")
+    a = book(c, h, pid, doc, day + dt.timedelta(days=9), sooner="")
+    same = book(c, h, pid, doc, day, "15:00")
+    assert give(a) == 409                                   # is here on that day anyway
+    status(c, h, same)
+    assert c.post(f"/freed-times/{f['freed_id']}/no", headers=h["frontdesk"], json={"appointment_id": a["appointment_id"], "starts_at": a["starts_at"]}).status_code == 200
+    assert give(a) == 409                                   # said no
+    b = book(c, h, patient(c, h, "Earlier"), doc, day, "09:00", sooner="")
+    assert give(b) == 409                                   # would be later than their booking
+    # a visit takes as long as the settings say now, not as long as when it was booked
+    w = book(c, h, patient(c, h, "Long"), doc, day + dt.timedelta(days=9), "11:00", visit_type="laser", sooner="")
+    book(c, h, patient(c, h, "Next"), doc, day, "10:30")
+    assert next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == w["appointment_id"])["minutes"] == 30
+    put(c, h, types={"laser": 45})
+    assert next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == w["appointment_id"])["minutes"] == 45 and give(w) == 409
+    put(c, h, types={"laser": 30})
+    assert give(w) == 200
+
+
+def test_a_return_visit_booked_without_its_follow_up(env, h, clinic):
+    c, doc, day = clinic, doctor(env), monday(1)
+    pid = patient(c, h, "Loose")
+    eid, due = new_visit(c, h, pid=pid)[0], dt.date.today() + dt.timedelta(days=60)
+    owner_rows(env, "INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) SELECT clinic_id, patient_id, encounter_id, %s, 'pressure check' FROM encounters WHERE encounter_id = %s RETURNING 1", due, eid)
+    a = book(c, h, pid, doc, due + dt.timedelta(days=3), "10:00", sooner="")
+    assert waiting(c, h)["waiting"][0]["not_before"] == str(due)
+    move(c, h, a, starts_at=f"{due - dt.timedelta(days=20)}T10:00:00Z")      # booked before that day already: it is another visit
+    assert waiting(c, h)["waiting"][0]["not_before"] is None
+
+
+def test_two_freed_times_that_overlap(env, h, clinic):
+    """10:00 and 10:20 were both given back: two desks give them to two people who need 40 minutes."""
+    c, doc, day = clinic, doctor(env), monday()
+    for n in range(4):
+        d = day + dt.timedelta(days=n)
+        gone = [book(c, h, patient(c, h, f"G{n}{t[3:]}"), doc, d, t, visit_type="injection") for t in ("10:00", "10:20")]
+        two = [book(c, h, patient(c, h, f"V{n}{k}"), doc, day + dt.timedelta(days=21), f"1{k}:00", visit_type="new", sooner="") for k in range(2)]
+        [status(c, h, x) for x in gone]
+        fs = sorted((x for x in waiting(c, h)["free"] if x["starts_at"].startswith(str(d))), key=lambda x: x["starts_at"])
+        assert len(fs) == 2
+        with ThreadPoolExecutor(2) as pool:
+            codes = list(pool.map(lambda fa: c.post(f"/freed-times/{fa[0]['freed_id']}/give", headers=h["frontdesk"], json={"appointment_id": fa[1]["appointment_id"], "starts_at": fa[1]["starts_at"]}).status_code, zip(fs, two)))
+        assert sorted(codes) == [200, 409], codes
+
+
+def test_a_week_that_is_none(h, clinic):
+    assert clinic.get("/appointments/week?day=9999-12-31", headers=h["frontdesk"]).status_code == 422
+
+
+def test_the_demo_has_the_same_lengths():
+    text = open(os.path.join(os.path.dirname(__file__), "../../web/lib/demo_booking.ts")).read()
+    got = json.loads(re.search(r"LENGTHS[^=]*= (\{.*?\});", text)[1])
+    assert got == hours.TYPES
 
 
 def test_two_desks_give_one_time_to_two_patients(env, h, clinic):
