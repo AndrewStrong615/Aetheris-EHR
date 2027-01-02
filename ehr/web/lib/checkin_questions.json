@@ -1,0 +1,50 @@
+{
+  "health": [
+    ["diabetes", "Diabetes"],
+    ["pressure", "High blood pressure"],
+    ["slow", "Slow heartbeat or heart block"],
+    ["failure", "Heart failure"],
+    ["heart", "Other heart disease"],
+    ["stroke", "Stroke"],
+    ["lung", "Asthma or COPD"],
+    ["kidney", "Kidney disease"],
+    ["liver", "Liver disease"],
+    ["thyroid", "Thyroid disease"],
+    ["joints", "Rheumatoid arthritis, lupus or similar"],
+    ["apnea", "Sleep apnea"],
+    ["cancer", "Cancer"]
+  ],
+  "pregnant": ["pregnant", "Pregnant"],
+  "eyes": [
+    ["glaucoma", "Glaucoma"],
+    ["macula", "Macular degeneration"],
+    ["retina", "Retinal tear or detachment"],
+    ["cataract", "Cataract"],
+    ["dry", "Dry eye"],
+    ["iritis", "Iritis or uveitis"],
+    ["herpes", "Herpes infection of the eye"],
+    ["lazy", "Lazy eye"]
+  ],
+  "operations": [
+    ["cataract", "Cataract surgery"],
+    ["lasik", "LASIK or PRK"],
+    ["glaucoma", "Glaucoma surgery or laser"],
+    ["retina", "Retina surgery or laser"],
+    ["shots", "Injections into the eye"],
+    ["cornea", "Cornea surgery"],
+    ["lid", "Eyelid surgery"]
+  ],
+  "family": [
+    ["glaucoma", "Glaucoma"],
+    ["macula", "Macular degeneration"],
+    ["retina", "Retinal detachment"],
+    ["blind", "Blindness"],
+    ["diabetes", "Diabetes"]
+  ],
+  "relatives": [["mother", "Mother"], ["father", "Father"], ["sibling", "Brother or sister"], ["child", "Child"], ["other", "Other relative"]],
+  "social": {
+    "smoking": ["Do you smoke?", [["never", "Never"], ["former", "Not any more"], ["now", "Yes"]]],
+    "alcohol": ["Do you drink alcohol?", [["no", "No"], ["some", "Sometimes"], ["daily", "Every day"]]],
+    "driving": ["Do you drive?", [["yes", "Yes"], ["day", "Only in daylight"], ["no", "No"]]]
+  }
+}

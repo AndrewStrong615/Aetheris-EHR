@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, coding, corrections, db, diagnosis_search, drug_check, get_ready, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, spoken_words, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, corrections, db, diagnosis_search, drug_check, get_ready, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, spoken_words, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -126,6 +126,11 @@ class Db:
             visit["medications"] = [{"encounter_id": None, **USE, **m} for m in visit["medications"]]
         if "tasks" in visit:
             visit["tasks"] = [{**TASK, **t} for t in visit["tasks"]]
+        self.info = types.SimpleNamespace(timezone=next((x["made_at"].tzinfo for x in visit.get("tablets") or ()), None))      # the browser's own
+
+    def _typed(self):
+        """What was typed on the tablet and nobody has looked at yet, newest first."""
+        return sorted((t for t in self.v.get("tablets") or () if t["answers"] is not None and not t["reviewed_at"]), key=lambda t: t["made_at"], reverse=True)
 
     def execute(self, query, args=()):
         q = " ".join(query.split()) if isinstance(query, str) else ""
@@ -146,7 +151,7 @@ class Db:
             return _Rows()
         if q.startswith("INSERT INTO "):
             return _Rows([self._insert(q, args)])
-        if q.startswith("UPDATE "):
+        if q.startswith("UPDATE ") and " tablet_checkins " not in q:
             return _Rows(self._update(q, args))
         if " AS doctor FROM encounters e " in q:      # get_ready._open; its condition names tables that are answered with "none" below
             return _Rows(self._chart(q, args))
@@ -157,7 +162,17 @@ class Db:
                 (r"SELECT \* FROM clinical_findings ", lambda: [v["findings"]] if v.get("findings") else []),
                 (r"SELECT (va_sc_od, [\w, ]*) FROM clinical_findings ", lambda: [{k: v["findings"].get(k) for k in q[7:].partition(" FROM")[0].split(", ")}] if v.get("findings") else []),
                 (r"SELECT \* FROM medications .* ORDER BY encounter_id IS NOT NULL", lambda: sorted(v["medications"], key=lambda m: m["encounter_id"] is not None)),
+                (r"SELECT \* FROM (allergies|medications|problems) .* ORDER BY recorded_at, ", lambda: sorted((x for x in v[m[1]] if "IS DISTINCT FROM 'not using'" not in q or x["use_kind"] != "not using"), key=lambda x: x["recorded_at"])),      # tablet.py
                 (r"SELECT \* FROM (allergies|medications|problems) ", lambda: v[m[1]]),
+                (r"SELECT t\.\*, t\.done_at IS NULL .* FROM tablet_checkins t ", self._typed),
+                (r"SELECT (h\.)?\*.* FROM patient_histories ", lambda: v.get("histories") or []),
+                (r"SELECT patient_id, phone, email, .* FROM patients", lambda: [v["whole"]]),
+                (r"SELECT 1 FROM patients WHERE patient_id = %s$", lambda: [{"found": 1}]),
+                (r"SELECT status, chief_complaint FROM encounters", lambda: [{"status": t["visit_status"], "chief_complaint": t["visit_reason"]} for t in v["tablets"] if t["encounter_id"] == args[0]]),
+                (r"UPDATE tablet_checkins SET closed_at", lambda: []),      # lib/demo.ts does it
+                (r"SELECT title, encounter_id FROM tasks .* title = ANY", lambda: [t for t in v["tasks"] if t["status"] == "open" and t["title"] in args[1]]),
+                (r"SELECT EXISTS \(SELECT 1 FROM treatments t .* AS treated FROM encounters e", lambda: [{"treated": any(0 <= (v["encounter"]["date_of_service"] - dt.date.fromisoformat(t["on"])).days <= args[0] for t in v["given"])}]),
+                (r"SELECT title FROM tasks WHERE patient_id = %s AND status = 'open' AND title = ANY", lambda: [t for t in v["tasks"] if t["status"] == "open" and t["title"] in args[1]]),
                 (r"SELECT status, due_on, detail FROM tasks ", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["encounter_id"] == args[1] and t["title"] in args[2]]),
                 (r"SELECT 1 FROM tasks .* strpos", lambda: [t for t in v["tasks"] if t["kind"] == "rx" and t["title"] == args[1] and args[2] in (t["detail"] or "")
                                                              and t["created_at"] > dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)]),
@@ -245,8 +260,8 @@ class Db:
                 (r"SELECT iop_od, iop_os FROM clinical_findings", lambda: [of(now)]),
                 (r"SELECT f\.\*, v\.encounter_id, v\.date_of_service AS on", lambda: [{**of(x["encounter_id"]), **x, "on": x["date_of_service"], "words": "\n".join(n["transcript"] or "" for n in notes(x["encounter_id"], "ai_draft")) if x["status"] not in ("signed", "billed") else None}
                                                                                      for x in sorted(c["encounters"], key=lambda x: x["date_of_service"], reverse=True) if x["status"] != "cancelled"]),
-                (r"SELECT e\.encounter_id, e\.chief_complaint, EXISTS .* patient_calls", lambda: [] if notes(now, "ai_draft") else [      # urgent._WORDS without calls: the demo takes none
-                    {"encounter_id": now, "chief_complaint": visit["chief_complaint"], "call_id": None, "treated": any(0 <= (visit["date_of_service"] - t["done_on"]).days <= args["lately"] for t in given)}]),
+                (r"SELECT e\.encounter_id, e\.chief_complaint, .*EXISTS .* patient_calls", lambda: [] if notes(now, "ai_draft") else [      # urgent._WORDS without calls: the demo takes none
+                    {"encounter_id": now, "chief_complaint": visit["chief_complaint"], "typed": [t["answers"]["reason"] for t in self._typed() if t["encounter_id"] == now and t["answers"].get("reason")], "call_id": None, "treated": any(0 <= (visit["date_of_service"] - t["done_on"]).days <= args["lately"] for t in given)}]),
                 (r"SELECT .* FROM patient_calls ", list),
                 (r"SELECT .* FROM imaging_studies ", list),      # no scans
                 (r"SELECT .* FROM iop_targets ", list),          # and no target pressures in the demo
@@ -414,6 +429,8 @@ _shown, next_time.shown = next_time.shown, lambda conn, e: conn.v["next_shown"] 
 urgent._earlier = lambda conn, visits: {visits[0]: conn._measured()}      # get_ready.py asks one visit at a time
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
 join_charts.others = lambda *a: []
+join_charts.look_alikes = lambda *a: []
+tablet.of_visits = lambda conn, ids: {t["encounter_id"]: {"contact": t["waits"]} for t in conn.v.get("tablets") or ()}      # worked out when it was typed (_contact)
 db.today = lambda conn: conn.v["today"]
 
 
@@ -457,6 +474,8 @@ def _sign(conn, visit, body, user):
     ai = x["ai"].billing
     tasks, pid = [], x["pid"]
     med_list.apply(conn, user, pid, visit, x["med_plan"], x["stopped"], lambda line: main._send_rx(user, line), lambda *t: tasks.append(t))
+    tablet._task = lambda conn, pid, eid, kind, title, eye, role, detail=None: tasks.append((kind, title, eye, role, detail))
+    tablet.at_end(conn, {**x["e"], "patient_id": pid})
     refill = lambda kind, title, eye, role, detail: conn.task(patient_id=pid, encounter_id=visit, kind=kind, title=title, eye=eye, role=role, detail=detail)["task_id"]      # noqa: E731
     med_list.refill(conn, user, x["e"], "Dr. Demo Provider", x["refills"], same_again.words_for_refills(x["masked"], f), x["despite"], lambda line: main._send_rx(user, line), refill)
     problems, confirmed, on_list = [], [], x["lists"]["problems"]           # as main.sign does with each diagnosis
@@ -477,7 +496,7 @@ def _sign(conn, visit, body, user):
             "taken": _taken(told_meds_routes.open_lines(conn, x["e"], x["active"], main.told_mod.said(x["masked"], x["pressed"]), main._plan_words(f), [m.name for m in body.medications], main.gone_at_signing(x["stopped"], x["med_plan"]), main.asked_at_signing(x["asked_meds"])), body.meds_left),
             "used": used,
             "unanswered": [{"label": label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]} for q in x["unanswered"]], "unclear": x["unclear"],
-            "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list}, x["masked"])),
+            "reminders": said_risks.reminders(*said_risks.not_on_chart({**x["lists"], "problems": on_list, "tablet": []}, x["masked"])),
             "orders": [{**o.model_dump(), "due": main.order_due(o.title, f.plan_text, dos), "names_a_time": bool(main._NAMES_A_TIME.search(o.title)), "errand": main.plan_lines.errand(o.title)} for o in body.orders],
             "returns": [dos + dt.timedelta(days=n) for n in main.return_days(body.follow_up, f.plan_text)],
             "claim_reasons": [*b.ncci_flags, *scribe.claim_warnings(b, dos), *scribe.postop_warning(b, f.assessment_text),
@@ -505,6 +524,35 @@ def _refill_closed(conn, visit, body, user):
     if t["title"].startswith("Refill") and t["status"] == "cancelled":
         conn.change([t], {"refill_off": calls.NOT_ORDERED})
         med_list.refill_news(conn, user, t["patient_id"])
+
+
+def _contact(conn, visit, answers):
+    """What is new for the front desk, and whether somebody should hear of it at once."""
+    new = tablet._contact({**conn.v["whole"], **conn.v["tablet"], "answers": answers})
+    return {"answers": answers, "contact": new, "contact_state": checkin_answers.state(new), "urgent": bool(urgent.strong_words(conn, visit, answers.get("reason")))}
+
+
+def _tablet_known(conn, visit, body, user):
+    p = conn.v["patient"]
+    return tablet._known(conn, {**body["t"], "patient_id": conn.v["whole"]["patient_id"], "dob": p["dob"], "sex": p["sex"], "first_name": p["first_name"]})
+
+
+def _tablet_end(conn, visit, body, user):
+    """The visit is over without a signature: the tasks of tablet.at_end."""
+    tasks = []
+    tablet._task = lambda conn, pid, eid, kind, title, eye, role, detail=None: tasks.append((kind, title, eye, role, detail))
+    tablet.at_end(conn, conn.v["encounter"])
+    return tasks
+
+
+def _tablet_press(conn, visit, body, user):
+    """tablet.review: refuses what is out of date, else says what goes onto the chart."""
+    t = conn._typed()[:1]
+    chart = tablet._chart(conn, t[0]) if t else None
+    if not t or t[0]["checkin_id"] != body["checkin_id"] or checkin_answers.state(checkin_answers.rows(t[0]["answers"], chart)) != body["state"]:
+        raise HTTPException(409, "The answers or the chart have changed meanwhile. Look at the lines again.")
+    do = checkin_answers.press(t[0]["answers"], chart, set(body["keep"]), conn.v["today"])
+    return {**do, "lines": checkin_answers.lines(do["said"]), "settled": [str(t[0]["checkin_id"]), *tablet._from(t[0])]}
 
 
 def _masked(conn, words):
@@ -588,7 +636,7 @@ CALLS = {
     "missing-tests": (dict, lambda conn, e, b, u: {"tests": missing_tests.of(conn, {**conn.v["patient"], **conn.v["encounter"]}, "technician", db.today(conn))}),      # for the technician, before the doctor comes in
     "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
     "get-ready": (dict, lambda conn, e, b, u: _get_ready(conn, u)),      # the day's patients, before the first one comes in
-    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
+    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], "history": tablet.of_patient(conn, conn.v["encounter"]["patient_id"]), **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
     "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
     "whose": (wrong_chart.Said, lambda conn, e, b, u: wrong_chart.whose(e, b, u, conn)),      # dictated into the wrong chart
     "move-words": (wrong_chart.Where, lambda conn, e, b, u: wrong_chart.where_to(e, b, u, conn)),
@@ -599,6 +647,13 @@ CALLS = {
     "filled": (dict, _filled),
     "next-done": (dict, lambda conn, e, b, u: next_time.unrecorded({**main.chart_lists(conn, conn.v["encounter"]["patient_id"], active_only=True), "next_time": []}, _masked(conn, b["words"]))),      # Done on a note for the next visit
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
+    "tablet-known": (dict, _tablet_known),      # the patient's own check-in
+    "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
+    "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),
+    "tablet-end": (dict, _tablet_end),
+    "tablet-waiting": (dict, lambda conn, e, b, u: tablet.history(b["patient_id"], None, u, conn)["checkin"]),
+    "tablet-press": (dict, _tablet_press),
+    "history-lines": (tablet.HistoryIn, lambda conn, e, b, u: {"said": b.said, "lines": checkin_answers.lines(b.said.model_dump())}),
     "codes": (dict, _codes),
     "glasses": (main.FindingsPut, lambda conn, e, b, u: b.model_dump(exclude_unset=True)),      # as the server writes them, or refuses them
     "diagnosis-codes": (diagnosis_search.Ask, lambda conn, e, b, u: diagnosis_search.diagnosis_codes(b)),

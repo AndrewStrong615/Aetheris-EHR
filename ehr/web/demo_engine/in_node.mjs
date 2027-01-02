@@ -35,6 +35,6 @@ for await (const line of createInterface({ input: process.stdin })) {
 process.exit(0);
 async function answer([role, method, path, body]) {
   if (role === "store") { if (body) kept[KEY] = JSON.stringify(body); return { status: 200, json: JSON.parse(kept[KEY] ?? "null") }; }      // what this browser keeps, read or put there: a chart with a past
-  const auth = `Bearer e30.${btoa(JSON.stringify({ sub: "u-" + role, role })).replace(/=+$/, "")}.demo`;
+  const auth = role.startsWith("tablet:") ? role.slice(7) : `Bearer e30.${btoa(JSON.stringify({ sub: "u-" + role, role })).replace(/=+$/, "")}.demo`;
   try { return { status: 200, json: (await demoApi(path, method, body, auth)) ?? null }; } catch (e) { return { status: e.status ?? 599, json: { detail: e.detail ?? e.stack } }; }
 }

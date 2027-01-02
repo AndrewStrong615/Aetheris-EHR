@@ -139,6 +139,21 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     load(); again();
   }
 
+  // once the technician is done the code is hardly needed any more: then it stands in the row only when somebody asked for it
+  const [codeFor, setCodeFor] = useState<string[]>([]);
+  // the patient's own check-in on the clinic's tablet: the code to type there, and what they wrote differently from our record
+  async function tabletCode(a: any) {
+    setCodeFor((x) => [...x, a.encounter_id]);
+    try { await api(`/encounters/${a.encounter_id}/tablet`, { method: "POST" }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    await load();
+  }
+  async function takeOver(a: any, keep: boolean) {
+    const t = a.tablet, who = `${a.first_name} ${a.last_name}`, kept = t.contact.filter((c: any) => c.key !== "insurance");
+    try { const r = await api(`/tablet-checkins/${t.contact_id}/contact`, { body: { keep: keep ? kept.map((c: any) => c.key) : [], state: t.contact_state } }); setMsg({ text: r.changed.length ? `${who}: the new details are on file.` : `${who}: nothing was changed.`, cls: "ok" }); }
+    catch (x) { setMsg({ text: `${who}: ${errText(x)}`, cls: "bad" }); }
+    await load();
+  }
+
   const shift = (d: number) => { const x = new Date(date + "T12:00:00"); x.setDate(x.getDate() + d); setDate(local(x).slice(0, 10)); };
   const dayName = !date ? "No day chosen" : new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   // the clinic's doctors, and one who has left but still has patients that day
@@ -158,6 +173,12 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     // someone who comes on another day is moved to today first, then checked in
     const menu: Act[] = a.status === "scheduled" ? [...(a.days_away >= 0 ? [{ label: "Move", off: busy, run: () => move(a) }] : []), ...(a.days_away <= 0 ? [{ label: "No-show", run: () => mark(a, "no-show") }] : []), { label: "Cancel", run: () => mark(a, "cancelled") }]
       : a.status === "checked-in" && !seen && !a.note_started ? [{ label: "Left", run: () => left(a) }] : out && !DEMO ? [{ label: "Print summary", aria: `Print summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }] : [];
+    const t = a.status === "checked-in" && !seen ? a.tablet : null, told: any[] = a.tablet?.contact ?? [], mayTell = ["frontdesk", "admin", "technician"].includes(role() ?? "");
+    if (mayTell && told.some((c) => c.key !== "insurance")) menu.unshift({ label: "Take over the new details", aria: `Take over the new details of ${who}`, run: () => takeOver(a, true) });
+    if (mayTell && told.length) menu.push({ label: told.some((c) => c.key !== "insurance") ? "Keep the old details" : "Seen the new card", aria: `Change nothing for ${who}`, run: () => takeOver(a, false) });
+    const quiet = t?.state === "waiting" && a.intake_done && !codeFor.includes(a.encounter_id);
+    if (mayTell && quiet) menu.push({ label: "Tablet code", aria: `Tablet code for ${who}`, run: () => setCodeFor((x) => [...x, a.encounter_id]) });
+    if (mayTell && t && !a.note_started && t.state !== "waiting") menu.push({ label: t.state === "none" ? "Ask on the tablet" : "New tablet code", aria: `Tablet code for ${who}`, run: () => tabletCode(a) });
     // beside "Check in" nobody needs to read "not here yet"
     const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? ["booked"] : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
       : seen ? [out ? "seen" : "ready to leave", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
@@ -168,6 +189,9 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
         {several && <span className="sub2">{a.provider}</span>}
         {a.insurance_active === false && <span className="bad sub3">Insurance not active: ask for a new card or self-pay before the doctor sees them.</span>}
         {a.insurance_active && !over && a.status === "checked-in" && a.second_payer && <span className="sub2">Insurance active, then {a.second_payer}</span>}
+        {mayTell && t?.code && !quiet && <span className="sub2" data-testid="tablet">{t.state === "waiting" ? "Tablet code" : "Filling in on the tablet, code"} <b className="code8">{t.code.slice(0, 4)} {t.code.slice(4)}</b>{DEMO && <> <a href={link(`/tablet?code=${t.code}`)} target="_blank" rel="noreferrer" aria-label={`Open the tablet of ${who}`}>open the tablet</a></>}</span>}
+        {t?.state === "done" && !t.seen && role() !== "frontdesk" && <span className="sub2">Answered on the tablet</span>}
+        {mayTell && told.length > 0 && <span className="sub3 warn" data-testid="tablet-new">{told.map((c) => (c.new ? `New ${c.label.toLowerCase()}: ${c.new}${c.was ? ` (was ${c.was})` : ""}` : c.label)).join(". ")}</span>}
         {Number(a.balance) > 0 && <span className="sub2"><a className="warn" href={link(`/patient?id=${a.patient_id}`)}>Owes {usd(a.balance)}</a></span>}</>,
       pill,
       form: taking?.of === a.appointment_id && a.copay_due && <div className="row takes" data-testid="take">
