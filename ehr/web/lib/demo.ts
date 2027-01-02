@@ -498,7 +498,7 @@ function account(db: Db, pid: string) {   // as the views of migration 023: each
   });
   const payments = (db.payments ?? []).filter((x) => x.patient_id === pid).reverse().map((x): Row => ({ ...x, voided: db.payments!.some((v) => v.voids === x.payment_id), lapsed: !!x.for_claim && !visits.some((v) => v.claim_id === x.for_claim) }));
   const cents = (xs: any[]) => xs.reduce((n, x) => n + Math.round(Number(x) * 100), 0);
-  const owed = cents(visits.map((v) => v.share)), received = cents(payments.filter((x) => x.method !== "writeoff").map((x) => x.amount)), written = cents(visits.map((v) => v.written_off));
+  const owed = cents(visits.map((v) => v.share)), received = cents(payments.filter((x) => x.method !== "writeoff" && !x.for_order).map((x) => x.amount)), written = cents(visits.map((v) => v.written_off));
   let sum = 0, since: string | null = null;
   for (const v of [...visits].sort((a, b) => a.posted_at.localeCompare(b.posted_at))) if ((sum += cents([v.share]) - cents([v.written_off])) > received) { since = v.posted_at.slice(0, 10); break; }
   return { patient_id: pid, balance: ((owed - received - written) / 100).toFixed(2), written_off: (written / 100).toFixed(2), owed: (owed / 100).toFixed(2), received: (received / 100).toFixed(2), owed_since: since, visits, payments };
@@ -828,7 +828,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (!SECTIONS[role]) return { ...pt, ...all };
     return { ...pt, ...Object.fromEntries(SECTIONS[role].map((k) => [k, all[k]])), sections: SECTIONS[role], encounters: all.encounters.map(({ chief_complaint, ...e }: Row) => e) };
   }
-  if (p[0] === "balances" || p[2] === "account" || p[2] === "payments" || p[0] === "payments") need(role, "frontdesk", "biller", "admin");
+  if (p[0] === "balances" || p[2] === "account" || p[2] === "payments" && p[0] !== "glasses-orders" || p[0] === "payments" && !(db.payments ?? []).some((x) => x.payment_id === p[1] && x.for_order)) need(role, "frontdesk", "biller", "admin");
   if (path === "/clinic/billing-rules") {
     need(role, ...(body ? ["admin"] : ["frontdesk", "biller", "admin"]));
     if (body) { db.meta = { ...db.meta!, rules: { writeoff_limit: Number(body.writeoff_limit).toFixed(2), self_pay_discount: body.self_pay_discount } }; return done(rules(db)); }
@@ -841,7 +841,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return Object.entries(prices).filter(([code]) => code !== "99024").map(([code, price]) => ({ code, words: names[code] ?? code, price: Number(price), from: null, source: "sample", next: null, waiting: 0, unit: null, dose: null }));
   }
   const pair = await glassesRoutes({ db: () => db, p, path, method, body, role: role!, need, fail, done, ask, uid, now, today, by: USERS.find((u) => u.user_id === me.sub)!.full_name }); if (pair !== undefined) return pair;
-  const cost = await costRoutes({ db: () => db, p, path, method, body, role: role!, need, fail, pat, ask, done, account, askInsurer, rules, now, localIso, today, me: USERS.find((u) => u.user_id === me.sub)!, users: USERS }); if (cost !== undefined) return cost;
+  // what is open for glasses stands beside the balance, never in it
+  const forGlasses = async (pid: string) => { const x: any = await glassesRoutes({ db: () => db, p: ["patients", pid, "glasses"], path: "", method: "GET", body: undefined, role: "admin", need: () => {}, fail, done, ask, uid, now, today, by: "" }); return (x.orders ?? []).filter((o: Row) => o.money.left).map((o: Row) => ({ number: o.number, left_to_pay: o.money.left.toFixed(2) })).sort((a: Row, b: Row) => a.number - b.number); };
+  const cost = await costRoutes({ db: () => db, p, path, method, body, role: role!, need, fail, pat, ask, done, account, askInsurer, rules, now, localIso, today, me: USERS.find((u) => u.user_id === me.sub)!, users: USERS }); if (cost !== undefined) return p[0] === "patients" && p[2] === "account" ? { ...cost, glasses: await forGlasses(p[1]) } : cost;
   if (p[0] === "patients" && p[2] === "write-offs") {
     need(role, "biller", "admin"); pat(p[1]);
     const all = (db.payments ??= []), a = account(db, p[1]), most = Number(rules(db).writeoff_limit), had = all.find((x) => x.payment_id === body.payment_id);

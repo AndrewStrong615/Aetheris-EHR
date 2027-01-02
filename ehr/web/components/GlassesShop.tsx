@@ -6,7 +6,9 @@ import { api, errText, link } from "@/lib/api";
 import { at, EXTRAS, findFrames, lensWords, MATERIAL, SAID, settled, STATE, stopped, USE, type Frame, type OfPatient, type Pair, type Use } from "@/lib/glassesShop";
 import { askBeforeLeaving } from "@/lib/keys";
 import { dateWords } from "@/lib/time";
-import { Head, longDay, Sheet } from "@/components/Paper";
+import { parts, type PriceList } from "@/lib/glassesMoney";
+import { Bill, HOW, PriceBoxes, PriceLine, startAt, worked } from "@/components/GlassesMoney";
+import { Head, longDay, Sheet, usd } from "@/components/Paper";
 import { Arrow, Choices, nameOf, onRow, Word, type Act } from "@/components/list/Rows";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -43,8 +45,9 @@ export function OrderForm({ of, frames, today, instead, close, done, stale }: { 
   const [n, setN] = useState({ pd_od: i ? String(i.pd_od) : "", pd_os: i ? String(i.pd_os) : "", height_od: i?.height_od ? String(i.height_od) : "", height_os: i?.height_os ? String(i.height_os) : "" });
   const [frame, setFrame] = useState<Frame | null>(i && i.state !== "picked" && frames.find((f) => f.frame_id === i.frame_id) || null), [other, setOther] = useState(!!i?.own_frame), [own, setOwn] = useState(i?.own_frame ?? ""), [find, setFind] = useState("");
   const [note, setNote] = useState(i?.note ?? ""), [noting, setNoting] = useState(!!i?.note), [due, setDue] = useState(inDays(today, 10)), [back, setBack] = useState<boolean | null>(null);
-  const [look, setLook] = useState<string[]>([]), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [pv, setPv] = useState(startAt(i?.state !== "picked" && i?.money.holds ? i.money.price : null)), [look, setLook] = useState<string[]>([]), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const use = use_ && rx.uses.includes(use_) ? use_ : "";
+  const bill = use && material && (other || frame) ? parts(use, material, extras, other ? null : frame!.name) : null, listed: PriceList = { ...of.prices, ...(frame?.price != null && { frame: frame.price }) }, cost = bill && worked(bill, listed, null, pv), over = i && i.state !== "picked" && i.money.holds && i.money.paid ? { number: i.number, amount: i.money.paid } : null;
   const typed = !!(use || material || n.pd_od || n.pd_os || frame || own || note), tall = use === "bifocal" || use === "progressive";
   useEffect(() => askBeforeLeaving(() => (typed ? "These glasses are not ordered yet. Leave and lose what you typed?" : "")), [typed]);
   const found = findFrames(frames, find), left = !!i?.frame_id && i.state !== "picked" && i.frame_id !== frame?.frame_id;      // left: the frame of the old order stays over
@@ -52,10 +55,11 @@ export function OrderForm({ of, frames, today, instead, close, done, stale }: { 
   const save = async () => {
     const no = [!use && "what the glasses are for", !material && "the lens material", !(other ? own.trim() : frame) && "the frame", left && back === null && `where the frame of order ${i!.number} is`].filter(Boolean);
     if (no.length) return setErr(`Please say ${no.join(", ")}.`);
+    if (cost && !cost.price && (cost.touched || over)) return setErr(`The price: ${cost.says}.`);      // typed and not finished, or paid already: never left out in silence
     setBusy(true); setErr("");
     try {
       const o = await api(`/encounters/${rx.encounter_id}/glasses-orders`, { body: { rx_id: rx.rx_id, use, material, extras, pd_od: n.pd_od, pd_os: n.pd_os, height_od: tall ? n.height_od : null, height_os: tall ? n.height_os : null, frame_id: other ? null : frame!.frame_id, own_frame: other ? own.trim() : null,
-        note: note.trim() || null, due, looked: look, ...(i && { instead_of: i.order_id, instead_step: at(i), frame_back: !!back }) } });
+        note: note.trim() || null, due, looked: look, price: cost?.body ?? null, ...(i && { instead_of: i.order_id, instead_step: at(i), frame_back: !!back }) } });
       done(o);
     } catch (x: any) { if (x?.detail?.code === "look") setLook(x.detail.lines); else { setErr(errText(x)); if (x?.status === 409) { setLook([]); void stale(); } } }
     setBusy(false);
@@ -78,33 +82,38 @@ export function OrderForm({ of, frames, today, instead, close, done, stale }: { 
     {left && <Tray name={`The frame of order ${i!.number}, ${i!.frame}`} all={[["yes", "Is on the shelf again"], ["no", "Is not"]]} v={back === null ? [] : [back ? "yes" : "no"]} set={(x) => setBack(x === "yes")} />}
     <div className="gpd"><label className="fld">Expected back<input type="date" required value={due} onChange={(e) => setDue(e.target.value)} /></label>
       {noting && <label className="fld gnote">Note for the lab<input maxLength={300} value={note} onChange={(e) => changed(setNote)(e.target.value)} /></label>}</div>
+    {bill && <PriceLine of={bill} listed={listed} v={pv} set={setPv} paid={over} />}
     {look.length > 0 && <div className="callout" role="alert" data-testid="glasses-look"><b>Please read this again</b><ul>{look.map((x) => <li key={x}>{x}</li>)}</ul></div>}
     {err && <p className="bad" role="alert">{err}</p>}
     <div className="row"><button className="primary" disabled={busy}>{look.length ? "It is right, order and print" : "Order and print for the lab"}</button>{!noting && <Word act={{ label: "Note for the lab", run: () => setNoting(true) }} />}<Word act={{ label: "Close", run: () => { if (!typed || confirm("These glasses are not ordered yet. Close and lose what you typed?")) close(); } }} /></div>
   </form>;
 }
 
-type Form = "" | "came" | "later" | "again" | "cancelled" | "kept";
+type Form = "" | "came" | "later" | "again" | "cancelled" | "kept" | "returned" | "price" | "pay" | "mistake" | "unpaid";
 /** One pair. `anew`: order it once more from the prescription that counts now. */
-export function PairRow({ o, today, open, flip, done, print, anew, here, held }: { o: Pair; today: string; open: boolean; flip: () => void; done: (text: string, cls?: string) => Promise<unknown>; print: (o: Pair) => void; anew: (o: Pair) => void; here?: boolean; /** the list has just moved: the press was meant for another row */ held: () => boolean }) {
-  const [form, setForm] = useState<Form>(""), [v, setV] = useState({ right: "", left: "", reason: "", due: "" }), [back, setBack] = useState<boolean | null>(null), [unmeasured, setUnmeasured] = useState(false), [wrong, setWrong] = useState<string[]>([]), [never, setNever] = useState(false), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
-  const box = useRef<HTMLDivElement>(null), typed = !!form && !!(v.right || v.left || v.reason), set = (x: Partial<typeof v>) => setV((y) => ({ ...y, ...x }));
+export function PairRow({ o, today, listed, open, flip, done, print, receipt, anew, here, held }: { o: Pair; today: string; /** the price list, and the price of this frame */ listed: PriceList; receipt: (o: Pair) => void; open: boolean; flip: () => void; done: (text: string, cls?: string) => Promise<unknown>; print: (o: Pair) => void; anew: (o: Pair) => void; here?: boolean; /** the list has just moved: the press was meant for another row */ held: () => boolean }) {
+  const [form, setForm] = useState<Form>(""), [v, setV] = useState({ right: "", left: "", reason: "", due: "" }), [back, setBack] = useState<boolean | null>(null), [says, setSays] = useState(""), [unmeasured, setUnmeasured] = useState(false), [wrong, setWrong] = useState<string[]>([]), [never, setNever] = useState(false), [pv, setPv] = useState(startAt(null)), [pay, setPay] = useState({ amount: "", how: "", which: "" }), [err, setErr] = useState(""), [busy, setBusy] = useState(false), payId = useRef("");      // one number per form: pressed again after a lost answer, it is one payment
+  const box = useRef<HTMLDivElement>(null), m = o.money, left = m.left ?? 0, typed = !!form && !!(v.right || v.left || v.reason || form === "price" && JSON.stringify(pv) !== JSON.stringify(startAt(m.price)) || pay.how || form !== "pay" && pay.amount), set = (x: Partial<typeof v>) => setV((y) => ({ ...y, ...x }));
   useEffect(() => askBeforeLeaving(() => (typed ? `What you typed about order ${o.number} is not saved. Leave and lose it?` : "")), [typed]);
   useEffect(() => { if (here) box.current?.scrollIntoView({ block: "center" }); }, [here]);
-  const show = (f: Form) => () => { if (held()) return; setForm(form === f && open ? "" : f); setV({ right: "", left: "", reason: "", due: f === "later" || f === "again" ? inDays(today, 7) : "" }); setBack(null); setUnmeasured(false); setWrong([]); setErr(""); if (!open) flip(); };
-  const step = async (kind: string, body: object, text: string) => {
+  const show = (f: Form) => () => { if (held()) return; setForm(form === f && open ? "" : f); setV({ right: "", left: "", reason: "", due: f === "later" || f === "again" ? inDays(today, 7) : "" }); setBack(null); setUnmeasured(false); setWrong([]); setErr(""); setPv(startAt(m.price)); payId.current = crypto.randomUUID(); setPay({ amount: f === "pay" ? Math.abs(left).toFixed(2) : "", how: "", which: f === "mistake" && m.payments.length === 1 ? m.payments[0].payment_id : "" }); if (!open) flip(); };
+  const send = async (path: string, body: object, text: string, paper?: boolean) => {
     if (busy || held()) return; setBusy(true); setErr("");
-    try { await api(`/glasses-orders/${o.order_id}/steps`, { body: { kind, step: at(o), ...body } }); setForm(""); setWrong([]); await done(text); }
-    catch (x: any) { if (x?.detail?.code === "differs") { setWrong(x.detail.lines); setNever(!!x.detail.never); } else { setErr(errText(x)); if (form === "") await done(errText(x), "bad"); else if (x?.status === 409) await done(""); } }
+    try { const now = await api(path, { body }); setForm(""); setWrong([]); if (paper) receipt(now); await done(text); }
+    catch (x: any) { if (x?.detail?.code === "unpaid") { if (!open) flip(); set({ reason: "" }); setSays(x.detail.message); setForm("unpaid"); } else if (x?.detail?.code === "differs") { setWrong(x.detail.lines); setNever(!!x.detail.never); } else { setErr(errText(x)); if (form === "") await done(errText(x), "bad"); else if (x?.status === 409) await done(""); } }
     setBusy(false);
   };
+  const step = (kind: string, body: object, text: string, paper?: boolean) => send(`/glasses-orders/${o.order_id}/steps`, { kind, step: at(o), ...body }, text, paper);
   const who = nameOf(o), stop = stopped(o), R = o.right !== "balance", L = o.left !== "balance";
   const told: Act = { label: o.state === "told" ? "Told them again" : "Told them", aria: `Told them: ${who}`, off: busy, run: () => step("told", {}, `${who} knows that the glasses are ready.`) };
   const picked: Act = { label: "Picked up", aria: `Picked up: ${who}`, off: busy, run: () => step("picked", {}, `Order ${o.number} picked up by ${who}.`) };
+  const due$: Act | null = left > 0 && o.state !== "cancelled" && (!stop || o.state === "picked") ? { label: `Take ${usd(left)}`, aria: `Take ${usd(left)}: ${who}`, open: form === "pay", run: show("pay") } : left < 0 ? { label: `Give back ${usd(-left)}`, aria: `Give back ${usd(-left)}: ${who}`, open: form === "pay", run: show("pay") } : null;
   const next: Act | null = stop ? (o.changed?.what === "corrected" && !o.replaced_by ? { label: "Order anew", aria: `Order anew: ${who}`, run: () => anew(o) } : null)
-    : o.state === "lab" ? { label: "They came", aria: `They came: ${who}`, open: form === "came", run: show("came") } : o.state === "came" ? told : o.state === "told" ? picked : null;
-  const may = (k: string) => ({ lab: ["later", "again", "cancelled"], came: ["again", "cancelled"], told: ["again", "cancelled"], picked: ["again"], cancelled: [] as string[] })[o.state].includes(k);
+    : o.state === "lab" ? { label: "They came", aria: `They came: ${who}`, open: form === "came", run: show("came") } : o.state === "came" ? told : o.state === "told" ? due$ ?? picked : due$;
+  const may = (k: string) => ({ lab: ["later", "again", "cancelled"], came: ["again", "cancelled"], told: ["again", "cancelled"], picked: ["again", "returned"], cancelled: [] as string[] })[o.state].includes(k);
+  const mistaken: Act = { label: "Payment entered by mistake", open: form === "mistake", run: show("mistake") };      // stands in the form "Correct the bill", by itself only where the price cannot change any more
   const acts: Act[] = [
+    ...(due$ && next !== due$ ? [due$] : []), ...(!stop && o.state === "told" && next !== picked ? [picked] : []),
     ...(stop && o.state === "lab" ? [{ label: "They came", open: form === "came", run: show("came") }] : []),
     ...(!stop && o.state === "came" ? [picked] : !stop && o.state === "told" ? [told] : []),
     ...(o.todo?.what === "apart" ? [{ label: "Asked the patient", open: form === "kept", run: show("kept") }] : []),
@@ -113,17 +122,29 @@ export function PairRow({ o, today, open, flip, done, print, anew, here, held }:
     ...(!stop && o.state === "lab" ? [{ label: "Print for the lab", run: () => print(o) }] : []),
     ...(may("later") && !stop ? [{ label: "Another day", open: form === "later", run: show("later") }] : []),
     ...(may("again") && !stop && !o.replaced_by ? [{ label: "Have them made again", open: form === "again", run: show("again") }] : []),
+    ...(m.holds && o.state !== "cancelled" ? [{ label: !m.price ? "Enter the price" : m.payments.length ? "Correct the bill" : "Change the price", open: form === "price", run: show("price") }] : []),
+    ...(m.payments.length ? [{ label: "Receipt", run: () => receipt(o) }, ...(!m.holds || o.state === "cancelled" || form === "mistake" ? [mistaken] : [])] : []),
+    ...(may("returned") ? [{ label: "They were returned", open: form === "returned", run: show("returned") }] : []),
     ...(may("cancelled") ? [{ label: "Cancel", open: form === "cancelled", run: show("cancelled") }] : []),
     ...(o.can_go_back ? [{ label: "Take back the last step", off: busy, run: () => step("back", {}, `Order ${o.number}: the last step was taken back.`) }] : [])];
   const submit = (kind: string, body: object, text: string) => (e: React.FormEvent) => { e.preventDefault(); void step(kind, body, text); };
+  // what was paid for a pair that is cancelled or came back: how much of it goes back is a person's word, never filled in
+  const gives = Number(pay.amount), paid = m.holds ? m.paid ?? 0 : 0, moneyOk = !paid || pay.amount !== "" && gives >= 0 && gives <= paid && (!gives || !!pay.how), goesBack = paid ? { paid, give_back: pay.amount, method: gives && pay.how !== "later" ? pay.how : null, payment_id: gives && pay.how !== "later" ? payId.current : null } : {};
+  const amount = (label: string, max: number) => <label className="fld">{label}<input type="number" inputMode="decimal" required min={form === "pay" ? 0.01 : 0} max={max} step={0.01} value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></label>;
+  const over = (kind: "cancelled" | "returned", button: string, hint: string) => <form className="gform" onSubmit={submit(kind, { reason: v.reason.trim(), frame_back: o.frame_id ? back : null, ...goesBack }, `Order ${o.number} is ${kind}.${gives ? ` ${usd(gives)} ${pay.how === "later" ? "is still to be given back" : "was given back"}.` : ""}`)}><div className="gpd">{why(kind === "cancelled" ? "Why is it cancelled?" : "Why did they come back?", hint)}</div>
+    {o.frame_id && <Tray name={`Our frame, ${o.frame}`} all={[["yes", "Is on the shelf again"], ["no", "Is not"]]} v={back === null ? [] : [back ? "yes" : "no"]} set={(x) => setBack(x === "yes")} />}
+    {paid > 0 && <div className="gpd">{amount(`How much of the ${usd(paid)} that was paid goes back?`, paid)}</div>}
+    {gives > 0 && <Tray name="How it goes back" all={[...HOW, ["later", "Later"]]} v={pay.how ? [pay.how] : []} set={(x) => setPay({ ...pay, how: x })} />}
+    <div className="row"><button disabled={busy || !!o.frame_id && back === null || !moneyOk}>{button}</button></div></form>;
   const reading = (k: "right" | "left", want: string) => <label className="fld">{k === "right" ? "Right" : "Left"} lens reads<input required value={v[k]} autoFocus={k === (R ? "right" : "left")} maxLength={80} autoComplete="off" spellCheck={false} placeholder="-2.25 -0.50 x 90" onChange={(e) => { setWrong([]); set({ [k]: e.target.value }); }} /><span className="muted sm">ordered {want}</span></label>;
   const why = (label: string, hint: string) => <label className="fld gnote">{label}<input required minLength={3} maxLength={300} value={v.reason} placeholder={hint} onChange={(e) => set({ reason: e.target.value })} /></label>;
+  const bill = parts(o.use, o.material, o.extras, o.frame_id ? o.frame : null), cost = worked(bill, listed, m.price, pv);
   const day = <label className="fld">Expected on<input type="date" required value={v.due} onChange={(e) => set({ due: e.target.value })} /></label>;
   return <div ref={box} className={"li goes" + (here ? " hereitis" : "")} data-testid="pair" data-number={o.number} data-state={o.state} onClick={onRow(() => { if (!form && !held()) flip(); })}>
     <span className="t"><b>{o.number}</b></span>
     <span className="n"><a className="nmlink" href={link(`/patient?id=${o.patient_id}`)}>{who}</a> <span>born {born(o.dob)}</span></span>
-    <div className="w"><span className="what">{lensWords(o)}</span><span className="sub2">{o.frame}</span>{o.todo && o.todo.what !== "tell" && <span className={"sub2 " + (o.todo.hot ? "bad" : "warn")} data-testid="pair-says">{o.todo.hot ? <b>{["picked", "cancelled"].includes(o.state) ? "" : "Stop. "}{o.todo.says}</b> : o.todo.says}</span>}</div>
-    <span className="s"><span className={"pill" + (stop ? " bad" : "")}>{stop ? (["picked", "cancelled"].includes(o.state) ? "Call them" : "Stop") : o.state === "lab" ? `Due ${dateWords(o.due)}` : STATE[o.state]}</span></span>
+    <div className="w"><span className="what">{lensWords(o)}</span><span className="sub2">{o.frame}</span>{o.todo && o.todo.what !== "tell" && <span className={"sub2 " + (o.todo.hot ? "bad" : "warn")} data-testid="pair-says">{o.todo.hot ? <b>{["picked", "cancelled"].includes(o.state) ? "" : "Stop. "}{o.todo.says}</b> : o.todo.says}</span>}{left > 0 && o.todo?.what !== "owes" && !stop && <span className="sub2" data-testid="to-pay">{usd(left)} to pay</span>}</div>
+    <span className="s"><span className={"pill" + (stop ? " bad" : "")}>{stop ? (["picked", "cancelled"].includes(o.state) ? "Call them" : "Stop") : o.state === "lab" ? `Due ${dateWords(o.due)}` : o.over === "returned" ? "Returned" : STATE[o.state]}</span></span>
     <span className="a">{next && <Word act={next} />}<Arrow open={open} of={`order ${o.number}, ${who}`} flip={() => { if (!held()) flip(); }} /></span>
     {open && <div className="more things">
       <div className="thing gfacts"><div className="w">
@@ -131,7 +152,8 @@ export function PairRow({ o, today, open, flip, done, print, anew, here, held }:
         <p className="muted sm">Pupil distance {o.pd_od} / {o.pd_os} mm{o.height_od != null && `, height ${o.height_od} / ${o.height_os} mm`}. {o.doctor && `Prescribed by ${o.doctor}, `}{dateWords(o.date_of_service)}.{o.phone && ` Phone ${o.phone}.`}{o.note && ` Note for the lab: ${o.note}`}</p>
         {o.came && (o.came.measured ? <p className={"sm " + (o.came.wrong.length ? "warn" : "muted")}>The lenses read: right {o.came.right}, left {o.came.left}.{o.came.wrong.length > 0 && ` Kept although: ${o.came.wrong.join(" ")}`}</p> : <p className="warn sm">The lenses were not measured when they came.</p>)}
         {o.changed && settled(o) && <p className="muted sm">{o.changed.says} {o.kept[o.changed.mark].by}: {o.kept[o.changed.mark].reason}</p>}
-        <p className="muted sm gsteps">{o.steps.map((s) => <span key={s.n}>{dateWords(s.done_at.slice(0, 10))}: {SAID[s.kind].toLowerCase()}{s.reason && `, “${s.reason}”`}{s.by && ` (${s.by})`}</span>)}</p></div></div>
+        <Bill o={o} asks={Object.keys(listed).some((k) => k !== "frame")} />
+        <p className="muted sm gsteps">{o.steps.map((s) => <span key={s.n}>{dateWords(s.done_at.slice(0, 10))}: {SAID[s.kind].toLowerCase()}{s.kind === "price" && ` ${usd(s.facts.pays)}`}{s.reason && `, “${s.reason}”`}{s.by && ` (${s.by})`}</span>)}</p></div></div>
       {acts.length > 0 && <Choices of={`order ${o.number}`} acts={acts} />}
       {err && <p className="bad" role="alert">{err}</p>}
       {form === "came" && <form className="gform" onSubmit={submit("came", unmeasured ? { unmeasured, reason: v.reason.trim() } : { right: R ? v.right : null, left: L ? v.left : null, reason: wrong.length ? v.reason.trim() : null }, `Order ${o.number} is here. ${who} can be told.`)}>
@@ -146,9 +168,16 @@ export function PairRow({ o, today, open, flip, done, print, anew, here, held }:
       {form === "later" && <form className="gform" onSubmit={submit("later", { due: v.due, reason: v.reason.trim() || null }, `Order ${o.number} is expected on ${dateWords(v.due)}.`)}><div className="gpd">{day}<label className="fld gnote">Note<input maxLength={300} value={v.reason} placeholder="e.g. the lab waits for the frame" onChange={(e) => set({ reason: e.target.value })} /></label></div><div className="row"><button disabled={busy}>Save</button></div></form>}
       {form === "again" && <form className="gform" onSubmit={submit("again", { due: v.due, reason: v.reason.trim() }, `Order ${o.number} is made again.`)}><div className="gpd">{day}{why("Why are they made again?", "e.g. scratched")}</div><div className="row"><button disabled={busy}>Save</button></div></form>}
       {form === "kept" && <form className="gform" onSubmit={submit("kept", { about: o.todo?.about, reason: v.reason.trim() }, `Order ${o.number}: noted.`)}><div className="gpd">{why(o.state === "picked" || o.state === "cancelled" ? "What was said to the patient?" : "Why are these still right?", o.state === "picked" ? "e.g. called, comes in for new ones" : "e.g. wants them as a second pair, asked the doctor")}</div><div className="row"><button disabled={busy}>Save</button></div></form>}
-      {form === "cancelled" && <form className="gform" onSubmit={submit("cancelled", { reason: v.reason.trim(), frame_back: o.frame_id ? back : null }, `Order ${o.number} is cancelled.`)}><div className="gpd">{why("Why is it cancelled?", "e.g. the patient changed their mind")}</div>
-        {o.frame_id && <Tray name={`Our frame, ${o.frame}`} all={[["yes", "Is on the shelf again"], ["no", "Is not"]]} v={back === null ? [] : [back ? "yes" : "no"]} set={(x) => setBack(x === "yes")} />}
-        <div className="row"><button disabled={busy || !!o.frame_id && back === null}>Cancel the order</button></div></form>}
+      {form === "cancelled" && over("cancelled", "Cancel the order", "e.g. the patient changed their mind")}
+      {form === "returned" && over("returned", "Take the glasses back", "e.g. cannot get used to them")}
+      {form === "price" && <form className="gform" onSubmit={(e) => { e.preventDefault(); void send(`/glasses-orders/${o.order_id}/price`, { step: at(o), ...cost.body }, `Order ${o.number}: the patient pays ${usd(cost.price!.pays)}.`); }}><PriceBoxes of={bill} listed={listed} was={m.price} v={pv} set={setPv} /><div className="row"><button disabled={busy || !cost.price}>Save the price</button>{m.payments.length > 0 && <Word act={mistaken} />}</div></form>}
+      {form === "pay" && <form className="gform" data-testid="take-money" onSubmit={(e) => { e.preventDefault(); void send(`/glasses-orders/${o.order_id}/payments`, { payment_id: payId.current, kind: left > 0 ? "payment" : "refund", amount: pay.amount, method: pay.how, left }, `Order ${o.number}: ${usd(pay.amount)} ${left > 0 ? "paid by" : "given back to"} ${who}.`, true); }}>
+        <div className="gpd">{amount(left > 0 ? "Amount" : "Amount given back", Math.abs(left))}</div><Tray name="How" all={HOW} v={pay.how ? [pay.how] : []} set={(x) => setPay({ ...pay, how: x })} />
+        <p className="muted sm">This only records it. {left > 0 ? "Take the money on your card terminal or in cash first." : "Give the money back first."}</p>
+        <div className="row"><button disabled={busy || !pay.how || !pay.amount}>Record and print the receipt</button></div></form>}
+      {form === "mistake" && <form className="gform" onSubmit={(e) => { e.preventDefault(); void send(`/payments/${pay.which}/void`, { payment_id: payId.current, reason: v.reason.trim() }, `Order ${o.number}: that payment does not count any more.`); }}>
+        <Tray name="Which one" all={m.payments.map((x) => [x.payment_id, `${dateWords(x.day)}, ${usd(x.amount)} ${x.kind === "refund" ? "given back" : "paid"}`])} v={pay.which ? [pay.which] : []} set={(x) => setPay({ ...pay, which: x })} /><div className="gpd">{why("What was wrong?", "e.g. typed twice, the card was declined")}</div><div className="row"><button disabled={busy || !pay.which}>It does not count</button></div></form>}
+      {form === "unpaid" && <div className="callout" role="alert" data-testid="unpaid"><b>{says}</b><div className="row">{due$ && <button type="button" onClick={show("pay")}>{due$.label}</button>}<Word act={{ label: "Hand them out all the same", off: busy, run: () => step("picked", { unpaid: says }, `Order ${o.number} picked up by ${who}. ${says}`) }} /></div></div>}
     </div>}
   </div>;
 }
@@ -161,7 +190,7 @@ export function GlassesLine({ pid }: { pid: string }) {
   if (!lost && (!d?.on || !d.rx && !d.orders.length)) return null;
   const now = (d?.orders ?? []).filter((o) => o.todo || !["picked", "cancelled"].includes(o.state)), last = (d?.orders ?? []).find((o) => o.state === "picked");
   return <section className="line" data-testid="glasses-line"><h3>Glasses</h3><TryAgain what="The glasses orders could not be loaded." err={lost} again={load} />
-    {now.map((o) => <div key={o.order_id} className="item"><a href={link(`/glasses?order=${o.order_id}`)}>Order {o.number}</a>, {USE[o.use].toLowerCase()}: {stopped(o) || o.todo?.hot ? <span className="bad">{o.todo?.says ?? o.changed!.says}</span> : o.state === "lab" ? `at the lab, expected ${dateWords(o.due)}` : STATE[o.state].toLowerCase()}</div>)}
+    {now.map((o) => <div key={o.order_id} className="item"><a href={link(`/glasses?order=${o.order_id}`)}>Order {o.number}</a>, {USE[o.use].toLowerCase()}: {stopped(o) || o.todo?.hot ? <span className="bad">{o.todo?.says ?? o.changed!.says}</span> : o.state === "lab" ? `at the lab, expected ${dateWords(o.due)}` : o.over === "returned" ? "returned" : STATE[o.state].toLowerCase()}{(o.money.left ?? 0) !== 0 && !stopped(o) && <span className="muted">, {usd(Math.abs(o.money.left!))} {o.money.left! > 0 ? "to pay" : "to give back"}</span>}</div>)}
     {!now.length && last && <div className="item muted"><a href={link(`/glasses?order=${last.order_id}`)}>Last pair</a> picked up {dateWords(last.since)}</div>}
     {d?.rx && (d.rx.why ? <div className="item muted">None can be ordered now. {d.rx.why}</div> : <div style={{ marginTop: 6 }}><a className="btn mini" href={link(`/glasses?for=${pid}`)}>Order glasses</a></div>)}</section>;
 }

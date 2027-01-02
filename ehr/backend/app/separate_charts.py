@@ -238,7 +238,7 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         conn.execute("INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) SELECT clinic_id, patient_id, (SELECT e.encounter_id FROM encounters e WHERE e.encounter_id = r.encounter_id AND e.patient_id = r.patient_id), due_on, reason "
                      "FROM recalls r WHERE recall_id = %s", (r["recall_id"],))
         desk.append(f"Follow-up due on {_day(r['due_on'])} was closed on {_on(conn, r['done_at'])} (\u201c{r['closed_reason']}\u201d): it is due again on {where[r['patient_id']]}.")
-    for y in since("patient_payments", "payment_id"):
+    for y in since("patient_payments", "payment_id", "for_order IS NULL"):          # what was paid for glasses stands where the order does
         desk.append(f"{y['kind'].capitalize()} of ${abs(y['amount'])} ({y['method']}) on {_on(conn, y['taken_at'])}: stands on {{kept}}. If it belongs to {{other}}, take it back on {{kept}} and enter it on {{other}}.")
     for x in since("payment_plans", "plan_id", "ended_at IS NULL"):
         desk.append(f"Payment plan for ${x['total']}, ${x['monthly']} a month from {_day(x['first_on'])} on: stands on {{kept}}, for that patient's own visits only. Agree on it again with both patients.")

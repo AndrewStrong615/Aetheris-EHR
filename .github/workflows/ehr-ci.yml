@@ -139,6 +139,7 @@ jobs:
             e2e/hours_unit.mjs            # opening hours: the same answers as the server
             e2e/waiting_unit.mjs          # waiting list: who is offered which freed time; kinds of visits out of the reason
             e2e/texts_unit.mjs            # answers to a visit reminder: the demo reads them as the server does
+            e2e/glasses_money_unit.mjs     # what a pair of glasses costs: the same sums as the server
             e2e/unchanged_unit.mjs        # "same drops": when the names may be written into the plan
             e2e/assistant_unit.mjs        # the assistant: what is a question, what is answered, its own voice
             e2e/glance_unit.mjs           # glaucoma and retina over the years: no value or word lost, every dot at its own day and height

@@ -68,7 +68,9 @@ POLICY = {
     ("POST", "/patients/{patient_id}/texts/answer"): DESK, ("POST", "/appointments/{appointment_id}/confirm"): DESK, ("GET", "/clinic/reminders"): DESK, ("PUT", "/clinic/reminders"): {"admin"},
     ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
     ("GET", "/clinic/glasses-shop"): SHOP, ("PUT", "/clinic/glasses-shop"): {"admin"}, ("GET", "/glasses-shop"): SHOP, ("GET", "/glasses-shop/open"): SHOP, ("GET", "/patients/{patient_id}/glasses"): SHOP,      # the glasses shop, nothing for doctors: test_glasses_shop
-    ("POST", "/encounters/{encounter_id}/glasses-orders"): SHOP, ("POST", "/glasses-orders/{order_id}/steps"): SHOP, ("GET", "/frames"): SHOP, ("POST", "/frames/receive"): SHOP, ("POST", "/frames/{frame_id}/count"): SHOP, ("POST", "/frames/{frame_id}/correct"): SHOP,
+    ("POST", "/encounters/{encounter_id}/glasses-orders"): SHOP, ("POST", "/glasses-orders/{order_id}/steps"): SHOP, ("GET", "/frames"): SHOP,
+    ("POST", "/glasses-orders/{order_id}/price"): SHOP, ("POST", "/glasses-orders/{order_id}/payments"): SHOP, ("GET", "/clinic/glasses-prices"): SHOP, ("PUT", "/clinic/glasses-prices"): {"admin"},      # test_glasses_checkout
+    ("POST", "/frames/receive"): SHOP, ("POST", "/frames/{frame_id}/count"): SHOP, ("POST", "/frames/{frame_id}/correct"): SHOP,
     ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/outside-records/{document_id}/review"): {"provider", "technician"}, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
     ("GET", "/clinic/online-booking"): FRONT, ("PUT", "/clinic/online-booking"): {"admin"}, ("GET", "/appointments/online"): FRONT,      # patients book for themselves: test_online_booking
@@ -259,7 +261,7 @@ POLICY = {
     ("GET", "/patients/{patient_id}/access"): {"admin"},
     ("GET", "/patients/{patient_id}/account"): {"frontdesk", "biller", "admin"},
     ("POST", "/patients/{patient_id}/payments"): {"frontdesk", "biller", "admin"},
-    ("POST", "/payments/{payment_id}/void"): {"frontdesk", "biller", "admin"},
+    ("POST", "/payments/{payment_id}/void"): {"frontdesk", "biller", "admin", "technician"},      # a technician only one for glasses: test_glasses_checkout
     ("POST", "/patients/{patient_id}/write-offs"): {"biller", "admin"},      # these four: test_writeoffs_self_pay
     ("POST", "/claims/{claim_id}/bill-patient"): {"biller", "admin"},
     ("GET", "/clinic/billing-rules"): {"frontdesk", "biller", "admin"},
@@ -483,7 +485,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/record-copies/{copy_id}/given"): {"to": "Rosa Marchetti"},
         ("POST", "/patients/{patient_id}/statement"): {"statement_id": str(uuid.uuid4()), "version": "x", "last": None},
         ("POST", "/encounters/{encounter_id}/glasses-orders"): {"rx_id": other["order_id"], "use": "distance", "material": "trivex", "pd_od": 31, "pd_os": 31, "frame_id": other["frame_id"], "due": str(dt.date.today() + dt.timedelta(days=5))},
-        ("POST", "/glasses-orders/{order_id}/steps"): {"step": 1, "kind": "cancelled", "reason": "not theirs", "frame_back": True},
+        ("POST", "/glasses-orders/{order_id}/steps"): {"step": 1, "kind": "cancelled", "reason": "not theirs", "frame_back": True}, ("POST", "/glasses-orders/{order_id}/price"): {"step": 1, "typed": {"frame": 1, "distance": 1, "trivex": 1}, "pays": 3},
+        ("POST", "/glasses-orders/{order_id}/payments"): {"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": 1, "method": "cash", "left": 1},
         ("POST", "/frames/{frame_id}/count"): {"left": 1, "shown": 2, "reason": "counted"}, ("POST", "/frames/{frame_id}/correct"): {"brand": "Not", "model": "Theirs", "shown": {"brand": "Not", "model": "Theirs"}},
         ("POST", "/encounters/{encounter_id}/contact-lenses"): {"was": None, "final": True, "reason": "x x x", "od": {"brand": "MyDay", "bc": "8.4", "dia": "14.2", "sph": "-2.00"}},
         ("POST", "/encounters/{encounter_id}/glasses"): {"withdrawn": True, "reason": "x x x", "was": None, "note_version": 1},

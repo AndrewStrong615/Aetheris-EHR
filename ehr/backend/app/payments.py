@@ -34,16 +34,19 @@ def account(patient_id: UUID, conn=conn_for):
         raise HTTPException(404, "patient not found")
     audit.read(conn, "patients", [b], "patient_id")
     from .estimate_routes import standing      # it needs this module's neighbours first
-    return {**b, "plans": standing(conn, patient_id).get(patient_id, []), "visits": could_go_to(conn, patient_id, audit.read(conn, "billing_claims", conn.execute(
+    # what is open for glasses stands beside the balance, never in it (migration 087)
+    glasses = conn.execute("SELECT o.number, b.left_to_pay FROM glasses_bills b JOIN glasses_orders o USING (order_id) WHERE b.patient_id = %s AND b.left_to_pay <> 0 ORDER BY o.number", (patient_id,)).fetchall()
+    return {**b, "glasses": glasses, "plans": standing(conn, patient_id).get(patient_id, []), "visits": could_go_to(conn, patient_id, audit.read(conn, "billing_claims", conn.execute(
                 "SELECT * FROM visit_shares WHERE patient_id = %s ORDER BY date_of_service DESC", (patient_id,)).fetchall(), "claim_id")),
             "payments": audit.read(conn, "patient_payments", conn.execute(
                 "SELECT y.*, u.full_name AS taken_by_name, EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id) AS voided, "
-                "for_claim IS NOT NULL AND NOT EXISTS (SELECT 1 FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = y.patient_id AND s.claim_id = y.for_claim AND writeoff_counts(y, b)) AS lapsed "
+                "for_claim IS NOT NULL AND NOT EXISTS (SELECT 1 FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = y.patient_id AND s.claim_id = y.for_claim AND writeoff_counts(y, b)) AS lapsed, "
+                "(SELECT o.number FROM glasses_orders o WHERE o.order_id = y.for_order) AS order_number "
                 "FROM patient_payments y JOIN users u ON u.user_id = y.taken_by WHERE patient_id = %s ORDER BY taken_at DESC",
                 (patient_id,)).fetchall(), "payment_id")}
 
 
-def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None, for_claim=None):
+def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None, for_claim=None, for_order=None):
     if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (patient_id,)).fetchone():
         raise HTTPException(404, "patient not found")
     if for_claim:   # the claim before the patient, as /remit locks them: the other way round the two can deadlock
@@ -51,9 +54,9 @@ def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None
     row, refused = None, "this payment number is already used; reload the page"
     try:
         with conn.transaction():
-            row = conn.execute("INSERT INTO patient_payments (payment_id, patient_id, kind, amount, method, note, voids, for_claim) VALUES "
-                               "(%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (payment_id) DO NOTHING RETURNING *",
-                               (payment_id, patient_id, kind, amount, method, note, voids, for_claim)).fetchone()
+            row = conn.execute("INSERT INTO patient_payments (payment_id, patient_id, kind, amount, method, note, voids, for_claim, for_order) VALUES "
+                               "(%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (payment_id) DO NOTHING RETURNING *",
+                               (payment_id, patient_id, kind, amount, method, note, voids, for_claim, for_order)).fetchone()
     except psycopg.errors.CheckViolation as exc:
         refused = exc.diag.message_primary
     except psycopg.errors.ForeignKeyViolation:
@@ -65,8 +68,8 @@ def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None
     # The same save again (double click, retry after a lost answer) is already recorded, once. Asked after a refusal too:
     # the money rules run first, so a repeated refund or void looks like a second one to them.
     same = conn.execute("SELECT * FROM patient_payments WHERE payment_id = %s AND patient_id = %s AND kind = %s AND amount = %s "
-                        "AND method = %s AND voids IS NOT DISTINCT FROM %s AND for_claim IS NOT DISTINCT FROM %s AND note IS NOT DISTINCT FROM %s",
-                        (payment_id, patient_id, kind, amount, method, voids, for_claim, note)).fetchall()
+                        "AND method = %s AND voids IS NOT DISTINCT FROM %s AND for_claim IS NOT DISTINCT FROM %s AND for_order IS NOT DISTINCT FROM %s AND note IS NOT DISTINCT FROM %s",
+                        (payment_id, patient_id, kind, amount, method, voids, for_claim, for_order, note)).fetchall()
     if not same:
         raise HTTPException(409, refused)
     return audit.read(conn, "patient_payments", same, "payment_id")[0]
@@ -137,12 +140,12 @@ class VoidIn(BaseModel):
     reason: required_text(3, 300)
 
 
-@app.post("/payments/{payment_id}/void", status_code=201, dependencies=[Depends(auth.require_role(*DESK))])
+@app.post("/payments/{payment_id}/void", status_code=201, dependencies=[Depends(auth.require_role(*DESK, "technician"))])
 def void_payment(payment_id: UUID, body: VoidIn, user=Depends(auth.current_user), conn=conn_for):
     """Recorded by mistake: a second row cancels it, and both stay on file."""
     p = conn.execute("SELECT * FROM patient_payments WHERE payment_id = %s AND kind <> 'void'", (payment_id,)).fetchone()
-    if not p:
+    if not p or user["role"] == "technician" and not p["for_order"]:          # the technicians work in the glasses shop, and see no other money
         raise HTTPException(404, "payment not found")
     if p["kind"] == "writeoff" and user["role"] not in ("biller", "admin"):
         raise HTTPException(403, "only a biller or an administrator can take back a write-off")
-    return _record(conn, p["patient_id"], body.payment_id, "void", -p["amount"], p["method"], body.reason, payment_id, p["for_claim"])
+    return _record(conn, p["patient_id"], body.payment_id, "void", -p["amount"], p["method"], body.reason, payment_id, p["for_claim"], p["for_order"])

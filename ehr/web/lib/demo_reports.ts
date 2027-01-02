@@ -63,7 +63,7 @@ function own(db: Row, today: string, left: (e: Row) => boolean, balance: (pid: s
     if (["pending", "queued", "submitting", "submitted", "accepted"].includes(s)) put("waiting", e.date_of_service, e.patient_id, x);
     if (["review", "rejected", "error"].includes(s)) put("unbilled", e.date_of_service, e.patient_id, { ...x, why: s === "review" ? "Claim not sent" : s === "rejected" ? "Claim not accepted" : "Not sure the claim arrived" });
   }
-  for (const y of db.payments ?? []) if (y.method !== "writeoff") put("money", on(y.taken_at), y.patient_id, { amount: Number(y.amount), payer: "Patients", why: y.method, since: y.kind === "refund" ? "given back" : y.kind === "void" ? "entered by mistake" : null });
+  for (const y of db.payments ?? []) if (y.method !== "writeoff") put("money", on(y.taken_at), y.patient_id, { amount: Number(y.amount), payer: y.for_order ? "Glasses" : "Patients", why: y.method, since: y.kind === "refund" ? "given back" : y.kind === "void" ? "entered by mistake" : null });
   for (const a of db.appointments.filter((x: Row) => ["no-show", "left"].includes(x.status))) {
     const again = db.appointments.some((o: Row) => o.patient_id === a.patient_id && o.starts_at > a.starts_at && (o.status === "checked-in" || (o.status === "scheduled" && on(o.starts_at) >= today))) || db.encounters.some((e: Row) => e.patient_id === a.patient_id && e.date_of_service >= on(a.starts_at) && ["signed", "billed"].includes(e.status));
     put("missed", on(a.starts_at), a.patient_id, { doctor: a.provider_id, why: again ? "Booked or seen again" : "Not booked again", since: a.status === "left" ? "left before being seen" : "did not come" });

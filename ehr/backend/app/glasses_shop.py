@@ -18,8 +18,8 @@ USES = {"distance": "distance", "reading": "reading only", "bifocal": "bifocal",
 EXTRAS = ("anti-reflective", "light-adaptive", "tinted", "polarized")
 TOUGH = ("polycarbonate", "trivex")          # hard to break: for children, and for somebody who sees with one eye
 EYES = {"od": "right", "os": "left"}
-NEXT = {"lab": ("later", "came", "again", "cancelled"), "came": ("told", "picked", "again", "cancelled"), "told": ("told", "picked", "again", "cancelled"), "picked": ("again",), "cancelled": ()}      # what may follow; 'kept' and 'back' have rules of their own
-LEADS = {"lab": "lab", "came": "came", "again": "lab", "told": "told", "picked": "picked", "cancelled": "cancelled"}
+NEXT = {"lab": ("later", "came", "again", "cancelled"), "came": ("told", "picked", "again", "cancelled"), "told": ("told", "picked", "again", "cancelled"), "picked": ("again", "returned"), "cancelled": ()}      # what may follow; 'kept', 'back' and 'price' have rules of their own
+LEADS = {"lab": "lab", "came": "came", "again": "lab", "told": "told", "picked": "picked", "cancelled": "cancelled", "returned": "cancelled"}
 
 
 def lens(e: dict) -> Lens:
@@ -169,10 +169,14 @@ def never(od: dict, os: dict, use: str, right: Lens, left: Lens) -> bool:
 # ---------------------------------------------------------------- the steps
 
 def fold(steps: list[dict]) -> dict:
-    """Where a pair stands after its steps, oldest first: {"state", "due", "frame_back", "last" (the step that counts), "came" (the newest arrival), "kept" {mark: step}}."""
+    """Where a pair stands after its steps, oldest first: {"state", "due", "frame_back", "last" (the step that counts), "came" (the newest arrival), "kept" {mark: step}, "price" (the newest one)}.
+    A price says nothing about where the pair is, so 'back' never takes one back: it is corrected with a new one."""
     live: list[dict] = []
+    price = None
     for s in steps:
-        if s["kind"] == "back":
+        if s["kind"] == "price":
+            price = s
+        elif s["kind"] == "back":
             live.pop()
         else:
             live.append(s)
@@ -184,7 +188,7 @@ def fold(steps: list[dict]) -> dict:
         came = s if s["kind"] == "came" else None if s["kind"] == "again" else came
         if s["kind"] == "kept":
             kept[s["facts"]["about"]] = s
-    return {"state": state, "due": due, "frame_back": state == "cancelled" and bool(last["facts"].get("frame_back")), "last": last, "newest": live[-1], "live": len(live), "came": came, "kept": kept}
+    return {"state": state, "due": due, "frame_back": state == "cancelled" and bool(last["facts"].get("frame_back")), "last": last, "price": price, "live": len(live), "came": came, "kept": kept}
 
 
 def differs(order: dict, row: dict) -> bool:
@@ -196,7 +200,7 @@ def differs(order: dict, row: dict) -> bool:
     return False
 
 
-WORN, WAITS = ("withdrawn", "corrected"), 14          # glasses that were picked up already: only these are news; days after which somebody who was told is reminded
+WORN, WAITS, OWES = ("withdrawn", "corrected"), 14, 7          # glasses that were picked up already: only these are news; days after which somebody who was told is reminded; days after the pick-up until money that is left to pay is asked for
 
 _ASK = "Ask the doctor to open that visit and press \u201cStill right\u201d, or to correct the prescription."
 SAYS = {"withdrawn": "The doctor withdrew this prescription on {on}.", "corrected": "The doctor corrected this prescription on {on}.", "newer": "There is a newer prescription, of {on}, with other numbers.",
@@ -248,7 +252,12 @@ def todo(o: dict, today: dt.date) -> dict | None:
         return {"what": "late", "says": f"They were expected on {day(o['due'])}.", "hot": False, "about": None}
     if state == "came":
         but = "" if not o["came"] else " They were not measured." if not o["came"]["measured"] else " They were kept although they differ. " + " ".join(o["came"]["wrong"]) if o["came"]["wrong"] else ""
-        return {"what": "tell", "says": f"They are here.{but} Tell the patient.", "hot": False, "about": None}
+        return {"what": "tell", "says": f"They are here.{but} Tell the patient{f", and that ${o['money']['left']:.2f} is left to pay" if (o["money"]["left"] or 0) > 0 else ""}.", "hot": False, "about": None}
     if state == "told" and (today - o["since"]).days >= WAITS:
         return {"what": "waiting", "says": f"The patient was told on {day(o['since'])} and has not picked them up.", "hot": False, "about": None}
+    m = o["money"]
+    if m["left"] and m["left"] < 0 and state != "lab":          # too much came in: the price was lowered, or the pair is back
+        return {"what": "give", "says": f"${-m['left']:.2f} of what was paid for {'this pair' if state != 'cancelled' else 'glasses that are ' + o['over']} belongs to the patient: give it back.", "hot": False, "about": None}
+    if m["left"] and m["left"] > 0 and state == "picked" and (today - o["since"]).days >= OWES:
+        return {"what": "owes", "says": f"The glasses were picked up on {day(o['since'])}, and ${m['left']:.2f} is left to pay.", "hot": False, "about": None}
     return None

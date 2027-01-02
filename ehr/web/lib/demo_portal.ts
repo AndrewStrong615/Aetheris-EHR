@@ -149,7 +149,7 @@ export async function portalRoutes(t: Tools): Promise<any> {
       const live = db.claims.find((c) => c.encounter_id === e.encounter_id && !c.superseded_at), v = a.visits.find((x: Row) => x.encounter_id === e.encounter_id), c = v && db.claims.find((x) => x.claim_id === v.claim_id)!;
       return live || v ? [{ encounter_id: e.encounter_id, day: e.date_of_service, status: live?.clearinghouse_status ?? null, closed: !!live?.closed_at, counts: !!v, self_pay: !!v?.self_pay, charged: c ? money(c.total_charges) : null, insurance: c && !v.self_pay ? money(c.paid_amount) : null, second: null, by_hand: false, share: money(v?.share), written_off: money(v?.written_off), waiting: false, changed: iso(v?.posted_at ?? live?.created_at ?? e.created_at) }] : [];
     });
-    const payments = a.payments.filter((y: Row) => y.method !== "writeoff").map((y: Row) => ({ payment_id: y.payment_id, kind: y.kind, amount: money(y.amount), method: y.method, at: iso(y.taken_at), voids: y.voids ?? null, joins: [] })).sort((x: Row, y: Row) => x.at.localeCompare(y.at));
+    const payments = a.payments.filter((y: Row) => y.method !== "writeoff" && !y.for_order).map((y: Row) => ({ payment_id: y.payment_id, kind: y.kind, amount: money(y.amount), method: y.method, at: iso(y.taken_at), voids: y.voids ?? null, joins: [] })).sort((x: Row, y: Row) => x.at.localeCompare(y.at));
     return t.engine("portal-bill", { balance: a.balance, today: day(now), facts: { first_name: who.first_name, last_name: who.last_name, dob: who.dob, visits, payments, plans: (db.plans ?? []).filter((x) => x.patient_id === pid && !x.ended_at).map((x) => ({ ...x, agreed_at: iso(x.agreed_at) })) } }, pid);
   }
   if (p[1] !== "form") return fail("not found", 404);

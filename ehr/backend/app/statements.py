@@ -46,7 +46,7 @@ SELECT p.patient_id, p.first_name, p.last_name, p.dob, p.address_line, p.city, p
      FROM encounters e LEFT JOIN billing_claims l ON l.encounter_id = e.encounter_id AND l.superseded_at IS NULL LEFT JOIN visit_shares s ON s.encounter_id = e.encounter_id AND s.patient_id = e.patient_id
      LEFT JOIN billing_claims c ON c.claim_id = s.claim_id WHERE e.patient_id = p.patient_id AND (l.claim_id IS NOT NULL OR s.claim_id IS NOT NULL)) AS visits,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('payment_id', y.payment_id, 'kind', y.kind, 'amount', y.amount::text, 'method', y.method, 'at', y.taken_at, 'voids', y.voids, 'joins', coalesce(c.joins, '[]')) ORDER BY y.taken_at), '[]')
-     FROM patient_payments y LEFT JOIN came c ON c.id = y.payment_id WHERE y.patient_id = p.patient_id AND y.method <> 'writeoff') AS payments,
+     FROM patient_payments y LEFT JOIN came c ON c.id = y.payment_id WHERE y.patient_id = p.patient_id AND y.method <> 'writeoff' AND y.for_order IS NULL) AS payments,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.statement_id, 'at', t.printed_at, 'amount', t.amount::text, 'asked', coalesce(t.content -> 'plan' ->> 'now', t.amount::text), 'plan', t.content ? 'plan', 'days', (SELECT coalesce(jsonb_agg(v -> 'day'), '[]') FROM jsonb_array_elements(t.content -> 'visits') v WHERE v ->> 'left' <> '0.00'), 'replaces', coalesce(t.content -> 'replaces', '[]'), 'joins', coalesce(c.joins, '[]')) ORDER BY t.printed_at DESC), '[]')
      FROM patient_statements t LEFT JOIN came c ON c.id = t.statement_id WHERE t.patient_id = p.patient_id AND NOT t.statement_id = ANY (%(without)s)) AS printed,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('plan_id', l.plan_id, 'total', l.total::text, 'monthly', l.monthly::text, 'first_on', l.first_on, 'visits', l.visits, 'agreed_at', l.agreed_at, 'look_again_on', l.look_again_on, 'ended_at', l.ended_at)), '[]')
@@ -56,7 +56,7 @@ FROM patients p JOIN patient_balances b USING (patient_id) WHERE """
 SOMEBODY = """(b.balance > 0 OR p.patient_id IN (SELECT kept FROM chart_joins WHERE undone_at IS NULL)
               OR (SELECT t.amount > 0 AND (EXISTS (SELECT 1 FROM encounters e JOIN billing_claims c USING (encounter_id) WHERE e.patient_id = p.patient_id AND greatest(c.created_at, c.posted_at, c.closed_at) > t.printed_at)
                     OR EXISTS (SELECT 1 FROM encounters e JOIN second_claims z USING (encounter_id) WHERE e.patient_id = p.patient_id AND greatest(z.created_at, z.posted_at, z.closed_at, z.superseded_at) > t.printed_at)
-                    OR EXISTS (SELECT 1 FROM patient_payments w WHERE w.patient_id = p.patient_id AND w.method = 'writeoff' AND w.taken_at > t.printed_at) OR t.amount > (SELECT coalesce(sum(y.amount), 0) FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at > t.printed_at
+                    OR EXISTS (SELECT 1 FROM patient_payments w WHERE w.patient_id = p.patient_id AND w.method = 'writeoff' AND w.taken_at > t.printed_at) OR t.amount > (SELECT coalesce(sum(y.amount), 0) FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.for_order IS NULL AND y.taken_at > t.printed_at
                                                                            AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)))
                   FROM patient_statements t WHERE t.patient_id = p.patient_id ORDER BY t.printed_at DESC LIMIT 1))
               ORDER BY lower(p.last_name), lower(p.first_name), p.patient_id"""
@@ -296,7 +296,7 @@ def print_one(patient_id: UUID, body: One, conn=conn_for):
 @app.get("/payments/{payment_id}/receipt", dependencies=[Depends(auth.require_role(*DESK))])
 def receipt(payment_id: UUID, conn=conn_for):
     """For money that came in or was given back; the same receipt again at any time. One that was taken back says so."""
-    y = conn.execute("SELECT y.payment_id, y.kind, y.amount, y.method, y.taken_at::date AS day, u.full_name AS taken_by, concat_ws(' ', p.first_name, p.last_name) AS patient, "
+    y = conn.execute("SELECT y.payment_id, y.kind, y.amount, y.method, y.taken_at::date AS day, u.full_name AS taken_by, concat_ws(' ', p.first_name, p.last_name) AS patient, (SELECT o.number FROM glasses_orders o WHERE o.order_id = y.for_order) AS order_number, "
                      "(SELECT v.taken_at::date FROM patient_payments v WHERE v.voids = y.payment_id) AS taken_back FROM patient_payments y JOIN users u ON u.user_id = y.taken_by JOIN patients p USING (patient_id) "
                      "WHERE payment_id = %s AND kind IN ('payment', 'refund')", (payment_id,)).fetchall()
     if not y:

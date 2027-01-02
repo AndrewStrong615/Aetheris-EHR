@@ -4,9 +4,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errText, qs } from "@/lib/api";
 import { findFrames, stopped, type Frame, type OfPatient, type Pair } from "@/lib/glassesShop";
+import type { PriceList } from "@/lib/glassesMoney";
 import { askBeforeLeaving } from "@/lib/keys";
 import { useReturn } from "@/lib/useReturn";
 import { Loading, Msg, Shell } from "@/components/Shell";
+import { GlassesReceipt } from "@/components/GlassesMoney";
 import { LabSheet, OrderForm, PairRow } from "@/components/GlassesShop";
 import { Arrow, Choices, nameOf, onRow, Word } from "@/components/list/Rows";
 import { usd, usePaper } from "@/components/Paper";
@@ -16,12 +18,12 @@ import { TryAgain } from "@/components/TryAgain";
 
 const STILL = 700;   // ms: after the list has moved a press was meant for the row that stood there before
 type M = { text: string; cls: string } | null;
-type Shop = { on: boolean; clinic: any; today: string; open: Pair[]; done: Pair[] };
+type Shop = { on: boolean; clinic: any; prices: PriceList; today: string; open: Pair[]; done: Pair[] };
 export default function Page() { return <Shell crumb={<b>Glasses shop</b>}><Room /></Shell>; }
 
 function Room() {
   const [tab, setTab] = useState<"orders" | "frames">(qs("show") === "frames" ? "frames" : "orders"), [d, setD] = useState<Shop | null>(null), [frames, setFrames] = useState<Frame[] | null>(null), [lost, setLost] = useState(""), [msg, setMsg] = useState<M>(null);
-  const [adding, setAdding] = useState<"" | "find" | "frames">(""), [form, setForm] = useState<{ pid: string; of: OfPatient; instead: Pair | null; n: number } | null>(null), [open, setOpen] = useState(qs("order")), { print, paper } = usePaper();
+  const [adding, setAdding] = useState<"" | "find" | "frames">(""), [form, setForm] = useState<{ pid: string; of: OfPatient; instead: Pair | null; n: number } | null>(null), [open, setOpen] = useState(qs("order")), [fresh, setFresh] = useState(""), { print, paper } = usePaper();
   const turn = useRef(0);
   const load = () => { const n = ++turn.current; return Promise.all([api("/glasses-shop" + (/^[\w-]{1,40}$/.test(qs("order")) ? `?order=${qs("order")}` : "")), api("/frames")]).then(([x, f]) => { if (n !== turn.current) return;      // the answer to an older question never replaces a newer one
     setD(x); setFrames(f); setLost(""); }).catch((x) => { if (n === turn.current) setLost(errText(x)); }); };
@@ -54,7 +56,8 @@ function Room() {
   const held = () => { if (Date.now() - moved.current > STILL) return false; setMsg({ text: "The list has just changed. Please look again and press once more.", cls: "warn" }); return true; };
   useReturn(() => void load());
   if (d && !d.on) return <><div className="ph"><h1>Glasses shop</h1></div><p className="muted">The glasses shop is switched off. An administrator switches it on in Settings.</p></>;
-  const row = (o: Pair) => <PairRow key={o.order_id} o={o} today={d!.today} open={open === o.order_id} here={qs("order") === o.order_id} flip={() => setOpen(open === o.order_id ? "" : o.order_id)} done={said} held={held} print={(x) => void reprint(x)} anew={(x) => { if (!held()) void begin(x.patient_id, x); }} />;
+  const priceOf = (o: Pair) => frames?.find((f) => f.frame_id === o.frame_id)?.price;
+  const row = (o: Pair) => <PairRow key={o.order_id} o={o} today={d!.today} open={open === o.order_id} here={(fresh || qs("order")) === o.order_id} listed={{ ...d!.prices, ...(priceOf(o) != null && { frame: priceOf(o)! }) }} receipt={(x) => print(<GlassesReceipt o={x} clinic={d!.clinic} today={d!.today} />)} flip={() => setOpen(open === o.order_id ? "" : o.order_id)} done={said} held={held} print={(x) => void reprint(x)} anew={(x) => { if (!held()) void begin(x.patient_id, x); }} />;
   const rank = (o: Pair) => (o.todo?.hot ? 0 : o.todo ? 1 : o.state === "lab" ? 3 : 2), all = [...(d?.open ?? [])].sort((a, b) => rank(a) - rank(b) || a.due.localeCompare(b.due) || a.number - b.number), needs = all.filter((o) => o.todo), rest = all.filter((o) => !o.todo);
   return <>
     <div className="ph"><div><h1>Glasses shop</h1><div className="sub">{d && frames && (tab === "orders" ? `${all.length} open ${all.length === 1 ? "order" : "orders"}` : `${frames.reduce((n, f) => n + Math.max(0, f.left), 0)} frames on the shelf`)}</div></div>
@@ -64,7 +67,7 @@ function Room() {
     <TryAgain what={d ? "The list below may be out of date." : "The glasses shop could not be loaded."} err={lost} again={load} />
     {adding === "find" && <div className="card" data-testid="whose-glasses"><PatientPicker find action="Order glasses" onPick={(p) => begin(p.patient_id)} /><Word act={{ label: "Close", run: () => setAdding("") }} /></div>}
     {form && frames && d && <OrderForm key={form.n} of={form.of} instead={form.instead} frames={frames} today={d.today} close={() => { setForm(null); if (qs("for")) history.replaceState(null, "", location.pathname); }} stale={refresh}
-      done={async (o) => { setForm(null); sheet(o); history.replaceState(null, "", location.pathname); await said(`Order ${o.number} for ${nameOf(o)} is saved. Nothing was sent: give the printed sheet and the frame to the lab.`); }} />}
+      done={async (o) => { setForm(null); sheet(o); history.replaceState(null, "", location.pathname); await said(`Order ${o.number} for ${nameOf(o)} is saved. Nothing was sent: give the printed sheet and the frame to the lab.`); if (o.money.left) { setOpen(o.order_id); setFresh(o.order_id); } /* the patient stands there: what they pay is the next thing */ }} />}
     {!d && !lost && <Loading />}
     {d && tab === "orders" && <div className="qlist one pairs">
       {!all.length && !form && <p className="muted">No open orders. “New order” turns a patient’s signed glasses prescription into a printed sheet for the lab. From then on the pair stands here until it is picked up.</p>}
