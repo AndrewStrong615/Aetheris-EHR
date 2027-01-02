@@ -150,6 +150,8 @@ def full(env, h):
         o.execute("INSERT INTO cost_estimates (clinic_id, patient_id, total, content, given_by) SELECT p.clinic_id, patient_id, 12, '{}', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'biller' LIMIT 1", (pid,))
         o.execute("INSERT INTO payment_plans (clinic_id, patient_id, total, monthly, first_on, visits, agreed_by, ended_at, ended_by, end_reason) SELECT clinic_id, patient_id, 12, 4, current_date, array[encounter_id], provider_id, now(), provider_id, 'paid at once' FROM encounters WHERE encounter_id = %s", (eid,))
         o.execute("INSERT INTO patient_statements (clinic_id, patient_id, amount, content, printed_by) SELECT p.clinic_id, patient_id, 12, '{}', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'biller' LIMIT 1", (pid,))
+    with psycopg.connect(env["owner"]) as o:                      # a reminder by text: test_reminders.py
+        o.execute("INSERT INTO patient_texts (clinic_id, patient_id, way, phone, body, state, appointment_id, starts_at, named, words, step) SELECT clinic_id, patient_id, 'out', '2145550123', 'x', 'sent', appointment_id, starts_at, ARRAY[appointment_id], 'x', 1 FROM appointments WHERE patient_id = %s LIMIT 1", (pid,))
     done = owner_rows(env, "SELECT recall_id FROM recalls WHERE patient_id = %s", pid)[0]["recall_id"]
     assert c.post(f"/recalls/{done}/close", headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 200
     with psycopg.connect(env["owner"]) as o:                      # what only the recording feature, which is switched off, would write

@@ -1,0 +1,19 @@
+{
+  "yes": ["yes", "y", "yes yes", "yep", "yup", "yeah", "ya", "sure", "yes sure", "ok", "okay", "k", "yes ok", "ok yes", "confirm", "confirmed", "confirming", "i confirm", "yes confirm", "yes confirmed", "yes i confirm", "coming", "yes coming", "i am coming", "im coming", "yes i am coming", "yes im coming", "i will", "yes i will", "will be there", "yes will be there", "i will be there", "ill be there", "yes i will be there", "yes ill be there", "we will be there", "well be there", "yes we will be there", "yes well be there", "see you then", "yes see you then", "si", "👍", "yes 👍", "ok 👍", "👌"],
+  "no": ["no", "n", "nope", "no sorry", "sorry no", "cancel", "cancel it", "cancel please", "please cancel", "please cancel it", "no please cancel", "no cancel it", "yes cancel", "cancel my appointment", "cancel my visit", "cancel appointment", "cancel visit", "please cancel my appointment", "please cancel my visit", "no cancel my appointment", "i want to cancel", "i need to cancel", "i would like to cancel", "id like to cancel", "i cannot come", "i cant come", "cannot come", "cant come", "no i cannot come", "no i cant come", "no cannot come", "no cant come", "i cannot make it", "i cant make it", "cannot make it", "cant make it", "no i cannot make it", "no i cant make it", "no cant make it", "sorry i cant make it", "sorry i cannot make it", "sorry cant make it", "i am not coming", "im not coming", "not coming", "no im not coming", "i wont be there", "i will not be there", "wont be there", "i wont be coming"],
+  "stop": ["stop", "stop all", "stopall", "stop please", "please stop", "unsubscribe", "end", "quit", "opt out", "optout", "revoke", "stop texting", "stop texting me", "please stop texting me", "stop texts", "stop these texts", "stop sending me texts", "no more texts", "no texts", "do not text me", "dont text me", "please do not text me", "please dont text me", "remove me"],
+  "start": ["start", "unstop", "start texts"],
+  "wrong": ["wrong number", "wrong person", "you have the wrong number", "you have the wrong person", "sorry wrong number", "this is the wrong number", "sorry you have the wrong number", "wrong number sorry"],
+  "thanks": ["thanks", "thank you", "thx", "ty", "thank you so much", "thanks so much", "great thanks", "great thank you", "ok thanks", "ok thank you", "okay thanks", "okay thank you", "great", "perfect", "see you"],
+  "polite": ["thank you", "thanks", "thx", "ty", "please"],
+  "heard": ["ok", "okay", "k", "yes ok", "ok yes", "sure", "👍", "ok 👍", "👌"],
+  "texts": {
+    "reminder": "{clinic}: {first}, your visit is {when}. Please reply YES if you are coming or NO if you cannot come. Questions: call {phone}. Reply STOP for no more texts.",
+    "yes": "Thank you, {first}. We expect you {when}.",
+    "no": "{first}, your visit {when} is cancelled. We will call you to find a new time, or call us: {phone}.",
+    "other": "Thank you. Somebody reads this when the clinic is open and will call you. If something is wrong with your eye, do not wait for us: call {phone} now. Emergency: 911.",
+    "stop": "{clinic}: you will get no more texts from us. Questions: call {phone}.",
+    "start": "{clinic}: you will get texts before your visits again.",
+    "wrong": "Sorry about that. We will not text this number again."
+  }
+}

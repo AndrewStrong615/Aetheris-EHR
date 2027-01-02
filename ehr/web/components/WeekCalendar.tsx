@@ -75,8 +75,8 @@ export function WeekCalendar({ date, setDate, doctor, providers, hours, rev, pic
             return <button key={a.appointment_id} type="button" className={"wkb" + (high < 30 ? " one" : "") + (done || (d < today && a.status !== "checked-in") ? " over" : "") + (a.status === "checked-in" && !done ? " in" : "") + (picked?.id === a.appointment_id ? " moving" : "")} data-testid="week-booking" data-id={a.appointment_id}
               style={{ top: y(from), height: high, left: `calc(${(lane / lanes) * 100}% + 3px)`, width: `calc(${100 / lanes}% - 6px)` }} draggable={may} title={`${clock(a.starts_at)} ${a.first_name} ${a.last_name}, ${aboutOf(a)}${several ? `, ${a.provider}` : ""}`}
               onDragStart={(ev) => { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", ""); setDrag({ a, by: (ev.clientY - ev.currentTarget.getBoundingClientRect().top) / PX }); }} onDragEnd={() => { setDrag(null); setGhost(null); }}
-              onClick={() => onOpen(a)} aria-label={`${clock(a.starts_at)}, ${a.first_name} ${a.last_name}, ${aboutOf(a)}${several ? `, with ${a.provider}` : ""}${a.status === "checked-in" ? done ? ", seen" : ", here" : ""}`}>
-              <b>{a.last_name}</b> <span>{aboutOf(a)}</span>{several && lanes === 1 && <span className="dr"> · {a.provider}</span>}</button>; })}
+              onClick={() => onOpen(a)} aria-label={`${clock(a.starts_at)}, ${a.first_name} ${a.last_name}, ${aboutOf(a)}${several ? `, with ${a.provider}` : ""}${a.status === "checked-in" ? done ? ", seen" : ", here" : a.confirmed_at && a.status === "scheduled" ? ", confirmed" : ""}`}>
+              <b>{a.last_name}</b>{a.confirmed_at && a.status === "scheduled" && <i className="yes" aria-hidden="true"> ✓</i>} <span>{aboutOf(a)}</span>{several && lanes === 1 && <span className="dr"> · {a.provider}</span>}</button>; })}
           {off[d] > 0 && d === date && <span className="wkoff">{off[d]} cancelled or missed</span>}
         </div>; })}
     </div>

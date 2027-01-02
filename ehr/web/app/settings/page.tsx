@@ -23,6 +23,7 @@ function Lines() {
   if (role() !== "admin") return <p className="muted">An administrator sets these.</p>;
   return <div className="card slip settings">
     {!DEMO && <><ClinicDetails /><ClinicHours /></>}
+    <Reminders />
     <OnTablet />
     <ConsentForms />
     <Prices />
@@ -30,6 +31,19 @@ function Lines() {
     <Setting id="stock" name="Drug stock" says="Injection drugs: which lots are there, until when, and who got them." href="/stock" />
     {!DEMO && <><People /><Setting id="bring" name="Patients from an old system" says="Brings patients, bookings and chart lists over from files, once, when the clinic starts." href="/bring" /></>}
   </div>;
+}
+
+// texts before a visit (app/reminders): on or off. Only a test sender exists
+function Reminders() {
+  const [r, setR] = useState<{ on: boolean; possible: boolean; phone: boolean; example: string } | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/reminders").then((x) => { setR(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const set = async (on: boolean) => { if (busy || on === r?.on) return; setBusy(true); setM(null); try { setR(await api("/clinic/reminders", { method: "PUT", body: { on } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <Setting id="reminders" name="Visit reminders by text" says={r === null ? null : r.on ? "On, test only: no real message leaves this system." : "Off"} lost={lost} again={load}>
+    <span className="tray" role="group" aria-label="Visit reminders by text">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={r?.on === x} disabled={busy || r === null} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
+    {r && <p className="texts"><span className="out">{r.example}</span></p>}
+    <p className="muted sm">Three days before a visit, and once more the day before if nobody answered, between 9 AM and 7 PM. YES confirms the booking. NO cancels it, and the time is offered to whoever waits. Any other answer comes to the front desk. Patients have to agree to texts first.</p>
+  </Setting>;
 }
 
 // patients check in on the clinic's tablet (app/tablet): on or off, and how

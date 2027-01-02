@@ -131,7 +131,7 @@ _AT_VISIT = ("(EXISTS (SELECT 1 FROM encounters e WHERE e.encounter_id = a.encou
              "AND NOT EXISTS (SELECT 1 FROM call_answers x WHERE x.call_id = c.call_id AND x.answer = 'again' AND x.answered_at > e.created_at)))")
 _WAITS = f"(w.answer IS NULL OR w.answer IN ('callback', 'again')) AND NOT {_AT_VISIT}"
 _ROWS = (f"SELECT c.*, w.*, a.starts_at, a.status AS booking, p.first_name, p.last_name, p.dob, coalesce(c.phone, p.phone) AS call_back, p.language, p.needs_interpreter, "
-         f"t.full_name AS taken_by_name, {_DOCTOR} AS doctor_id, "
+         f"coalesce(t.full_name, 'the patient, by text message') AS taken_by_name, {_DOCTOR} AS doctor_id, "
          # what comes after somebody on the phone: the patient has come in since, or is booked for today with these words
          f"{_CAME.format(p='c.patient_id', answered='coalesce(w.answered_at, c.taken_at)', taken='coalesce(w.answered_at, c.taken_at)')} AS came, {_AT_VISIT} AS at_visit, coalesce(a.status = 'scheduled' AND a.starts_at::date = current_date, false) AS coming, "
          "(SELECT min(k.created_at) FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.role <> 'provider' AND k.status = 'open' AND k.news IS NULL AND (k.urgent OR w.answer = 'week') AND coalesce(k.due_on, current_date) <= current_date "
@@ -140,7 +140,7 @@ _ROWS = (f"SELECT c.*, w.*, a.starts_at, a.status AS booking, p.first_name, p.la
          "AND NOT EXISTS (SELECT 1 FROM appointments n WHERE n.patient_id = c.patient_id AND n.created_at > w.answered_at AND n.status IN ('scheduled', 'checked-in') AND (w.answer = 'week' OR n.starts_at::date <= current_date))) AS not_told, "
          "EXISTS (SELECT 1 FROM call_answers x WHERE x.call_id = c.call_id AND x.answer = 'today') AS same_day, "
          "(SELECT string_agg(k.resolution, ' ' ORDER BY k.done_at) FROM tasks k WHERE k.call_id = c.call_id AND k.kind = 'call' AND k.status = 'done') AS desk_said "
-         f"FROM patient_calls c JOIN patients p USING (patient_id, clinic_id) JOIN users t ON t.user_id = c.taken_by LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} ")
+         f"FROM patient_calls c JOIN patients p USING (patient_id, clinic_id) LEFT JOIN users t ON t.user_id = c.taken_by LEFT JOIN appointments a ON a.appointment_id = c.appointment_id {_NEWEST} ")
 
 
 def _public(r: dict, now: dt.datetime) -> dict:
