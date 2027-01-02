@@ -2933,6 +2933,7 @@ from . import additions  # noqa: E402,F401   # Words said after the note was mad
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import approvals as approvals_mod  # noqa: E402   # Insurer approvals that run out (migration 064): /approvals, /patients/{id}/approvals
 from . import stock, stock_routes  # noqa: E402,F401   # The stock of injection drugs (migration 072): /stock, /encounters/{id}/draws, /treatments/{id}/box
+from . import glasses_shop_routes  # noqa: E402,F401   # The clinic's own glasses shop: orders and frames (migration 085): /glasses-shop, /patients/{id}/glasses, /frames
 from . import ask_insurer  # noqa: E402   # Asking the insurer for an approval electronically (migration 068): POST /patients/{id}/approvals/ask, /papers/{id}/send
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims

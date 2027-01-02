@@ -98,7 +98,7 @@ _stand_ins()
 
 from pydantic import TypeAdapter, ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, hours, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, online_booking, own_plan_routes as own_plans, papers, payment_plans, physician_drafts, portal_messages, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_day_routes, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, glasses_shop, glasses_shop_routes, hours, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, online_booking, own_plan_routes as own_plans, papers, payment_plans, physician_drafts, portal_messages, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_day_routes, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
 
 # ---------- a patient books for themselves (online_booking.py): the rules over the facts that lib/demo_online.ts gathers ----------
 
@@ -890,6 +890,20 @@ def _estimate(conn, e, body, user):
     return {"page": page, "choices": [{"code": c, "words": names[c], "price": str(p)} for c, p in sorted(prices.items()) if names[c]]}
 
 
+def _glasses_shop(conn, e, b, user):
+    """The glasses shop (glasses_shop_routes.py): what is unusual about an order, and whether the lenses that came are the ones that were ordered. The rest is lib/demo_glasses.ts."""
+    if b["do"] == "came":
+        return glasses_shop_routes._arrived({"use": b["use"]}, b, glasses_shop_routes.Step(**b["body"]))
+    body, today = glasses_shop_routes.Order(**b["body"]), db.today(conn)
+    if wrong := glasses_shop.impossible(b["od"], b["os"], body.use):
+        raise HTTPException(422, wrong)
+    glasses_shop_routes._due(conn, body.due)
+    lines = glasses_shop.look_again(b["od"], b["os"], body, glasses_shop_routes._age(b["dob"] and dt.date.fromisoformat(str(b["dob"])), today), b["left"], b["others"])
+    if [x for x in lines if x not in body.looked]:
+        raise HTTPException(409, {"code": "look", "message": "Please read this again before it is ordered.", "lines": lines})
+    return {}
+
+
 def _plans(conn, e, body, user):
     """How the payment plans stand (payment_plans.stand), patient by patient; with `agree`, whether this one may be agreed on."""
     today = conn.v["today"]
@@ -1034,6 +1048,7 @@ CALLS = {
     "codes": (dict, _codes),
     "estimate": (dict, _estimate),      # what a visit will cost, and a balance that is paid in parts
     "payment-plans": (dict, _plans),
+    "glasses-shop": (dict, _glasses_shop),
     "glasses": (main.FindingsPut, lambda conn, e, b, u: b.model_dump(exclude_unset=True)),      # as the server writes them, or refuses them
     "diagnosis-codes": (diagnosis_search.Ask, lambda conn, e, b, u: diagnosis_search.diagnosis_codes(b)),
     "billing-codes": (dict, lambda conn, e, b, u: diagnosis_search.billing_codes()),

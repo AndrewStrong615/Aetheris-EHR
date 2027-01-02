@@ -27,6 +27,7 @@ import { useApprovals } from "@/components/list/useApprovals";
 import { usePlans } from "@/components/list/usePlans";
 import { usePictures } from "@/components/list/usePictures";
 import { useSurgery } from "@/components/list/useSurgery";
+import { useGlasses } from "@/components/list/useGlasses";
 import { useStock } from "@/components/list/useStock";
 import { useSooner } from "@/components/list/useSooner";
 import { useTexts } from "@/components/list/useTexts";
@@ -50,7 +51,7 @@ function List() {
 
   const ups = useFollowUps(desk), tasks = useTasks(me), visits = useVisits(clinical, me);
   const book = useDay(day, desk, () => { void ups.load(); });
-  const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), sooner = useSooner(desk, { again: book.got, busy: book.adding, onGiven: () => { void book.load(); void ups.load(); } }), doubles = useDoubles(mayJoin()), approvals = useApprovals(desk || me === "biller"), plans = usePlans(desk || me === "biller"), pictures = usePictures(me), stock = useStock(tech || me === "admin"), surgery = useSurgery(doctor || desk || tech, () => { void ups.load(); }), texts = useTexts(desk, { busy: book.adding, again: () => { void ups.load(); void book.load(); }, move: book.move }), agent = useDesk(desk, () => { void ups.load(); void book.load(); }, texts.told);
+  const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), sooner = useSooner(desk, { again: book.got, busy: book.adding, onGiven: () => { void book.load(); void ups.load(); } }), doubles = useDoubles(mayJoin()), approvals = useApprovals(desk || me === "biller"), plans = usePlans(desk || me === "biller"), pictures = usePictures(me), stock = useStock(tech || me === "admin"), pairs = useGlasses(desk || tech), surgery = useSurgery(doctor || desk || tech, () => { void ups.load(); }), texts = useTexts(desk, { busy: book.adding, again: () => { void ups.load(); void book.load(); }, move: book.move }), agent = useDesk(desk, () => { void ups.load(); void book.load(); }, texts.told);
   const written = useMessages(desk || me === "biller");
   const faxes = useFaxes(desk, (id) => void ups.book(id), () => { void tasks.load(); });
   const waiting = useWaitingCalls(!DEMO && (desk || tech)), calls = useDoctorCalls({ on: !DEMO && doctor, answered: tasks.load });
@@ -68,7 +69,7 @@ function List() {
   const shownToo = new Set(book.items.map((x) => `visit ${(x.p as any).encounter_id}`));
   // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
   const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || !shownToo.has(x.key) && (book.isToday || x.group !== "done"));
-  const sources = [visits, tasks, book, ups, toMove, sooner, doubles, approvals, plans, agent, pictures, stock, surgery, faxes, texts, written], all = [...seen, ...phone, ...book.items, ...toMove.items, ...sooner.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...plans.items, ...agent.items, ...pictures.items, ...stock.items, ...surgery.items, ...faxes.items, ...texts.items, ...written.items];
+  const sources = [visits, tasks, book, ups, toMove, sooner, doubles, approvals, plans, agent, pictures, stock, pairs, surgery, faxes, texts, written], all = [...seen, ...phone, ...book.items, ...toMove.items, ...sooner.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...plans.items, ...agent.items, ...pictures.items, ...stock.items, ...pairs.items, ...surgery.items, ...faxes.items, ...texts.items, ...written.items];
   const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
@@ -78,11 +79,12 @@ function List() {
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
   const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${faxes.turn} ${day}`, [shown, show] = useState(0);
-  const last = useRef<{ view: string; rows: Row<Item>[] } | null>(null), was = last.current, here = `${view} ${shown}`;
+  const last = useRef<{ view: string; rows: Row<Item>[]; lost: boolean } | null>(null), was = last.current, here = `${view} ${shown}`;
   let rows: Row<Item>[], fresh: Item[] = [];
-  if (busy && come.current && was?.view === here) ({ rows, fresh } = hold(was.rows, all, (a, b) => ({ ...b, next: a.next })));
+  // what did not load at first and is here now, after "Try again", was asked for: it is shown, not announced
+  if (busy && come.current && was?.view === here && !(was.lost && !lost)) ({ rows, fresh } = hold(was.rows, all, (a, b) => ({ ...b, next: a.next })));
   else rows = arrange(all);
-  if (come.current) last.current = { view: here, rows };
+  if (come.current) last.current = { view: here, rows, lost };
   const hot = fresh.find((x) => x.group === "first" && x.p?.last_name);
 
   // ---------- a press right after something moved was meant for what stood there before
@@ -135,7 +137,7 @@ function List() {
     <div className="listhead">
       {err && <p className="bad" role="alert">{err}</p>}
       {over1 && <p className="warn" role="status" data-testid="at-gone">What you came for does not stand on this list now: it is finished, or it stands elsewhere, on the patient’s visit for example.</p>}
-      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{sooner.head}{doubles.head}{approvals.head}{plans.head}{pictures.head}{faxes.head}{stock.head}{surgery.head}{texts.head}{written.head}{agent.head}
+      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{sooner.head}{doubles.head}{approvals.head}{plans.head}{pictures.head}{faxes.head}{stock.head}{pairs.head}{surgery.head}{texts.head}{written.head}{agent.head}
     </div>
     {book.head}
     {day && book.weekly}{day && sooner.fold}
@@ -155,6 +157,7 @@ function List() {
     {come.current && agent.line}
     {come.current && pictures.foot}
     {come.current && stock.foot}
+    {come.current && pairs.foot}
     {come.current && faxes.foot}
     <p className="wlfoot">{next && <span className="kh"><kbd>N</kbd> opens the next patient</span>}
       {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><button className="link" onClick={() => alert(LEFT_OUT)}>What the demo leaves out…</button><DemoReset className="link" /></>}</p>

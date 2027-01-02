@@ -46,6 +46,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (clinical) add(await g('/arrivals').then((all) => all.waiting.map((a) => ({ ...a, patient_id: a.likely?.length === 1 ? a.likely[0].patient_id : '+' + a.id }))), 'pictures that wait for somebody', (x) => ['picture', x.machine]);
     if (role === 'technician') add(await g('/missing-tests'), 'tests to ask about', (x) => ['Tests to ask the doctor about', ...x.tests.map((t) => t.text)]);
     if (['technician', 'admin'].includes(role)) { const o = await g('/stock/open'); add(o.unused, 'a dose taken out and not in the signed note', (x) => [x.drug, 'What became of it?']); add(o.boxes, 'an injection whose box nobody named', (x) => [x.drug, 'which box was used?']); }
+    if (['frontdesk', 'technician', 'admin'].includes(role)) add((await g('/glasses-shop/open')).rows, 'glasses somebody has to do something about', (x) => [`Glasses, order ${x.number}:`, x.todo.says]);
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
     if (['frontdesk', 'biller', 'admin'].includes(role)) { add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]); add(await g('/payment-plans/late'), 'a payment of a plan that did not come', () => ['A payment did not come']); }
     if (['frontdesk', 'admin', 'provider'].includes(role)) { const o = await g('/surgeries/open'), me = role === 'provider';

@@ -75,7 +75,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const plan = {
     provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, `/lens?id=${anna}`, '/surgery', `/surgery?id=${anna}`, day],
     technician: ['/patients', '/stock', `/intake?id=${open}`, `/patient?id=${anna}`, `/lens?id=${anna}&check=1`],
-    frontdesk: ['/patients', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/estimate?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
+    frontdesk: ['/patients', '/glasses', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/estimate?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/patients'],
     admin: ['/patients', '/balances', '/claims', '/staff', '/settings', '/bring', '/reports', '/reports/quality', `/patient?id=${anna}`],
   };
