@@ -589,7 +589,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const id = method === "GET" ? q.get("visit") : body.visit, e = id ? enc(id) : visitHere(db, p[1], today()), rows = db.consents!.rows.filter((r) => r.patient_id === p[1]);
     if (method === "GET") return !e && !rows.length ? { on: !db.consents!.off, visit: null, lines: [], code: null, forms: [], interpreter: false, signed: [] } : consent("list", { id }, p[1], e);      // nothing to say: the page does not wait for the server's code
     const r = await consent("ask", { body }, p[1], e), at = enc(e!.encounter_id);
-    if (!liveCode(db, at)) { tabletCode(db, at, true); save(db); }
+    const live = liveCode(db, at);
+    if (!live || (!live.forms_only && !live.answers && !live.key && at.intake_done_at)) { tabletCode(db, at, true); save(db); }      // tablet.for_forms
     return r;
   }
   if (p[0] === "consents") {

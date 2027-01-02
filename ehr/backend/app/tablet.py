@@ -275,8 +275,10 @@ def _live(conn, visit):
 
 
 def for_forms(conn, user, e) -> None:
-    """A consent form waits for this patient: the code they have for the questions shows it too, at the end. Without one (answered already, or the clinic does not ask on the tablet): a code that opens the forms alone."""
-    if not _live(conn, e["encounter_id"]):
+    """A consent form waits for this patient: the code they have for the questions shows it too, at the end. Without one (answered already, or the clinic does not ask on the tablet): a code that opens the forms alone.
+    So does a patient who never began the questions and is past the technician: the doctor wants a signature now, not the questions of the waiting room."""
+    t = _live(conn, e["encounter_id"])
+    if not t or not t["forms_only"] and t["answers"] is None and not t["key_hash"] and e["intake_done_at"]:
         _insert(conn, user, e, forms_only=True)
 
 

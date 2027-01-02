@@ -29,7 +29,7 @@ _NAMES = [("lpi", r"lpi|(?:yag|laser|peripheral)[\s-]+(?:pi\b|iridotom\w+)|irido
 _NAMES = [(form, re.compile(rf"\b(?:{words})", re.I)) for form, words in _NAMES]
 # What somebody types for a cataract operation that is over. Only for treatments that were done: in the reason of a visit "PCIOL" is the lens the patient has.
 _DONE = re.compile(r"\b(?:ce\s?iol|pc\s?iol|cat(?:aract)?s? (?:sx|surg\w*|removed|out)|flacs|femto\w*[\w\s-]*cataract|(?:iol|lens) (?:implant\w*|insert\w*))", re.I)
-_NEEDLE = re.compile(r"\b(?:intra-?vitreal|ivi|eye injection|injection (?:into|in) the eye)\b", re.I)
+_NEEDLE = re.compile(r"\b(?:intra-?vitreal|ivi|eye injection|injection (?:into|in) the eye|injection (?:visit|appointment|day|only)|(?:amd|dme|macular edema|crvo|brvo|retina|monthly) injections?|for (?:an? |the |his |her )?injections?)\b", re.I)
 # What is only talked about, over, or not wanted is not offered. A missed one costs one press under "Another form"; the line is never a question and holds nothing up.
 _NOT_NOW = re.compile(r"\b(?:no|not|never|without|hold|held|on hold|declin\w*|refus\w*|stop\w*|cancel\w*|post[\s-]?op\w*|s\s?/\s?p|status post|after|since|following|follow[\s-]?up|f\s?/\s?u|last|previous\w*|prior|history|hx|had|"
                       r"discuss\w*|consider\w*|consult\w*|eval\w*|if|maybe|possibl\w*|instead|fail\w*|check|wife|husband|spouse|mother|father|mom|dad|sister|brother|son|daughter|friend)\b", re.I)
@@ -174,7 +174,7 @@ def lines(needs, rows, treatments, today: dt.date, visit, mixed: bool = False) -
                 out.append(line(good["form"], good["eye"], "signed", good, "Signed for this kind of medicine only: nobody has written down yet which one is given." if form == "injection?" else "Nobody has written down which eye is treated today." if eye is None and FORMS[form]["sides"] else ""))
                 used.add((good["form"], good["eye"]))
             continue
-        kind = "Nobody has written down which medicine: this form is for Eylea, Vabysmo, Lucentis, Avastin and the like." if form == "injection?" else ""
+        kind = "Which medicine is not written down yet." if form == "injection?" else ""
         out.append(line(form, eye, "missing", None, "Two people may share this chart: a signed form on it may be the other one's." if mixed and good else next((w for w in why.values() if w), kind)))
     for r in here:                                       # signed today, whatever was named
         if not mixed and not r.get("others_name") and r["signed_on"] and not r["ended_at"] and (r["form"], r["eye"]) not in used and r["form"] != "general":

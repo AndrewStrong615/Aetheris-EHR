@@ -113,10 +113,10 @@ def test_an_injection_form_from_the_reason_to_the_signature(env, h):
 
 
 def test_what_is_only_talked_about_is_not_offered():
-    for text in ("Hold Eylea", "s/p SLT OD", "after cataract surgery right eye", "no injection today", "follow-up after PRP", "declined YAG", "discuss cataract surgery", "3+ injection OD", "pressure check", "cataract evaluation", "stop Eylea", "last Avastin 4 weeks ago"):
+    for text in ("Hold Eylea", "s/p SLT OD", "after cataract surgery right eye", "no injection today", "follow-up after PRP", "declined YAG", "discuss cataract surgery", "3+ injection OD", "conjunctival injection OS", "redness and injection right eye", "pressure check", "cataract evaluation", "stop Eylea", "last Avastin 4 weeks ago"):
         assert cf.named(text) == [], text
     for text, form, eye in (("YAG PI right eye", "lpi", "OD"), ("YAG capsulotomy OS", "yag", "OS"), ("YAG OD", "yag", "OD"), ("SLT both eyes", "slt", "OU"), ("PRP left eye", "retina_laser", "OS"), ("Focal laser OD", "retina_laser", "OD"),
-                            ("Cataract surgery", "cataract", None), ("phaco OD", "cataract", "OD"), ("Laser iridotomy, left eye", "lpi", "OS"), ("Intravitreal injection OD", "injection?", "OD"), ("Avastin OD", "injection", "OD"),
+                            ("Cataract surgery", "cataract", None), ("phaco OD", "cataract", "OD"), ("Laser iridotomy, left eye", "lpi", "OS"), ("Intravitreal injection OD", "injection?", "OD"), ("Avastin OD", "injection", "OD"), ("wet AMD injection visit OD", "injection?", "OD"), ("Here for injection, left eye", "injection?", "OS"),
                             ("Syfovre OU", "injection_ga", "OU"), ("Iluvien OS", "injection_steroid", "OS"), ("YAG laser iridotomy OD", "lpi", "OD")):
         assert cf.named(text) == [{"form": form, "eye": eye}], text
     assert cf.named("YAG capsulotomy", "OS") == [{"form": "yag", "eye": "OS"}]
@@ -304,7 +304,7 @@ def test_no_medicine_written_down_is_never_simply_signed():
     row = {"consent_id": 1, "encounter_id": "a", "form": "injection_steroid", "eye": "OS", "title": "Steroid", "signed_on": day, "ended_at": None, "ended_kind": None, "question_at": None}
     [x] = cf.lines([{"form": "injection?", "eye": "OS"}], [row], [], day, "b")
     assert x["state"] == "signed" and "this kind of medicine only" in x["note"] and cf.unsigned([x])
-    assert cf.lines([{"form": "injection?", "eye": "OS"}], [], [], day, "b")[0]["note"].startswith("Nobody has written down which medicine")
+    assert cf.lines([{"form": "injection?", "eye": "OS"}], [], [], day, "b")[0]["note"]== "Which medicine is not written down yet."
 
 
 def test_an_operation_with_any_name_uses_the_form_up():
@@ -340,6 +340,23 @@ def test_an_interpreter_is_not_forgotten_by_the_second_code(env, h):
     now = look(env, h, v)
     k = opened(env, {**v, "code": now["code"]})
     assert now["interpreter"] and k["forms_only"] and k["interpreter"] and put(env, k["key"], k["forms"][0]).status_code == 422
+
+
+def test_past_the_technician_only_the_form_is_asked_for(env, h):
+    """Nobody began the questions of the waiting room, and the patient sits with the doctor: the next code opens the forms alone. Before that it stays the same code, and begun answers keep theirs."""
+    v, b = come(env, h), come(env, h)
+    ask(env, h, v, "injection", "OD")
+    assert look(env, h, v)["code"] == v["code"]
+    begun = opened(env, b)
+    for x in (v, b):
+        assert env["client"].put(f"/encounters/{x['encounter_id']}/findings", headers=h["technician"], json={"iop_od": 15}).status_code == 200
+        assert env["client"].post(f"/encounters/{x['encounter_id']}/intake-done", headers=h["technician"]).status_code == 200
+    ask(env, h, v, "cataract", "OD")
+    ask(env, h, b, "cataract", "OD")
+    new = look(env, h, v)["code"]
+    k = opened(env, {**v, "code": new})
+    assert new != v["code"] and k["forms_only"] and len(k["forms"]) == 3              # the general one of the check-in is not lost
+    assert look(env, h, b)["code"] == b["code"] and env["client"].put("/tablet/answers", headers=bearer(begun["key"]), json={"reason": "x"}).status_code == 200
 
 
 def test_a_form_of_a_cancelled_or_an_old_visit(env, h):
