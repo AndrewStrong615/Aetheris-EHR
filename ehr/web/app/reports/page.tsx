@@ -65,6 +65,8 @@ export default function Reports() {
           {row("time", "A doctor's time per visit", t?.median_seconds == null ? "–" : `${Math.round(t.median_seconds)} s`, t?.timed ? `${t.timed > 1 ? "Half took less. " : ""}Measured at ${t.timed.toLocaleString("en-US")} of ${some(t.signed, "signed visit")}` : "Not measured in this month",
             t ? <ul className="facts">{fact("Under one minute", pct(t.under_60s, t.timed), "of the visits that were measured: touching and typing, not speaking")}{fact("Notes with a question to answer", pct(t.with_questions, t.signed), "something dictated was not clear or did not fit")}{fact("Claims nobody had to touch", pct(t.untouched, t.claims), "no check held them, and nobody had to approve them")}</ul> : null)}</div></section>
         <section><h2 className="grp">Right now</h2><div className="rows">{number("unbilled")}{number("waiting")}{number("owed")}</div></section>
+        <section><h2 className="grp">The year</h2><div className="rows"><div className="li" data-testid="owner-quality"><span className="n"><b>Medicare quality scores</b></span><span className="big" />
+          <div className="w">Eight eye care measures, worked out from the signed charts</div><span className="a"><a className="word" href={link("/reports/quality")} aria-label="Open Medicare quality scores">Open</a></span></div></div></section>
       </div>
       {DEMO && <p className="muted">Demo: most of these visits, claims and payments were made up for this page alone, so that there is a year to look at, and stand on no other page. Patients whose name is a link are in this demo.</p>}
     </Shell>

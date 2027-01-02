@@ -153,6 +153,8 @@ POLICY = {
     ("GET", "/reports/metrics"): {"admin"},
     ("GET", "/reports/owner"): {"admin"},
     ("GET", "/reports/owner/rows"): {"admin"},
+    ("GET", "/reports/quality"): {"admin"},
+    ("GET", "/reports/quality/rows"): {"admin"},
     ("GET", "/audit"): {"admin"},
     ("GET", "/claims"): {"biller", "admin", "provider"},
     ("GET", "/claims/count"): {"biller", "admin"},
@@ -584,7 +586,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"), ("frontdesk", "/surgeries/open"),
                        ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/payment-plans/late"), ("biller", "/approvals"),
-                       ("biller", "/stock"), ("frontdesk", "/documents"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled")):
+                       ("biller", "/stock"), ("frontdesk", "/documents"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled"), ("admin", "/reports/quality"), ("admin", "/reports/quality/rows?measure=130&group=not")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text

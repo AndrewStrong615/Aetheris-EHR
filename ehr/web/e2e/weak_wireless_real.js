@@ -76,7 +76,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
     technician: ['/patients', '/stock', `/intake?id=${open}`, `/patient?id=${anna}`, `/lens?id=${anna}&check=1`],
     frontdesk: ['/patients', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/estimate?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/patients'],
-    admin: ['/patients', '/balances', '/claims', '/staff', '/settings', '/bring', '/reports', `/patient?id=${anna}`],
+    admin: ['/patients', '/balances', '/claims', '/staff', '/settings', '/bring', '/reports', '/reports/quality', `/patient?id=${anna}`],
   };
   const answers = [['a server fault', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"Internal Server Error"}' })], ['no connection', (r) => r.abort('connectionfailed')],
     ['an answer cut off', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[{"patient_id":"' })], ['an empty answer of a gateway', (r) => r.fulfill({ status: 502, contentType: 'text/html', body: '<html>Bad Gateway</html>' })]];

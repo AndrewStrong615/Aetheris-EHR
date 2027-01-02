@@ -186,6 +186,7 @@ jobs:
             demo_assistant.js    # the visit assistant (pressed and spoken questions)
             demo_workspace.js
             demo_owner.js        # the owner's numbers: every number against its parts and its patients
+            demo_quality.js      # Medicare quality scores: every percentage against its groups and its patients
             demo_estimates.js    # what a visit will cost, and a balance paid in parts
             demo_pictures.js     # the eye pictures: zoom, measure, an earlier one beside it
             demo_fax.js          # papers from outside: a referral becomes a chart and a visit to book
