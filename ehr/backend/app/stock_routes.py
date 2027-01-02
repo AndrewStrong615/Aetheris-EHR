@@ -113,16 +113,32 @@ class Correct(BaseModel):
 @app.post("/stock/{lot_id}/correct")
 def correct(lot_id: UUID, body: Correct, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
     """Something was misread, or the clinic did not pay for it after all. What was given from this lot is looked at again: its claim, whether it was over by then, and whether it is the drug of the note."""
+    shelves = _delivery(conn, lot_id)      # boxes of it that went to another office: the same box was misread, so their row is corrected with this one, or a free sample is billed there
     old = _locked(conn, lot_id)
     product, lot = stock.called(conn, body.product) if body.product and body.product != old["product"] else old["product"], body.lot or old["lot"]
     if not stock.key(lot):
         raise HTTPException(422, "the lot number needs plain letters or digits, as on the box")
-    if stock.key(lot) != old["lot_key"] and old["used"]:
+    if stock.key(lot) != old["lot_key"] and any(_one(conn, x)["used"] for x in shelves):
         raise HTTPException(409, "doses of this lot are on charts already, so its number stays. Set the count to 0 and receive the boxes under the right number")
+    also = [o["office"] for x in shelves if x != lot_id and (o := _correct(conn, x, body, product, lot))]
+    return {**(_correct(conn, lot_id, body, product, lot) or old), "also": sorted(also)}
+
+
+def _delivery(conn, lot_id) -> list:
+    """This lot and those it was sent to or came from, over every office; all locked, always in the same order."""
+    ids = [r["lot_id"] for r in conn.execute("WITH RECURSIVE one AS (SELECT %s::uuid AS lot_id UNION SELECT CASE WHEN c.lot_id = one.lot_id THEN c.other_lot_id ELSE c.lot_id END FROM one JOIN drug_counts c ON c.other_lot_id IS NOT NULL AND one.lot_id IN (c.lot_id, c.other_lot_id)) "
+                                             "SELECT lot_id FROM one ORDER BY lot_id", (lot_id,)).fetchall()]
+    conn.execute("SELECT 1 FROM drug_lots WHERE lot_id = ANY(%s) ORDER BY lot_id FOR UPDATE", (ids,))
+    return ids
+
+
+def _correct(conn, lot_id, body: Correct, product: str, lot: str) -> dict | None:
+    """One shelf of it. None: it stands there that way already."""
+    old = _one(conn, lot_id)
     if (old["expires_on"], old["source"], old["product"], old["lot"]) == (body.expires_on, body.source, product, lot):
-        return old
+        return None
     if conn.execute("SELECT 1 FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s AND lot_id <> %s AND office_id IS NOT DISTINCT FROM %s", (product, stock.key(lot), body.source, lot_id, old["office_id"])).fetchone():
-        raise HTTPException(409, "the same lot stands on the list that way already: set the count of this one to 0 and count them there")
+        raise HTTPException(409, f"the same lot stands on the list that way already{' in ' + old['office'] if old['office'] else ''}: set the count of this one to 0 and count them there")
     conn.execute("UPDATE drug_lots SET expires_on = %s, source = %s, product = %s, lot = %s, lot_key = %s WHERE lot_id = %s", (body.expires_on, body.source, product, lot, stock.key(lot), lot_id))
     new = _one(conn, lot_id)
     for d in conn.execute("SELECT d.draw_id, d.treatment_id, d.encounter_id, d.eye, e.patient_id, e.date_of_service AS done_on, coalesce(t.drug, l.product) AS drug FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) "
@@ -151,6 +167,8 @@ class Send(BaseModel):
 def send(lot_id: UUID, body: Send, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
     """Boxes go to another office: out of the one shelf and into the other in one step. The lot keeps the day it came, its last day and who paid."""
     to = offices.open_now(conn, body.office_id) or offices.gone()
+    # every shelf of this lot is locked first and in one order: two offices may be sending it to each other
+    conn.execute("SELECT 1 FROM drug_lots WHERE (lower(product), lot_key) = (SELECT lower(product), lot_key FROM drug_lots WHERE lot_id = %s) ORDER BY lot_id FOR UPDATE", (lot_id,))
     lot = _locked(conn, lot_id)
     if lot["office_id"] == to["office_id"]:
         raise HTTPException(422, f"lot {lot['lot']} is in {to['name']} already")
@@ -162,7 +180,7 @@ def send(lot_id: UUID, body: Send, user=Depends(auth.require_role(*KEEPERS)), co
     new = conn.execute(f"SELECT lot_id, expires_on FROM drug_lots WHERE {there} FOR UPDATE", (lot["product"], lot["lot_key"], lot["source"], to["office_id"])).fetchone()
     if new["expires_on"] != lot["expires_on"]:
         raise HTTPException(409, f"lot {lot['lot']} ends on {stock.day(new['expires_on'])} in {to['name']} and on {stock.day(lot['expires_on'])} here: look at the box and correct the wrong one first")
-    conn.execute("INSERT INTO drug_counts (lot_id, change, reason) VALUES (%s, %s, %s), (%s, %s, %s)", (lot_id, -body.count, f"Sent to {to['name']}", new["lot_id"], body.count, f"Came from {lot['office']}"))
+    conn.execute("INSERT INTO drug_counts (lot_id, change, reason, other_lot_id) VALUES (%s, %s, %s, %s), (%s, %s, %s, %s)", (lot_id, -body.count, f"Sent to {to['name']}", new["lot_id"], new["lot_id"], body.count, f"Came from {lot['office']}", lot_id))
     return _one(conn, new["lot_id"])
 
 

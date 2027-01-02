@@ -82,10 +82,20 @@ def _clock(t: dt.datetime) -> str:
     return f"{t:%-I:%M %p}"
 
 
-def when(visits: list[dict], today: dt.date | None = None) -> str:
-    """ "tomorrow, Tuesday, Jan 5 at 10:00 AM with Dr. A and at 2:30 PM with Dr. B" (local: the clinic's clock)."""
+def when(visits: list[dict], today: dt.date | None = None, place: str = "office") -> str:
+    """ "tomorrow, Tuesday, Jan 5 at 10:00 AM with Dr. A and at 2:30 PM with Dr. B" (local: the clinic's clock). place: which of the two names of an office (`_PLACE`) is said; none in a clinic with one."""
     day = visits[0]["local"].date()
-    return ("tomorrow, " if today and day == today + dt.timedelta(days=1) else "") + f"{day:%A, %b %-d} " + " and ".join(f"at {_clock(v['local'])} with {v['provider']}" + (f" at {v['office']}" if v.get("office") else "") for v in visits)
+    return ("tomorrow, " if today and day == today + dt.timedelta(days=1) else "") + f"{day:%A, %b %-d} " + " and ".join(f"at {_clock(v['local'])} with {v['provider']}" + (f" at {v[place]}" if v.get(place) else "") for v in visits)
+
+
+def _facts(visits: list[dict]) -> str:
+    """What is kept of a reminder (`words`) and compared later: the office by its name alone, so that a corrected street is no news."""
+    return when(visits, place="at_office")
+
+
+def _true(words: str, visits: list[dict]) -> bool:
+    """Does this reminder still say what is booked? One from before the second office was added named none: then everything was at the first one."""
+    return words == _facts(visits) or all(v["first_office"] for v in visits) and words == when(visits, place="")
 
 
 def text(key: str, clinic: dict, **words) -> str:
@@ -116,8 +126,11 @@ def possible() -> bool:
 
 # ---------- who gets a text
 
+# office: as it is said to the patient (NULL with one office); at_office: its name; first_office: the one that was there before there were several
+_PLACE = (f"{hours.AT} AS office, (SELECT o.name FROM offices o WHERE o.office_id = a.office_id) AS at_office, "
+          "a.office_id IS NULL OR a.office_id = (SELECT o.office_id FROM offices o ORDER BY o.created_at, o.name LIMIT 1) AS first_office")
 _BOOKED = ("SELECT a.appointment_id, a.patient_id, a.starts_at, a.starts_at::timestamp AS local, a.starts_at::date - current_date AS away, a.confirmed_at, a.created_at::date = current_date AS fresh, "
-           f"{hours.AT} AS office, u.full_name AS provider, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
+           f"{_PLACE}, u.full_name AS provider, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
            "WHERE a.status = 'scheduled' AND a.starts_at::date BETWEEN current_date + 1 AND current_date + %(n)s AND (%(p)s::uuid IS NULL OR a.patient_id = %(p)s) ORDER BY a.starts_at, a.appointment_id")
 
 
@@ -136,7 +149,7 @@ def _days(conn, patient_id=None) -> list[dict]:
         a, phone, ids = visits[0], number(visits[0]["phone"]), {v["appointment_id"] for v in visits}
         # what they know: the newest texts about these visits, as long as they say what is true now and went to this number. Moved, moved back, another doctor: they are told again
         told = [t for t in sent if t["patient_id"] == a["patient_id"] and ids & set(t["named"])]
-        had = {t["step"]: t for t in itertools.takewhile(lambda t: (t["words"], t["phone"]) == (when(visits), phone), told)}
+        had = {t["step"]: t for t in itertools.takewhile(lambda t: t["phone"] == phone and _true(t["words"], visits), told)}
         d = {**a, "visits": visits, "phone10": phone, "texted": bool(had), "confirmed": all(v["confirmed_at"] for v in visits), "step": None, "call": None}
         out.append(d)
         if d["confirmed"] or ids & shut or any(p == a["patient_id"] for _, p in unread):      # unread: the front desk has an answer of theirs in front of them
@@ -167,7 +180,7 @@ def _write(conn, patient_id, day: dt.date) -> dict | None:
     if not d or not d["step"] or not c["reminders"]:
         return None
     return conn.execute("INSERT INTO patient_texts (patient_id, way, phone, body, state, appointment_id, starts_at, named, words, step) VALUES (%s, 'out', %s, %s, 'sending', %s, %s, %s, %s, %s) RETURNING text_id, phone, body",
-                        (patient_id, d["phone10"], text("reminder", c, first=d["first_name"], when=when(d["visits"], db.today(conn))), d["appointment_id"], d["starts_at"], [v["appointment_id"] for v in d["visits"]], when(d["visits"]), d["step"])).fetchone()
+                        (patient_id, d["phone10"], text("reminder", c, first=d["first_name"], when=when(d["visits"], db.today(conn))), d["appointment_id"], d["starts_at"], [v["appointment_id"] for v in d["visits"]], _facts(d["visits"]), d["step"])).fetchone()
 
 
 def _send(clinic_id, url, t: dict) -> bool:
@@ -266,12 +279,12 @@ def incoming(conn, phone: str, said: str) -> dict:
         result, why = ("none", None) if kind == "stop" else ("desk", "wrong number: ask for the right one. Nothing more goes to it")
     if not who:      # nobody we know; a real sender needs a list for these
         return {"kind": kind, "result": "unknown", "answer": None}
-    booked = {a["appointment_id"]: a for a in conn.execute("SELECT a.*, a.starts_at::timestamp AS local, u.full_name AS provider, p.first_name, p.phone FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
+    booked = {a["appointment_id"]: a for a in conn.execute(f"SELECT a.*, a.starts_at::timestamp AS local, {_PLACE}, u.full_name AS provider, p.first_name, p.phone FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
                                                            "WHERE a.appointment_id = ANY(%s) ORDER BY a.appointment_id FOR UPDATE OF a", ([x for t in told for x in t["named"]],)).fetchall()}
     shut = hours.unknown(conn)[0].keys()
     of = lambda t: sorted((booked[x] for x in t["named"] if x in booked and booked[x]["patient_id"] == t["patient_id"]), key=lambda a: (a["starts_at"], a["appointment_id"]))      # a chart that was separated took its booking along
     off = lambda t: all(a["status"] == "cancelled" for a in of(t)) and bool(of(t))
-    stands = lambda t: len(of(t)) == len(t["named"]) and when(of(t)) == t["words"] and all(a["status"] == "scheduled" and number(a["phone"]) == phone for a in of(t)) and not shut & set(t["named"])
+    stands = lambda t: len(of(t)) == len(t["named"]) and _true(t["words"], of(t)) and all(a["status"] == "scheduled" and number(a["phone"]) == phone for a in of(t)) and not shut & set(t["named"])
     sure = lambda t: all(a["confirmed_at"] for a in of(t))
     # the visits an answer may be about; a booking that was announced again counts with its newest text only. One that stood beside it and was moved since still counts: nobody has told them its new day yet
     again = lambda i, t: [x for x in t["named"] if any(x in n["named"] for n in told[:i])]      # noqa: E731
@@ -363,7 +376,7 @@ def _written(phone: str) -> str:
 # ---------- what the front desk sees
 
 _ROWS = ("SELECT t.text_id, t.patient_id, t.body AS said, t.at, t.read_as, t.why, t.call_id, t.phone AS from_phone, t.appointment_id, t.starts_at AS told_at, cardinality(t.named) > 1 AS several, "
-         "a.starts_at, a.status, a.provider_id, a.reason, a.visit_type, a.minutes, a.sooner_since, a.sooner_note, a.confirmed_at, a.recall_id, a.starts_at > now() AS ahead, u.full_name AS provider, p.first_name, p.last_name, p.dob, p.phone, p.language, p.needs_interpreter "
+         "a.starts_at, a.status, a.provider_id, a.office_id, a.reason, a.visit_type, a.minutes, a.sooner_since, a.sooner_note, a.confirmed_at, a.recall_id, a.starts_at > now() AS ahead, u.full_name AS provider, p.first_name, p.last_name, p.dob, p.phone, p.language, p.needs_interpreter "
          "FROM patient_texts t JOIN patients p USING (patient_id, clinic_id) LEFT JOIN appointments a ON a.appointment_id = t.appointment_id AND a.patient_id = t.patient_id LEFT JOIN users u ON u.user_id = a.provider_id ")
 
 

@@ -11,6 +11,7 @@ import type { Over } from "./overTime";
 import { givenToday } from "./treatments";
 import type { Usual } from "./usual";
 import { nextUrgent, waitsFirst } from "@/lib/urgent";
+import { sitsHere } from "@/lib/offices";
 
 export const getEncounter = (id: string, background = false, once = false) => api(`/encounters/${id}`, { background, once });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
@@ -178,7 +179,7 @@ export const setGlasses = (id: string, body: { od?: string; os?: string; withdra
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
 // After signing: the physician's own urgent patient first, wherever they are in the clinic (as on Today and in the sidebar), then whoever is ready.
 export const nextReady = (not: string) => api<any[]>("/encounters").then((all) => {
-  const rs = all.filter((e) => e.encounter_id !== not && !e.left_unseen && !["signed", "billed"].includes(e.status));
+  const rs = all.filter((e) => e.encounter_id !== not && sitsHere(e) && !e.left_unseen && !["signed", "billed"].includes(e.status));
   return nextUrgent(rs, claim("sub")) ?? rs.find((e) => e.intake_done_at && !waitsFirst(e)) ?? rs.find((e) => e.intake_done_at) ?? null;
 });
 

@@ -10,7 +10,7 @@ import { saidNone } from "@/components/ChartLists";
 import { TryAgain } from "@/components/TryAgain";
 import { Reason } from "@/components/UrgentLine";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
-import type { Where } from "@/lib/offices";
+import { sitsHere, type Where } from "@/lib/offices";
 import { clock, minsSince, span, dateWords } from "@/lib/time";
 import { signed as done, stage } from "@/lib/unfinished";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
@@ -80,7 +80,7 @@ export function useVisits(on: boolean, me: Role, place: Where): Source & { rows:
   const mine = tech ? "intake" : "ready", since = (e: any) => (done(e) ? e.signed_at : e.intake_done_at && !tech ? e.intake_done_at : e.created_at) ?? "";
   const top = (e: any) => waitsFirst(e, tech) && !(tech && e.left_unseen);
   const sorted = [...(rows ?? [])].sort((a, b) => Number(top(b)) - Number(top(a)) || String(since(a)).localeCompare(String(since(b))));   // who has waited longest first
-  const here = sorted.filter((e) => !place.mine || !e.office_id || e.office_id === place.mine || doctor && e.provider_id === uid);      // the next one is somebody who sits in this office
+  const here = sorted.filter((e) => sitsHere(e, place.mine));      // the next one is somebody who sits in this office
   const ready = here.filter((e) => stage(e) === mine);
   const next = tech ? nextUrgent(ready, uid, tech) ?? ready[0] : doctor ? nextUrgent(here, uid) ?? ready.find((e) => !waitsFirst(e)) ?? ready[0] : undefined;
   const office = (e: any) => { const w = place.where(e.office_id); return w && <span className="sub2" data-testid="at-office">{w}</span>; };

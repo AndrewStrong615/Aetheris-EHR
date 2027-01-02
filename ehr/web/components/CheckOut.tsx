@@ -52,7 +52,7 @@ export function CheckOut({ id, name, print, here, again }: { id: string; name: s
         const c = choice(r), s = slots[r.recall_id]; if (c === "later") continue;
         what = "the next visit"; stored = (n) => !n.returns.some((y: any) => y.recall_id === r.recall_id);
         const b = await api(`/recalls/${r.recall_id}/schedule`, { body: c === "use" ? { appointment_id: r.other_appointment_id } : slotBody(s, r.reason) });
-        now.push({ text: c === "use" ? `${dayWords(r.other_starts_at)}, ${clock(r.other_starts_at)} counts as the visit the doctor asked for.` : `Booked ${dayWords(s.at)}, ${clock(new Date(s.at).toISOString())}.` });
+        now.push({ text: c === "use" ? `${dayWords(r.other_starts_at)}, ${clock(r.other_starts_at)}${r.other_office ? ` at ${r.other_office}` : ""} counts as the visit the doctor asked for.` : `Booked ${dayWords(s.at)}, ${clock(new Date(s.at).toISOString())}.` });
         const odd = (b?.late ? " It is later than the doctor asked, so the physicians were told." : "") + alsoThen(b);
         if (odd) now.push({ text: odd.trim(), warn: true });
       }
@@ -88,7 +88,7 @@ export function CheckOut({ id, name, print, here, again }: { id: string; name: s
       const wanted = `${r.reason || "follow-up"}, wanted by ${dayWords(`${r.due_on}T12:00`)}`, doctor = doctors.find((d) => d.user_id === s?.provider)?.full_name;
       return <div className="part" key={r.recall_id} data-testid="next-visit">
         <div className="line"><div className="what">
-          <b>{c === "book" && s ? looking ? "Looking for a free time…" : ok ? `Next visit ${dayWords(s.at)}, ${clock(new Date(s.at).toISOString())}` : s.provider ? "Next visit: choose a day" : "Next visit: choose a doctor" : c === "use" || !c ? `Booked already: ${dayWords(r.other_starts_at)}, ${clock(r.other_starts_at)}` : "Next visit: not booked now"}</b>
+          <b>{c === "book" && s ? looking ? "Looking for a free time…" : ok ? `Next visit ${dayWords(s.at)}, ${clock(new Date(s.at).toISOString())}` : s.provider ? "Next visit: choose a day" : "Next visit: choose a doctor" : c === "use" || !c ? `Booked already: ${dayWords(r.other_starts_at)}, ${clock(r.other_starts_at)}${r.other_office ? `, ${r.other_office}` : ""}` : "Next visit: not booked now"}</b>
           <span>{c === "book" && ok && doctor && !looking && `with ${doctor}, `}{c === "use" || !c ? `${r.other_reason ?? "visit"}. The doctor asked for: ${wanted}` : c === "later" ? `${wanted}. It stays on the list of return visits to book.` : wanted}</span></div>
           {r.other_appointment_id ? <span className="tray" role="group" aria-label="Is that the visit the doctor asked for?"><Pick on={c === "use"} set={() => set("use")}>That one is it</Pick><Pick on={c === "book"} set={() => set("book")}>Book another one</Pick><Pick on={c === "later"} set={() => set("later")}>Not now</Pick></span>
             : c === "later" ? <button type="button" className="word" disabled={busy} onClick={() => set("book")}>Book it</button>

@@ -86,7 +86,7 @@ def kind_of(reason: str | None) -> str:
 #
 # now, known (hours.load), doctors [{id, name}] who can sign in, regular (the doctor of the last signed visit, or None), seen (ever), treated_on, injected_on, called (an urgent call nobody has seen them for), mixed, operation (one of their own is planned), changes (of today)
 # visits [{id, at, provider, kind, reason, recall, was, moves, status}] scheduled or here now; recalls [{id, due_on, late_after, provider, reason, surgery, ordered, injected, kind, status, soon (ordered within SOON days), last / was / moves (of the visit booked for it last)}] due or scheduled
-# busy [(provider, at, minutes)], operations [(provider, day)], freed [(provider, at)] = held back for whoever waits
+# busy [(provider, at, minutes)], placed {(provider, day, office)} = where doctors are booked, operations [(provider, day)], freed [(provider, at)] = held back for whoever waits
 
 def _plain(reason: str | None) -> str:
     """The reason without what this page wrote itself."""
@@ -224,6 +224,9 @@ def _open(f, provider, day) -> bool:
     span = hours.span(f["known"], provider, day)
     if provider and hours.several(f["known"]) and not hours.place(f["known"], provider, day):      # several offices, and nobody has entered where this doctor is: by phone
         return False
+    # the plan says Plano, and the front desk has booked that doctor in Frisco on this very day: nobody knows here where they will be. By phone
+    if hours.several(f["known"]) and any((who, on) == (provider, day) and str(at) != hours.place(f["known"], provider, day) for who, on, at in f["placed"]):
+        return False
     return bool(span) and not hours.odd(f["known"], dt.datetime.combine(day, dt.time.fromisoformat(span[0])), provider, 5)[1] and (provider, day) not in f["operations"]
 
 
@@ -329,6 +332,7 @@ def facts(conn, pid) -> dict:
         "changes": one("SELECT coalesce(sum(greatest(1, patient_moves)), 0) AS n FROM appointments WHERE patient_id = %s AND by_patient_at > now() - interval '1 day'", pid)["n"],
         "visits": visits, "recalls": recalls,
         "busy": rows("SELECT provider_id, starts_at::timestamp AS at, minutes FROM appointments WHERE status IN ('scheduled', 'checked-in') AND starts_at::date > current_date"),
+        "placed": set(rows("SELECT DISTINCT provider_id, starts_at::date AS day, office_id FROM appointments WHERE office_id IS NOT NULL AND status IN ('scheduled', 'checked-in') AND starts_at::date > current_date")),
         "operations": set(rows("SELECT surgeon, planned_on FROM surgeries WHERE status = 'planned' AND planned_on > current_date")),
         "freed": rows("SELECT f.provider_id, f.starts_at::timestamp AS at FROM freed_times f WHERE f.starts_at::date > current_date AND f.freed_at > now() - %s AND EXISTS (SELECT 1 FROM appointments a WHERE a.provider_id = f.provider_id AND a.status = 'scheduled' "
                       "AND a.sooner_since IS NOT NULL AND a.starts_at::date > f.starts_at::date AND NOT f.freed_id = ANY(a.sooner_no) AND a.patient_id <> %s)", HELD_BACK, pid),

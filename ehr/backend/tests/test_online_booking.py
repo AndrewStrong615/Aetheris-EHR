@@ -632,3 +632,19 @@ def test_every_time_that_is_offered_is_free_and_in_time():
                     assert day <= today + 90 * DAY and not (what == "checkup" and any(y["status"] == "scheduled" for y in f["visits"])), lab
                 assert ob.slot(f, what, at, who), lab
     assert offered > 1000
+
+
+def test_nothing_online_on_a_day_on_which_the_doctor_is_booked_at_another_office(env, h, outbox, request):
+    from tests.test_offices import call, two, wipe
+    request.addfinalizer(lambda: wipe(env))
+    _, page = patient_in(env, h, outbox)
+    c, doc = env["client"], doctor(env)
+    plano, frisco = two(c, h)
+    call(c, h, "admin", "PUT", f"/clinic/offices/plan/{doc}", {"days": [None, *[plano] * 5, None], "was": None})
+    day = workday(today(env) + DAY * 3)
+    offered = lambda: [t for t in every(page, "checkup") if t["at"].startswith(str(day)) and t["provider"] == doc]  # noqa: E731
+    assert (t := offered()) and t[1]["office_id"] == plano
+    desk_books(env, h, register(env, h), day, "10:00", office_id=frisco)
+    assert not offered()
+    r = page.post("/portal/book", headers=OURS, json={"what": "checkup", "at": t[1]["at"], "provider": doc, "office": plano, "words": "", "worse": False})
+    assert r.status_code == 409      # the page was open before

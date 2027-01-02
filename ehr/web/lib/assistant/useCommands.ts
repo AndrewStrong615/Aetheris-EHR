@@ -255,10 +255,10 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
       return put(mine, { is: "booked", words, p, what: c.do, rows: on.length ? on : rows, pick: async (a: any) => {
         if (c.do === "move") return away("/patients", { to: "move", a: row(a), day: c.day, time: c.time });
         try {
-          const r: any = c.do === "cancel" ? await api(`/appointments/${a.appointment_id}/status`, { body: { status: "cancelled" } }) : await api(`/appointments/${a.appointment_id}/check-in`, { method: "POST" });
+          const r: any = c.do === "cancel" ? await api(`/appointments/${a.appointment_id}/status`, { body: { status: "cancelled" } }) : await api(`/appointments/${a.appointment_id}/check-in${myOffice() && `?desk=${myOffice()}`}`, { method: "POST" });
           if (c.do === "cancel") thread.did([{ what: "cancelled", label: "the booking", p, slot: { day: local(new Date(a.starts_at)), time: new Date(a.starts_at).toTimeString().slice(0, 5), reason: a.reason ?? "" } }]);
           say(c.do === "cancel" ? [`Cancelled. ${name} is on the list of follow-ups to book.`] : [`${name} is checked in.`, ...(!r.eligibility ? ["The insurance could not be checked: a task for it is on the list."] : r.eligibility.active ? [] : ["The insurance is NOT active. Please collect payment details."])], [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }]);
-        } catch (x: any) { put(mine, { is: "say", words, bad: true, lines: [x?.detail?.seen_by ? "The doctor has seen this patient today already. Please check in on the schedule, where you can say which visit it is." : errText(x)], acts: [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }] }); }
+        } catch (x: any) { put(mine, { is: "say", words, bad: true, lines: [x?.detail?.seen_by ? "The doctor has seen this patient today already. Please check in on the schedule, where you can say which visit it is." : x?.detail?.booked_at ? `${name}: ${x.detail.message} Please look at the schedule.` : errText(x)], acts: [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }] }); }
       } });
     }
     // what stands on the lists of the chart

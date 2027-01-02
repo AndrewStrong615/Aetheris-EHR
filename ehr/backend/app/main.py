@@ -549,7 +549,7 @@ def _chart(conn, patient_id, queue_role=None):
             "pressure": lambda: pressure.goals(conn, patient_id),   # target and highest per eye (glaucoma only)
             "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
-                "SELECT * FROM appointments WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
+                f"SELECT a.*, {OFFICE} AS office FROM appointments a WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
             "eligibility": lambda: audit.read(conn, "eligibility_checks", q(
                 "SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 5"), "check_id"),
             "prior_auths": lambda: audit.read(conn, "prior_auths", q(
@@ -917,7 +917,7 @@ def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL
     return conn.execute(
         "INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service, chief_complaint, office_id) "
         "VALUES (current_clinic(), %s, %s, coalesce(%s, current_date), %s, %s) RETURNING *",
-        (body.patient_id, provider, body.date_of_service, body.chief_complaint, hours.at_office(hours.load(conn), provider, db.today(conn), body.office_id))).fetchone()
+        (body.patient_id, provider, body.date_of_service, body.chief_complaint, hours.at_office(hours.load(conn), provider, body.date_of_service or db.today(conn), body.office_id))).fetchone()
 
 
 @app.post("/encounters/{encounter_id}/intake-done", dependencies=[Depends(auth.require_role("technician", "provider"))])
@@ -936,6 +936,7 @@ def intake_done(encounter_id: UUID, conn=conn_for):
 
 
 # The front desk marked the patient as having left, and the doctor has started no note since: nobody waits for them.
+OFFICE = "(SELECT o.name FROM offices o WHERE o.office_id = a.office_id AND (SELECT count(*) FROM offices WHERE closed_at IS NULL) > 1)"      # said beside a booking that somebody reads to the patient; NULL with one office
 LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
                "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved')) ")
 # Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
@@ -2355,6 +2356,7 @@ class MoveIn(BaseModel):
 def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Another time for the same booking: its reason and the follow-up it was booked from stay with it. (Cancelling and
     booking again typed both a second time and left the follow-up on the to-book list.)"""
+    offices.hold(conn)
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
     a = conn.execute("SELECT status, patient_id, appointment_id, starts_at, provider_id, office_id, visit_type, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
                      "%s::timestamptz::date <> starts_at::date AS other_day FROM appointments WHERE appointment_id = %s FOR UPDATE",
@@ -2421,6 +2423,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, desk: UUID | None =
     (the doctor started it as a walk-in, and may have signed it since): the appointment joins that visit, so nobody gets a
     second chart. If it is signed, 409 `seen_by` asks first: seen=true, that visit was this appointment; seen=false, a new one.
     desk: the office this front desk works at. The booking is for another one -> 409 `booked_at` asks first; here=true: the patient is really here, and the visit is, too."""
+    offices.hold(conn)
     enc = conn.execute(   # locked before the appointment, as everywhere (encounter -> appointment -> recall)
         "SELECT e.* FROM encounters e JOIN appointments a USING (patient_id, provider_id, clinic_id) WHERE a.appointment_id = %s "
         "AND (e.status IN ('queued', 'in-progress') OR (e.status IN ('signed', 'billed') AND e.signed_at > a.created_at)) "
@@ -2438,7 +2441,6 @@ def check_in(appointment_id: UUID, seen: bool | None = None, desk: UUID | None =
         if not here:
             by = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (a["provider_id"],)).fetchone()["full_name"]
             raise HTTPException(409, {"message": f"This visit is booked at {offices.name(conn, a['office_id'])} with {by}. This is {at['name']}.", "booked_at": offices.name(conn, a["office_id"]), "desk_at": at["name"]})
-        a["office_id"] = desk
     try:   # a payer outage or missing coverage must not stop the visit; it becomes the front desk's task
         elig = check_eligibility(conn, a["patient_id"])
     except HTTPException as exc:
@@ -2469,6 +2471,9 @@ def check_in(appointment_id: UUID, seen: bool | None = None, desk: UUID | None =
         # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
         enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN lower(chief_complaint) = lower(%(r)s) THEN chief_complaint ELSE nullif(concat_ws('; booked for: ', chief_complaint, %(r)s), '') END "
                            "WHERE encounter_id = %(e)s RETURNING *", {"r": a["reason"], "e": enc["encounter_id"]}).fetchone()
+        # the doctor opened it where the plan has them: where the patient stands is what this desk knows. A dose that is out for it keeps it where the box lies
+        if desk and enc["office_id"] != desk and not offices.taken_out(conn, enc["encounter_id"], desk):
+            enc = conn.execute("UPDATE encounters SET office_id = %s WHERE encounter_id = %s RETURNING *", (desk, enc["encounter_id"])).fetchone()
     else:
         by = conn.execute("SELECT full_name, role = 'provider' AND disabled_at IS NULL AS here FROM users WHERE user_id = %s",
                           (a["provider_id"],)).fetchone()
@@ -2477,7 +2482,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, desk: UUID | None =
                                       "doctor_left": True})
         enc = conn.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, chief_complaint, office_id) "
                            "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
-                           (a["patient_id"], a["provider_id"], a["reason"], a["office_id"] or hours.at_office(hours.load(conn), a["provider_id"], db.today(conn), desk))).fetchone()
+                           (a["patient_id"], a["provider_id"], a["reason"], desk or a["office_id"] or hours.at_office(hours.load(conn), a["provider_id"], db.today(conn)))).fetchone()
     conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s, office_id = coalesce(%s, office_id) WHERE appointment_id = %s",      # joined: where the patient is, the visit knows
                  (enc["encounter_id"], enc["office_id"], appointment_id))
     if joined:
@@ -2665,12 +2670,12 @@ def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", 
         f"SELECT r.*, {INJECTED} AS injected, CASE WHEN e.encounter_id IS NOT NULL OR r.surgery_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
         "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id IN "
         "  (last.provider_id, e.provider_id) ORDER BY u.user_id = last.provider_id DESC LIMIT 1) AS provider_id, nxt.appointment_id AS other_appointment_id, "
-        "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason "
+        "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason, nxt.office AS other_office "
         "FROM recalls r JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = r.encounter_id "
         "LEFT JOIN LATERAL (SELECT status, starts_at, provider_id FROM appointments a WHERE a.recall_id = r.recall_id "
         "  ORDER BY a.starts_at DESC LIMIT 1) last ON true "
-        "LEFT JOIN LATERAL (SELECT appointment_id, starts_at, reason FROM appointments a WHERE a.patient_id = r.patient_id "
+        f"LEFT JOIN LATERAL (SELECT appointment_id, starts_at, reason, {OFFICE} AS office FROM appointments a WHERE a.patient_id = r.patient_id "
         f"  AND {FREE} AND a.status = 'scheduled' AND a.starts_at > now() ORDER BY a.starts_at LIMIT 1) nxt "
         "  ON r.status = 'due' "
         "WHERE r.status = %s AND r.patient_id = coalesce(%s, r.patient_id) ORDER BY r.due_on, r.created_at", (status, patient_id)).fetchall()

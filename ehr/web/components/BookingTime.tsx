@@ -25,11 +25,11 @@ export const dayWords = (at: string) => { const d = new Date(at); return d.toLoc
 /** besides: the appointment that is being moved. roll: a full or closed day goes on to the next one. A follow-up goes to the day it is `due`, or to the
  *  nearest day with a free place the doctor can accept (`limit`: the last day this visit can wait); one that is moved, to the nearest one to the day it was
  *  booked for. Nothing past the limit is filled in while an earlier day can be offered: then a person chooses (`offered`). */
-export function BookingTime({ slot, set, providers, besides, roll, due, limit, autoFocus, reason, fresh }: { reason?: string | null; /** registered a moment ago */ fresh?: boolean; slot: Slot; set: (x: Partial<Slot>) => void; providers: Doctor[]; besides?: string; roll?: boolean; due?: string | null; limit?: string | null; autoFocus?: boolean }) {
+export function BookingTime({ slot, set, providers, besides, moved: old0, roll, due, limit, autoFocus, reason, fresh }: { /** the booking that is moved, as its row shows it: its day may not be loaded here */ moved?: any;  reason?: string | null; /** registered a moment ago */ fresh?: boolean; slot: Slot; set: (x: Partial<Slot>) => void; providers: Doctor[]; besides?: string; roll?: boolean; due?: string | null; limit?: string | null; autoFocus?: boolean }) {
   const [lists, setLists] = useState<Record<string, any[] | null>>({});   // who is booked, per day; null: could not be read
   const [all, setH] = useState<Hours & { failed?: boolean } | null>(null), kind = slot.kind ?? kindOf(reason, fresh);
   // a practice with several offices: a booking that is moved stays at its own office only when nobody has said where that doctor is
-  const old = besides ? Object.values(lists).flat().find((a) => a?.appointment_id === besides) : undefined, plan = !!all && planned(all, slot.at.slice(0, 10), slot.provider).has, office = slot.office ?? (plan ? undefined : old?.office_id ?? undefined);
+  const old = besides ? Object.values(lists).flat().find((a) => a?.appointment_id === besides) ?? old0 : undefined, samePlace = !!old?.starts_at && old.provider_id === slot.provider && ymd(new Date(old.starts_at)) === slot.at.slice(0, 10), plan = !!all && planned(all, slot.at.slice(0, 10), slot.provider).has, office = slot.office ?? (plan && !samePlace ? undefined : old?.office_id ?? undefined);
   const h = useMemo(() => all && { ...lasting(all, kind), office }, [all, kind, office]);      // the opening hours, for a visit of this length
   const date = slot.at.slice(0, 10), others = (day: string) => (lists[day] ?? []).filter((a) => a.appointment_id !== besides), rows = others(date);
   const known = !!h && !!lists[date], failed = lists[date] === null;
@@ -78,7 +78,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
   const tight = slot.auto === "ours" && !!slot.at && known && !chosen && !offered.length && (taken(h!, rows, slot.at, slot.provider).length > 0 || !!oddTime(h!, slot.at, slot.provider)), was = useRef(kind);
   useEffect(() => { if (was.current === kind || !known) return; was.current = kind; if (tight) { setAsked(0); set({ at: `${from}T09:00`, auto: "looking" }); } }, [kind, known, tight]);
   // the same day with the same doctor: it stays where it is, whatever the plan says
-  const place = !h || h.failed || !several(h) ? undefined : slot.office ?? (old && old.provider_id === slot.provider && ymd(new Date(old.starts_at)) === date ? old.office_id : placeOf(h, date, slot.provider)?.office_id) ?? "", offices = place === undefined ? [] : h!.offices!, moved = place && old?.office_id && old.office_id !== place ? officeOf(h!, old.office_id)?.name : "";
+  const place = !h || h.failed || !several(h) ? undefined : slot.office ?? (samePlace && old.office_id ? old.office_id : placeOf(h, date, slot.provider)?.office_id) ?? "", offices = place === undefined ? [] : h!.offices!, moved = place && old?.office_id && old.office_id !== place ? officeOf(h!, old.office_id)?.name : "";
   useEffect(() => { if (slot.place !== place && h) set({ place }); }, [place, slot.place, !h]);
   const d = new Date(slot.at), same = known ? taken(h, rows, slot.at, slot.provider) : [];
   const over = canBook({ ...slot, provider: "-", auto: undefined }) ? d.getTime() < Date.now() - 20 * 6e4 && "This time has passed." : !!slot.at && !/^[01]/.test(slot.at) && slot.at.slice(0, 10) < ymd(new Date()) && "This day is over: choose another.";

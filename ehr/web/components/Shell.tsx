@@ -19,6 +19,7 @@ import { surgeryWork, type OpenSurgeries } from "@/lib/surgery";
 import { tellLists } from "@/lib/useLists";
 import { ofWhom } from "@/lib/pictures";
 import { leaveWith } from "@/lib/assistant/handover";
+import { sitsHere } from "@/lib/offices";
 import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
 import { SaveNotice } from "@/components/SaveNotice";
@@ -174,11 +175,11 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   };
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
   // (a physician's own urgent patient goes first, also while the technician still has them, and for the technician one who came with urgent words; not the one already open)
-  const urgent = me === "provider" || tech ? nextUrgent(today.filter((e) => e.encounter_id !== openId && (!tech || waiting(e))), uid, tech) : undefined;
+  const others = today.filter((e) => e.encounter_id !== openId && (!tech || waiting(e))), sits = today.filter((e) => sitsHere(e)), urgent = me === "provider" || tech ? nextUrgent(others.filter((e) => sits.includes(e)), uid, tech) ?? nextUrgent(others, uid, tech) : undefined;      // with several offices: who sits in this one, but an urgent patient is never passed over
   const at = here === "/staff" || here === "/bring" ? "/settings" : here;      // these stand behind it
   const ringing = here === "/patients" ? undefined : calls.find((c) => c.first);   // the server's order: whoever is on the phone, then patients who have come in or are booked for today
   const more = calls.filter((c) => c.first).length - 1;
-  const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
+  const next = urgent ?? (me === "provider" || me === "technician" ? sits.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
   // one number beside "Patients": how many people need this role now, and red as soon as one of them must not wait
   const mine = me === "frontdesk" ? [] : today.filter((e) => (tech ? waiting(e) : ready(e) || waitsFirst(e))), { calls: phoned = [], appts = [], arrivals = [], ...rest } = lists;
   const n = (h: string) => (h === "/claims" ? claims : h === "/patients" ? people(me === "admin" ? [] : mine, phoned, appts.filter((a) => a.status === "scheduled"), arrivals.map((g) => ofWhom(g) ?? { task_id: g.id }), ...Object.values(rest)) : 0);

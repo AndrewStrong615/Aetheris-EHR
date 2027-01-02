@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clock } from "@/lib/time";
 import type { Where } from "@/lib/offices";
-import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
+import { api, claim, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { handed, HANDED } from "@/lib/assistant/handover";
 import { booked } from "@/lib/assistant/thread";
 import { askBeforeLeaving } from "@/lib/keys";
@@ -201,7 +201,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown, where: 
     const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? (a.confirmed_at ? ["confirmed", "ok"] : [({ booked: "booked online", moved: "moved online" } as Record<string, string>)[a.by_patient] ?? "booked"]) : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
       : seen ? [out ? "seen" : "ready to leave", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
     return {
-      key: `booking ${a.appointment_id}`, pid: a.patient_id, office: a.office_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
+      key: `booking ${a.appointment_id}`, pid: a.patient_id, office: role() === "provider" && a.provider_id === claim("sub") ? null : a.office_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
       what: `${a.status === "scheduled" ? "booked" : pill?.[0]} ${clock(a.starts_at)}${isToday ? "" : `, ${dayName}`}`,
       line: <><span>{aboutOf(a)}</span>
         {several && <span className="sub2">{a.provider}</span>}{where.where(a.office_id) && <span className="sub2" data-testid="at-office">{where.where(a.office_id)}</span>}
@@ -256,7 +256,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown, where: 
             <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>{booking.text && <p className="muted sm">Wrote: “{booking.text.said}”</p>}
               <div className="grid">
-                <BookingTime reason={booking.reason} fresh={booking.p.fresh} key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} due={booking.move ? booking.p.due_on : undefined} limit={booking.move ? booking.p.late_after : undefined} roll={!booking.call?.today} autoFocus />
+                <BookingTime reason={booking.reason} fresh={booking.p.fresh} key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} moved={booking.move ? booking.p : undefined} due={booking.move ? booking.p.due_on : undefined} limit={booking.move ? booking.p.late_after : undefined} roll={!booking.call?.today} autoFocus />
                 <label>Reason<input value={booking.reason} disabled={!!booking.move} onChange={(e) => edit({ reason: e.target.value })} placeholder="e.g. glaucoma follow-up" /></label>
               </div>
               {second && <div className="callout" role="alert" style={{ marginTop: 14 }}><b>Already booked that day:</b>

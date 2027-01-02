@@ -47,6 +47,11 @@ def _clinic(conn) -> dict:
     return conn.execute("SELECT clinic_id, name, address_line, city, state, zip, phone, hours, office_plan FROM clinics WHERE clinic_id = current_clinic() FOR UPDATE").fetchone()
 
 
+def hold(conn):
+    """No office is added or closed until this booking or visit has been moved. Before any other lock."""
+    conn.execute("SELECT 1 FROM clinics WHERE clinic_id = current_clinic() FOR KEY SHARE")
+
+
 def _list(conn) -> dict:
     return {"offices": conn.execute(f"SELECT {COLUMNS} FROM offices WHERE closed_at IS NULL ORDER BY created_at, name").fetchall(),
             "plan": conn.execute("SELECT office_plan FROM clinics WHERE clinic_id = current_clinic()").fetchone()["office_plan"]}
@@ -155,15 +160,23 @@ def close_office(office_id: UUID, user=Depends(auth.require_role("admin")), conn
     """Given up for good. Not while anybody is still booked or sitting there, or drugs lie there: they would be out of everybody's sight."""
     clinic, o = _clinic(conn), _mine(conn, office_id)
     n = conn.execute("SELECT (SELECT count(*) FROM appointments WHERE office_id = %(o)s AND status = 'scheduled' AND starts_at::date >= current_date) AS booked, "
-                     "(SELECT count(*) FROM encounters WHERE office_id = %(o)s AND status IN ('queued', 'in-progress')) AS open", {"o": office_id}).fetchone()
+                     "(SELECT count(*) FROM encounters WHERE office_id = %(o)s AND status IN ('queued', 'in-progress')) AS open, "
+                     "(SELECT count(*) FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) WHERE l.office_id = %(o)s AND d.status = 'out') AS out", {"o": office_id}).fetchone()
     from . import stock
     left = sum(max(r["left"], 0) for r in stock.lots(conn) if r["office_id"] == office_id)
-    still = [f"{n['booked']} booked visit{'s' * (n['booked'] > 1)}" if n["booked"] else "", f"{n['open']} visit{'s' * (n['open'] > 1)} without a signature" if n["open"] else "", f"{left} dose{'s' * (left > 1)} in the drug stock" if left else ""]
+    still = [f"{n['booked']} booked visit{'s' * (n['booked'] > 1)}" if n["booked"] else "", f"{n['open']} visit{'s' * (n['open'] > 1)} without a signature" if n["open"] else "", f"{left} dose{'s' * (left > 1)} in the drug stock" if left else "",
+             f"{n['out']} dose{'s' * (n['out'] > 1)} taken out, and nobody has said what became of {'them' if n['out'] > 1 else 'it'}" if n["out"] else ""]
     if any(still):
-        raise HTTPException(409, f"{o['name']} still has {' and '.join(x for x in still if x)}. Move them to another office first")
+        raise HTTPException(409, f"{o['name']} still has {' and '.join(x for x in still if x)}. Settle that or move it to another office first")
     conn.execute("UPDATE offices SET closed_at = clock_timestamp(), closed_by = %s WHERE office_id = %s", (user["sub"], office_id))
-    conn.execute("UPDATE clinics SET office_plan = %s WHERE clinic_id = current_clinic()", (Jsonb({k: [None if x == str(office_id) else x for x in v] for k, v in clinic["office_plan"].items()}),))
+    plan = {k: [None if x == str(office_id) else x for x in v] for k, v in clinic["office_plan"].items()}
+    conn.execute("UPDATE clinics SET office_plan = %s WHERE clinic_id = current_clinic()", (Jsonb({k: v for k, v in plan.items() if any(v)}),))      # a doctor who was nowhere else has no plan now, and not one that says "sees nobody"
     return _list(conn)
+
+
+def taken_out(conn, encounter_id, office_id) -> dict | None:
+    """A dose that is out for this visit and came from another office than this one."""
+    return conn.execute("SELECT l.product, l.lot FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) WHERE d.encounter_id = %s AND d.status = 'out' AND l.office_id IS DISTINCT FROM %s", (encounter_id, office_id)).fetchone()
 
 
 class Elsewhere(BaseModel):
@@ -175,6 +188,7 @@ class Elsewhere(BaseModel):
 @app.post("/encounters/{encounter_id}/office")
 def visit_is_at(encounter_id: UUID, body: Elsewhere, user=Depends(auth.require_role("frontdesk", "technician", "provider", "admin")), conn=conn_for):
     """The patient sits in another office than the one the visit was opened for. Nothing but the place changes: the doctor, the chart and the booking's time stay."""
+    hold(conn)
     e = conn.execute("SELECT status, office_id FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
@@ -183,7 +197,7 @@ def visit_is_at(encounter_id: UUID, body: Elsewhere, user=Depends(auth.require_r
         raise HTTPException(409, "this visit is closed: where it was does not change any more")
     if e["office_id"] != body.was:
         raise HTTPException(409, f"this visit is at {name(conn, e['office_id'])} by now: nothing was changed")
-    if out := conn.execute("SELECT l.product, l.lot FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) WHERE d.encounter_id = %s AND d.status = 'out' AND l.office_id IS DISTINCT FROM %s", (encounter_id, to["office_id"])).fetchone():
+    if out := taken_out(conn, encounter_id, to["office_id"]):
         raise HTTPException(409, f"{out['product']}, lot {out['lot']}, was taken out for this visit in the other office: put it back first")
     conn.execute("UPDATE encounters SET office_id = %s WHERE encounter_id = %s", (to["office_id"], encounter_id))
     conn.execute("UPDATE appointments SET office_id = %s WHERE encounter_id = %s", (to["office_id"], encounter_id))

@@ -46,6 +46,7 @@ CREATE UNIQUE INDEX closures_once ON closures (clinic_id, provider_id, office_id
 CREATE FUNCTION needs_office() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE n int; one uuid;
 BEGIN
+  IF TG_OP = 'UPDATE' AND chart_moving(to_jsonb(OLD), to_jsonb(NEW)) THEN RETURN NEW; END IF;      -- two charts are being joined (048)
   PERFORM 1 FROM clinics WHERE clinic_id = NEW.clinic_id FOR KEY SHARE;
   SELECT count(*), min(office_id::text)::uuid INTO n, one FROM offices WHERE clinic_id = NEW.clinic_id AND closed_at IS NULL;
   IF NEW.office_id IS NULL THEN
@@ -59,6 +60,17 @@ END $$;
 CREATE TRIGGER needs_office BEFORE INSERT ON appointments FOR EACH ROW EXECUTE FUNCTION needs_office();
 CREATE TRIGGER needs_office BEFORE INSERT ON encounters   FOR EACH ROW EXECUTE FUNCTION needs_office();
 CREATE TRIGGER needs_office BEFORE INSERT ON drug_lots    FOR EACH ROW EXECUTE FUNCTION needs_office();
+-- ... and nothing is moved to an office that was closed a moment ago
+CREATE TRIGGER moves_to_office BEFORE UPDATE OF office_id ON appointments FOR EACH ROW WHEN (NEW.office_id IS DISTINCT FROM OLD.office_id) EXECUTE FUNCTION needs_office();
+CREATE TRIGGER moves_to_office BEFORE UPDATE OF office_id ON encounters   FOR EACH ROW WHEN (NEW.office_id IS DISTINCT FROM OLD.office_id) EXECUTE FUNCTION needs_office();
+
+-- "I am coming" (080) was said of this office, too: a booking that goes to another one is told and confirmed anew.
+DROP TRIGGER confirmed_no_more ON appointments;
+CREATE TRIGGER confirmed_no_more BEFORE UPDATE OF starts_at, provider_id, office_id ON appointments FOR EACH ROW
+  WHEN (OLD.confirmed_at IS NOT NULL AND (NEW.starts_at <> OLD.starts_at OR NEW.provider_id <> OLD.provider_id OR OLD.office_id <> NEW.office_id)) EXECUTE FUNCTION appointment_confirmed_no_more();
+
+-- Boxes that went from one office to another: both rows are one delivery, so what was misread of the one was misread of the other (stock_routes.correct).
+ALTER TABLE drug_counts ADD COLUMN other_lot_id uuid, ADD FOREIGN KEY (other_lot_id, clinic_id) REFERENCES drug_lots (lot_id, clinic_id);
 
 -- A time that was given back is free at the office where it was booked (075).
 CREATE OR REPLACE FUNCTION appointment_frees_its_time() RETURNS trigger LANGUAGE plpgsql AS $$
