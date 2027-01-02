@@ -7,6 +7,7 @@ import { billing } from "@/components/ClaimDetail";
 import { BillingDone } from "@/components/BillingDone";
 import { ClaimRow, SecondRow, type Open, type Said } from "@/components/ClaimRows";
 import { Msg, Shell } from "@/components/Shell";
+import { Unbilled } from "@/components/Stock";
 import { TryAgain } from "@/components/TryAgain";
 import { claimLook, secondLook, settled, type Look } from "@/lib/claimList";
 
@@ -62,6 +63,7 @@ export default function Claims() {
           {others.length > 0 && <section data-testid="needs-others"><h2 className="grp">Waits for somebody else <em>{others.length}</em></h2><div className="rows">{others.map(row)}</div></section>}</>}
       </div>
       {known && !lost && (all ? shown.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>{rows.length ? "No claim like this." : "No claims yet."}</p> : n === 0 && !yours.length && !lostSeconds && <p className="muted" style={{ padding: "12px 10px" }}>Nothing needs you now.</p>)}
+      {billing() && <Unbilled />}
       {billing() && <BillingDone done={done} again={() => load()} />}
     </Shell>
   );

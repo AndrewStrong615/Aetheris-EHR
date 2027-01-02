@@ -531,7 +531,7 @@ def where_to(encounter_id: UUID, body: Where, user=Depends(auth.require_role("pr
 
 
 def _entered(conn, e, user) -> list[dict]:
-    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target", "lens-plan", "lenses" have no button here: they are undone where they were done."""
+    """What this physician did on this chart since the visit was opened and still counts: {"kind", "id", "text"}. The kinds "read", "asked", "off", "target", "lens-plan", "lenses", "dose" have no button here: they are undone where they were done."""
     mine = {(r["table_name"], r["record_id"]) for r in conn.execute(
         "SELECT table_name, record_id FROM audit_logs WHERE user_id = %s AND action = 'CREATE' AND \"timestamp\" >= %s AND table_name IN ('allergies', 'problems', 'medications')",
         (user["sub"], e["created_at"])).fetchall()}
@@ -545,6 +545,7 @@ def _entered(conn, e, user) -> list[dict]:
                              ("lens-plan", "lens_plans", "SELECT DISTINCT ON (eye) plan_id AS id, 'cataract lens plan ' || eye || ' ' || coalesce(model || ' ' || power, 'taken away') AS text FROM lens_plans WHERE patient_id = %(p)s AND set_by = %(u)s AND set_at >= %(t)s ORDER BY eye, set_at DESC"),
                              ("read", "imaging_reads", "SELECT r.read_id AS id, 'what you read on a scan: ' || left(coalesce(r.interpretation, r.reason), 80) AS text FROM imaging_reads r JOIN imaging_studies s USING (study_id, clinic_id) WHERE s.patient_id = %(p)s AND r.reviewed_by = %(u)s AND r.recorded_at >= %(t)s ORDER BY r.recorded_at"),
                              ("asked", "chart_reviews", "SELECT DISTINCT ON (list) review_id AS id, list || ' gone through with the patient' AS text FROM chart_reviews WHERE patient_id = %(p)s AND reviewed_by = %(u)s AND reviewed_at >= %(t)s ORDER BY list, reviewed_at DESC"),
+                             ("dose", "drug_draws", "SELECT d.draw_id AS id, l.product || ', lot ' || l.lot || ' taken out of the drug stock, ' || d.eye AS text FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) WHERE d.encounter_id = %(e)s AND d.status = 'out' ORDER BY d.taken_at"),
                              ("lenses", "prescriptions", "SELECT rx_id AS id, 'a contact lens prescription' AS text FROM prescriptions WHERE encounter_id = %(e)s AND kind = 'contacts' ORDER BY created_at"),
                              ("use", "medications", "SELECT med_id AS id, name || ': \u201c' || use_words || '\u201d' AS text, use_words AS words FROM medications WHERE patient_id = %(p)s AND use_by = %(u)s AND use_encounter = %(e)s AND status = 'active' ORDER BY name"),      # what the patient really takes (told_meds_routes.py)
                              ("off", "medications", "SELECT med_id AS id, name || ' stopped' AS text FROM medications WHERE patient_id = %(p)s AND stopped_by = %(u)s AND stopped_at >= %(t)s ORDER BY stopped_at"),

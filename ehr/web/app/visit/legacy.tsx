@@ -681,7 +681,7 @@ export default function Visit() {
                 <label>Plan<textarea value={note.findings.plan_text ?? ""} onChange={(e) => setField("plan_text", e.target.value)} /></label>
               </div>
 
-              <DoneToday note={note as any} upd={upd as any} editable={busy === ""} past={ctx.treatments} />
+              <DoneToday note={note as any} upd={upd as any} editable={busy === ""} past={ctx.treatments} drawn={ctx.drawn} />
               <h3 style={{ marginTop: 14 }}>Prepared from the plan (created when you sign)</h3>
               {note.medications.map((m, i) => (
                 <div key={"m" + i} className="row item">
