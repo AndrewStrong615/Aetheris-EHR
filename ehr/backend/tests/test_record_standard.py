@@ -126,3 +126,21 @@ def test_an_empty_allergy_list_is_none_only_when_somebody_asked(env, h):  # noqa
 def test_the_page_says_where_they_are_and_paper_does_not(env, h):  # noqa: F811
     eid, pid = visit(env, h)
     assert "for-another-practice" in files(env, h, pid)[2] and "for-another-practice" not in paper(env, h, pid)
+
+
+def test_our_own_copy_can_be_read_back(env, h):  # noqa: F811
+    """What one clinic of ours gives out, another one of ours understands: the same lists, in both forms, with nothing doubtful and nothing lost."""
+    from app import record_reading
+    _, pid, _ = full(env, h)
+    z = unzip(make(env, h, pid, "file"))
+    for name in STANDARD:
+        out = record_reading.main(z[name])
+        assert "refused" not in out, out
+        r = out["record"]
+        now = lambda k: sorted(x["what"] for x in r[k] if x["state"] == "now")      # noqa: E731, B023
+        assert "Sulfa" in now("allergies") and len(now("allergies")) == 2 and next(x for x in r["allergies"] if x["what"] == "Sulfa")["how"] == "hives", r["allergies"]
+        assert now("medications") == ["latanoprost 0.005%", "metformin 500 mg"] and [x["state"] for x in r["medications"] if x["what"].startswith("timolol")] in ([], ["over"]), r["medications"]
+        assert next(x for x in r["medications"] if x["what"].startswith("latano"))["eye"] == "OU"
+        glaucoma = next(x for x in r["problems"] if x["code"] == "H40.1131")
+        assert (glaucoma["state"], glaucoma["eye"]) == ("now", "OU") and not any("abrasion" in x["what"] and x["state"] == "now" for x in r["problems"]), r["problems"]
+        assert not any(r["quoted"].values()) and not r["odd"], (r["quoted"], r["odd"])

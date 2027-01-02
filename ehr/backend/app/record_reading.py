@@ -33,6 +33,7 @@ BESIDE = {"SEV", "33999-4", "11323-3", "82606-5", "2.16.840.1.113883.10.20.22.4.
 NO_NAME = re.compile(r"(?:coded )?(?:\w+ ){0,3}(?:not available|not coded|unavailable|unspecified|unknown)|unknown(?: \w+)?|clinical finding|other|free text|see (?:text|comments?)")      # written where no name was known: another name beside it is the real one
 NOTHING_KNOWN = re.compile(r"(?:the patient (?:said|says) that there are )?no (?:known )?(?:current |active |relevant )?(?:(?:drug|medication|medicine|food|environmental|latex)(?:,| and| or)? ?)*(?:allerg(?:y|ies)(?: (?:and|or) (?:adverse reactions|intolerances))?|medications?|medicines?|problems?|conditions?|disorders?)(?: known| on file)?|nkd?a|patient denies (?:any )?(?:known )?(?:drug )?allergies")
 EMPTY = re.compile(r"(?:none|none are written down|none on file|no (?:information|data|entries|records?)(?: (?:available|on file|found|recorded))?|not (?:asked|available|on file|recorded)|unknown|n a|nil|nobody has written .*|no coded entry.*)")
+NOT_SO = set("no not none allergy allergic to known denies denied patient of or disease diagnosis this name entered in error by mistake ruled out refuted taken reaction never had has is the a".split())      # all that may stand beside a denied name in a line nobody needs to read again
 AGAINST = re.compile(r"\b(?:error|mistake\w*|not|never|no longer|denie[sd]|resolved|stopped|discontinued|dc'?d|inactive|cancell?ed|refuted|ruled out|ended|completed|past|former|old|mother|father|brother|sister|family|history of|h/o|suspected|possible|probable)\b|\?", re.I)
 
 
@@ -69,13 +70,19 @@ def said_day(d: dt.date) -> str:
     return f"{d:%B} {d.day}, {d.year}"
 
 
-def eye_of(codes: set[str], words: list[str]) -> str | None:
-    """The eye of a body site, from its code or its plain name; None when there is none or the two speak against each other."""
-    seen = {"OD" for c in codes if c == RIGHT} | {"OS" for c in codes if c == LEFT}
-    for w in map(plain, words):
-        both = re.search(r"\b(?:both|bilateral|each)\b.*\beyes?\b|\beyes?\b.*\b(?:both|bilateral)\b|\bou\b", w)
-        seen |= {"OU"} if both else {e for e, n in (("OD", "right"), ("OS", "left")) if re.search(rf"\b{n}\b.*\beye\b|\beye\b.*\b{n}\b", w)} | ({"OU"} if re.search(r"\b(?:both|each) eyes\b", w) else set())
-    return "OU" if seen == {"OD", "OS"} or "OU" in seen and len(seen) > 1 else next(iter(seen)) if len(seen) == 1 else None
+def eye_of(sites: list[tuple[set[str], list[str]]]) -> str | None:
+    """The eye of an entry's body sites, each with its codes and its names. None: none is named. "?": one site whose code and name speak against each other."""
+    seen = set()
+    for codes, words in sites:
+        code = {"OD" for c in codes if c == RIGHT} | {"OS" for c in codes if c == LEFT}
+        said = set()
+        for w in map(plain, words):
+            both = re.search(r"\b(?:both|bilateral|each)\b.*\beyes?\b|\beyes?\b.*\b(?:both|bilateral)\b|\bou\b", w)
+            said |= {"OD", "OS"} if both else {e for e, n in (("OD", "right"), ("OS", "left")) if re.search(rf"\b{n}\b.*\beye\b|\beye\b.*\b{n}\b", w)}
+        if code and said and code != said:
+            return "?"
+        seen |= code | said
+    return "OU" if len(seen) == 2 else next(iter(seen), None)
 
 
 def nothing_known(x: str) -> bool:
@@ -89,6 +96,7 @@ class Found:
         self.form, self.source, self.made, self.title = form, None, None, None
         self.who, self.odd = {}, []
         self.lists = {"allergies": [], "medications": [], "problems": []}
+        self.not_so = []      # the names in `denied`
         self.none, self.denied, self.quoted, self.left = {}, [], {"allergies": [], "medications": [], "problems": []}, []
         self.lines = []       # [("h" | "p", words)]: the pages
 
@@ -105,6 +113,10 @@ class Found:
         if NO_NAME.fullmatch(plain(names[0])) and state == "now":
             state, why = "unsure", "the file gives it no real name"
         also = [n for n in names[1:] if plain(n) not in plain(names[0]) and plain(names[0]) not in plain(n) and not NO_NAME.fullmatch(plain(n)) and not (more.get("how") and plain(n) in plain(more["how"]))]
+        if more.get("eye") == "?":
+            more["eye"] = None
+            if state != "over":
+                state, why = "unsure", why or "its code names another eye than its words"
         item = {"what": names[0], "also": also[:3], "state": state, "why": why, **more}
         if item not in self.lists[kind]:
             self.lists[kind].append(item)
@@ -356,7 +368,7 @@ class Cda:
 
     def sites(self, n: Node) -> str | None:
         s = [x for k in ("targetSiteCode", "approachSiteCode") for x in n.kids(k)]
-        return eye_of({x.get("code") for y in s for x in (y, *y.kids("qualifier"), *(v for q in y.kids("qualifier") for v in q.kids("value")))}, [w for x in s for w in (*self.names(x), *(v.get("displayName") or "" for q in x.kids("qualifier") for v in q.kids("value")))])
+        return eye_of([({y.get("code") for y in (x, *x.kids("qualifier"), *(v for q in x.kids("qualifier") for v in q.kids("value")))}, [*self.names(x), *(v.get("displayName") or "" for q in x.kids("qualifier") for v in q.kids("value"))]) for x in s])
 
     def times(self, n: Node | None) -> tuple[dt.date | None, bool]:
         """(the day it ended, an end is named without a day)"""
@@ -438,6 +450,7 @@ class Cda:
                 what = [w for w in sort if not re.search(r"^(?:\w+ )*(?:allergy|intolerance|hypersensitivity|propensity|adverse reactions?|reaction)(?: to)?(?: (?:substance|drug|food|medication)s?)?(?: \(\w+\))?$", plain(w))] if not no else []
             if no:
                 if what:
+                    f.not_so += what
                     f.denied.append(f"No allergy to {what[0]}, it says")
                 elif state != "over":
                     f.none[kind] = "No known " + ("food " if any("food" in plain(s) for s in sort) else "drug " if any(re.search("drug|medic", plain(s)) for s in sort) else "") + "allergies"
@@ -453,6 +466,7 @@ class Cda:
             if not what or re.fullmatch(r"(?:problem|disease|disorder|condition)s?", plain(what[0])):
                 f.none[kind] = "No known problems"
                 return None
+            f.not_so += what
             return f.denied.append(f"Not so, it says: {what[0]}")
         if past and state == "now":
             state, why = "unsure", "it stands under past illnesses there"
@@ -479,6 +493,7 @@ class Cda:
         what = [w for w in what if w] or [w for w in (tidy(words(x.at("text"))) or self.refer(x.at("text/reference")),) if w]
         if x.get("negationInd") == "true":
             if what and not nothing_known(what[0]):
+                f.not_so += what
                 f.denied.append(f"Not taken, it says: {what[0]}")
             else:
                 f.none["medications"] = "No medicines"
@@ -538,7 +553,7 @@ def compare(f: Found, kind, title, text, before, used=frozenset()):
         for i in hits:
             if i["state"] == "now" and (m := AGAINST.search(x)) and not AGAINST.search(i["what"] + " " + (i.get("how") or "")) and len([y for y in text if plain(i["what"]) in plain(y[1])]) == 1:
                 i["state"], i["why"] = "unsure", f"the words there say “{m[0]}”: {one(x, 160)}"
-        if not hits and not ids & used and not any(d for d in f.denied if p in plain(d)) and not (ids and ids & used):
+        if not hits and not ids & used and not any(p in plain(d) for d in f.denied) and not any(w and w in p and set(p.replace(w, " ").split()) <= NOT_SO for w in map(plain, f.not_so)):
             if (q := f"{one(x, 300)}") not in f.quoted[kind]:
                 f.quoted[kind].append(q)
 
@@ -566,6 +581,7 @@ class Fhir:
         for e in entries:
             r = e.get("resource") if isinstance(e, dict) else None
             if not isinstance(r, dict):
+                self.f.leave("an entry that holds nothing readable")
                 continue
             if r.get("resourceType") == "Bundle":
                 raise Refused("this file holds several records, one in the other. Unpack them and add them one by one")
@@ -579,7 +595,8 @@ class Fhir:
         self.person()
         c = next((r for r in self.all if r.get("resourceType") == "Composition"), {})
         org = self.find(c.get("custodian")) or next((x for a in self.seq(c.get("author")) if (x := self.find(a)) and x.get("resourceType") == "Organization"), None) or next((r for r in self.all if r.get("resourceType") == "Organization"), {})
-        self.f.source, self.f.title = one(org.get("name") or "", 120) or None, one(c.get("title") or "", 120) or None
+        said = next((x["display"] for x in (c.get("custodian"), *self.seq(c.get("author"))) if isinstance(x, dict) and isinstance(x.get("display"), str)), "")
+        self.f.source, self.f.title = one(org.get("name") or said, 120) or None, one(c.get("title") or "", 120) or None
         self.f.made = str(d) if (d := date(c.get("date") or b.get("timestamp"))) else None
         self.mine(c)
         before = {k: 0 for k in self.f.lists}
@@ -648,7 +665,7 @@ class Fhir:
 
     def sites(self, x) -> str | None:
         s = self.seq(x)
-        return eye_of({c for y in s for c in self.codes(y, "http://snomed.info/sct")}, [w for y in s for w in self.concept(y)])
+        return eye_of([(set(self.codes(y, "http://snomed.info/sct")), self.concept(y)) for y in s])
 
     @staticmethod
     def odd_rules(r: dict) -> bool:
@@ -696,8 +713,8 @@ class Fhir:
             elif isinstance(x, list):
                 for v in x:
                     go(v, key, depth + 1)
-            elif x is not None and not (isinstance(x, str) and len(x) > 3000):
-                out.append(f"{key}: {x}")
+            elif x is not None:
+                out.append(f"{key}: {x}" if len(str(x)) <= 3000 else f"{key}: [a long text or an attachment, not shown here]")
         go({k: v for k, v in r.items() if k != "text"}, "", 0)
         return one("; ".join(dict.fromkeys(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", y.split(":")[0]).lower() + ":" + y.split(":", 1)[1] if ":" in y else y for y in out)), 3000)
 
@@ -705,6 +722,7 @@ class Fhir:
         """True: surely meant. False: taken back there (named). None: not sure."""
         v = [c for y in self.seq(r.get("verificationStatus")) for c in (x.get("code") for x in self.seq(y.get("coding")))] or [plain(w) for w in self.concept(r.get("verificationStatus"))]
         if "entered-in-error" in v or "refuted" in v or r.get("status") == "entered-in-error":
+            self.f.not_so += what
             self.f.denied.append(f"{(what or ['An entry'])[0]}: {'ruled out' if 'refuted' in v else 'taken back as a mistake'} there")
             return False
         return None if v and set(v) - {"confirmed"} else True
@@ -751,6 +769,7 @@ class Fhir:
             return None
         status = r.get("status")
         if r.get("doNotPerform") is True or status == "not-taken":
+            f.not_so += what
             return f.denied.append(f"Not taken, it says: {(what or ['an entry without a name'])[0]}")
         span = r.get("effectivePeriod") if isinstance(r.get("effectivePeriod"), dict) else {}
         end = date(span.get("end") if isinstance(span.get("end"), str) else None)

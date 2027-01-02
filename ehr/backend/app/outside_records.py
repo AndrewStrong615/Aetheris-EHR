@@ -76,7 +76,13 @@ def stored(kind: str, x: dict) -> tuple[dict, str | None]:
 
 
 def _eyes(a: str | None, b: str | None) -> bool:
-    return a == b or "NA" in (a or "NA", b or "NA")
+    """May the two speak of one eye? Both eyes hold each of them."""
+    return a == b or bool({"NA", "OU"} & {a or "NA", b or "NA"})
+
+
+def _covers(row: dict, e: dict) -> bool:
+    """Does the chart's line stand for every eye of this entry?"""
+    return e["eye"] == "NA" or row["eye"] in (e["eye"], "OU")
 
 
 def same(kind: str, row: dict, e: dict) -> bool:
@@ -160,8 +166,10 @@ def _beside(kind, x, e, on_list, why, line):
         if stopped := [r for r in on_list if r.get("use_kind") == "not using"]:
             if len(stopped) == len(on_list) and not why:
                 line("ask", f"Taken there: {label(kind, e)}. The list here says that it is not used now", of=kind)
-        elif not any(med_list._nothing_new(r, e) for r in on_list):
+        elif not any(med_list._nothing_new(r, e) and _covers(r, e) for r in on_list):
             line("ask", f"There: {label(kind, e)}. The list here has {label(kind, on_list[0])}", why, of=kind)
+    elif not any(_covers(r, e) for r in on_list):
+        line("ask", f"There: {label(kind, e)}. The list here has {label(kind, on_list[0])}", why, of=kind)
 
 
 def words(record: dict) -> dict:

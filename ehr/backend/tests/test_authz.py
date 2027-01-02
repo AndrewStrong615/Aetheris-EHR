@@ -66,7 +66,7 @@ POLICY = {
     ("GET", "/texts"): DESK, ("POST", "/texts/{text_id}/over"): DESK, ("POST", "/texts/{text_id}/doctors"): DESK, ("GET", "/patients/{patient_id}/texts"): DESK, ("PUT", "/patients/{patient_id}/texts"): DESK,      # texts before a visit: test_reminders
     ("POST", "/patients/{patient_id}/texts/answer"): DESK, ("POST", "/appointments/{appointment_id}/confirm"): DESK, ("GET", "/clinic/reminders"): DESK, ("PUT", "/clinic/reminders"): {"admin"},
     ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
-    ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/outside-records/{document_id}/review"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
+    ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/outside-records/{document_id}/review"): {"provider", "technician"}, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
     ("POST", "/patients/{patient_id}/portal/end"): FRONT, ("POST", "/patients/{patient_id}/portal/release"): {"provider"}, ("POST", "/patients/{patient_id}/portal/hide"): {"provider"},
     ("GET", "/statements"): {"frontdesk", "biller", "admin"},       # bills and receipts on paper: test_statements
