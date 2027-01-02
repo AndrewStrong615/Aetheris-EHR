@@ -667,19 +667,23 @@ def _mock(text):
                     exam[f"{key}_{e}"] = finding
                     ev.append(Evidence(field=f"{key}_{e}", quote=s))
                 break
+    spoken = set()      # codes whose eye was said in words
     for clause in re.split(r"[.,;]\s*|\bexcept\b", text):          # diagnoses, clause by clause so each keeps its eye
         eye = re.search(r"\b(OD|OS|OU)\b", clause, re.IGNORECASE)
         side = eye.group(1).upper() if eye else _eye_in_words(clause)
         for pat, (codes, desc) in DX.items():
             if re.search(pat, clause, re.IGNORECASE) and (side or "NA" in codes) and not HEDGE.search(clause):
                 code = codes[side or "NA"]
+                if not eye:
+                    spoken.add(code)
                 if all(d.code != code for d in dx):
                     dx.append(Diagnosis(code=code, description=desc, eye=side or "NA"))
     if "assessment_text" in exam:      # all of it: "Assessment: dry AMD. Stable." lost its second sentence
         exam["assessment_text"] = spoken_headings.read(coverage.physician_words(text)).get("assessment_text") or exam["assessment_text"]
+    dx = [d for d in _staged(dx, text) if not (d.code in spoken and re.fullmatch(r"H40\.11\d0", d.code))]      # no stage was said: the physician picks the code, and the one on the problem list (with its stage) is offered first
     elements = sum(1 for k in exam if k[:-3] in EXAM)
     visit = "92014" if elements >= 6 else "92012"
     return ScribeResult(findings=Exam(**exam), billing=Billing(
         visit_code=Code(code=visit, description="Eye exam, established patient", modifiers=[]),
-        procedures=procs, diagnostics=diags, icd10_codes=_staged(dx, text), ncci_flags=[]),
+        procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[]),
         evidence=ev, medications=meds, orders=orders, follow_up=follow)

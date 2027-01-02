@@ -39,10 +39,12 @@ def test_an_injection_that_is_not_certain_is_never_billed_by_itself(text):
     ("Assessment: cataract both eyes, right eye worse.", [("H25.13", "OU")]),
     ("Assessment: cataract right eye and left eye.", []),                       # two sides in one breath: nobody guesses
     ("Assessment: mild open-angle glaucoma both eyes. Plan: continue drops.", [("H40.1131", "OU")]),
-    ("Assessment: glaucoma both eyes, mild right, severe left.", [("H40.1130", "OU")]),
+    ("Assessment: glaucoma both eyes, mild right, severe left.", []),       # no stage for both: the physician picks the code
+    ("Assessment: primary open angle glaucoma both eyes, stable.", []),      # the code on the problem list, with its stage, is offered instead
+    ("Assessment: glaucoma both eyes, cataract both eyes.", [("H25.13", "OU")]),
     ("Assessment: glaucoma OU, severe in the left eye.", [("H40.1130", "OU")]),
     ("Assessment: glaucoma OU, severe, left eye only.", [("H40.1130", "OU")]),
-    ("Assessment: low-tension glaucoma both eyes, mild.", [("H40.1130", "OU")]),
+    ("Assessment: low-tension glaucoma both eyes, mild.", []),
     ("Assessment: cataract extraction OD last month, healing well.", []),
 ])
 def test_eyes_and_stages_in_words(text, codes):

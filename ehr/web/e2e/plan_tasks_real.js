@@ -80,7 +80,7 @@ async function apiLogin(seeded) {
     const c = await visit('Assessment: dry eye both eyes. Plan: sleep study. Return in 3 months.');
     await open(c.E); check(/^Make a task for the /.test(await q().getByTestId('make-tasks').innerText()), 'one line: the button says who gets it');
     await q().getByRole('button', { name: 'Nobody needs to be told' }).click(); await q().waitFor({ state: 'detached' });
-    await t('dx-offer').first().click();
+    check(/H04\.123/.test(await t('note').innerText()), 'the dictated dry eye has its code: nothing else to press');
     await sign(); await t('confirm-sign').click(); await t('signed-note').waitFor();
     check(!(await tasks(c.P)).some((x) => /sleep/i.test(x)), '"Nobody needs to be told" makes no task');
     check(!errs.length, 'no page errors ' + errs.join(' | '));
