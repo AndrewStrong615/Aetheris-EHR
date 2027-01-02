@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, corrections, db, diagnosis_search, drug_check, get_ready, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, over_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -665,8 +665,8 @@ CALLS = {
     "missing-tests": (dict, lambda conn, e, b, u: {"tests": missing_tests.of(conn, {**conn.v["patient"], **conn.v["encounter"]}, "technician", db.today(conn))}),      # for the technician, before the doctor comes in
     "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
     "get-ready": (dict, lambda conn, e, b, u: _get_ready(conn, u)),      # the day's patients, before the first one comes in
-    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"calls": [], "history": tablet.of_patient(conn, conn.v["encounter"]["patient_id"]), **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
-    "over-time": (dict, lambda conn, e, b, u: over_time.build(conn.v["chart"], db.today(conn))),
+    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"calls": [], "history": tablet.of_patient(conn, conn.v["encounter"]["patient_id"]), **conn.v["chart"], "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no calls
+    "over-time": (dict, lambda conn, e, b, u: glance.build(conn.v["chart"], db.today(conn), conn.v["chart"].get("field_files", ()))),
     "whose": (wrong_chart.Said, lambda conn, e, b, u: wrong_chart.whose(e, b, u, conn)),      # dictated into the wrong chart
     "move-words": (wrong_chart.Where, lambda conn, e, b, u: wrong_chart.where_to(e, b, u, conn)),
     "move": (wrong_chart.Move, lambda conn, e, b, u: wrong_chart.move(uuid.UUID(e), b, u, conn)),

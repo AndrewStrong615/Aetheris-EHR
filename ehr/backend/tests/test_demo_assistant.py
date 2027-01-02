@@ -24,6 +24,8 @@ ASKS = ["why was timolol stopped?", "is she on a steroid", "last visual field", 
 ASK_ALL = ["problem=glaucoma", "problem=glaucoma&target=true", "problem=diabetes&untested=dilated&when=1 year", "untested=field&when=this year", "drug=latanoprost", "drug=beta blocker&unbooked=true", "drug=eylea", "allergy=sulfa", "above=20", "above=20&when=1 year", "given=injection&when=1 year",
            "given=injection&when=this year&count=true", "given=laser&when=3 years", "seen=true&when=last month&count=true", "seen=true&when=this year", "seen=true&when=1 year", "away=true&when=8 weeks", "away=true&unbooked=true", "unbooked=true", "referrals=true", "planned=cataract", "planned=surgery"]
 
+SCANS = json.loads((WEB / "demo_scans/scans.json").read_text())
+
 
 class Charts:
     """Rows as the demo keeps them, put into the demo's store and into Postgres."""
@@ -72,7 +74,7 @@ class Charts:
                     self.put(conn, t, r)
             for x in db.get("scans", ()):      # the demo's made-up pictures
                 self.put(conn, "imaging_studies", {**x, "image_revision": 1, "provenance": {}, "modality": "OP", "reviewed_by": x["reviewed_at"] and self.doctor})
-                self.put(conn, "imaging_instances", {"instance_id": x["instance_id"], "study_id": x["study_id"], "laterality": x["eye"], "status": "stored", "format": "dicom", "content_type": "application/dicom", "size_bytes": 1, "sha256": "0" * 64, "object_key": x["instance_id"], "laterality_source": "file", "identity_check": "match", "created_by": self.doctor})
+                self.put(conn, "imaging_instances", {"instance_id": x["instance_id"], "study_id": x["study_id"], "laterality": x["eye"], "status": "stored", "format": "dicom", "content_type": "application/dicom", "size_bytes": 1, "sha256": "0" * 64, "object_key": x["instance_id"], "laterality_source": "file", "identity_check": "match", "created_by": self.doctor, "metadata": {"VisualField": SCANS[x["file"]]["words"]} if "words" in SCANS[x["file"]] else {}})
             for h in db.get("histories", ()):
                 self.put(conn, "patient_histories", h)
             for t in db.get("tablets", ()):      # what a patient typed at check-in and nobody has looked at

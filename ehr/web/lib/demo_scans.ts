@@ -62,4 +62,7 @@ export function studyOf(db: Row, s: Row, iso: (t: string) => string): Row {
       size_bytes: null, sha256: "", file_deletion: null, has_preview: true, preview_note: "made-up picture", identity_check: "match", identity_detail: {},
       metadata: { Modality: modality, Rows: size.height, Columns: size.width, ...(size.mm && { PixelSpacingMm: size.mm }), ...(size.nominal && { PixelSpacingNominal: true }), ...(size.words && { VisualField: size.words }) } }] };
 }
+/** What the made-up field machine wrote into its files (backend/app/glance.py, field_files). */
+export const fieldFiles = (studies: Row[]): Row[] => studies.flatMap((s) => s.instances.filter((i: Row) => s.kind === "visual_field" && i.metadata.VisualField).map((i: Row) => ({ eye: i.laterality, on: localDay(s.study_at), line: i.metadata.VisualField })));
+const localDay = (at: string) => new Date(at).toLocaleDateString("sv");
 export const fileOf = (db: Row, instance: string): string | null => { const s = (db.scans ?? []).find((x: Row) => x.instance_id === instance); return s ? `/scans/${s.file}.webp` : null; };

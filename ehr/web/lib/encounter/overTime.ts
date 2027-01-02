@@ -72,11 +72,11 @@ const measured = (data: EyeData, now: Visit | null, m: Measure, pick = kindOf) =
 };
 /** Which numbers are written, and on which side of their point: never over another number, never nearer to another point than to their own. The ones that matter are placed first: the newest, the
     highest, the lowest, the first, then the rest from the newest back; what finds no place stands in the table (the highest pressure in the heading as well). In pixels of the narrowest drawing. */
-const WIDE = 245, HIGH = 170, FAR = 14;
-function number(points: Point[]) {
+const NARROW = 245, TALL = 170, FAR = 14;      // `only` = the points that may get a number, in the order of what matters (lib/encounter/glance.ts)
+export function number(points: Point[], { wide: WIDE, high: HIGH, only, head }: { wide: number; high: number; only?: number[]; head?: boolean } = { wide: NARROW, high: TALL }) {
   const by = points.map((_, i) => i).reverse(), peak = (sign: number) => by.reduce((a, b) => (sign * (points[a].y - points[b].y) > 1e-9 ? b : a), by[0]), boxes: { x: number; y: number; w: number }[] = [];
-  for (const i of new Set(by.length ? [by[0], peak(1), peak(-1), 0, ...by] : [])) {
-    const p = points[i], w = p.v.length * 6.4 + 4, x = p.x * WIDE + (p.x < 0.04 ? 12 + w / 2 : 0), sides = p.y < 0.12 ? [1] : p.y > 0.88 ? [-1] : [-1, 1];
+  for (const i of new Set(only ?? (by.length ? [by[0], peak(1), peak(-1), 0, ...by] : []))) {
+    const p = points[i], w = p.v.length * 6.4 + 4, x = p.x * WIDE + (p.x < 0.04 ? 12 + w / 2 : 0), sides = p.y < 0.12 && !head ? [1] : p.y > 0.88 ? [-1] : [-1, 1];
     for (const side of sides) {
       const y = p.y * HIGH + side * FAR, own = Math.hypot(x - p.x * WIDE, FAR);
       if (boxes.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 && Math.abs(b.y - y) < 13)) continue;
@@ -85,11 +85,12 @@ function number(points: Point[]) {
     }
   }
 }
-/** `beside` = the other eye, when both are drawn: then both have the same years and the same numbers at the side, else the calmer eye looks like the other one. */
-export function arrange(data: EyeData, m: Measure, now: Visit | null, today: string, beside: { data: EyeData; now: Visit | null } | null = null, pick = kindOf) {
+/** `beside` = the other eye, when both are drawn: then both have the same years and the same numbers at the side, else the calmer eye looks like the other one.
+    `also` = other days that must lie on the drawing (the scans and exams of lib/encounter/glance.ts). */
+export function arrange(data: EyeData, m: Measure, now: Visit | null, today: string, beside: { data: EyeData; now: Visit | null } | null = null, pick = kindOf, also: string[] = []) {
   const { key, seen, out } = measured(data, now, m, pick), other = beside && measured(beside.data, beside.now, m, pick).seen, sides = beside ? [data, beside.data] : [data], every = [...seen, ...(other ?? [])];
   // only what can be placed on the drawing decides how long it is: pressures or visions, treatments, and the days a drop was listed on
-  const drops = m === "iop" ? data.drops.map((d) => withVisit(d, now)) : [], starts = [...every.map((x) => x.v.on), ...sides.flatMap((s) => [...s.given.map((g) => g.on), ...(m === "iop" ? s.drops.map((d) => d.since) : [])])];
+  const drops = m === "iop" ? data.drops.map((d) => withVisit(d, now)) : [], starts = [...also, ...every.map((x) => x.v.on), ...sides.flatMap((s) => [...s.given.map((g) => g.on), ...(m === "iop" ? s.drops.map((d) => d.since) : [])])];
   const from = starts.length ? day(starts.reduce((a, b) => (b < a ? b : a))) : day(today), to = Math.max(day(today), ...starts.map(day)), span = Math.max(1, to - from), X = (d: string) => (day(d) - from) / span;
   const target = m === "iop" ? data.targets : [], hs = [...every.map((x) => x.h), ...(m === "iop" ? sides.flatMap((s) => s.targets) : []).flatMap((t) => (t.mmhg ? [t.mmhg] : []))];
   const low = m === "iop" ? Math.max(0, Math.floor((Math.min(...hs, 15) - 1) / 5) * 5) : Math.min(...hs, -1) - 0.05, high = m === "iop" ? Math.ceil((Math.max(...hs, 20) + 1) / 5) * 5 : Math.max(...hs, 0) + 0.05, Y = (h: number) => (high - h) / (high - low);
@@ -103,7 +104,7 @@ export function arrange(data: EyeData, m: Measure, now: Visit | null, today: str
   const ways = [...new Set(data.given.map((g) => JSON.stringify([g.drug, g.name, g.no_eye])))], given = ways.map((w) => { const g = data.given.filter((x) => JSON.stringify([x.drug, x.name, x.no_eye]) === w); return { name: (g[0].drug ?? g[0].name) + (g[0].no_eye ? " (eye not recorded)" : ""), kind: g[0].drug ? g[0].name : "", at: g.map((x) => ({ x: X(x.on), on: x.on })) }; });
   const y0 = new Date(from * 864e5).getUTCFullYear(), years = Array.from({ length: Number(today.slice(0, 4)) - y0 }, (_, i) => y0 + 1 + i).map((y) => ({ y, x: X(`${y}-01-01`) })).filter((t) => t.x >= 0 && t.x < 0.98), apart = Math.ceil(years.length / 8);
   const top = m === "iop" && points.length > 1 ? points.reduce((a, b) => (b.y <= a.y ? b : a)) : null, gone = target.at(-1)?.mmhg === null ? target.at(-1)!.on : null;
-  return { points, top, gone, out, grid, steps, lanes, given, kind: key, years: years.filter((_, i) => (years.length - 1 - i) % apart === 0), from: new Date(from * 864e5).toISOString().slice(0, 10) };
+  return { X, points, top, gone, out, grid, steps, lanes, given, kind: key, years: years.filter((_, i) => (years.length - 1 - i) % apart === 0), from: new Date(from * 864e5).toISOString().slice(0, 10) };
 }
 
 /** The same in words, the newest day first: what was measured and what was done on it. */
