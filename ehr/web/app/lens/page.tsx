@@ -23,7 +23,7 @@ export default function LensPage() {
   return <Shell crumb={<><a href={link(`/patient?id=${pid}`)}>{p.last_name}, {p.first_name}</a><span aria-hidden="true">›</span><b>{title}</b></>}>
     <div className="lens">
       <h1>{title}</h1>
-      {check ? <><p className="big">{name}</p><p className="muted">Is this the name on the wristband? Then type what the wristband and the lens box say. The plan is shown afterwards.</p>{again}<LensBox pid={pid} name={name} done={load} /></> : <>
+      {check ? <><p className="big">{name}</p><p className="muted">Is this the name on the wristband? Then type what the wristband and the lens box say. The plan is shown afterwards.</p>{again}<LensBox pid={pid} name={name} done={load} />{qs("op") && <p><a href={link(`/surgery/day?id=${pid}&op=${qs("op")}`)}>Back to the day of surgery</a></p>}</> : <>
         <p className="muted">{name}, born {born(p.dob)}. The surgeon types the chosen lens. Nothing is calculated or recommended here.</p>{again}
         {any && !form && <a className="btn" href={link(`/lens?id=${pid}&check=1`)}>Day of surgery: compare the lens box</a>}
         <div className="two">{(["OD", "OS"] as const).map((e) => <EyePlan key={e} pid={pid} eye={e} d={d.eyes[e]} charts={d.charts} models={d.models} other={[form !== null && form !== e, (on) => setForm(on ? e : null)]} saved={async (x) => { if (x) setD(x); return x ?? load(); }} />)}</div>

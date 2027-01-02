@@ -82,7 +82,7 @@ def _page(conn, pid, user) -> dict:
     out = {"patient": who, "today": today, "operations": sorted(shown, key=lambda s: (s["status"] != "planned", -(s["day"] or dt.date.max).toordinal() if s["status"] != "planned" else (s["day"] or dt.date.min).toordinal(), s["eye"])),
            "places": [r["place"] for r in conn.execute("SELECT place FROM surgeries WHERE place IS NOT NULL GROUP BY place ORDER BY count(*) DESC, place LIMIT 20").fetchall()]}
     if doctor:
-        out |= {"kinds": [{"kind": k, "name": n} for k, (n, _, _) in surgery.KINDS.items()], "surgeons": conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider' AND disabled_at IS NULL ORDER BY full_name").fetchall(),
+        out |= {"kinds": [{"kind": k, "name": n} for k, (n, _, _) in surgery.KINDS.items()], "surgeons": conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider' AND disabled_at IS NULL ORDER BY full_name").fetchall(), "surgery_center": surgery_day_routes.on(conn),
                 "facts": d and {"lens": d["lens"], "problems": [{"description": p["description"], "eye": p["eye"]} for p in d["problems"]]}, "texts": [r["kind"] for r in conn.execute("SELECT DISTINCT s.kind " + MINE, (user["sub"],)).fetchall()]}
     return out
 
@@ -103,7 +103,7 @@ def my_text(kind: str, user=Depends(auth.require_role(*DOCTOR)), conn=conn_for):
 
 def _shown(s: dict, notes: list[dict], visits: list[dict], d: dict | None) -> dict:
     now = notes[0] if notes and not notes[0]["withdrawn"] else None
-    return {**{k: s[k] for k in ("surgery_id", "encounter_id", "eye", "kind", "name", "wanted_by", "planned_on", "place", "anesthesia", "surgeon", "surgeon_name", "surgeon_gone", "after_days", "status", "off_reason", "rev", "created_at", "changed_at", "changed_by_name")},
+    return {**{k: s[k] for k in ("surgery_id", "encounter_id", "eye", "kind", "name", "wanted_by", "planned_on", "place", "anesthesia", "anesthetist", "surgeon", "surgeon_name", "surgeon_gone", "after_days", "status", "off_reason", "rev", "created_at", "changed_at", "changed_by_name")},
             "called": surgery.called(s), "has_lens": surgery.has_lens(s), "day": dt.date.fromisoformat(now["content"]["day"]) if now else s["planned_on"], "before": surgery.before(s, d) if d and s["status"] == "planned" else [],
             "visits": [{**v, "name": surgery.visit_name(v["after_days"])} for v in visits if v["status"] != "closed"],
             "note": now and _told(now), "earlier": [_told(n) for n in notes if n is not now]}

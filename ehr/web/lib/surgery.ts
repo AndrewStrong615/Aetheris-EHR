@@ -5,7 +5,7 @@ import { dateWords } from "./time.ts";
 export type OpenSurgery = { surgery_id: string; patient_id: string; first_name: string; last_name: string; dob: string; phone: string | null; language?: string | null; needs_interpreter?: boolean | null; eye: "OD" | "OS"; kind: string; name: string; called: string;
   wanted_by: string | null; planned_on: string | null; place: string | null; surgeon: string; surgeon_name: string; surgeon_gone: boolean; rev: number; ordered_on: string; lens: { state: string; label?: string | null } | null };
 /* lens: null = an operation without one */
-export type OpenSurgeries = { today: string; rows: OpenSurgery[] };
+export type OpenSurgeries = { today: string; rows: OpenSurgery[]; /** empty without a surgery center */ days: DayRow[] };
 export type Left = { what: "book" | "note" | "today" | "lens" | "noday"; text: string; sub: string; hot: boolean };
 
 const at = (s: string) => new Date(s + "T12:00:00");
@@ -29,3 +29,30 @@ export function left(s: OpenSurgery, role: string | null, me: string | null, tod
   return null;
 }
 export const lensWords = (x: OpenSurgery["lens"]) => (!x ? "" : x.state === "stands" ? `lens ${x.label}` : x.state === "none" ? "no lens planned" : "the lens plan does not count any more");
+
+// ---------- the day of an operation in the clinic's own surgery center (backend/app/surgery_day_routes.py) ----------
+export type DayStep = { key: "arrival" | "anesthesia" | "timeout" | "room" | "home"; name: string; state: "done" | "next" | "open" | "skip"; line: string | null };
+export type DayEntry = { entry_id: string; part: string; content: Record<string, any>; day: string; by: string; recorded_at: string; reason: string | null; late: string | null; lines: [string, string][]; why?: string | null; gone?: boolean };
+export type ToRead = { what: string; text: string; level: "stop" | "look" };
+export type SurgeryDay = { patient: any; on: boolean; today: string; clock: string; charts_ok: boolean; kind: string | null; allergies: { substance: string; reaction: string | null }[]; said_allergies: string[]; no_allergies: boolean; asked: boolean;
+  operation: { surgery_id: string; eye: "OD" | "OS"; kind: string; name: string; called: string; planned_on: string | null; place: string | null; anesthesia: string | null; surgeon: string; surgeon_name: string; anesthetist: string | null; anesthetist_name: string | null; status: string; off_reason: string | null; rev: number; has_lens: boolean };
+  lens: { state: string; label?: string | null; aim?: string | null; check?: { result: string; on: string; today?: boolean } | null } | null; watch: ToRead[]; steps: DayStep[]; waits: Waits; entries: DayEntry[]; past: DayEntry[] };
+type Waits = "nurse" | "anesthesia" | "release" | null;
+/** Who is operated on today, and who came on another day and was never written down as gone home (GET /surgeries/open, `days`). */
+export type DayRow = { surgery_id: string; patient_id: string; first_name: string; last_name: string; dob: string; phone: string | null; language?: string | null; needs_interpreter?: boolean | null; called: string; planned_on: string; place: string | null; surgeon: string; surgeon_name: string; anesthetist: string | null; status: string;
+  next: DayStep["key"] | null; waits: Waits; arrived: string | null; home: string | null; anesthesia: string | null; stops: string[]; words: string };
+const NEXT: Record<DayStep["key"], string> = { arrival: "Write the arrival", anesthesia: "Write the anesthesia", timeout: "Write the time-out", room: "In the room", home: "Going home" };
+/** What the day of this operation needs from this person: the nurse's steps, or the anesthesia (`mine`); the surgeon and who gives the anesthesia also hear how far it is. */
+export function dayOf(s: DayRow, role: string | null, me: string | null, today: string): { mine: boolean; text: string; sub: string; hot: boolean; step: string } | null {
+  const over = s.planned_on < today, doctor = role === "provider", gives = s.anesthetist ?? s.surgeon, asks = s.waits === "anesthesia" || s.waits === "release", hot = s.stops.length > 0 || over;
+  const mine = doctor ? asks && gives === me && !!s.arrived : role === "technician" && !!s.next && !asks;
+  if (role !== "technician" && !(doctor && (mine || (s.surgeon === me || gives === me) && (hot || (s.surgeon === me ? s.status === "planned" : !s.arrived))))) return null;
+  const waits = s.waits === "release" ? "a physician says whether they may go home" : asks && s.arrived ? "waits for the anesthesia" : "";
+  return { mine, hot, text: over ? `Not written down as gone home: ${s.called}` : s.arrived ? `Here for surgery: ${s.called}` : `Operation today: ${s.called}`, sub: [...s.stops, s.words, waits].filter(Boolean).join(" · ") || [s.surgeon_name, s.place].filter(Boolean).join(" · "), step: mine ? NEXT[s.next!] : "Open the day" };
+}
+export type Work = { s: OpenSurgery | DayRow; w: Left; day?: DayRow; step?: string; mine?: boolean };
+/** Everything about operations that this person has to do or know now. One operation stands there once: on its day in the surgery center it is that row which also leads to the surgeon's note. */
+export function surgeryWork(x: OpenSurgeries, role: string | null, me: string | null): Work[] {
+  const days = (x.days ?? []).flatMap((s): Work[] => { const d = dayOf(s, role, me, x.today); return d ? [{ s, day: s, mine: d.mine, step: d.step, w: { what: "today", text: d.text, sub: d.sub, hot: d.hot } }] : []; }), have = new Set(days.map((d) => d.s.surgery_id));
+  return [...days, ...x.rows.flatMap((s): Work[] => { const w = left(s, role, me, x.today); return w && !(w.what === "today" && have.has(s.surgery_id)) ? [{ s, w }] : []; })];
+}
