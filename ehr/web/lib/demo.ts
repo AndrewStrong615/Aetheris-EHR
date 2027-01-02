@@ -27,8 +27,9 @@ import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStoc
 import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } from "@/lib/demo_booking";
 import type { Hours } from "@/lib/hours";
 import { ownerNumbers } from "@/lib/demo_reports";
+import { costRoutes, seedPlan } from "@/lib/demo_estimates";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; freed?: Row[]; booked?: boolean; payments?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; freed?: Row[]; booked?: boolean; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -317,9 +318,9 @@ function load(): Db {
   const day = seedToday(d), more = seedScans(d, today()) || day || !d.treatments || !d.stock || !d.consents;
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
-  seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d); seedStock(d, FOR_STOCK); const operated = seedSurgery(d, { uid, today: today(), day: (n) => ymd(addDays(n)), at: (n) => addDays(-n).toISOString(), doctor: USERS[0], technician: USERS[1] }); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
+  seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d), plan = seedPlan(d, uid, today(), (n) => addDays(-n).toISOString(), (n) => ymd(addDays(n))); seedStock(d, FOR_STOCK); const operated = seedSurgery(d, { uid, today: today(), day: (n) => ymd(addDays(n)), at: (n) => addDays(-n).toISOString(), doctor: USERS[0], technician: USERS[1] }); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
   const came = seedPapers(d, paperHelp(d));
-  if (seedBookings(d, uid, hoursOf(), PROVIDER) || came || walter || operated || lenses || more) save(d);
+  if (seedBookings(d, uid, hoursOf(), PROVIDER) || came || walter || plan || operated || lenses || more) save(d);
   return d;
 }
 /** A short mark of some rows: another mark, other rows (FNV, twice 32 bits). */
@@ -488,12 +489,16 @@ function account(db: Db, pid: string) {   // as the views of migration 023: each
   for (const v of [...visits].sort((a, b) => a.posted_at.localeCompare(b.posted_at))) if ((sum += cents([v.share]) - cents([v.written_off])) > received) { since = v.posted_at.slice(0, 10); break; }
   return { patient_id: pid, balance: ((owed - received - written) / 100).toFixed(2), written_off: (written / 100).toFixed(2), owed: (owed / 100).toFixed(2), received: (received / 100).toFixed(2), owed_since: since, visits, payments };
 }
-function checkIn(db: Db, a: Row) {
-  const p = db.patients.find((x) => x.patient_id === a.patient_id)!;
+/** What the stand-in insurer answers (backend/app/clearinghouse.py). */
+function askInsurer(db: Db, p: Row) {
   const active = !!p.insurance_member_id && !String(p.insurance_member_id).toUpperCase().startsWith("X");
   const elig = { check_id: uid(), patient_id: p.patient_id, payer_id: p.insurance_payer_id ?? null, member_id: p.insurance_member_id ?? null, active, plan_name: active ? "DEMO PPO (stub)" : null, copay: active ? 40 : null,
-    deductible_remaining: active ? 250 : null, detail: active ? "stub 271: not a real payer response" : "stub 271: no active coverage found for this member ID", checked_at: now() };
-  db.eligibility.push(elig);
+    deductible_remaining: active ? 250 : null, coinsurance: active ? 20 : null, detail: active ? "stub 271: not a real payer response" : "stub 271: no active coverage found for this member ID", checked_at: now() };
+  db.eligibility.push(elig); return elig;
+}
+function checkIn(db: Db, a: Row) {
+  const p = db.patients.find((x) => x.patient_id === a.patient_id)!;
+  const elig = askInsurer(db, p);
   const own = db.encounters.find((x) => x.patient_id === a.patient_id && x.provider_id === a.provider_id && x.date_of_service === today()
     && ["queued", "in-progress"].includes(x.status) &&   // (the API also joins one signed meanwhile)
     !db.appointments.some((y) => y.encounter_id === x.encounter_id));
@@ -808,9 +813,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const { prices, names } = await ask("codes", {});
     return Object.entries(prices).filter(([code]) => code !== "99024").map(([code, price]) => ({ code, words: names[code] ?? code, price: Number(price), from: null, source: "sample", next: null, waiting: 0, unit: null, dose: null }));
   }
-  if (p[0] === "balances") return db.patients.map((x) => ({ ...account(db, x.patient_id), first_name: x.first_name, last_name: x.last_name, phone: x.phone, language: x.language, needs_interpreter: x.needs_interpreter }))
-    .filter((x) => Number(x.balance)).sort((a, b) => String(a.owed_since).localeCompare(String(b.owed_since)));
-  if (p[0] === "patients" && p[2] === "account") { pat(p[1]); return account(db, p[1]); }
+  const cost = await costRoutes({ db: () => db, p, path, method, body, role: role!, need, fail, pat, ask, done, account, askInsurer, rules, now, localIso, today, me: USERS.find((u) => u.user_id === me.sub)!, users: USERS }); if (cost !== undefined) return cost;
   if (p[0] === "patients" && p[2] === "write-offs") {
     need(role, "biller", "admin"); pat(p[1]);
     const all = (db.payments ??= []), a = account(db, p[1]), most = Number(rules(db).writeoff_limit), had = all.find((x) => x.payment_id === body.payment_id);
@@ -963,7 +966,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
     return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today()), back = db.recalls.find((r) => r.recall_id === a.recall_id && r.encounter_id && r.status === "scheduled");
-      return { ...withName(db, a), injected: injected(db, db.recalls.find((r) => r.recall_id === a.recall_id)), visit_begun: a.status === "scheduled" && db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === ymd(new Date(a.starts_at)) && e.status !== "cancelled" && (!e.signed_at || e.signed_at > a.created_at) && !db.appointments.some((x) => x.encounter_id === e.encounter_id)), due_on: back?.due_on ?? null, late_after: back ? waits(db, back)[1] : null, provider: "Dr. Demo Provider", days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), intake_done: !!db.encounters.find((e) => e.encounter_id === a.encounter_id)?.intake_done_at, checked_out: false, insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance, tablet: tabletAt(db, a.encounter_id) };
+      return { ...withName(db, a), estimate_due: a.status === "scheduled" && !String(db.patients.find((x) => x.patient_id === a.patient_id)!.insurance_payer_id ?? "").trim() && !(db.estimates ?? []).some((x) => x.appointment_id === a.appointment_id), injected: injected(db, db.recalls.find((r) => r.recall_id === a.recall_id)), visit_begun: a.status === "scheduled" && db.encounters.some((e) => e.patient_id === a.patient_id && e.provider_id === a.provider_id && e.date_of_service === ymd(new Date(a.starts_at)) && e.status !== "cancelled" && (!e.signed_at || e.signed_at > a.created_at) && !db.appointments.some((x) => x.encounter_id === e.encounter_id)), due_on: back?.due_on ?? null, late_after: back ? waits(db, back)[1] : null, provider: "Dr. Demo Provider", days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), intake_done: !!db.encounters.find((e) => e.encounter_id === a.encounter_id)?.intake_done_at, checked_out: false, insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance, tablet: tabletAt(db, a.encounter_id) };
     });
   }
   if (p[0] === "appointments" && p.length === 1) {

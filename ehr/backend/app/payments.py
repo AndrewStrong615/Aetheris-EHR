@@ -22,7 +22,9 @@ def balances(conn=conn_for):
     """Every patient who owes the clinic (oldest first), then those who paid ahead or are due money back."""
     rows = conn.execute("SELECT b.*, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter FROM patient_balances b JOIN patients p USING (patient_id) "
                         "WHERE balance <> 0 ORDER BY balance < 0, owed_since, p.last_name").fetchall()
-    return audit.read(conn, "patients", rows, "patient_id")
+    from .estimate_routes import standing
+    plans = standing(conn)
+    return audit.read(conn, "patients", [{**r, "plans": plans.get(r["patient_id"], [])} for r in rows], "patient_id")
 
 
 @app.get("/patients/{patient_id}/account", dependencies=[Depends(auth.require_role(*DESK))])
@@ -31,7 +33,8 @@ def account(patient_id: UUID, conn=conn_for):
     if not b:
         raise HTTPException(404, "patient not found")
     audit.read(conn, "patients", [b], "patient_id")
-    return {**b, "visits": could_go_to(conn, patient_id, audit.read(conn, "billing_claims", conn.execute(
+    from .estimate_routes import standing      # it needs this module's neighbours first
+    return {**b, "plans": standing(conn, patient_id).get(patient_id, []), "visits": could_go_to(conn, patient_id, audit.read(conn, "billing_claims", conn.execute(
                 "SELECT * FROM visit_shares WHERE patient_id = %s ORDER BY date_of_service DESC", (patient_id,)).fetchall(), "claim_id")),
             "payments": audit.read(conn, "patient_payments", conn.execute(
                 "SELECT y.*, u.full_name AS taken_by_name, EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id) AS voided, "

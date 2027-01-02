@@ -36,6 +36,7 @@ class Eligibility:            # what a 271 response boils down to for the front 
     copay: float | None = None
     deductible_remaining: float | None = None
     detail: str = ""
+    coinsurance: int | None = None      # percent the patient pays after the deductible; None: the answer does not say
 
 
 @dataclass
@@ -79,7 +80,7 @@ class StubClearinghouse:
         (self.outbox / f"elig-{patient_id}.270").write_text(edi270)
         if not member_id or member_id.upper().startswith("X"):
             return Eligibility(False, detail="stub 271: no active coverage found for this member ID")
-        return Eligibility(True, "DEMO PPO (stub)", 40.0, 250.0, "stub 271: not a real payer response")
+        return Eligibility(True, "DEMO PPO (stub)", 40.0, 250.0, "stub 271: not a real payer response", 20)
 
     def prior_auth(self, cpt_code: str, drug: str | None) -> tuple[str, str | None]:
         """Pretend payer portal: approves everything except 'step therapy' brand drugs tried first."""

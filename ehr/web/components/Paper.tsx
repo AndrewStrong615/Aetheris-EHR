@@ -27,13 +27,13 @@ export function usePaper() {
   return { print: useCallback((all: React.ReactNode) => setSheets({ all }), []), paper: sheets && createPortal(<div className="papers" data-testid="papers"><style>{"@page { margin: 0; }"}</style>{sheets.all}</div>, document.body) };
 }
 
-function Head({ c }: { c: any }) {
+export function Head({ c }: { c: any }) {
   const town = [[c.city, c.state].filter(Boolean).join(", "), c.zip].filter(Boolean).join(" ");
   return <header><div><b>{c.name}</b>{c.address_line && <div>{c.address_line}</div>}{town && <div>{town}</div>}</div>{c.phone && <b className="phone">{c.phone}</b>}</header>;
 }
 
 // One sheet, or as many as it needs: who it is about stands at the top of each, because loose sheets of two patients must not be mixed up.
-function Sheet({ what, who, children, ...rest }: { what: string; who: string; children: React.ReactNode; "data-testid": string }) {
+export function Sheet({ what, who, children, ...rest }: { what: string; who: string; children: React.ReactNode; "data-testid": string }) {
   return <article className="sheet" aria-label={`${what} for ${who}`} {...rest}>
     <table className="frame"><thead><tr><td>{what} · {who}</td></tr></thead><tbody><tr><td>{children}</td></tr></tbody><tfoot><tr><td /></tr></tfoot></table></article>;
 }
@@ -47,8 +47,9 @@ export function Statement({ s }: { s: any }) {
       <address>{s.to.map((x: string, i: number) => <div key={i}>{x}</div>)}</address>
       <h1>{some ? "Your bill" : `Please do not pay our earlier statement of ${before}`}</h1>
       <p>{longDay(s.day)}. Patient: {s.patient}</p>
-      {some ? <p className="ask"><span>Please pay</span> <b>{usd(s.ask)}</b></p>
+      {some ? <p className="ask"><span>Please pay</span> <b>{usd(s.plan?.now ?? s.ask)}</b>{s.plan && <span> by {longDay(s.plan.by)}</span>}</p>
         : <p className="ask"><span>{s.unknown.length ? "We do not know yet what is left to pay. We will write to you if there is anything to pay." : "You do not owe us anything now."}</span></p>}
+      {s.plan && <p>You agreed to pay {s.plan.monthly.split(" and ").map(usd).join(" and ")} a month. You still owe {usd(s.ask)} in all; {usd(s.plan.rest)} of it is not due yet.</p>}
       {s.replaces.map((x: any) => <p key={x.day + x.amount}>Our earlier statement of {longDay(x.day)} asked for {usd(x.amount)}. <b>Please do not pay that amount.</b></p>)}
       {s.replaces.length > 0 && <p>If you have already sent it, please call us.</p>}
       {s.visits.length > 0 && <table>

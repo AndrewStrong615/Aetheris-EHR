@@ -1,4 +1,4 @@
-"""Papers from outside (migration 079): faxes and scanned sheets. Each one waits for the front desk with what it says about itself, and one press files it.
+"""Papers from outside (migration 081): faxes and scanned sheets. Each one waits for the front desk with what it says about itself, and one press files it.
 
   POST /machine/fax             a fax that came in (a machine key; A TEST LINE ONLY: a real fax service needs andrew's yes and a contract, so in production this does not exist)
   POST /documents               a sheet the front desk scanned or saved                                         front desk, administrator (as everything below)

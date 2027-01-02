@@ -1,4 +1,4 @@
-// Papers from outside on the REAL stack (backend/app/documents.py, migration 079; components/IncomingPaper.tsx, list/useFaxes.tsx). A made-up fax line sends made-up papers; nothing real is connected.
+// Papers from outside on the REAL stack (backend/app/documents.py, migration 081; components/IncomingPaper.tsx, list/useFaxes.tsx). A made-up fax line sends made-up papers; nothing real is connected.
 //  F1 a referral of somebody new: one press registers, files and opens the booking; the doctors' list has nothing to do yet
 //  F2 a report whose name and birthday fit: nobody answers in advance whether it is the answer to the referral; filed once, also after a double click
 //  F3 another birthday: nobody chosen; what does not fit is said and needs a tick; two patients in one fax end on two charts, each with its own pages

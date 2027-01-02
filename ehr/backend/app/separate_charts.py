@@ -224,6 +224,8 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         desk.append(f"Follow-up due on {_day(r['due_on'])} was closed on {_on(conn, r['done_at'])} (\u201c{r['closed_reason']}\u201d): it is due again on {where[r['patient_id']]}.")
     for y in since("patient_payments", "payment_id"):
         desk.append(f"{y['kind'].capitalize()} of ${abs(y['amount'])} ({y['method']}) on {_on(conn, y['taken_at'])}: stands on {{kept}}. If it belongs to {{other}}, take it back on {{kept}} and enter it on {{other}}.")
+    for x in since("payment_plans", "plan_id", "ended_at IS NULL"):
+        desk.append(f"Payment plan for ${x['total']}, ${x['monthly']} a month from {_day(x['first_on'])} on: stands on {{kept}}, for that patient's own visits only. Agree on it again with both patients.")
     for x in since("prior_auths", "auth_id"):
         desk.append(f"Prior authorization for {x['drug'] or x['cpt_code']}{_eye(x)} ({x['status']}{f', number {x['auth_number']}' if x['auth_number'] else ''}): stands on {{kept}}.")
     was = {**j["kept_details"], **{k: v[1] for k, v in j["filled"].items()}}
