@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import audit, auth, cds, coding, db, drop_plan, drop_schedule, drug_labels, glasses, letters, logsafe, med_list, own_words, told_meds, treatments
+from . import audit, auth, cds, coding, db, drop_plan, drop_schedule, drug_labels, glasses, hours, letters, logsafe, med_list, own_words, told_meds, treatments
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -467,10 +467,12 @@ def _which(get, visits):
 
 def _visit(conn, encounter_id):
     e = conn.execute("SELECT e.encounter_id, e.patient_id, e.date_of_service, e.status, e.signed_at, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS physician, c.name AS clinic, "
-                     "c.address_line, c.city, c.state, c.zip, c.phone FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
+                     "c.address_line, c.city, c.state, c.zip, c.phone, e.office_id FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                      "JOIN clinics c ON c.clinic_id = e.clinic_id WHERE e.encounter_id = %s", (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "visit not found")
+    if e.get("office_id") and (o := conn.execute("SELECT address_line, city, state, zip, phone FROM offices WHERE office_id = %s", (e["office_id"],)).fetchone()):      # the office they were at, as far as it has an address of its own
+        e |= {k: o[k] for k in ("address_line", "city", "state", "zip") if o["address_line"]} | ({"phone": o["phone"]} if o["phone"] else {})
     if e["status"] not in ("signed", "billed"):
         raise HTTPException(409, "the take-home page is written when the visit is signed")
     return e
@@ -543,7 +545,8 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     codes = [d for d in (note.get("billing") or {}).get("icd10_codes") or [] if (d["code"], d.get("eye")) not in wrong]
     done = get("treatments", "treatment_id", "SELECT treatment_id, name, eye, drug FROM treatments WHERE patient_id = %(p)s AND (encounter_id = %(e)s OR encounter_id IS NULL AND done_on = %(d)s) "
                "AND removed_at IS NULL ORDER BY recorded_at, name, eye", d=e["date_of_service"])      # taken off as wrong and entered again: that row has no visit
-    visits = get("appointments", "appointment_id", "SELECT a.appointment_id, to_char(a.starts_at, 'FMDay, FMMonth FMDD, YYYY, FMHH12:MI AM') AS at, u.full_name AS physician FROM appointments a "
+    visits = get("appointments", "appointment_id", "SELECT a.appointment_id, to_char(a.starts_at, 'FMDay, FMMonth FMDD, YYYY, FMHH12:MI AM') AS at, u.full_name AS physician, "
+                 f"{hours.AT} AS office FROM appointments a "
                  "JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %(p)s AND a.status = 'scheduled' AND a.starts_at > now() ORDER BY a.starts_at LIMIT 6")
     due = get("recalls", "recall_id", "SELECT recall_id, due_on FROM recalls WHERE patient_id = %(p)s AND status = 'due' ORDER BY due_on LIMIT 6")
     orders = get("tasks", "task_id", "SELECT task_id, title, eye, urgent FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND kind IN ('order', 'referral') ORDER BY urgent DESC, created_at, title")
@@ -559,7 +562,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
             "done": [{"name": t["name"] + (f", {EYES[t['eye']]}" if t["eye"] in EYES else ""), "drug": t["drug"]} for t in done],
             "diagnoses": list(dict.fromkeys(official.get(d["code"]) or d.get("description") or d["code"] for d in codes)),
             "plan": plain(plan) or None, "follow_up": plain(back) if back and back.lower() not in plan.lower() else None,
-            "visits": [f"{v['at']}, with {v['physician']}" for v in visits],
+            "visits": [f"{v['at']}, with {v['physician']}" + (f", at {v['office']}" if v.get("office") else "") for v in visits],
             "to_book": [f"Not booked yet: please book a visit for about {_day(r['due_on'])}." if r["due_on"] >= today else f"Not booked yet: this visit was due on {_day(r['due_on'])}. Please book it now." for r in due],
             "orders": [("Soon: " if t["urgent"] else "") + named(t) for t in orders]}
     unchecked = [] if newer else told_meds.unchecked(get("tasks", "task_id", "SELECT task_id, title, detail, status, created_at FROM tasks WHERE patient_id = %(p)s AND status = 'open' AND title = ANY(%(t)s) ORDER BY created_at", t=[told_meds.TASK, told_meds.NOT_DONE]))

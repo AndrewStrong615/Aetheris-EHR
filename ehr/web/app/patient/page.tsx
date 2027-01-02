@@ -55,7 +55,7 @@ export default function Chart() {
   const signed = (e: any) => !DEMO && role() !== "biller" && ["signed", "billed"].includes(e.status);
   const last = p.encounters.filter(signed).sort((a: any, b: any) => `${b.date_of_service} ${b.signed_at}`.localeCompare(`${a.date_of_service} ${a.signed_at}`))[0];
   const ev: Ev[] = [
-    ...(p.appointments ?? []).map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""} <span className="pill">{a.status}</span></> })),
+    ...(p.appointments ?? []).map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""}{a.office && ` · ${a.office}`} <span className="pill">{a.status}</span></> })),
     ...p.encounters.map((e: any) => ({ at: e.signed_at ?? e.created_at, kind: "visit",
       title: <>{p.sections ? <>Visit {e.date_of_service}</> : <a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a>} <span className="pill">{e.status}</span>{signed(e) && <> <button className="mini" aria-label={`Print summary of the visit on ${e.date_of_service}`} onClick={() => go(`/summary?id=${e.encounter_id}`)}>Print summary</button></>}</>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}

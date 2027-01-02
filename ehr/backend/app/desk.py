@@ -92,7 +92,7 @@ def _never_came(conn) -> list[dict]:
     rows = conn.execute(
         "WITH days AS (SELECT provider_id, starts_at::date AS day, count(*) AS booked, count(*) FILTER (WHERE status IN ('checked-in', 'left')) AS came, bool_or(status = 'checked-in') AS worked "
         "  FROM appointments WHERE starts_at::date BETWEEN current_date - %(back)s AND current_date - 1 GROUP BY 1, 2) "
-        "SELECT a.appointment_id, a.patient_id, a.provider_id, a.starts_at, a.starts_at::timestamp AS at FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
+        "SELECT a.appointment_id, a.patient_id, a.provider_id, a.office_id, a.starts_at, a.starts_at::timestamp AS at FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "JOIN days d ON d.day = a.starts_at::date AND d.provider_id = a.provider_id JOIN users u ON u.user_id = a.provider_id AND u.role = 'provider' AND u.disabled_at IS NULL "
         "LEFT JOIN recalls r ON r.recall_id = a.recall_id "
         # six hours: a clinic whose time zone was never entered has days of UTC, which end in the middle of its afternoon
@@ -105,10 +105,10 @@ def _never_came(conn) -> list[dict]:
         "  AND e.date_of_service = a.starts_at::date) "
         "AND NOT EXISTS (SELECT 1 FROM patient_calls c WHERE c.patient_id = a.patient_id AND c.taken_at > a.starts_at - interval '30 days') "
         # nobody was there to see them (asked here: hours.load knows only closures that are not over)
-        "AND NOT EXISTS (SELECT 1 FROM closures k WHERE k.removed_at IS NULL AND a.starts_at::date BETWEEN k.from_day AND k.to_day AND (k.provider_id IS NULL OR k.provider_id = a.provider_id)) "
+        "AND NOT EXISTS (SELECT 1 FROM closures k WHERE k.removed_at IS NULL AND a.starts_at::date BETWEEN k.from_day AND k.to_day AND (k.provider_id IS NULL AND (k.office_id IS NULL OR k.office_id = a.office_id) OR k.provider_id = a.provider_id)) "
         "ORDER BY a.starts_at", {"back": LOOK_BACK, "early": EARLY}).fetchall()
     known = hours.load(conn)
-    return [a for a in rows if not hours.odd(known, a["at"], a["provider_id"])[0]]
+    return [a for a in rows if not hours.odd(known, a["at"], a["provider_id"], None, a["office_id"])[0]]
 
 
 def _mark(conn, a: dict) -> int:

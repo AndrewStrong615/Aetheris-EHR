@@ -10,7 +10,7 @@ import { api, DEMO, errText, go, qs, role, type Role } from "@/lib/api";
 import { awaits, HANDED } from "@/lib/assistant/handover";
 import { startVisit } from "@/lib/assistant/useCommands";
 import { shortcutBlocked } from "@/lib/keys";
-import { arrange, GROUPS, hold, shape, type Group, type Row } from "@/lib/patientList";
+import { elsewhere, arrange, GROUPS, hold, shape, type Group, type Row } from "@/lib/patientList";
 import { mayJoin } from "@/components/JoinCharts";
 import { AssistantHint, LEFT_OUT } from "@/components/Demo";
 import { DemoReset, Shell } from "@/components/Shell";
@@ -36,6 +36,8 @@ import { useSurveys } from "@/components/list/useSurveys";
 import { useToMove } from "@/components/list/useToMove";
 import { useVisits } from "@/components/list/useVisits";
 import { minsSince, span } from "@/lib/time";
+import { useOffices } from "@/lib/offices";
+import { TryAgain } from "@/components/TryAgain";
 
 const AWAY: Partial<Record<Role, string>> = { biller: "To do" };
 const WAIT_FOR_ALL = 1500;   // ms: a list that answers later than this comes in by itself; until then one line says "Loading"
@@ -50,8 +52,8 @@ function List() {
   const [err, setErr] = useState(""), [folded, setFolded] = useState(true);
   useEffect(() => { const f = () => { if (awaits("book", "move", "day")) setDay(true); }; addEventListener(HANDED, f, true); return () => removeEventListener(HANDED, f, true); }, []);   // told to the assistant while the page is open
 
-  const ups = useFollowUps(desk), tasks = useTasks(me), visits = useVisits(clinical, me);
-  const book = useDay(day, desk, () => { void ups.load(); });
+  const ups = useFollowUps(desk), tasks = useTasks(me), place = useOffices(), visits = useVisits(clinical, me, place);
+  const book = useDay(day, desk, () => { void ups.load(); }, place);
   const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), sooner = useSooner(desk, { again: book.got, busy: book.adding, onGiven: () => { void book.load(); void ups.load(); } }), doubles = useDoubles(mayJoin()), approvals = useApprovals(desk || me === "biller"), plans = usePlans(desk || me === "biller"), pictures = usePictures(me), stock = useStock(tech || me === "admin"), pairs = useGlasses(desk || tech), surgery = useSurgery(doctor || desk || tech, () => { void ups.load(); }), texts = useTexts(desk, { busy: book.adding, again: () => { void ups.load(); void book.load(); }, move: book.move }), agent = useDesk(desk, () => { void ups.load(); void book.load(); }, texts.told);
   const written = useMessages(desk || me === "biller"), surveys = useSurveys(desk);
   const faxes = useFaxes(desk, (id) => void ups.book(id), () => { void tasks.load(); });
@@ -70,8 +72,11 @@ function List() {
   const shownToo = new Set(book.items.map((x) => `visit ${(x.p as any).encounter_id}`));
   // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
   const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || !shownToo.has(x.key) && (book.isToday || x.group !== "done"));
-  const sources = [visits, tasks, book, ups, toMove, sooner, doubles, approvals, plans, agent, pictures, stock, pairs, surgery, faxes, texts, written, surveys], all = [...seen, ...phone, ...book.items, ...toMove.items, ...sooner.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...plans.items, ...agent.items, ...pictures.items, ...stock.items, ...pairs.items, ...surgery.items, ...faxes.items, ...texts.items, ...written.items, ...surveys.items];
-  const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
+  const sources = [visits, tasks, book, ups, toMove, sooner, doubles, approvals, plans, agent, pictures, stock, pairs, surgery, faxes, texts, written, surveys], every = [...seen, ...phone, ...book.items, ...toMove.items, ...sooner.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...plans.items, ...agent.items, ...pictures.items, ...stock.items, ...pairs.items, ...surgery.items, ...faxes.items, ...texts.items, ...written.items, ...surveys.items];
+  // one office is chosen: whoever has nothing but a visit or a booking at another one is not shown. Nobody who must not wait, and never in silence (`far` below)
+  const [wide, setWide] = useState(false);      // everybody for a moment: the page still knows where this desk is, or a patient at the wrong one would be checked in without a question
+  const far = elsewhere(every, place.mine), off = wide ? new Set<string>() : far, all = every.filter((x) => !off.has(x.pid ?? x.key)), away1 = (e: any) => off.has(e.patient_id);
+  const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready && place.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
 
@@ -79,7 +84,7 @@ function List() {
   useEffect(() => { reached.current ||= come.current && met.current; });      // it stands on the page, not only in an answer; brought into sight once, never again when a list is read anew
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
-  const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${faxes.turn} ${day}`, [shown, show] = useState(0);
+  const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${faxes.turn} ${day} ${place.mine}`, [shown, show] = useState(0);
   const last = useRef<{ view: string; rows: Row<Item>[]; lost: boolean } | null>(null), was = last.current, here = `${view} ${shown}`;
   let rows: Row<Item>[], fresh: Item[] = [];
   // what did not load at first and is here now, after "Try again", was asked for: it is shown, not announced
@@ -115,15 +120,15 @@ function List() {
 
   useEffect(() => { if (book.to && rows.some((r) => r.group === "done" && r.items.some((x) => x.key === book.to!.key))) setFolded(false); }, [book.to, look]);      // pressed in the week, and over already
   const inGroup = (g: Group) => rows.filter((r) => r.group === g), over = inGroup("done");
-  const day1 = (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status) && !e.left_unseen), signed = (visits.rows ?? []).length - (visits.rows ?? []).filter((e) => !["signed", "billed"].includes(e.status)).length;
-  const sent = (visits.rows ?? []).filter((e) => e.intake_done_at).length, isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r) && r.items.some((x) => x.testid !== "waits-row" /* waits for a doctor, not for them */)).length;
-  const absent = needs > 0 && `${needs} not here need${needs === 1 ? "s" : ""} you`, coming = book.rows.filter((a) => a.status === "scheduled").length;
+  const mineToday = (visits.rows ?? []).filter((e) => !away1(e)), day1 = mineToday.filter((e) => !["signed", "billed"].includes(e.status) && !e.left_unseen), signed = mineToday.length - mineToday.filter((e) => !["signed", "billed"].includes(e.status)).length;
+  const sent = mineToday.filter((e) => e.intake_done_at).length, isHere = (r: Row<Item>) => r.items.some((x) => x.group === "here" || x.visit && x.group === "first"), needs = rows.filter((r) => ["first", "away", "none"].includes(r.group) && !isHere(r) && r.items.some((x) => x.testid !== "waits-row" /* waits for a doctor, not for them */)).length;
+  const absent = needs > 0 && `${needs} not here need${needs === 1 ? "s" : ""} you`, coming = book.rows.filter((a) => a.status === "scheduled" && !away1(a)).length;
   const sub = (doctor ? [`${day1.length} here`, absent, signed > 0 && `${signed} signed`]
     : tech ? [`${day1.filter((e) => !e.intake_done_at).length} wait for you`, absent, sent > 0 && `${sent} sent to the doctor`]
     : desk ? [book.isToday && `${coming} still to come`, needs > 0 && `${needs} to call, book or print`] : [`${needs} to do`]).filter(Boolean);
   const TITLE: Record<Group, ReactNode> = { first: "First", here: "Here now", day: book.title, away: AWAY[me] ?? "Not here, needs you", none: faxes.items.some((x) => x.group === "none") ? "On no chart yet" : "Tasks about nobody in particular",
     done: tech ? "Sent to the doctor today" : doctor ? "Signed today" : book.isToday ? "Checked out, missed or cancelled today" : "Over that day" };
-  const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(errText(x)));
+  const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(`${errText(x)}${place.several && !place.mine && x?.status === 422 ? ". Choose yours at the top of this page, then start again." : ""}`));
   // one real button on the page: whoever must not wait, then whoever stands at the desk to leave, then the next one
   const has = (f: (x: Item) => unknown) => rows.find((r) => r.items[0].act && !r.items[0].act.open && !r.items[0].gone && (["first", "here", "day"].includes(r.group) || r.items.length === 1) && f(r.items[0]));
   const solid = has((x) => x.group === "first") ?? has((x) => x.strong) ?? has((x) => x.next);
@@ -131,11 +136,14 @@ function List() {
   return <>
     <div className="ph"><div><h1>Patients</h1>
       <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && ["", ...(lost ? ["not everything could be loaded"] : sub)].join(" · ")}</div></div>
-      <div className="r row">{day && book.tools}{(doctor || tech) && !day && <button className="word" onClick={() => { setDay(true); book.openWeek(); }}>Schedule</button>}{doctor && <button onClick={() => setPick(pick === "walk-in" ? "" : "walk-in")} aria-expanded={pick === "walk-in"}>{pick === "walk-in" ? "Close" : "+ Walk-in"}</button>}{day && book.add}</div></div>
+      <div className="r row">{place.several && <select className="bare" aria-label="Office" data-testid="office" value={place.mine} onChange={(e) => { setWide(false); place.setMine(e.target.value); }}><option value="">All offices</option>{place.all.map((o) => <option key={o.office_id} value={o.office_id}>{o.name}</option>)}</select>}{day && book.tools}{(doctor || tech) && !day && <button className="word" onClick={() => { setDay(true); book.openWeek(); }}>Schedule</button>}{doctor && <button onClick={() => setPick(pick === "walk-in" ? "" : "walk-in")} aria-expanded={pick === "walk-in"}>{pick === "walk-in" ? "Close" : "+ Walk-in"}</button>}{day && book.add}</div></div>
     {pick === "walk-in" && <div className="card"><PatientPicker key="walk-in" action="Start visit" onPick={(p) => walkIn(p.patient_id)} /></div>}
     {pick === "find" && <div className="card"><PatientPicker key="find" action="Open chart" onPick={(p) => go(`/patient?id=${p.patient_id}`)} /><button className="mini" onClick={() => setPick("")}>Close</button></div>}
     {DEMO && doctor && <AssistantHint />}
     <div className="listhead">
+      <TryAgain what="Which office each visit is at could not be loaded." err={place.lost} again={place.load} />
+      {come.current && wide && far.size > 0 && <p className="muted sm" role="status" data-testid="wide">Patients of all offices are shown. <button type="button" className="word" onClick={() => setWide(false)}>Only {place.name(place.mine)}</button></p>}
+      {come.current && off.size > 0 && <p className="muted sm" role="status" data-testid="far">{off.size} {off.size === 1 ? "patient is" : "patients are"} not shown: {off.size === 1 ? "a visit" : "visits"} at another office. <button type="button" className="word" onClick={() => setWide(true)}>Show all offices</button></p>}
       {err && <p className="bad" role="alert">{err}</p>}
       {over1 && <p className="warn" role="status" data-testid="at-gone">What you came for does not stand on this list now: it is finished, or it stands elsewhere, on the patient’s visit for example.</p>}
       {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{sooner.head}{doubles.head}{approvals.head}{plans.head}{pictures.head}{faxes.head}{surveys.head}{stock.head}{pairs.head}{surgery.head}{texts.head}{written.head}{agent.head}

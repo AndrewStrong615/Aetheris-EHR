@@ -19,7 +19,7 @@ export type Row = { key: string; when?: string; name?: string; text: string; tag
 /** go: where "next patient" leads; by: a typed "next patient" goes there at once (never to another doctor's patient). to: the page this list stands on. other: about another day than today. */
 export type Clinic = { kind: Kind; line: string; notes: string[]; rows: Row[]; at: number; go?: string; by?: boolean; to?: [string, string]; other?: boolean };
 /** here: the visit on the screen, which is no answer to "who is next". page: asked on Today itself. demo: the public demo keeps no phone calls. */
-export type Where = { me: string; here?: string | null; page?: boolean; demo?: boolean; now?: number };
+export type Where = { me: string; here?: string | null; page?: boolean; demo?: boolean; now?: number; /** the office that was chosen on this computer, in a practice with several */ office?: string };
 
 // ---------- which list is meant ----------
 
@@ -169,9 +169,9 @@ export const CAN = "to get you ready for the day, what is left before you go hom
 const NAME = (x: any) => `${x.last_name}, ${x.first_name}`;
 const signed = (e: any) => e.status === "signed" || e.status === "billed", open = (e: any) => !signed(e) && !e.left_unseen;
 /** Next as the page beside it says: on Today by how long they are ready, everywhere else by check-in, as the sidebar and the button after signing do. */
-export function nextOf(rows: any[], me: string, page = false): any | null {
+export function nextOf(rows: any[], me: string, page = false, office = ""): any | null {
   const since = (e: any) => String((page && e.intake_done_at) || e.created_at), stage = (e: any) => (page && !e.intake_done_at ? 1 : 0);
-  const all = rows.filter(open).sort((a, b) => stage(a) - stage(b) || since(a).localeCompare(since(b))), ready = all.filter((e) => e.intake_done_at);
+  const all = rows.filter((e) => open(e) && (!office || !e.office_id || e.office_id === office || e.provider_id === me)).sort((a, b) => stage(a) - stage(b) || since(a).localeCompare(since(b))), ready = all.filter((e) => e.intake_done_at);
   return nextUrgent(all, me) ?? ready.find((e) => !waitsFirst(e)) ?? ready[0] ?? null;
 }
 const NAMED = `(?:intravitreal|intra vitreal|ivi|ivt|anti ?vegf|${DRUG.slice(3, -1).replace("injections?|shots?|", "")}|beovu|brolucizumab|susvimo|byooviz|cimerli|pavblu|ahzantive|opuviz|pegcetacoplan|avacincaptad|ozurdex|iluvien|yutiq|triesence)`;
@@ -231,7 +231,7 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
     const { all, here } = await encounters(), rows = all.filter(open), ready = rows.filter((e) => e.intake_done_at), intake = rows.filter((e) => !e.intake_done_at), at = (e: any) => e.intake_done_at ?? e.created_at;
     const list = own([...ready].sort((a, b) => Number(waitsFirst(b)) - Number(waitsFirst(a)) || String(at(a)).localeCompare(String(at(b))))), text = (e: any) => `${e.intake_done_at ? `ready for ${span(mins(e.intake_done_at))}` : `with the technician, here for ${span(mins(e.created_at))}`} · ${why(e)}`;
     if (kind === "next") {
-      const e = nextOf(all, me, where.page); if (!e) return out(`Nobody is ready.${intake.length ? ` ${n(intake.length, "patient is", "patients are")} with the technician.` : ""}`, [], [here && NOT_HERE], { to: ["Open the patient list", "/patients"] });
+      const e = nextOf(all, me, where.page, where.office); if (!e) return out(`Nobody is ready.${intake.length ? ` ${n(intake.length, "patient is", "patients are")} with the technician.` : ""}`, [], [here && NOT_HERE], { to: ["Open the patient list", "/patients"] });
       const more = ready.filter((x) => x !== e); return out(`The next patient ${waitsFirst(e) ? "is marked urgent and " : ""}${e.intake_done_at ? `has been ready for ${span(mins(e.intake_done_at))}` : `is still with the technician, here for ${span(mins(e.created_at))}`}.`, [visit(e, text(e), clock(e.created_at))],
         [!mine(e) && "This is another doctor’s patient.", more.length > 0 && `${n(more.length, "more is", "more are")} ready${mine(e) || !more.some(mine) ? "" : more.every(mine) ? (more.length > 1 ? ", all yours" : ", your own patient") : `, ${more.filter(mine).length} of them yours`}.`], { go: `/visit?id=${e.encounter_id}`, by: mine(e) });
     }

@@ -10,10 +10,11 @@ import { saidNone } from "@/components/ChartLists";
 import { TryAgain } from "@/components/TryAgain";
 import { Reason } from "@/components/UrgentLine";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
+import { sitsHere, type Where } from "@/lib/offices";
 import { clock, minsSince, span, dateWords } from "@/lib/time";
 import { signed as done, stage } from "@/lib/unfinished";
 import { nextUrgent, say, waitsFirst, whenFree } from "@/lib/urgent";
-import type { Item, Source } from "./Rows";
+import { Say, type Act, type Item, type Source } from "./Rows";
 
 const LONG_WAIT = 30;   // minutes: from here a wait is shown in amber
 
@@ -28,7 +29,7 @@ function Why({ e, other }: { e: any; other?: string | null }) {
 const Tests = ({ x }: { x?: { tests: Missing[]; failed: boolean } }) => (!x ? null : <span className="calm" data-testid="wl-tests"> · {x.failed ? "Tests on file could not be read" : <><b>Tests to ask the doctor about:</b> {x.tests.map((t) => t.text).join("; ")}</>}</span>);
 const TESTS_AGAIN = 60000;      // ms: read again when somebody has come or gone, and once a minute: a scan was filed, a list was changed
 
-export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null } {
+export function useVisits(on: boolean, me: Role, place: Where): Source & { rows: any[] | null } {
   const [rows, setRows] = useState<any[] | null>(null), [late, setLate] = useState<any[] | null>(null);   // late: earlier days' visits still to sign; null = not known yet
   const [lateErr, setLateErr] = useState(false), [lost, setLost] = useState("");   // lost: why today could not be loaded
   const [, tick] = useState(0), [loads, setLoads] = useState(0);   // loads: bumped by every refresh; the next patient's details are fetched anew with it
@@ -79,8 +80,16 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
   const mine = tech ? "intake" : "ready", since = (e: any) => (done(e) ? e.signed_at : e.intake_done_at && !tech ? e.intake_done_at : e.created_at) ?? "";
   const top = (e: any) => waitsFirst(e, tech) && !(tech && e.left_unseen);
   const sorted = [...(rows ?? [])].sort((a, b) => Number(top(b)) - Number(top(a)) || String(since(a)).localeCompare(String(since(b))));   // who has waited longest first
-  const ready = sorted.filter((e) => stage(e) === mine);
-  const next = tech ? nextUrgent(ready, uid, tech) ?? ready[0] : doctor ? nextUrgent(sorted, uid) ?? ready.find((e) => !waitsFirst(e)) ?? ready[0] : undefined;
+  const here = sorted.filter((e) => sitsHere(e, place.mine));      // the next one is somebody who sits in this office
+  const ready = here.filter((e) => stage(e) === mine);
+  const next = tech ? nextUrgent(ready, uid, tech) ?? ready[0] : doctor ? nextUrgent(here, uid) ?? ready.find((e) => !waitsFirst(e)) ?? ready[0] : undefined;
+  const office = (e: any) => { const w = place.where(e.office_id); return w && <span className="sub2" data-testid="at-office">{w}</span>; };
+  // the visit was opened at the wrong office: the drug stock, and whoever looks for the patient, go by it
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const moves = (e: any): Act[] => (!place.several || done(e) ? [] : place.all.filter((o) => o.office_id !== e.office_id).map((o) => ({ label: `Is at ${o.name}`, aria: `${e.first_name} ${e.last_name} is at ${o.name}`, off: busy, run: async () => {
+    setBusy(true); setMsg(null);
+    try { await api(`/encounters/${e.encounter_id}/office`, { body: { office_id: o.office_id, was: e.office_id } }); setMsg({ text: `${e.first_name} ${e.last_name} is now at ${o.name}.`, cls: "ok" }); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    await now.current(); setBusy(false); } })));
   const open = (e: any) => go((tech && !done(e) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
 
   const today = sorted.map((e): Item => {
@@ -88,9 +97,9 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
     // the technician is finished with whoever the doctor has; a doctor still has to finish or cancel the visit of somebody who left
     const group = top(e) ? "first" : done(e) || tech && st !== "intake" ? "done" : st === "left" ? "away" : "here";
     return {
-      key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group, here: !done(e) && !e.left_unseen && !(tech && st !== "intake"), rank: group === "here" ? (e === next ? 0 : st === mine ? 1 : 2) : 0, at: since(e), next: e === next, testid: "wl-row", visit: () => open(e),
+      key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group, office: doctor && e.provider_id === uid ? null : e.office_id, menu: moves(e), here: !done(e) && !e.left_unseen && !(tech && st !== "intake"), rank: group === "here" ? (e === next ? 0 : st === mine ? 1 : 2) : 0, at: since(e), next: e === next, testid: "wl-row", visit: () => open(e),
       what: done(e) ? "seen today" : st === "left" ? "left before being seen" : "here now", time: done(e) ? clock(e.signed_at) : st === "left" ? clock(e.created_at) : wait != null ? span(wait) : "", long: wait != null && wait >= LONG_WAIT,
-      line: <><Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" />{st === "intake" && <Tests x={tests[e.encounter_id]} />}{!done(e) && !e.left_unseen && e.dilation_time && <span className="sub2" data-testid="dilating">Dilating drops {clock(e.dilation_time)}, {span(minsSince(e.dilation_time) ?? 0)} ago</span>}<Told e={e} /></>, facts: tech ? undefined : () => <Facts key={e.encounter_id} id={e.encounter_id} refresh={loads} />,
+      line: <><Why e={e} other={!tech && top(e) && uid && e.provider_id !== uid ? e.provider : null} /><Reason e={e} none="no reason given" />{st === "intake" && <Tests x={tests[e.encounter_id]} />}{!done(e) && !e.left_unseen && e.dilation_time && <span className="sub2" data-testid="dilating">Dilating drops {clock(e.dilation_time)}, {span(minsSince(e.dilation_time) ?? 0)} ago</span>}{office(e)}<Told e={e} /></>, facts: tech ? undefined : () => <Facts key={e.encounter_id} id={e.encounter_id} refresh={loads} />,
       pill: st === "ready" ? ["ready" + (tech ? " for doctor" : ""), tech ? "" : "ok"] : st === "intake" ? [tech ? "needs intake" : "with technician", "info"] : st === "left" ? ["left before being seen", "warn"] : [st],
       grown: (st === "intake" && tests[e.encounter_id] ? JSON.stringify(tests[e.encounter_id]) : "") + (e.dilation_time ?? ""),      // these words come after the row and make it higher: a press right then was meant for what stood there
       act: { label: tech && st === "intake" ? "Start intake" : done(e) || tech ? "Open" : st === "left" ? "Finish or cancel" : "Open visit", run: () => open(e) },
@@ -98,10 +107,10 @@ export function useVisits(on: boolean, me: Role): Source & { rows: any[] | null 
   });
   const old = (late ?? []).map((e): Item => ({
     key: `visit ${e.encounter_id}`, pid: e.patient_id, p: e, group: waitsFirst(e) ? "first" : "away", rank: 0, at: String(e.date_of_service).slice(0, 10), testid: "unsigned-row", visit: () => open(e), what: "note to sign",
-    line: <>{e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} /><Reason e={e} none="no reason given" /><Told e={e} /></>,
+    line: <>{e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} /><Reason e={e} none="no reason given" />{office(e)}<Told e={e} /></>,
     pill: [e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet", "warn"], act: { label: e.physician_gone ? "Open visit" : "Finish note", run: () => open(e) },
   }));
-  return { items: [...today, ...old], rows, busy: false, ready: !on || (rows !== null || !!lost) && (!doctor || late !== null || lateErr), lost: !!lost || !!lateErr, head: on && <>
+  return { items: [...today, ...old], rows, busy: false, ready: !on || (rows !== null || !!lost) && (!doctor || late !== null || lateErr), lost: !!lost || !!lateErr, head: on && <><Say m={msg} />
     <TryAgain what={rows ? "Today's list may be out of date." : "Today's visits could not be loaded."} err={lost} again={() => now.current()} />
     <TryAgain what="Could not check for unsigned visits from earlier days." err={lateErr ? "Trying again." : ""} again={() => now.current()} />
     {waiting && <TryAgain what="Could not check for missing tests." err={noTests} again={() => readTests.current()} />}</> };

@@ -7,6 +7,8 @@ import { NAMES, type PriceList } from "@/lib/glassesMoney";
 import { Msg, Shell } from "@/components/Shell";
 import { rulesInWords } from "@/components/Account";
 import { ClinicHours } from "@/components/ClinicHours";
+import { Offices } from "@/components/Offices";
+import type { Office } from "@/lib/offices";
 import { Setting, useSaved } from "@/components/Setting";
 
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -21,9 +23,10 @@ export default function Settings() {
 }
 // a part of its own: in a new tab nobody knows who is signed in until Shell has asked, and only then is this put on the page
 function Lines() {
+  const [some, setSome] = useState<Office[]>([]);      // the offices, when there are several
   if (role() !== "admin") return <p className="muted">An administrator sets these.</p>;
   return <div className="card slip settings">
-    {!DEMO && <><ClinicDetails /><ClinicHours /></>}
+    {!DEMO && <><ClinicDetails /><Offices said={setSome} /><ClinicHours offices={some} /></>}
       <Reminders />
       <Surveys />
       <Setting id="notices" name="Notices to patients" says="One short text to many patients, for example a closed day. Test only." href="/notices" />

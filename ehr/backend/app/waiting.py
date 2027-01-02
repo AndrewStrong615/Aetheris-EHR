@@ -37,7 +37,7 @@ def mark(conn, appointment_id, sooner: str | None) -> dict | None:
 
 def free(conn, known: dict, only: UUID | None = None) -> list[dict]:
     """The times that were given back and that nobody has taken since, with the minutes until the next booking, lunch or the end of the day (`room`)."""
-    rows = conn.execute("SELECT f.freed_id, f.provider_id, f.starts_at, f.starts_at::timestamp AS at, f.starts_at::date AS day, u.full_name AS provider FROM freed_times f "
+    rows = conn.execute("SELECT f.freed_id, f.provider_id, f.office_id, f.starts_at, f.starts_at::timestamp AS at, f.starts_at::date AS day, u.full_name AS provider FROM freed_times f "
                         "JOIN users u ON u.user_id = f.provider_id AND u.role = 'provider' AND u.disabled_at IS NULL WHERE f.starts_at > now() + %s "
                         "AND f.freed_id = coalesce(%s, f.freed_id) ORDER BY f.starts_at, f.freed_id", (NOTICE, only)).fetchall()
     booked = conn.execute("SELECT provider_id, starts_at::timestamp AS at, minutes FROM appointments WHERE status IN ('scheduled', 'checked-in') AND starts_at::date = ANY(%s)",
@@ -45,21 +45,21 @@ def free(conn, known: dict, only: UUID | None = None) -> list[dict]:
     out = []
     for r in rows:
         at = r.pop("at")
-        if hours.odd(known, at, r["provider_id"], 5)[1]:      # closed, away, lunch, or the clinic has other hours by now
+        if (hours.several(known) or r["office_id"]) and not hours.office(known, r["office_id"]) or hours.odd(known, at, r["provider_id"], 5, r["office_id"])[1]:      # closed, away, lunch, at another office that day, or the clinic has other hours by now
             continue
         others = [(b["at"], b["at"] + dt.timedelta(minutes=b["minutes"] or hours.minutes(known, r["provider_id"]))) for b in booked if b["provider_id"] == r["provider_id"]]
         if any(a <= at < b for a, b in others):
             continue
-        h = known["hours"] or hours.USUAL
+        h = hours.here(known, r["provider_id"], at.date(), r["office_id"]) or hours.USUAL
         ends = [dt.datetime.combine(at.date(), dt.time.fromisoformat(t)) for t in (h["days"][at.isoweekday() % 7][1], *(h.get("lunch") or [])[:1])]
-        out.append({**r, "room": int((min(x for x in [*ends, *(a for a, _ in others)] if x > at) - at).total_seconds() // 60)})
+        out.append({**r, "office": (hours.office(known, r["office_id"]) or {}).get("name") if hours.several(known) else None, "room": int((min(x for x in [*ends, *(a for a, _ in others)] if x > at) - at).total_seconds() // 60)})
     return out
 
 
 def line(conn, known: dict, only: UUID | None = None) -> list[dict]:
     """Whoever waits: until when (`starts_at`, `day` = their booking), not before which day, and on which other days not (they are here anyway, or too near another injection)."""
     rows = conn.execute(
-        f"SELECT a.appointment_id, a.patient_id, a.provider_id, a.starts_at, a.starts_at::date AS day, a.reason, a.visit_type, a.sooner_since, a.sooner_note, a.sooner_no, {RETURN_OF}, "
+        f"SELECT a.appointment_id, a.patient_id, a.provider_id, a.office_id, a.starts_at, a.starts_at::date AS day, a.reason, a.visit_type, a.sooner_since, a.sooner_note, a.sooner_no, {RETURN_OF}, "
         "p.first_name, p.last_name, p.dob, p.phone, p.language, p.needs_interpreter, u.full_name AS provider, "
         "(SELECT max(t.done_on) FROM treatments t WHERE t.patient_id = a.patient_id AND t.removed_at IS NULL AND (t.code = '67028' OR concat_ws(' ', t.name, t.drug) ~* %s)) AS injected_on, "
         # booked without the follow-up it is for ("+ Book"): the doctor's day counts all the same
@@ -100,7 +100,7 @@ class GiveIn(BaseModel):
 def week(day: dt.date = Query(ge=dt.date(2000, 1, 1), le=dt.date(2100, 1, 1)), user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Every booking of the week (Sunday to Saturday, as the calendar on the wall) of this day: as much as a calendar needs, and the form to move one that is dragged."""
     first = day - dt.timedelta(days=day.isoweekday() % 7)
-    rows = conn.execute(f"SELECT a.appointment_id, a.patient_id, a.provider_id, a.starts_at, a.minutes, a.visit_type, a.reason, a.status, a.confirmed_at, a.sooner_since, a.sooner_note, a.recall_id, {RETURN_OF}, e.status AS visit_status, "
+    rows = conn.execute(f"SELECT a.appointment_id, a.patient_id, a.provider_id, a.office_id, a.starts_at, a.minutes, a.visit_type, a.reason, a.status, a.confirmed_at, a.sooner_since, a.sooner_note, a.recall_id, {RETURN_OF}, e.status AS visit_status, "
                         "p.first_name, p.last_name, u.full_name AS provider FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
                         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id WHERE a.starts_at >= %s::date AND a.starts_at < %s::date ORDER BY a.starts_at, a.appointment_id",
                         (first, first + dt.timedelta(days=7))).fetchall()
@@ -138,9 +138,9 @@ def give(freed_id: UUID, body: GiveIn, user=Depends(auth.require_role(*FRONT)), 
     if who["not_before"] and spot["day"] < who["not_before"]:
         raise HTTPException(409, f"this visit is not wanted before {who['not_before']:%b %-d}: nothing was moved")
     # the same rules as web/lib/waiting.ts `suits`: the list may be half a minute old
-    if spot["provider_id"] != who["provider_id"] or spot["day"] >= who["day"] or spot["day"] in who["other_days"] or freed_id in who["sooner_no"]:
+    if spot["provider_id"] != who["provider_id"] or spot["office_id"] != who["office_id"] or spot["day"] >= who["day"] or spot["day"] in who["other_days"] or freed_id in who["sooner_no"]:
         raise HTTPException(409, "this time does not suit this patient any more, another booking was made or changed meanwhile: nothing was moved. Look at the list again")
-    return move_appointment(body.appointment_id, MoveIn(starts_at=spot["starts_at"], provider_id=spot["provider_id"], sooner=None), user, conn)
+    return move_appointment(body.appointment_id, MoveIn(starts_at=spot["starts_at"], provider_id=spot["provider_id"], office_id=spot["office_id"], sooner=None), user, conn)
 
 
 @app.post("/freed-times/{freed_id}/no")

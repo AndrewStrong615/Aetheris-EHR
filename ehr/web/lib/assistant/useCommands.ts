@@ -3,6 +3,7 @@
 // Three rules. (1) WHO: a name opens a chart by itself only when it was typed and exactly one patient has it; everybody else is chosen by a press, with birthday and phone beside the name.
 // (2) NOTHING IS STORED WITHOUT A PRESS on a button that says what and for whom; going somewhere, or a form that is filled in, stores nothing. (3) The forms, checks and
 // refusals are the ones the EHR has anyway: a possible double chart, a second booking on one day, a role that may not. This file adds no way around any of them.
+import { myOffice } from "@/lib/offices";
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, leaveTo, NAV, signOut, type Role } from "@/lib/api";
 import { askBeforeLeaving, askLeave } from "@/lib/keys";
@@ -254,10 +255,10 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
       return put(mine, { is: "booked", words, p, what: c.do, rows: on.length ? on : rows, pick: async (a: any) => {
         if (c.do === "move") return away("/patients", { to: "move", a: row(a), day: c.day, time: c.time });
         try {
-          const r: any = c.do === "cancel" ? await api(`/appointments/${a.appointment_id}/status`, { body: { status: "cancelled" } }) : await api(`/appointments/${a.appointment_id}/check-in`, { method: "POST" });
+          const r: any = c.do === "cancel" ? await api(`/appointments/${a.appointment_id}/status`, { body: { status: "cancelled" } }) : await api(`/appointments/${a.appointment_id}/check-in${myOffice() && `?desk=${myOffice()}`}`, { method: "POST" });
           if (c.do === "cancel") thread.did([{ what: "cancelled", label: "the booking", p, slot: { day: local(new Date(a.starts_at)), time: new Date(a.starts_at).toTimeString().slice(0, 5), reason: a.reason ?? "" } }]);
           say(c.do === "cancel" ? [`Cancelled. ${name} is on the list of follow-ups to book.`] : [`${name} is checked in.`, ...(!r.eligibility ? ["The insurance could not be checked: a task for it is on the list."] : r.eligibility.active ? [] : ["The insurance is NOT active. Please collect payment details."])], [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }]);
-        } catch (x: any) { put(mine, { is: "say", words, bad: true, lines: [x?.detail?.seen_by ? "The doctor has seen this patient today already. Please check in on the schedule, where you can say which visit it is." : errText(x)], acts: [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }] }); }
+        } catch (x: any) { put(mine, { is: "say", words, bad: true, lines: [x?.detail?.seen_by ? "The doctor has seen this patient today already. Please check in on the schedule, where you can say which visit it is." : x?.detail?.booked_at ? `${name}: ${x.detail.message} Please look at the schedule.` : errText(x)], acts: [{ label: "Open the schedule", go: () => leaveTo("/patients?show=day") }] }); }
       } });
     }
     // what stands on the lists of the chart
@@ -370,7 +371,7 @@ export const about = (p: { dob?: string; phone?: string | null }) => [p.dob && `
 /** One arrival, one visit: a patient who is checked in to this doctor already gets that visit, never a second one beside it. */
 export async function startVisit(pid: string, me: Role): Promise<string> {
   const [now, who] = await Promise.all([api<any[]>("/encounters"), api("/auth/me")]), mine = now.find((e) => e.patient_id === pid && e.provider_id === who.user_id && !over(e)), at = me === "technician" ? "/intake?id=" : "/visit?id=";
-  return at + (mine ?? (await api("/encounters", { body: { patient_id: pid } }))).encounter_id;
+  return at + (mine ?? (await api("/encounters", { body: { patient_id: pid, office_id: myOffice() || undefined } }))).encounter_id;
 }
 const DOCTOR = /\b(?:dr|doctor|prof)\.?\s+[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)?/giu;
 /** May a patient be named in these words? Then `named` asks the server. */

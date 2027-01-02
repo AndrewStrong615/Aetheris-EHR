@@ -25,7 +25,7 @@ async function api(p, { method, body, token, raw } = {}) {
 }
 const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const DB = new URL(OWNER); DB.username = 'ehr_app'; DB.password = 'ehr_app_dev';
-const agent = () => JSON.parse(execFileSync('python', ['-c', `import json; from app import db, desk; print(json.dumps(desk.run(${JSON.stringify(sql("SELECT clinic_id FROM users WHERE email = 'frontdesk@demo.example'"))}), default=str)); db.close_all()`], { cwd: require('path').join(__dirname, '..', '..', 'backend'), env: { ...process.env, APP_MODE: 'test', DATABASE_URL: DB.toString(), JWT_SECRET: process.env.E2E_JWT_SECRET || 'e2e-only-secret' } }).toString().trim().split('\n').pop());
+const agent = () => JSON.parse(execFileSync('python', ['-c', `import json; from app import main, db, desk; print(json.dumps(desk.run(${JSON.stringify(sql("SELECT clinic_id FROM users WHERE email = 'frontdesk@demo.example'"))}), default=str)); db.close_all()`], { cwd: require('path').join(__dirname, '..', '..', 'backend'), env: { ...process.env, APP_MODE: 'test', DATABASE_URL: DB.toString(), JWT_SECRET: process.env.E2E_JWT_SECRET || 'e2e-only-secret' } }).toString().trim().split('\n').pop());
 
 (async () => {
   const mail = Object.fromEntries(['provider', 'frontdesk', 'admin'].map((r) => [r, person(r, `Desk ${r}`)])), T = {};

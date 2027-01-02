@@ -1,6 +1,7 @@
 """When the clinic is open, and when a doctor is away (migration 052). The administrator enters it once, on the Settings page. The booking form
 (web/lib/hours.ts, the same rules: tests/hours_cases.json holds both to them) offers only free times inside it. Any other time can still be booked, for a
-patient in need: the answer says why it is unusual, never "no". Patients who are booked on a day that is closed afterwards are listed for the front desk."""
+patient in need: the answer says why it is unusual, never "no". Patients who are booked on a day that is closed afterwards are listed for the front desk.
+A practice with several offices (offices.py) has hours and closed days per office, and a plan says which doctor is where on which weekday: `place`, `here`."""
 import datetime as dt
 import re
 from typing import Annotated
@@ -65,6 +66,7 @@ class ClosureIn(BaseModel):
     from_day: dt.date
     to_day: dt.date | None = None          # one day only
     provider_id: UUID | None = None        # None: the whole clinic
+    office_id: UUID | None = None          # only this office
     label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = None
 
 
@@ -72,17 +74,20 @@ class KeepIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     starts_at: AwareDatetime      # the booking that stood on the screen, and the reasons beside it
     provider_id: UUID
-    keys: Annotated[list[Annotated[str, StringConstraints(pattern=r"^(weekday|hours [0-9:]{5}-[0-9:]{5}|[0-9a-f-]{36})$")]], Field(min_length=1, max_length=50)]
+    keys: Annotated[list[Annotated[str, StringConstraints(pattern=r"^(weekday|hours [0-9:]{5}-[0-9:]{5}|(office )?[0-9a-f-]{36}|office none)$")]], Field(min_length=1, max_length=50)]
 
 
 # ---------- the rules ----------
 
 def load(conn) -> dict:
     """The hours as entered (None: not yet), every closure from today on, and the US holidays to come on which the clinic is not marked as closed."""
-    known = {"hours": conn.execute("SELECT hours FROM clinics WHERE clinic_id = current_clinic()").fetchone()["hours"],
+    clinic = conn.execute("SELECT hours, office_plan FROM clinics WHERE clinic_id = current_clinic()").fetchone()
+    places = [{**o, "office_id": str(o["office_id"])} for o in conn.execute("SELECT office_id, name, address_line, city, state, zip, phone, hours FROM offices WHERE closed_at IS NULL ORDER BY created_at, name").fetchall()]
+    names = {str(u["user_id"]): u["full_name"] for u in conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider'").fetchall()} if clinic["office_plan"] else {}
+    known = {"hours": clinic["hours"], "offices": places, "plan": {k: {"name": names[k], "days": v} for k, v in clinic["office_plan"].items() if k in names},
              "time_zone": conn.execute("SELECT current_setting('TimeZone') AS z").fetchone()["z"],
-             "closures": [{**c, "closure_id": str(c["closure_id"]), "provider_id": c["provider_id"] and str(c["provider_id"])} for c in conn.execute(
-                 "SELECT closure_id, provider_id, u.full_name AS provider, from_day, to_day, label FROM closures c LEFT JOIN users u ON u.user_id = c.provider_id "
+             "closures": [{**c, "closure_id": str(c["closure_id"]), "provider_id": c["provider_id"] and str(c["provider_id"]), "office_id": c["office_id"] and str(c["office_id"])} for c in conn.execute(
+                 "SELECT closure_id, provider_id, c.office_id, u.full_name AS provider, from_day, to_day, label FROM closures c LEFT JOIN users u ON u.user_id = c.provider_id "
                  "WHERE removed_at IS NULL AND to_day >= current_date ORDER BY from_day, to_day, closure_id").fetchall()]}
     return {**known, "holidays": offered(known, db.today(conn)), "types": {**TYPES, **((known["hours"] or {}).get("types") or {})}}
 
@@ -96,43 +101,86 @@ def length(known: dict, provider_id, kind: str | None) -> int | None:
     return kind and (known["types"].get(kind) or minutes(known, provider_id))
 
 
+def several(known: dict) -> bool:
+    """More than one office: only then does anybody have to say where."""
+    return len(known.get("offices") or []) > 1
+
+
+def office(known: dict, office_id) -> dict | None:
+    return next((o for o in known.get("offices") or [] if o["office_id"] == str(office_id)), None)
+
+
+def planned(known: dict, provider_id, day: dt.date) -> tuple[bool, str | None]:
+    """Does this doctor have a plan, and where are they on this weekday (None: they see nobody then)."""
+    p = (known.get("plan") or {}).get(str(provider_id)) if several(known) else None
+    at = p and p["days"][day.isoweekday() % 7]
+    return bool(p), at if office(known, at) else None
+
+
+def place(known: dict, provider_id, day: dt.date, office_id=None) -> str | None:
+    """Where this visit is: the office that was said, else the doctor's plan, else the only one. None: nobody has said, or the clinic has one office."""
+    return str(office_id) if office_id else planned(known, provider_id, day)[1] if several(known) else next((o["office_id"] for o in known.get("offices") or []), None)
+
+
+def here(known: dict, provider_id, day: dt.date, office_id=None) -> dict | None:
+    """The hours that count for this doctor on this day: those of the office, else the clinic's. None: nobody has entered any."""
+    o = office(known, place(known, provider_id, day, office_id))
+    return {**(known["hours"] or USUAL), **o["hours"]} if o and o.get("hours") else known["hours"]
+
+
+def span(known: dict, provider_id, day: dt.date, office_id=None) -> list[str] | None:
+    """From when to when this doctor can see patients on that weekday; None: not at all."""
+    has, at = planned(known, provider_id, day)
+    return None if has and not at and not office_id else (here(known, provider_id, day, office_id) or USUAL)["days"][day.isoweekday() % 7]
+
+
+# For words to a patient: "our Plano office (100 Main St, Plano, TX 75024)" of a row `a` with an office; NULL in a clinic with one office, which nobody has to be told.
+AT = ("(SELECT 'our ' || o.name || ' office' || coalesce(' (' || nullif(concat_ws(', ', o.address_line, o.city, nullif(concat_ws(' ', o.state, o.zip), '')), '') || ')', '') FROM offices o WHERE o.office_id = a.office_id "
+      "AND (SELECT count(*) FROM offices WHERE closed_at IS NULL) > 1)")
+
+
 def clock(t: str) -> str:
     h, m = map(int, t.split(":"))
     return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
 
 
-def odd(known: dict, at: dt.datetime, provider_id, takes: int | None = None) -> tuple[list[str], str]:
-    """What is unusual about this time (the clinic's own clock) with this doctor: a key for every reason why nobody is there, and the words for it. Words
+def odd(known: dict, at: dt.datetime, provider_id, takes: int | None = None, office_id=None) -> tuple[list[str], str]:
+    """What is unusual about this time (the clinic's own clock) with this doctor at this office: a key for every reason why nobody is there, and the words for it. Words
     without a key (lunch, a holiday, hours that nobody has entered) are only said. ([], ""): nothing is unusual."""
-    day, t, h, entered = at.date(), at.strftime("%H:%M"), known["hours"] or USUAL, bool(known["hours"])
+    day, t, own = at.date(), at.strftime("%H:%M"), here(known, provider_id, at.date(), office_id)
+    h, entered, where, (has_plan, plan) = own or USUAL, bool(own), several(known) and place(known, provider_id, day, office_id), planned(known, provider_id, day)
+    name, weekday = office(known, where)["name"] if where and office(known, where) else "The clinic", DAYS[day.isoweekday() % 7]
     shut = [c for c in known["closures"] if c["from_day"] <= day <= c["to_day"]]
-    clinic, away = [c for c in shut if not c["provider_id"]], [c for c in shut if c["provider_id"] == str(provider_id)]
+    clinic, away = [c for c in shut if not c["provider_id"] and (not c.get("office_id") or c["office_id"] == where)], [c for c in shut if c["provider_id"] == str(provider_id)]
     span, over = h["days"][day.isoweekday() % 7], at + dt.timedelta(minutes=takes or minutes(known, provider_id))
     end, key, why = over.strftime("%H:%M") if over.date() == day else "24:00", None, ""
     if not span or t < span[0] or t >= span[1]:
         key = f"hours {span[0]}-{span[1]}" if span else "weekday"
         why = "This is outside Monday to Friday, 9 to 5 (no opening hours are entered yet)." if not entered else \
-            f"The clinic is open {clock(span[0])} to {clock(span[1])} that day." if span else f"The clinic is closed on {DAYS[day.isoweekday() % 7]}s."
+            f"{name} is open {clock(span[0])} to {clock(span[1])} that day." if span else f"{name} is closed on {weekday}s."
     elif h.get("lunch") and t < h["lunch"][1] and end > h["lunch"][0]:
         why = f"Lunch is {clock(h['lunch'][0])} to {clock(h['lunch'][1])}."
     elif entered and end > span[1]:
-        why = f"The visit would end after the clinic closes at {clock(span[1])}."
+        why = f"The visit would end after {name if where else 'the clinic'} closes at {clock(span[1])}."
     said = []
     if clinic:      # says more than a weekday or the hours, which are then neither said nor remembered as told
         label = next((c["label"] for c in clinic if c["label"]), None)
-        said.append(f"The clinic is closed that day{f' ({label})' if label else ''}.")
+        said.append(f"{name if all(c.get('office_id') for c in clinic) else 'The clinic'} is closed that day{f' ({label})' if label else ''}.")
     if away:
         said.append(f"{away[0]['provider']} is away that day.")
+    elsewhere = has_plan and plan != where or has_plan and not plan
+    if elsewhere:
+        said.append(f"{known['plan'][str(provider_id)]['name']} {'is at ' + office(known, plan)['name'] if plan else 'sees no patients'} on {weekday}s.")
     if not clinic:
         said += [f"This is {x['name']}, and the clinic is not marked as closed." for x in known["holidays"] if x["day"] == day] + [why] * bool(why)
-    return [c["closure_id"] for c in clinic + away] + [key] * bool(key and entered and not clinic), " ".join(said)
+    return [c["closure_id"] for c in clinic + away] + [f"office {plan or 'none'}"] * bool(elsewhere) + [key] * bool(key and entered and not clinic), " ".join(said)
 
 
 def away_until(known: dict, today: dt.date, provider_id) -> dt.date | None:
     """The day this doctor is here again, when they are away today or on the next day the clinic is open; None when they are here."""
-    span, pid = (known["hours"] or USUAL)["days"], str(provider_id)
-    shut = lambda d, who: any(c["provider_id"] == who and c["from_day"] <= d <= c["to_day"] for c in known["closures"])
-    ahead = [d for d in (today + dt.timedelta(days=n) for n in range(1, 1100)) if span[d.isoweekday() % 7] and not shut(d, None)]
+    pid = str(provider_id)
+    shut = lambda d, who: any(c["provider_id"] == who and (not c.get("office_id") or c["office_id"] == place(known, pid, d)) and c["from_day"] <= d <= c["to_day"] for c in known["closures"])
+    ahead = [d for d in (today + dt.timedelta(days=n) for n in range(1, 1100)) if span(known, pid, d) and not shut(d, None)]
     return next((d for d in ahead if not shut(d, pid)), None) if shut(today, pid) or ahead and shut(ahead[0], pid) else None
 
 
@@ -146,22 +194,43 @@ def one_by_one(conn, provider_id) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('book ' || %s::text))", (provider_id,))
 
 
-def told(conn, at: dt.datetime, provider_id, kind: str | None = None) -> dict:
-    """For a booking that is being made: `closed_ok` and `minutes` go on its row, `unusual` into the answer, so whoever books has always been told."""
+CHOOSE = "Choose the office: this clinic has several, and nobody has said at which one"
+
+
+def at_office(known: dict, provider_id, day: dt.date, office_id=None, keep=None) -> str | None:
+    """The office of a booking or visit that is being made: the one that was said, else where the doctor is that day, else the one it had (`keep`). Never guessed: 422."""
+    if office_id and not office(known, office_id):
+        raise HTTPException(409, "this office is not on the list any more: load the page again and choose the office")
+    if at := place(known, provider_id, day, office_id) or several(known) and keep and office(known, keep) and str(keep):
+        return at
+    if several(known):
+        raise HTTPException(422, CHOOSE)
+    return None
+
+
+def told(conn, at: dt.datetime, provider_id, kind: str | None = None, office_id=None, keep=None, besides=None) -> dict:
+    """For a booking that is being made: `office_id`, `closed_ok` and `minutes` go on its row, `office` and `unusual` into the answer, so whoever books has always been told.
+    besides: the booking that is moved."""
     one_by_one(conn, provider_id)
-    known = load(conn)
-    takes = length(known, provider_id, kind)
-    keys, words = odd(known, local(conn, at), provider_id, takes)
-    return {"closed_ok": keys, "minutes": takes, "unusual": words or None}
+    known, t = load(conn), local(conn, at)
+    takes, where = length(known, provider_id, kind), at_office(known, provider_id, t.date(), office_id, keep)
+    keys, words = odd(known, t, provider_id, takes, where)
+    out = {"closed_ok": keys, "minutes": takes, "unusual": words or None}
+    if not several(known):
+        return {**out, "office_id": where}
+    for x in conn.execute("SELECT o.name, count(*) AS n FROM appointments a JOIN offices o USING (office_id, clinic_id) WHERE a.provider_id = %s AND a.status IN ('scheduled', 'checked-in') AND a.starts_at::date = %s::timestamptz::date "
+                          "AND a.office_id <> %s AND a.appointment_id IS DISTINCT FROM %s GROUP BY 1 ORDER BY 1", (provider_id, at, where, besides)).fetchall():
+        words = f"{words} This doctor has {x['n']} booking{'s' if x['n'] > 1 else ''} at {x['name']} that day.".strip()
+    return {**out, "office_id": where, "office": office(known, where)["name"], "unusual": words or None}
 
 
 def unknown(conn) -> tuple[dict, set]:
     """The bookings to come at a time when nobody is there, for a reason that whoever booked them was not told: {appointment_id: (all reasons, the words)},
     and the pairs (appointment_id, new reason)."""
     known, hit, new = load(conn), {}, set()
-    for a in conn.execute("SELECT appointment_id, provider_id, closed_ok, minutes, starts_at::timestamp AS at FROM appointments "
+    for a in conn.execute("SELECT appointment_id, provider_id, office_id, closed_ok, minutes, starts_at::timestamp AS at FROM appointments "
                           "WHERE status = 'scheduled' AND starts_at > now()").fetchall():
-        keys, words = odd(known, a["at"], a["provider_id"], a["minutes"])
+        keys, words = odd(known, a["at"], a["provider_id"], a["minutes"], a["office_id"])
         if fresh := set(keys) - set(a["closed_ok"]):
             hit[a["appointment_id"]] = keys, words
             new |= {(a["appointment_id"], k) for k in fresh}
@@ -173,7 +242,8 @@ def to_move(conn) -> list[dict]:
     rows = conn.execute(f"SELECT a.*, {RETURN_OF}, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, u.full_name AS provider FROM appointments a "
                         "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id WHERE appointment_id = ANY(%s) "
                         "ORDER BY starts_at", (list(hit),)).fetchall() if hit else []
-    return [{**r, "why_keys": hit[r["appointment_id"]][0], "why": hit[r["appointment_id"]][1]} for r in rows]
+    known = load(conn)
+    return [{**r, "office": (office(known, r["office_id"]) or {}).get("name") if several(known) else None, "why_keys": hit[r["appointment_id"]][0], "why": hit[r["appointment_id"]][1]} for r in rows]
 
 
 # ---------- US holidays: offered, never switched on ----------
@@ -202,9 +272,9 @@ def holidays(year: int) -> list[tuple[dt.date, str]]:
 
 def offered(known: dict, today: dt.date) -> list[dict]:
     """The holidays on which the clinic is not closed yet, far enough ahead for a return visit in two years (the settings show twelve months)."""
-    h = known["hours"] or USUAL
+    days = [(known["hours"] or USUAL)["days"], *(o["hours"]["days"] for o in known.get("offices") or [] if o.get("hours"))]
     return [{"day": d, "name": name} for d, name in sorted(x for y in range(4) for x in holidays(today.year + y)) if today <= d <= today + dt.timedelta(days=800)
-            and h["days"][d.isoweekday() % 7] and not any(c["provider_id"] is None and c["from_day"] <= d <= c["to_day"] for c in known["closures"])]
+            and any(x[d.isoweekday() % 7] for x in days) and not any(c["provider_id"] is None and not c.get("office_id") and c["from_day"] <= d <= c["to_day"] for c in known["closures"])]
 
 
 # ---------- routes ----------
@@ -245,8 +315,10 @@ def add_closures(body: Annotated[list[ClosureIn], Field(min_length=1, max_length
             raise HTTPException(422, "at most a year at a time")
         if c.provider_id and not conn.execute("SELECT 1 FROM users WHERE user_id = %s AND role = 'provider'", (c.provider_id,)).fetchone():
             raise HTTPException(422, "provider_id must be a provider of this clinic")
-        row = conn.execute("INSERT INTO closures (provider_id, from_day, to_day, label, created_by) VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING closure_id",
-                           (c.provider_id, c.from_day, to, None if c.provider_id else c.label, user["sub"])).fetchone()
+        if c.office_id and (c.provider_id or not conn.execute("SELECT 1 FROM offices WHERE office_id = %s AND closed_at IS NULL", (c.office_id,)).fetchone()):
+            raise HTTPException(422, "an office of this clinic, or a doctor who is away: not both")
+        row = conn.execute("INSERT INTO closures (provider_id, office_id, from_day, to_day, label, created_by) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING closure_id",
+                           (c.provider_id, c.office_id, c.from_day, to, None if c.provider_id else c.label, user["sub"])).fetchone()
         if row:
             made.add(str(row["closure_id"]))
     if not made:

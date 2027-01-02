@@ -15,7 +15,7 @@ import { TryAgain } from "@/components/TryAgain";
 type Med = { med_id: string; line: string; use?: string; alerts: { severity: string; message: string }[] };
 export type Call = { given?: string[]; call_id: string; patient_id: string; first_name: string; last_name: string; said: string; words: string[]; urgent: boolean; first: boolean; state: string; taken_at: string; taken_by_name: string; call_back: string | null; whose: string | null; mine: boolean;
   ordered: { med_id: string; line: string; sent: boolean }[]; starts_at: string | null; booking: string | null; came: boolean; answer_id: string | null; answer: string | null; doctor: string | null; answered_by: string | null; answered_at: string | null; answer_words: string | null; not_told: string | null;
-  beside?: { visit: { date_of_service: string; doctor: string; assessment: string | null } | null; next: { starts_at: string; reason: string | null; doctor: string } | null; treatments: { name: string; drug: string | null; eye: string; ago: string }[]; medicines: Med[]; allergies: string[]; problems: string[] } };
+  beside?: { visit: { date_of_service: string; doctor: string; assessment: string | null } | null; next: { office?: string | null; starts_at: string; reason: string | null; doctor: string } | null; treatments: { name: string; drug: string | null; eye: string; ago: string }[]; medicines: Med[]; allergies: string[]; problems: string[] } };
 // The sidebar has read the open calls again; whoever changed one asks it to look at once.
 export const CALLS = "aetheris:calls";
 export const TASKS = "aetheris:tasks";   // the sidebar has read the open tasks again (detail: the rows)
@@ -319,7 +319,7 @@ function Card({ c, was, unsure, keep, chart, twin, text, at: working, lostIds, d
         {b.treatments.length > 0 && <div><dt>Last treated</dt><dd>{b.treatments.map((t, n) => <span key={n}>{n > 0 && "; "}<b>{t.ago}</b>: {t.name}{t.drug ? `, ${t.drug}` : ""} {t.eye}</span>)}</dd></div>}
         <div><dt>Medicines</dt><dd>{listed.map((m) => m.line + (m.use ? ` (${m.use})` : "")).join("; ") || "none on the list"}</dd></div>
         <div><dt>Allergies</dt><dd>{b.allergies.join(", ") || "none on the list"}</dd></div>
-        {b.next && <div><dt>Next booking</dt><dd>{at(b.next.starts_at)}{b.next.reason ? `, ${b.next.reason}` : ""}</dd></div>}
+        {b.next && <div><dt>Next booking</dt><dd>{at(b.next.starts_at)}{b.next.office ? ` at ${b.next.office}` : ""}{b.next.reason ? `, ${b.next.reason}` : ""}</dd></div>}
       </dl>}
       {c.ordered?.length > 0 && <ul className="ordered" data-testid="ordered">{c.ordered.map((o) => <li key={o.med_id}><span>Refill ordered: <b>{o.line}</b>{o.sent ? ", called in" : ", not called in yet"}</span> <button className="mini" disabled={!!busy} aria-label={`Take it back: ${o.line}, ${name}`} onClick={() => void back(o.med_id)}>{busy === o.med_id ? "Sending…" : "Take it back"}</button>
         {!o.sent && listed.filter((m) => m.med_id === o.med_id || m.line === o.line).flatMap(stops).map((a) => <p key={a} className="bad">{a}</p>)}</li>)}</ul>}

@@ -1,7 +1,7 @@
 // The one patient list, without a browser: nobody is ever lost, and nothing moves while somebody types (lib/patientList.ts).
 // node --experimental-transform-types e2e/patient_list_unit.mjs   (SEED=, N= for more)
 import assert from "node:assert/strict";
-import { arrange, compare, GROUPS, hold, people, shape } from "../lib/patientList.ts";
+import { arrange, compare, elsewhere, GROUPS, hold, people, shape } from "../lib/patientList.ts";
 
 let seed = Number(process.env.SEED ?? 20261231);
 const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }, int = (n) => Math.floor(rnd() * n), one = (a) => a[int(a.length)];
@@ -9,6 +9,16 @@ const days = ["", "2026-11-26", "2026-12-18", "2026-12-31", "2026-12-31T09:05:00
 const some = (n) => Array.from({ length: n }, (_, k) => { const g = one(GROUPS); return { key: `k${rnd() < 0.08 ? int(k + 1) : k}`, pid: g === "none" || rnd() < 0.1 ? null : `p${int(9)}`, group: g, rank: int(3), at: one(days), here: g !== "done" && rnd() < 0.2 }; });
 const keys = (rows) => rows.flatMap((r) => r.items.map((e) => e.key));
 
+// several offices: while one is chosen, only somebody whose every entry is a visit or booking at another one is not shown
+for (let n = 0; n < Number(process.env.N ?? 4000); n++) {
+  const all = some(int(24)).map((e) => (rnd() < 0.6 ? { ...e, office: one(["plano", "frisco"]) } : e)), off = elsewhere(all, "plano");
+  assert.equal(elsewhere(all, "").size, 0, "no office chosen: everybody");
+  for (const e of all) {
+    const id = e.pid ?? e.key, theirs = all.filter((x) => (x.pid ?? x.key) === id);
+    if (e.group === "first" || !e.office || e.office === "plano") assert.ok(!off.has(id), "urgent, a call, a task, or something in this office: always shown");
+    if (theirs.every((x) => x.office === "frisco" && x.group !== "first")) assert.ok(off.has(id), "only booked elsewhere: counted below the list");
+  }
+}
 for (let n = 0; n < Number(process.env.N ?? 4000); n++) {
   const all = some(int(24)), rows = arrange(all), want = new Set(all.map((e) => e.key));
   assert.deepEqual([...keys(rows)].sort(), [...want].sort(), "every entry stands on exactly one row");

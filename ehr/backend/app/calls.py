@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, db, drug_check, med_list, said_risks, scribe_review, told_meds, treatments
 from .call_words import AFTER_TREATMENT, ordinary, worrying
-from .main import FRONT, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
+from .main import FRONT, OFFICE, _patient_exists, _send_rx, _task, app, chart_lists, conn_for
 from .textcheck import required_text, trim
 
 DESK = tuple(r for r in FRONT if r != "provider")      # who writes a call down; a doctor on the phone needs nobody's answer
@@ -175,7 +175,7 @@ def _beside(conn, r: dict) -> dict:
     today = db.today(conn)
     lists = chart_lists(conn, pid, active_only=True)
     nxt = audit.read(conn, "appointments", conn.execute(
-        "SELECT a.appointment_id, a.starts_at, a.reason, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at::date >= current_date ORDER BY a.starts_at LIMIT 1", (pid,)).fetchall(), "appointment_id")
+        f"SELECT a.appointment_id, a.starts_at, a.reason, {OFFICE} AS office, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at::date >= current_date ORDER BY a.starts_at LIMIT 1", (pid,)).fetchall(), "appointment_id")
     return {"visit": visit[0] if visit else None, "next": nxt[0] if nxt else None,
             "treatments": [{"name": t["name"], "drug": t["drug"], "eye": t["eye"], "done_on": t["done_on"], "ago": _ago((today - t["done_on"]).days)} for t in given if given and t["done_on"] == given[0]["done_on"]],
             "medicines": [{"med_id": m["med_id"], "line": med_list.label(m), "use": told_meds.used(m), "alerts": _alerts(lists, m, r["dob"], today, r["said"])} for m in lists["medications"]],

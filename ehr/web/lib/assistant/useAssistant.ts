@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceTime, KINDS, when } from "@/components/Imaging";
 import { api, claim, DEMO, errText, leaveTo } from "@/lib/api";
+import { myOffice } from "@/lib/offices";
 import { askBeforeLeaving, dialogOpen } from "@/lib/keys";
 import { readAs } from "./useReader";
 import { getImaging, keepNext, lookUp, overTime, pressNext, told as whatItFiles, type Look, type NextTime, type SaidToday, type TakesRow } from "@/lib/encounter/adapter";
@@ -68,7 +69,7 @@ export function forClinic(words: string): ClinicAsk | null {
   const t = bare(words); if (instructions(t).does.length || cannot(t)) return null;
   const { asks, rest } = heard(words.trim(), false); return !rest.trim() && asks.length < 2 && (!asks.length || (asks[0].what === "free" && !asks[0].ask)) ? clinicAsk(t) : null;
 }
-export const lookAtClinic = (ask: ClinicAsk, here: string | null, page = false) => askClinic(ask, (path) => api(path), { me: claim("sub") ?? "", here, page, demo: DEMO });
+export const lookAtClinic = (ask: ClinicAsk, here: string | null, page = false) => askClinic(ask, (path) => api(path), { me: claim("sub") ?? "", here, page, demo: DEMO, office: myOffice() });
 /** Typed, "next patient" and "open the schedule" are done at once, by the page's own way of leaving. Said or pressed, they wait for a press: a misheard word must not leave a patient. */
 export const goesBy = (ask: ClinicAsk, c: Clinic) => (ask.go && c.by && c.go) || null;
 /** Called when "next patient" is asked: true while nothing was pressed or typed since. A slow answer never takes the page away from under the next question; its button is there. */

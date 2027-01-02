@@ -86,7 +86,7 @@ def kind_of(reason: str | None) -> str:
 #
 # now, known (hours.load), doctors [{id, name}] who can sign in, regular (the doctor of the last signed visit, or None), seen (ever), treated_on, injected_on, called (an urgent call nobody has seen them for), mixed, operation (one of their own is planned), changes (of today)
 # visits [{id, at, provider, kind, reason, recall, was, moves, status}] scheduled or here now; recalls [{id, due_on, late_after, provider, reason, surgery, ordered, injected, kind, status, soon (ordered within SOON days), last / was / moves (of the visit booked for it last)}] due or scheduled
-# busy [(provider, at, minutes)], operations [(provider, day)], freed [(provider, at)] = held back for whoever waits
+# busy [(provider, at, minutes)], placed {(provider, day, office)} = where doctors are booked, operations [(provider, day)], freed [(provider, at)] = held back for whoever waits
 
 def _plain(reason: str | None) -> str:
     """The reason without what this page wrote itself."""
@@ -221,13 +221,18 @@ def plan(f, what: str) -> dict | None:
 
 def _open(f, provider, day) -> bool:
     """Somebody is here that day, by the opening hours and closed days."""
-    span = f["known"]["hours"]["days"][day.isoweekday() % 7]
+    span = hours.span(f["known"], provider, day)
+    if provider and hours.several(f["known"]) and not hours.place(f["known"], provider, day):      # several offices, and nobody has entered where this doctor is: by phone
+        return False
+    # the plan says Plano, and the front desk has booked that doctor in Frisco on this very day: nobody knows here where they will be. By phone
+    if hours.several(f["known"]) and any((who, on) == (provider, day) and str(at) != hours.place(f["known"], provider, day) for who, on, at in f["placed"]):
+        return False
     return bool(span) and not hours.odd(f["known"], dt.datetime.combine(day, dt.time.fromisoformat(span[0])), provider, 5)[1] and (provider, day) not in f["operations"]
 
 
 def _free(f, p, provider, day) -> list[dt.datetime]:
     """Every time of this day at which the whole visit fits."""
-    span = f["known"]["hours"]["days"][day.isoweekday() % 7]
+    span = hours.span(f["known"], provider, day)
     others = [v for v in f["visits"] if v is not p["visit"]]
     near = [v["at"].date() for v in others if _shot(v["kind"], v["reason"], _recall(f, v["recall"]))] + [f["injected_on"]] * bool(f["injected_on"]) if p["shot"] else []
     if not p["first"] <= day <= p["last"] or not _open(f, provider, day) or any(v["at"].date() == day for v in others) or any(abs((day - d).days) < waiting.INJECTIONS_APART for d in near):
@@ -236,7 +241,7 @@ def _free(f, p, provider, day) -> list[dt.datetime]:
     mine = p["visit"]["at"] if p["visit"] else None
     busy = [(a, a + dt.timedelta(minutes=n or hours.minutes(f["known"], provider))) for who, a, n in f["busy"] if who == provider and a.date() == day and not (a == mine and p["visit"]["provider"] == provider)]
     busy += [(a, a + dt.timedelta(minutes=hours.minutes(f["known"], provider))) for who, a in f["freed"] if who == provider and a.date() == day]
-    at, end, lunch, out = dt.datetime.combine(day, dt.time.fromisoformat(span[0])), dt.datetime.combine(day, dt.time.fromisoformat(span[1])), f["known"]["hours"].get("lunch"), []
+    at, end, lunch, out = dt.datetime.combine(day, dt.time.fromisoformat(span[0])), dt.datetime.combine(day, dt.time.fromisoformat(span[1])), hours.here(f["known"], provider, day).get("lunch"), []
     while at + takes <= end:
         if lunch and at < (back := dt.datetime.combine(day, dt.time.fromisoformat(lunch[1]))) and at + takes > dt.datetime.combine(day, dt.time.fromisoformat(lunch[0])):
             at = back
@@ -253,7 +258,13 @@ def _on_day(f, p, day) -> list[dict]:
     for doctor in p["doctors"]:
         for t in _free(f, p, doctor["id"], day):
             at.setdefault(t, doctor)
-    return [{"at": f"{t:%Y-%m-%dT%H:%M}", "time": f"{t:%-I:%M %p}", "provider": at[t]["id"], "doctor": at[t]["name"]} for t in sorted(at)]
+    return [{"at": f"{t:%Y-%m-%dT%H:%M}", "time": f"{t:%-I:%M %p}", "provider": at[t]["id"], "doctor": at[t]["name"], **_at_office(f, at[t]["id"], day)} for t in sorted(at)]
+
+
+def _at_office(f, provider, day) -> dict:
+    """In a practice with several offices every time says where it is, and what stood there is checked once more at the press."""
+    o = hours.several(f["known"]) and hours.office(f["known"], hours.place(f["known"], provider, day))
+    return {"office_id": o["office_id"], "office": o["name"], "city": o["city"]} if o else {}
 
 
 def times(f, what: str, start: dt.date | None = None) -> dict:
@@ -270,10 +281,11 @@ def times(f, what: str, start: dt.date | None = None) -> dict:
     return {"days": out, "later": None}
 
 
-def slot(f, what: str, at: dt.datetime, provider) -> dict | None:
-    """The plan, when this very time is free for it now."""
-    p = plan(f, what)
-    return p if p and any(d["id"] == provider for d in p["doctors"]) and at in _free(f, p, provider, at.date()) else None
+def slot(f, what: str, at: dt.datetime, provider, office=None) -> dict | None:
+    """The plan, when this very time is free for it now, at the office that stood beside it on the page."""
+    p, where = plan(f, what), _at_office(f, provider, at.date()).get("office_id")
+    free = p and any(d["id"] == provider for d in p["doctors"]) and at in _free(f, p, provider, at.date()) and where == (office and str(office))
+    return {**p, "office": where} if free else None
 
 
 def offer(f) -> dict:
@@ -320,6 +332,7 @@ def facts(conn, pid) -> dict:
         "changes": one("SELECT coalesce(sum(greatest(1, patient_moves)), 0) AS n FROM appointments WHERE patient_id = %s AND by_patient_at > now() - interval '1 day'", pid)["n"],
         "visits": visits, "recalls": recalls,
         "busy": rows("SELECT provider_id, starts_at::timestamp AS at, minutes FROM appointments WHERE status IN ('scheduled', 'checked-in') AND starts_at::date > current_date"),
+        "placed": set(rows("SELECT DISTINCT provider_id, starts_at::date AS day, office_id FROM appointments WHERE office_id IS NOT NULL AND status IN ('scheduled', 'checked-in') AND starts_at::date > current_date")),
         "operations": set(rows("SELECT surgeon, planned_on FROM surgeries WHERE status = 'planned' AND planned_on > current_date")),
         "freed": rows("SELECT f.provider_id, f.starts_at::timestamp AS at FROM freed_times f WHERE f.starts_at::date > current_date AND f.freed_at > now() - %s AND EXISTS (SELECT 1 FROM appointments a WHERE a.provider_id = f.provider_id AND a.status = 'scheduled' "
                       "AND a.sooner_since IS NOT NULL AND a.starts_at::date > f.starts_at::date AND NOT f.freed_id = ANY(a.sooner_no) AND a.patient_id <> %s)", HELD_BACK, pid),
@@ -335,6 +348,7 @@ class BookIn(_In):
     what: What
     at: At
     provider: UUID
+    office: UUID | None = None         # where the page said it is (several offices)
     words: Words = ""
     worse: Literal[False]              # the page has asked
 
@@ -343,6 +357,7 @@ class OnlineMoveIn(_In):
     was: At
     at: At
     provider: UUID
+    office: UUID | None = None
     worse: Literal[False]
 
 
@@ -375,6 +390,11 @@ def _notice(conn, pid, background, text) -> None:
 
 def _day(conn, at) -> str:
     return f"{hours.local(conn, at):%a, %b %-d, %-I:%M %p}"
+
+
+def _where(conn, appointment_id) -> str:
+    at = conn.execute(f"SELECT {hours.AT} AS at FROM appointments a WHERE a.appointment_id = %s", (appointment_id,)).fetchone()["at"]
+    return f" at {at}" if at else ""
 
 
 def _mark(conn, appointment_id, how, was=None, moves=0) -> None:
@@ -429,18 +449,18 @@ def book(body: BookIn, background: BackgroundTasks, scope: _Scope = Depends(_who
             return {"booked": False, "call": u["call"]}
         hours.one_by_one(conn, body.provider)
         f = facts(conn, pid)
-        if not (p := slot(f, body.what, body.at, body.provider)):
+        if not (p := slot(f, body.what, body.at, body.provider, body.office)):
             raise HTTPException(409, GONE if plan(f, body.what) else "This cannot be booked here any more. Please call us.")
         if p["recall"]:
-            a = schedule_recall(p["recall"]["id"], ScheduleRecall(starts_at=at, provider_id=body.provider, visit_type=p["kind"]), NOBODY, conn)
+            a = schedule_recall(p["recall"]["id"], ScheduleRecall(starts_at=at, provider_id=body.provider, office_id=p["office"], visit_type=p["kind"]), NOBODY, conn)
         else:
             reason = (GLASSES if body.what == "glasses" else CHECKUP) + (f": “{said}”" if said else "")
-            a = create_appointment(AppointmentIn(patient_id=pid, starts_at=at, provider_id=body.provider, reason=reason, visit_type=p["kind"]), False, NOBODY, conn)
+            a = create_appointment(AppointmentIn(patient_id=pid, starts_at=at, provider_id=body.provider, office_id=p["office"], reason=reason, visit_type=p["kind"]), False, NOBODY, conn)
         back = p["recall"] and not p["recall"]["ordered"] and p["recall"]
         _mark(conn, a["appointment_id"], "booked", back and _zoned(conn, back["was"] or back["last"] or body.at) or None, p["recall"]["moves"] if p["recall"] else 0)
         if u["ask"] and not _errand(said, bool(lately)) or said and _shot(None, said):      # no known bad word, but no errand either: somebody reads it before the day
             conn.execute("INSERT INTO portal_messages (message_id, patient_id, about, words) VALUES (gen_random_uuid(), %s, '', %s)", (pid, f"Written with the visit I booked online for {_day(conn, at)}: {said}"))
-        _notice(conn, pid, background, f"your visit is booked for {_day(conn, at)}.")
+        _notice(conn, pid, background, f"your visit is booked for {_day(conn, at)}{_where(conn, a['appointment_id'])}.")
         return {"booked": True, "call": ""}
 
 
@@ -464,11 +484,11 @@ def move(appointment_id: UUID, body: OnlineMoveIn, background: BackgroundTasks, 
             raise HTTPException(409, CHANGED)
         hours.one_by_one(conn, body.provider)
         f = facts(conn, pid)
-        if not (p := slot(f, str(appointment_id), body.at, body.provider)):
+        if not (p := slot(f, str(appointment_id), body.at, body.provider, body.office)):
             raise HTTPException(409, GONE if plan(f, str(appointment_id)) else CALL)
-        move_appointment(appointment_id, MoveIn(starts_at=at, provider_id=body.provider, visit_type=p["kind"]), NOBODY, conn)
+        move_appointment(appointment_id, MoveIn(starts_at=at, provider_id=body.provider, office_id=p["office"], visit_type=p["kind"]), NOBODY, conn)
         _mark(conn, appointment_id, "moved", a["patient_was"] or a["starts_at"], a["patient_moves"] + 1)
-        _notice(conn, pid, background, f"your visit was moved to {_day(conn, at)}.")
+        _notice(conn, pid, background, f"your visit was moved to {_day(conn, at)}{_where(conn, appointment_id)}.")
         return {"ok": True}
 
 

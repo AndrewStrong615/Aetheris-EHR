@@ -549,7 +549,7 @@ def _chart(conn, patient_id, queue_role=None):
             "pressure": lambda: pressure.goals(conn, patient_id),   # target and highest per eye (glaucoma only)
             "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
-                "SELECT * FROM appointments WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
+                f"SELECT a.*, {OFFICE} AS office FROM appointments a WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
             "eligibility": lambda: audit.read(conn, "eligibility_checks", q(
                 "SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 5"), "check_id"),
             "prior_auths": lambda: audit.read(conn, "prior_auths", q(
@@ -816,6 +816,7 @@ class EncounterIn(BaseModel):
     provider_id: UUID | None = None   # defaults to the caller if they are a provider
     date_of_service: dt.date | None = None
     chief_complaint: str | None = None
+    office_id: UUID | None = None     # several offices (offices.py): where the patient is. None: where this doctor is today by the plan
 
 
 _CHILD = re.compile(r"^\s*(?:fix(?:es|ates)?|f) ?(?:and|&|\+) ?f(?:ollows?)?\s*$", re.I)      # how a small child looks, before it can read letters
@@ -914,9 +915,9 @@ def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL
         raise HTTPException(422, "provider_id must be a provider of this clinic")
     _patient_exists(conn, body.patient_id)
     return conn.execute(
-        "INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service, chief_complaint) "
-        "VALUES (current_clinic(), %s, %s, coalesce(%s, current_date), %s) RETURNING *",
-        (body.patient_id, provider, body.date_of_service, body.chief_complaint)).fetchone()
+        "INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service, chief_complaint, office_id) "
+        "VALUES (current_clinic(), %s, %s, coalesce(%s, current_date), %s, %s) RETURNING *",
+        (body.patient_id, provider, body.date_of_service, body.chief_complaint, hours.at_office(hours.load(conn), provider, body.date_of_service or db.today(conn), body.office_id))).fetchone()
 
 
 @app.post("/encounters/{encounter_id}/intake-done", dependencies=[Depends(auth.require_role("technician", "provider"))])
@@ -935,6 +936,7 @@ def intake_done(encounter_id: UUID, conn=conn_for):
 
 
 # The front desk marked the patient as having left, and the doctor has started no note since: nobody waits for them.
+OFFICE = "(SELECT o.name FROM offices o WHERE o.office_id = a.office_id AND (SELECT count(*) FROM offices WHERE closed_at IS NULL) > 1)"      # said beside a booking that somebody reads to the patient; NULL with one office
 LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
                "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind <> 'moved')) ")
 # Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
@@ -2304,6 +2306,7 @@ class AppointmentIn(BaseModel):
     call_task: UUID | None = None     # booked from this task ("Call the patient: come today"): the booking ends it
     visit_type: VisitKind | None = None          # new, follow-up, injection ...: how long the visit takes (hours.TYPES)
     sooner: Sooner | None = None   # wants to come sooner if a time opens (waiting.py): "" or "mornings only"; None: no
+    office_id: UUID | None = None  # several offices: the one that stood on the form. None: where the doctor is that day by the plan, else 422
 
 
 def _provider(conn, user, provider_id):
@@ -2330,11 +2333,11 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
             raise HTTPException(409, {"message": "This patient already has an appointment that day.", "already_booked": [
                 {**r, "appointment_id": str(r["appointment_id"]), "starts_at": r["starts_at"].isoformat()} for r in same]})
     provider = _provider(conn, user, body.provider_id)
-    said = hours.told(conn, body.starts_at, provider, body.visit_type)
+    said = hours.told(conn, body.starts_at, provider, body.visit_type, body.office_id)
     a = conn.execute(
-        f"INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, closed_ok, visit_type, minutes, sooner_since, sooner_note) "
-        f"VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, {waiting.SINCE}) RETURNING *",
-        (body.patient_id, provider, body.starts_at, body.reason, said["closed_ok"], body.visit_type, said["minutes"], *waiting.wants(body.sooner))).fetchone()
+        f"INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, office_id, closed_ok, visit_type, minutes, sooner_since, sooner_note) "
+        f"VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, {waiting.SINCE}) RETURNING *",
+        (body.patient_id, provider, body.starts_at, body.reason, said["office_id"], said["closed_ok"], body.visit_type, said["minutes"], *waiting.wants(body.sooner))).fetchone()
     late = bool(body.call_task) and calls.booked(conn, user, body.call_task, a)
     called = calls.from_booking(conn, user, a, body.eye_problem, body.call_task)   # "sudden loss of vision, Thursday 3 PM": a doctor sees it now
     return {**a, **said, "late": late, "called": called, "also_then": patients_mod.also_then(conn, a)}
@@ -2346,14 +2349,16 @@ class MoveIn(BaseModel):
     provider_id: UUID | None = None   # None: stays with the same doctor
     visit_type: VisitKind | None = None          # None: stays as it is
     sooner: Sooner | None = None   # left out: stays as it is; null: does not wait any more
+    office_id: UUID | None = None  # several offices. None: on the same day with the same doctor it stays; else where the doctor is that day, else the one it had
 
 
 @app.post("/appointments/{appointment_id}/move")
 def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Another time for the same booking: its reason and the follow-up it was booked from stay with it. (Cancelling and
     booking again typed both a second time and left the follow-up on the to-book list.)"""
+    offices.hold(conn)
     conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM appointments WHERE appointment_id = %s) FOR NO KEY UPDATE", (appointment_id,))   # a doctor may be answering "the booking is fine"
-    a = conn.execute("SELECT status, patient_id, appointment_id, starts_at, provider_id, visit_type, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
+    a = conn.execute("SELECT status, patient_id, appointment_id, starts_at, provider_id, office_id, visit_type, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
                      "%s::timestamptz::date <> starts_at::date AS other_day FROM appointments WHERE appointment_id = %s FOR UPDATE",
                      (body.starts_at, body.starts_at, appointment_id)).fetchone()
     if not a:
@@ -2366,9 +2371,11 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
         raise HTTPException(422, "choose today or a later day")
     provider = _provider(conn, user, body.provider_id or a["provider_id"])
     kind = body.visit_type or a["visit_type"]
-    said = hours.told(conn, body.starts_at, provider, kind)
-    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s, closed_ok = %s, visit_type = %s, minutes = %s, by_patient = NULL, by_patient_at = NULL, patient_was = NULL, patient_moves = 0 WHERE appointment_id = %s RETURNING *",
-                     (body.starts_at, provider, said["closed_ok"], kind, said["minutes"], appointment_id)).fetchone()
+    said = hours.told(conn, body.starts_at, provider, kind, body.office_id or (a["office_id"] if not a["other_day"] and str(provider) == str(a["provider_id"]) and offices.open_now(conn, a["office_id"]) else None), a["office_id"], appointment_id)
+    if said.get("office") and a["office_id"] and str(a["office_id"]) != said["office_id"]:      # never in silence: the patient has to hear it
+        said["other_office"] = f"Now at {said['office']}, before at {offices.name(conn, a['office_id'])}: tell the patient."
+    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s, office_id = %s, closed_ok = %s, visit_type = %s, minutes = %s, by_patient = NULL, by_patient_at = NULL, patient_was = NULL, patient_moves = 0 WHERE appointment_id = %s RETURNING *",
+                     (body.starts_at, provider, said["office_id"], said["closed_ok"], kind, said["minutes"], appointment_id)).fetchone()
     if "sooner" in body.model_fields_set:
         m = waiting.mark(conn, appointment_id, body.sooner)
     if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
@@ -2411,10 +2418,12 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
 
 
 @app.post("/appointments/{appointment_id}/check-in", dependencies=[Depends(auth.require_role(*FRONT))])
-def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.current_user), conn=conn_for):
+def check_in(appointment_id: UUID, seen: bool | None = None, desk: UUID | None = None, here: bool = False, user=Depends(auth.current_user), conn=conn_for):
     """Front desk: verify insurance, open the visit, hand it to the technician. Already opened today by the clinical side
     (the doctor started it as a walk-in, and may have signed it since): the appointment joins that visit, so nobody gets a
-    second chart. If it is signed, 409 `seen_by` asks first: seen=true, that visit was this appointment; seen=false, a new one."""
+    second chart. If it is signed, 409 `seen_by` asks first: seen=true, that visit was this appointment; seen=false, a new one.
+    desk: the office this front desk works at. The booking is for another one -> 409 `booked_at` asks first; here=true: the patient is really here, and the visit is, too."""
+    offices.hold(conn)
     enc = conn.execute(   # locked before the appointment, as everywhere (encounter -> appointment -> recall)
         "SELECT e.* FROM encounters e JOIN appointments a USING (patient_id, provider_id, clinic_id) WHERE a.appointment_id = %s "
         "AND (e.status IN ('queued', 'in-progress') OR (e.status IN ('signed', 'billed') AND e.signed_at > a.created_at)) "
@@ -2427,6 +2436,11 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
     if a["status"] != "scheduled":
         raise HTTPException(409, f"appointment is {a['status']}")
     a["reason"] = (a["reason"] or "").strip() or None
+    if desk and a["office_id"] and desk != a["office_id"]:
+        at = offices.open_now(conn, desk) or offices.gone()
+        if not here:
+            by = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (a["provider_id"],)).fetchone()["full_name"]
+            raise HTTPException(409, {"message": f"This visit is booked at {offices.name(conn, a['office_id'])} with {by}. This is {at['name']}.", "booked_at": offices.name(conn, a["office_id"]), "desk_at": at["name"]})
     try:   # a payer outage or missing coverage must not stop the visit; it becomes the front desk's task
         elig = check_eligibility(conn, a["patient_id"])
     except HTTPException as exc:
@@ -2457,17 +2471,20 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
         # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
         enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN lower(chief_complaint) = lower(%(r)s) THEN chief_complaint ELSE nullif(concat_ws('; booked for: ', chief_complaint, %(r)s), '') END "
                            "WHERE encounter_id = %(e)s RETURNING *", {"r": a["reason"], "e": enc["encounter_id"]}).fetchone()
+        # the doctor opened it where the plan has them: where the patient stands is what this desk knows. A dose that is out for it keeps it where the box lies
+        if desk and enc["office_id"] != desk and not offices.taken_out(conn, enc["encounter_id"], desk):
+            enc = conn.execute("UPDATE encounters SET office_id = %s WHERE encounter_id = %s RETURNING *", (desk, enc["encounter_id"])).fetchone()
     else:
         by = conn.execute("SELECT full_name, role = 'provider' AND disabled_at IS NULL AS here FROM users WHERE user_id = %s",
                           (a["provider_id"],)).fetchone()
         if not by["here"]:   # nobody could sign that visit
             raise HTTPException(409, {"message": f"{by['full_name']} no longer sees patients here. Choose another doctor, then check in.",
                                       "doctor_left": True})
-        enc = conn.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, chief_complaint) "
-                           "VALUES (current_clinic(), %s, %s, %s) RETURNING *",
-                           (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
-    conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s WHERE appointment_id = %s",
-                 (enc["encounter_id"], appointment_id))
+        enc = conn.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, chief_complaint, office_id) "
+                           "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
+                           (a["patient_id"], a["provider_id"], a["reason"], desk or a["office_id"] or hours.at_office(hours.load(conn), a["provider_id"], db.today(conn)))).fetchone()
+    conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s, office_id = coalesce(%s, office_id) WHERE appointment_id = %s",      # joined: where the patient is, the visit knows
+                 (enc["encounter_id"], enc["office_id"], appointment_id))
     if joined:
         calls.joined(conn, user, appointment_id, enc["status"] in ("signed", "billed"))
     tablet.make(conn, user, enc)                                              # the code for the tablet, if this clinic uses one: it stands in the patient's row
@@ -2653,12 +2670,12 @@ def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", 
         f"SELECT r.*, {INJECTED} AS injected, CASE WHEN e.encounter_id IS NOT NULL OR r.surgery_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
         "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id IN "
         "  (last.provider_id, e.provider_id) ORDER BY u.user_id = last.provider_id DESC LIMIT 1) AS provider_id, nxt.appointment_id AS other_appointment_id, "
-        "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason "
+        "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason, nxt.office AS other_office "
         "FROM recalls r JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = r.encounter_id "
         "LEFT JOIN LATERAL (SELECT status, starts_at, provider_id FROM appointments a WHERE a.recall_id = r.recall_id "
         "  ORDER BY a.starts_at DESC LIMIT 1) last ON true "
-        "LEFT JOIN LATERAL (SELECT appointment_id, starts_at, reason FROM appointments a WHERE a.patient_id = r.patient_id "
+        f"LEFT JOIN LATERAL (SELECT appointment_id, starts_at, reason, {OFFICE} AS office FROM appointments a WHERE a.patient_id = r.patient_id "
         f"  AND {FREE} AND a.status = 'scheduled' AND a.starts_at > now() ORDER BY a.starts_at LIMIT 1) nxt "
         "  ON r.status = 'due' "
         "WHERE r.status = %s AND r.patient_id = coalesce(%s, r.patient_id) ORDER BY r.due_on, r.created_at", (status, patient_id)).fetchall()
@@ -2673,6 +2690,7 @@ class ScheduleRecall(BaseModel):
     appointment_id: UUID | None = None   # instead of a new one: an appointment the patient already has
     visit_type: VisitKind | None = None
     sooner: Sooner | None = None
+    office_id: UUID | None = None
 
 
 @app.post("/recalls/{recall_id}/schedule", status_code=201)
@@ -2701,10 +2719,10 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
                         "full_name LIMIT 1", (recall_id, r["encounter_id"])).fetchone()
     pid = body.provider_id or (user["sub"] if user["role"] == "provider" else last and last["user_id"])
     pid = _provider(conn, user, pid)
-    said = hours.told(conn, body.starts_at, pid, body.visit_type)
-    a = conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id, closed_ok, visit_type, minutes, sooner_since, sooner_note) "
-                     f"VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, {waiting.SINCE}) RETURNING *",
-                     (r["patient_id"], pid, body.starts_at, r["reason"], recall_id, said["closed_ok"], body.visit_type, said["minutes"], *waiting.wants(body.sooner))).fetchone()
+    said = hours.told(conn, body.starts_at, pid, body.visit_type, body.office_id)
+    a = conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id, office_id, closed_ok, visit_type, minutes, sooner_since, sooner_note) "
+                     f"VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, {waiting.SINCE}) RETURNING *",
+                     (r["patient_id"], pid, body.starts_at, r["reason"], recall_id, said["office_id"], said["closed_ok"], body.visit_type, said["minutes"], *waiting.wants(body.sooner))).fetchone()
     return {**a, **said, "late": _booked_late(conn, user, a), "also_then": patients_mod.also_then(conn, a)}
 
 
@@ -2897,6 +2915,7 @@ from . import lens_plan_routes  # noqa: E402,F401   # The lens chosen for a cata
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
 from . import waiting  # noqa: E402   # The week at a glance, and the waiting list (migration 075): /appointments/week, /waiting, /appointments/{id}/sooner, /freed-times/{id}
+from . import offices  # noqa: E402   # A practice with several offices (migration 090): /clinic/offices. After summary.py, whose rules for an address it takes
 from . import reminders  # noqa: E402,F401   # Texts before a visit and what patients answer (migration 080, test sender only): /texts, /patients/{id}/texts, /clinic/reminders
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import papers  # noqa: E402   # Notes for work or school, facts for the insurer (migration 061): GET /papers/{id}, POST .../told, .../given

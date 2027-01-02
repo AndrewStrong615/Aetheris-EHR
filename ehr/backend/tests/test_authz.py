@@ -185,6 +185,9 @@ POLICY = {
     ("POST", "/stock/receive"): CLIN,
     ("POST", "/stock/{lot_id}/count"): CLIN,
     ("POST", "/stock/{lot_id}/correct"): CLIN,
+    ("POST", "/stock/{lot_id}/send"): CLIN,
+    ("GET", "/clinic/offices"): ALL, ("POST", "/clinic/offices"): {"admin"}, ("PATCH", "/clinic/offices/{office_id}"): {"admin"}, ("PUT", "/clinic/offices/{office_id}/hours"): {"admin"},      # several offices: test_offices
+    ("PUT", "/clinic/offices/plan/{provider_id}"): {"admin"}, ("POST", "/encounters/{encounter_id}/office"): {"frontdesk", "technician", "provider", "admin"}, ("POST", "/clinic/offices/{office_id}/close"): {"admin"},
     ("POST", "/encounters/{encounter_id}/draws"): CLIN,
     ("POST", "/draws/{draw_id}/end"): CLIN,
     ("POST", "/treatments/{treatment_id}/box"): CLIN,
@@ -320,7 +323,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "document_id", "n", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id", "message_id", "order_id", "frame_id", "survey_id", "notice_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id", "message_id", "order_id", "frame_id", "survey_id", "notice_id", "office_id", "provider_id")})
 
 
 @pytest.fixture(scope="module")
@@ -415,6 +418,7 @@ def other(env, heads):
                                  "FROM encounters WHERE encounter_id = %s RETURNING order_id", (made_from, frame, open_eid)).fetchone()[0])
         conn.execute("INSERT INTO glasses_order_steps (clinic_id, order_id, n, kind, due, done_by) SELECT clinic_id, order_id, 1, 'lab', due, ordered_by FROM glasses_orders WHERE order_id = %s", (order,))
         conn.execute("UPDATE clinics SET glasses_shop = true")
+        office = str(conn.execute("INSERT INTO offices (clinic_id, name) SELECT clinic_id, 'Their office' FROM encounters WHERE encounter_id = %s RETURNING office_id", (open_eid,)).fetchone()[0])
         survey = str(conn.execute("INSERT INTO patient_surveys (clinic_id, patient_id, encounter_id, phone, key_hash, open_until, answered_at, answers, rating, waits) SELECT clinic_id, patient_id, encounter_id, '2145550123', sha256('x'), now() + interval '9 days', now(), 1, 1, true "
                                   "FROM encounters WHERE encounter_id = %s RETURNING survey_id", (open_eid,)).fetchone()[0])
         notice = str(conn.execute("INSERT INTO notices (notice_id, clinic_id, kind, who, words, planned, made_by) SELECT gen_random_uuid(), clinic_id, 'news', 'seen', 'We are closed.', 3, provider_id FROM encounters WHERE encounter_id = %s RETURNING notice_id", (open_eid,)).fetchone()[0])
@@ -426,7 +430,7 @@ def other(env, heads):
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"survey_id": survey, "notice_id": notice, "order_id": order, "frame_id": frame, "message_id": message, "text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"office_id": office, "provider_id": owner_user(env, "provider@other.example"), "survey_id": survey, "notice_id": notice, "order_id": order, "frame_id": frame, "message_id": message, "text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -544,6 +548,11 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/approvals/ask"): {"drug": "Eylea", "eye": "OD"},
         ("POST", "/stock/{lot_id}/count"): {"left": 1, "shown": 2, "reason": "counted"},
         ("POST", "/stock/{lot_id}/correct"): {"expires_on": str(dt.date.today()), "source": "sample"},
+        ("POST", "/stock/{lot_id}/send"): {"office_id": str(uuid.uuid4()), "count": 1, "shown": 2},
+        ("PATCH", "/clinic/offices/{office_id}"): {"name": "Ours"},
+        ("POST", "/encounters/{encounter_id}/office"): {"office_id": str(uuid.uuid4()), "was": None},
+        ("PUT", "/clinic/offices/{office_id}/hours"): {"hours": None, "was": None},
+        ("PUT", "/clinic/offices/plan/{provider_id}"): {"days": None, "was": None},
         ("POST", "/encounters/{encounter_id}/draws"): {"lot_id": other["lot_id"], "eye": "OD"},
         ("POST", "/draws/{draw_id}/end"): {"how": "back"},
         ("POST", "/treatments/{treatment_id}/box"): {"lot_id": other["lot_id"]},

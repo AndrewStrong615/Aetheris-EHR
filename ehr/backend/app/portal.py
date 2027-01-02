@@ -35,7 +35,7 @@ from fastapi import BackgroundTasks, Cookie, Depends, Header, HTTPException, Que
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import audit, auth, call_words, checkin_answers as ca, config, db, dicom, imaging, join_charts, logsafe, storage, summary, tablet
+from . import audit, auth, call_words, checkin_answers as ca, config, db, dicom, hours, imaging, join_charts, logsafe, storage, summary, tablet
 from .main import FRONT, _patient_exists, _task, app, conn_for
 
 log = logging.getLogger("aetheris.portal")
@@ -206,7 +206,7 @@ def portal_me(scope: _Scope = Depends(_who)):
             if not me:      # its chart was joined to another this very moment
                 raise HTTPException(401, START)
             clinic = conn.execute("SELECT name, phone, address_line, city, state, zip FROM clinics").fetchone()
-            ahead = audit.read(conn, "appointments", conn.execute("SELECT a.appointment_id, a.starts_at, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.status = 'scheduled' "
+            ahead = audit.read(conn, "appointments", conn.execute(f"SELECT a.appointment_id, a.starts_at, u.full_name AS doctor, {hours.AT} AS office FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.status = 'scheduled' "
                                                                   "AND a.starts_at > now() - interval '1 hour' ORDER BY a.starts_at LIMIT 20").fetchall(), "appointment_id")
             pages = conn.execute("SELECT DISTINCT ON (e.date_of_service, e.signed_at, e.encounter_id) e.encounter_id, e.date_of_service AS on, u.full_name AS doctor, s.summary_id FROM visit_summaries s JOIN encounters e ON e.encounter_id = s.encounter_id "
                                  "JOIN users u ON u.user_id = e.provider_id WHERE e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, e.signed_at DESC, e.encounter_id, s.made_at DESC LIMIT 100").fetchall()
@@ -216,7 +216,7 @@ def portal_me(scope: _Scope = Depends(_who)):
             form = conn.execute(f"SELECT form_id, sent_at::date AS sent_on, saved_at IS NOT NULL AS begun FROM portal_forms WHERE used_at IS NULL AND {_NEW} ORDER BY begun_at DESC LIMIT 1").fetchone()
         for r in results:
             r["pictures"] = [{"id": i["instance_id"], "eye": i["laterality"]} for i in pictures if i["study_id"] == r["study_id"] and not i["no_picture"]]
-        return {"first_name": me[0]["first_name"], "clinic": clinic, "today": db.today(conn), "visits": [{"id": a["appointment_id"], "at": a["starts_at"], "on": a["starts_at"].astimezone(conn.info.timezone).date(), "time": f"{a['starts_at'].astimezone(conn.info.timezone):%-I:%M %p}", "doctor": a["doctor"]} for a in ahead],
+        return {"first_name": me[0]["first_name"], "clinic": clinic, "today": db.today(conn), "visits": [{"id": a["appointment_id"], "at": a["starts_at"], "on": a["starts_at"].astimezone(conn.info.timezone).date(), "time": f"{a['starts_at'].astimezone(conn.info.timezone):%-I:%M %p}", "doctor": a["doctor"], "office": a["office"]} for a in ahead],
                 "pages": [{k: p[k] for k in ("encounter_id", "on", "doctor")} for p in pages], "results": [{k: r[k] for k in ("study_id", "kind", "eye", "taken_on", "interpretation", "words", "released_on", "by", "pictures")} for r in results],
                 "form": {"begun": bool(form and form["begun"]), "sent_on": form["sent_on"] if form else None} if _asks(conn, ahead) else None}
 
