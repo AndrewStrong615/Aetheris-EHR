@@ -979,6 +979,8 @@ def test_a_patient_checks_in_on_the_tablet(both):
 def test_a_patient_answers_at_home(both, tmp_path, monkeypatch):
     """The patient's own page in the demo: the same invitation, questions and check-in as the server's (app/portal.py)."""
     monkeypatch.setenv("OUTBOX_DIR", str(tmp_path))
+    # One moment for both: the story is told twice, a few seconds apart, and the page shows the minute of the booking ("9:59 AM" against "10:00 AM").
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     def story(a):      # noqa: E306
         real, held = isinstance(a, Real), {}
         if real:
@@ -999,7 +1001,7 @@ def test_a_patient_answers_at_home(both, tmp_path, monkeypatch):
         ok(a("frontdesk", "PATCH", f"/patients/{pid}", {"phone": "(214) 555-0177"}))
         line = lambda: (r := ok(a("provider", "GET", f"/patients/{pid}/portal")), {**r, "account": r["account"] and {k: r["account"][k] for k in ("contact", "alive", "ended")}})[1]      # noqa: E731
         out += [line(), a("frontdesk", "POST", f"/patients/{pid}/portal", {"to": "phone", "contact": "2145550178"}), a("frontdesk", "POST", f"/patients/{pid}/portal", {"to": "phone", "contact": "2145550177"})[0], line(), home("GET", "/me")]
-        soon = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        soon = now.isoformat()
         booked = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": soon, "reason": "pressure check"}))["appointment_id"]
         told = ok(home("POST", "/ask", {"contact": "214 555 0177", "dob": "1957-03-14"}))
         code = re.findall(r"code is (\d{6})", (tmp_path / "portal.jsonl").read_text())[-1] if real else told["hint"]
@@ -1019,7 +1021,7 @@ def test_a_patient_answers_at_home(both, tmp_path, monkeypatch):
         out += [[[x["kind"], x["text"]] for x in r["checkin"]["rows"]], row["state"], row["contact"], me(), home("PUT", f"/form?pen={pen}", said), line()]
         out.append(ok(a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "Acetazolamide 250 mg", "sig": "twice a day", "eye": "NA"}, {"name": "Timolol 0.5%", "sig": "twice a day", "eye": "OU"}]})))
         # the next one: changed after it was sent, and then the patient does not come
-        again = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=3)).replace(microsecond=0).isoformat(), "reason": "pressure check"}))["appointment_id"]
+        again = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": (now + dt.timedelta(days=3)).isoformat(), "reason": "pressure check"}))["appointment_id"]
         k = ok(home("POST", "/form", {}))
         pen = k.pop("pen")
         out += [k["mine"], ok(home("PUT", f"/form?pen={pen}", said)), ok(home("POST", f"/form/send?pen={pen}", {})), ok(home("PUT", f"/form?pen={pen}", {**said, "meds_added": []})), me()]
