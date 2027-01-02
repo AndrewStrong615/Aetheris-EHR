@@ -88,6 +88,7 @@ def owner(conn=conn_for):
     """The numbers of thirteen months and of right now, counted in groups (by doctor, insurer, reason, age); the page adds the groups up. No patient in it."""
     today = conn.execute("SELECT current_date AS d").fetchone()["d"]
     first = today.replace(year=today.year - 1, day=1)      # the same month a year ago
+    conn.execute("SET LOCAL jit = off")      # these queries are long but read little: compiling two of them took 4 of the 5 seconds a clinic with 20,000 claims waited
     groups = []
     for kind, facts in FACTS.items():
         when = (f"{_MONTH} AS month, NULL::int AS age", "WHERE f.day >= %s") if kind in BY_MONTH else (f"NULL::text AS month, {_AGE} AS age", "WHERE %s::date IS NOT NULL")
@@ -112,6 +113,7 @@ def owner_rows(kind: Literal["money", "refused", "visits", "missed", "waiting", 
     if (kind in BY_MONTH) != (month is not None):
         raise HTTPException(422, "a month belongs to what happened in a month, and only to that")
     asked = [(c, v) for c, v in ((f"{_MONTH} = %s", month), ("f.doctor = %s", doctor), ("f.payer = %s", payer), ("f.why = %s", why), ("f.since = %s", since), (f"{_AGE} = %s", age)) if v is not None]
+    conn.execute("SET LOCAL jit = off")      # as above
     rows = conn.execute(f"SELECT f.day, f.amount, f.payer, f.why, f.since, f.patient_id, p.first_name, p.last_name, u.full_name AS doctor_name FROM ({FACTS[kind]}) f JOIN patients p USING (patient_id) "
                         f"LEFT JOIN users u ON u.user_id = f.doctor WHERE {' AND '.join(c for c, _ in asked) or 'true'} ORDER BY {ORDER.get(kind, 'f.day, f.amount DESC NULLS LAST')}, p.last_name, p.first_name, f.patient_id LIMIT {LIMIT}", [v for _, v in asked]).fetchall()
     return audit.read(conn, "patients", rows, "patient_id")
