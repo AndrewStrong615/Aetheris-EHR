@@ -2279,9 +2279,9 @@ def check_eligibility(conn, patient_id) -> dict:
         raise HTTPException(501, str(exc))
     return conn.execute(
         "INSERT INTO eligibility_checks (clinic_id, patient_id, payer_id, member_id, active, plan_name, copay, "
-        "deductible_remaining, detail) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+        "deductible_remaining, detail, coinsurance) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
         (patient_id, p["insurance_payer_id"], p["insurance_member_id"], r.active, r.plan_name, r.copay,
-         r.deductible_remaining, r.detail)).fetchone()
+         r.deductible_remaining, r.detail, r.coinsurance)).fetchone()
 
 
 @app.post("/patients/{patient_id}/eligibility", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
@@ -2388,6 +2388,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, user
         f"EXISTS (SELECT 1 FROM recalls r WHERE r.recall_id = a.recall_id AND {INJECTED}) AS injected, "
         f"a.status = 'scheduled' AND EXISTS (SELECT 1 FROM encounters e WHERE {SEEN_WITHOUT_DESK}) AS visit_begun, "
         f"el.active AS insurance_active, el.copay, {COPAY_DUE} AS copay_due, {COPAY_OPEN} AS copay_open, payer_key(p.second_payer_id) AS second_payer, "
+        "a.status = 'scheduled' AND payer_key(p.insurance_payer_id) IS NULL AND NOT coalesce((SELECT k.content ->> 'on' = (a.starts_at::date)::text AND k.content -> 'cover' ->> 'state' IN ('none', 'inactive') FROM cost_estimates k WHERE k.appointment_id = a.appointment_id ORDER BY k.given_at DESC LIMIT 1), false) AS estimate_due, "   # no insurance: they have a right to one (estimates.py)
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id AND n.kind <> 'moved') AS note_started, "
         "e.intake_done_at IS NOT NULL AS intake_done, "   # with the technician, or ready for the doctor
@@ -2928,6 +2929,7 @@ from . import ask_insurer  # noqa: E402   # Asking the insurer for an approval e
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
+from . import estimate_routes  # noqa: E402,F401   # What a visit will cost, and balances paid in parts (migration 079): /patients/{id}/estimate/look, /payment-plans
 from . import owner  # noqa: E402,F401   # The clinic's numbers for whoever runs it, and the patients behind each: /reports/owner, /reports/owner/rows
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

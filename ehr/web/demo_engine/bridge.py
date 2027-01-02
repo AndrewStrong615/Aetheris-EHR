@@ -98,7 +98,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -826,6 +826,24 @@ def _met(conn, lists):
     return [t["task_id"] for t in conn.v["tasks"] if t["status"] == "open" and t["role"] == "technician" and t["kind"] == "clinical" and said_risks.recorded(t["title"], lists)] + told_meds_routes.met([t for t in conn.v["tasks"] if t["kind"] == "clinical"], conn.v["medications"])
 
 
+def _estimate(conn, e, body, user):
+    """What a visit will probably cost (estimates.sheet): the page sends the patient, the insurer's answer and the booking, prices and names are the server's own."""
+    f, prices = _typed(body["facts"]), charges.prices(conn, conn.v["today"])
+    names = {c: charges.words(c) for c in {*prices, *(x["code"] for x in body["lines"] or ()), *(c for _, xs in estimates.KINDS.values() for c in xs)}}
+    page = estimates.sheet({**f, "prices": prices, "names": names, "today": conn.v["today"]}, body["kind"], body["lines"])
+    return {"page": page, "choices": [{"code": c, "words": names[c], "price": str(p)} for c, p in sorted(prices.items()) if names[c]]}
+
+
+def _plans(conn, e, body, user):
+    """How the payment plans stand (payment_plans.stand), patient by patient; with `agree`, whether this one may be agreed on."""
+    today = conn.v["today"]
+    if a := body.get("agree"):
+        if no := payment_plans.refuse(decimal.Decimal(a["balance"]), decimal.Decimal(str(a["monthly"])), dt.date.fromisoformat(a["first_on"]), today):
+            raise HTTPException(422, no)
+    out = {p: payment_plans.stand(_typed(x["plans"]), x["visits"], _typed(x["payments"]), today) for p, x in body["of"].items()}
+    return {"of": out, "late": [x["plan_id"] for xs in out.values() for x in xs if payment_plans.overdue(x, today)], "papers": {p["plan_id"]: payment_plans.schedule(decimal.Decimal(p["total"]), decimal.Decimal(p["monthly"]), dt.date.fromisoformat(p["first_on"])) for x in body["of"].values() for p in x["plans"]}}
+
+
 def _codes(conn, visit, body, user):
     """The services of the loaded code set with their sample prices; with a bill, also what is wrong with it."""
     fees = charges.prices(conn, conn.v["today"])
@@ -955,6 +973,8 @@ CALLS = {
     "tablet-press": (dict, _tablet_press),
     "history-lines": (tablet.HistoryIn, lambda conn, e, b, u: {"said": b.said, "lines": checkin_answers.lines(b.said.model_dump())}),
     "codes": (dict, _codes),
+    "estimate": (dict, _estimate),      # what a visit will cost, and a balance that is paid in parts
+    "payment-plans": (dict, _plans),
     "glasses": (main.FindingsPut, lambda conn, e, b, u: b.model_dump(exclude_unset=True)),      # as the server writes them, or refuses them
     "diagnosis-codes": (diagnosis_search.Ask, lambda conn, e, b, u: diagnosis_search.diagnosis_codes(b)),
     "billing-codes": (dict, lambda conn, e, b, u: diagnosis_search.billing_codes()),

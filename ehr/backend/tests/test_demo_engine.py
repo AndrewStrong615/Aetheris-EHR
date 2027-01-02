@@ -1169,6 +1169,37 @@ def test_contact_lenses_are_tried_prescribed_and_corrected(both):
     same(both, "contact lenses", story)
 
 
+def test_cost_estimates_and_a_balance_in_parts(both):
+    """The same sheet, sums, refusals and plan as the server's (app/estimates.py, app/payment_plans.py)."""
+    def story(a):
+        pid, eid = new_visit(a)
+        look = lambda who, **w: a("frontdesk", "POST", f"/patients/{who}/estimate/look", w)      # noqa: E731
+        out = [look(pid, kind=k) for k in (None, "new", "injection", "laser")] + [look(pid, kind="follow-up", lines=[{"code": "92134", "units": 1}, {"code": "99999", "units": 1}]), a("technician", "POST", f"/patients/{pid}/estimate/look", {})[0]]
+        ok(a("frontdesk", "POST", f"/patients/{pid}/eligibility"))      # from here on the insurer's answer counts
+        out += [look(pid, kind="new"), look(pid, kind="injection")]
+        # nobody is insured here: the whole bill is the patient's, and it is paid in parts
+        own = ok(a("frontdesk", "POST", "/patients?confirm_new=true", {"first_name": "Vera", "last_name": "Visitor" + uuid.uuid4().hex[:3].translate(str.maketrans("0123456789", "ghijklmnop")), "dob": "1957-03-14"}))["patient_id"]
+        _, eid = new_visit(a, pid=own)
+        page = look(own, kind="new")
+        out += [page, a("frontdesk", "POST", f"/patients/{own}/estimates", {"estimate_id": str(uuid.uuid4()), "kind": "new", "version": "old"})]
+        mine = str(uuid.uuid4())
+        out += [a("frontdesk", "POST", f"/patients/{own}/estimates", {"estimate_id": mine, "kind": "new", "version": page[1]["page"]["version"]}) for _ in range(2)] + [look(own, kind="new")]
+        _, body = draft(a, eid, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year.", [{"code": "H25.12", "description": "Age-related nuclear cataract, left eye", "eye": "OS"}])
+        claim = sign(a, eid, body)[-1][1]["claim"]
+        ok(a("biller", "POST", f"/claims/{claim['claim_id']}/bill-patient", {"reason": "no insurance", "amount": claim["total_charges"]}))
+        owes, today = ok(a("frontdesk", "GET", f"/patients/{own}/account"))["balance"], dt.date.today()
+        agree = lambda **w: a("frontdesk", "POST", f"/patients/{own}/payment-plans", {"plan_id": str(uuid.uuid4()), "balance": owes, "monthly": "30.00", "first_on": str(today + dt.timedelta(days=9)), "instead": [x["plan_id"] for x in ok(a("frontdesk", "GET", f"/patients/{own}/account"))["plans"]], **w})      # noqa: E731
+        stands = lambda: [float(x["balance"]) if k == "balance" else x[k] for x in [ok(a("frontdesk", "GET", f"/patients/{own}/account"))] for k in ("balance", "plans")] + [[x["plans"] for x in ok(a("biller", "GET", "/balances")) if x["patient_id"] == own]]      # noqa: E731
+        out += [agree(balance="1.00"), agree(monthly="1.00"), agree(first_on=str(today - dt.timedelta(days=1))), agree(first_on=str(today + dt.timedelta(days=400))), *stands(), agree(), *stands()]
+        pay = lambda amount, **w: a("frontdesk", "POST", f"/patients/{own}/payments", {"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": amount, "method": "cash", **w})[0]      # noqa: E731
+        out += [pay("30.00"), *stands(), agree(instead=[]), agree(balance=f"{float(owes) - 30:.2f}", monthly="20.00", first_on=str(today)), *stands()]
+        plan = ok(a("frontdesk", "GET", f"/patients/{own}/account"))["plans"][0]["plan_id"]
+        out += [a("frontdesk", "GET", f"/payment-plans/{plan}/paper"), [x for x in ok(a("frontdesk", "GET", "/payment-plans/late")) if x["patient_id"] == own], a("frontdesk", "POST", f"/payment-plans/{plan}/end", {"reason": "pays it all"})[0], a("frontdesk", "POST", f"/payment-plans/{plan}/end", {"reason": "pays it all"}), *stands()]
+        bare = lambda x: {k: bare(v) for k, v in x.items() if k not in ("clinic", "provider", "version", "agreed_by", "given_by", "patient", "patient_id", "plan_id", "estimate_id", "payer")} if isinstance(x, dict) else [bare(v) for v in x] if isinstance(x, (list, tuple)) else x      # noqa: E731
+        return bare(out)
+    same(both, "estimates and plans", story)
+
+
 def test_the_histories_of_the_demos_patients_read_as_the_server_writes_them(both):
     from app import checkin_answers as ca
     demo = both[1]
