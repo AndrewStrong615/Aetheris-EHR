@@ -156,6 +156,12 @@ async function apiLogin(seeded) {
     await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'Lens clear OU. Assessment: cataract OU. No CME OD.' } }); await crash(E); await more().waitFor();
     check(/No CME OD\.\nCME OD\. Start ketorolac OD\.$/.test(await box().inputValue()), 'beside a note that ends with "No CME OD." nothing of it is dropped');
 
+    // ---- a slow computer draws late: until the kept words stand in the box it looks empty, and nothing may be taken off the server for that
+    const slow = await window_(), sent = []; slow.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/spoken-words')) sent.push(r.postDataJSON().words); });
+    await slow.addInitScript(() => { const Real = window.MessageChannel; window.MessageChannel = class extends Real { constructor() { super(); const send = this.port2.postMessage.bind(this.port2); this.port2.postMessage = (...a) => setTimeout(() => send(...a), 80); } }; });      // React draws behind such a message
+    await slow.addInitScript((s) => { if (!sessionStorage.length) Object.assign(sessionStorage, s); }, signIn); await open(B, slow); await value('Pupils round OU.', slow); await slow.waitForTimeout(500);
+    check(!sent.length && await kept(B) === 'Pupils round OU.', `opened on a slow computer: the kept words stay on the server (sent: ${JSON.stringify(sent)})`); await slow.close();
+
     // ---- cancelling names them
     await page.close({ runBeforeUnload: false }); page = await tab(B);
     await inMenu(page, 'visit-menu', 'cancel-open'); await page.click('button:has-text("Duplicate visit")'); await page.getByTestId('cancel-confirm').click();
