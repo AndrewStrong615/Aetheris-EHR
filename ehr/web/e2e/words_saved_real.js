@@ -156,11 +156,24 @@ async function apiLogin(seeded) {
     await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'Lens clear OU. Assessment: cataract OU. No CME OD.' } }); await crash(E); await more().waitFor();
     check(/No CME OD\.\nCME OD\. Start ketorolac OD\.$/.test(await box().inputValue()), 'beside a note that ends with "No CME OD." nothing of it is dropped');
 
-    // ---- a slow computer draws late: until the kept words stand in the box it looks empty, and nothing may be taken off the server for that
-    const slow = await window_(), sent = []; slow.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/spoken-words')) sent.push(r.postDataJSON().words); });
-    await slow.addInitScript(() => { const Real = window.MessageChannel; window.MessageChannel = class extends Real { constructor() { super(); const send = this.port2.postMessage.bind(this.port2); this.port2.postMessage = (...a) => setTimeout(() => send(...a), 80); } }; });      // React draws behind such a message
-    await slow.addInitScript((s) => { if (!sessionStorage.length) Object.assign(sessionStorage, s); }, signIn); await open(B, slow); await value('Pupils round OU.', slow); await slow.waitForTimeout(500);
-    check(!sent.length && await kept(B) === 'Pupils round OU.', `opened on a slow computer: the kept words stay on the server (sent: ${JSON.stringify(sent)})`); await slow.close();
+    // ---- a slow computer draws late: until the kept words stand in the box it looks empty, and nothing may be taken off the server for that; nor may a letter typed in that moment take their place
+    const slow = async (typed) => {
+      const x = await window_(), sent = []; x.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/spoken-words')) sent.push(r.postDataJSON().words); });
+      await x.addInitScript((typed) => {
+        const Real = window.MessageChannel, real = window.fetch;      // React draws behind such a message
+        window.MessageChannel = class extends Real { constructor() { super(); const send = this.port2.postMessage.bind(this.port2); this.port2.postMessage = (...a) => setTimeout(() => send(...a), 80); } };
+        if (typed) window.fetch = async (...a) => {
+          const r = await real(...a), b = document.querySelector('#tx, textarea[aria-label="Dictation"]');
+          if (/spoken-words/.test(String(a[0]?.url ?? a[0])) && (a[1]?.method ?? 'GET') === 'GET' && b && !window.__typed) setTimeout(() => { window.__typed = b.value; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(b, b.value + typed); b.dispatchEvent(new Event('input', { bubbles: true })); }, 30);
+          return r;
+        };
+      }, typed);
+      await x.addInitScript((s) => { if (!sessionStorage.length) Object.assign(sessionStorage, s); }, signIn); await open(B, x); return [x, sent];
+    };
+    let [late, sent] = await slow(''); await value('Pupils round OU.', late); await late.waitForTimeout(500);
+    check(!sent.length && await kept(B) === 'Pupils round OU.', `opened on a slow computer: the kept words stay on the server (sent: ${JSON.stringify(sent)})`); await late.close();
+    [late, sent] = await slow('Lens clear OU.'); await until(async () => /Lens clear OU\.$/.test(await kept(B)), 'typed before they were drawn: saved');
+    check(await late.evaluate(() => window.__typed) === '' && await kept(B) === 'Pupils round OU.\nLens clear OU.' && await box(late).inputValue() === await kept(B) && sent.every((w) => /^Pupils round/.test(w)), `and the kept words still stand in front of it (sent: ${JSON.stringify(sent)})`); await late.close();
 
     // ---- cancelling names them
     await page.close({ runBeforeUnload: false }); page = await tab(B);
