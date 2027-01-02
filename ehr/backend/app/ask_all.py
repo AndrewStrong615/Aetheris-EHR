@@ -17,7 +17,7 @@ from fastapi import Depends, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import audit, auth, cds, db, join_charts, look_up_names, main, may_have, scan_orders, told_meds, treatments, watching
+from . import audit, auth, cds, db, dicom, join_charts, look_up_names, main, may_have, scan_orders, told_meds, treatments, watching
 from .main import app, conn_for
 
 CAP = 200                       # names in one answer; the count is always complete
@@ -53,8 +53,8 @@ _SOMEWHERE = {"wet amd": r"\b(?:wet|neovascular|exudative)\b", "dry amd": r"\b(?
 _NOT_SURE = re.compile(r"\?|\b(?:no|not|without|denies|denied|suspect\w*|possib\w+|probabl\w+|ruled?|r/o|negative|none|never|wife|husband|spouse|extracted|taken out|converted|pseudophak\w*|sx|op|vs|versus|family|fhx?|mother\w*|father\w*|mom\w*|dad\w*|sister\w*|brother\w*|parent\w*|sibling\w*|aunt|uncle|grand\w+|relatives?|son|daughter|history|h/?o|hx|s/p|status|post|after|removed|resolved|surgery|surg|extrac\w*|operated|peeled|absent|neg|treated|inactive|risk|screen\w*|eval\w*|early signs|myopic|stargardt\w*|juvenile|best|bests|vitelliform|deep|leg|calf|dvt)\b", re.I)
 
 # tests on file: (how the answer calls it, the kinds that count)
-TESTS = {"dilated": ("dilating drops or exam of the retina", {"dilated", "retina"}), "retina": ("exam or photo of the retina", {"retina", "fundus_photo"}), "oct": ("OCT", {"oct_macula", "oct_nerve"}),
-         "field": ("visual field", {"visual_field"}), "photo": ("photo of the retina", {"fundus_photo"})}
+TESTS = {"dilated": ("dilating drops or exam of the retina", {"dilated", "retina"}), "retina": ("exam or photo of the retina", {"retina", *dicom.OF_THE_RETINA}), "oct": ("OCT", {"oct_macula", "oct_nerve"}),
+         "field": ("visual field", {"visual_field"}), "photo": ("photo of the retina", dicom.OF_THE_RETINA)}
 
 INJECTION, LASER = set(treatments.NEEDS_DRUG), {"67210", "67228", "66821", "66761", "65855", "67145", "67220", "67221", "66762", "66710", "65860", "67105"}
 # treatment: (one, several, its codes, how an order for it reads)

@@ -119,7 +119,7 @@ const out = { label: LABEL, at: new Date().toISOString(), sizes: {}, flows: {}, 
     if (name === '1568x1003') {   // full page, to see everything at once
       await page.screenshot({ path: `${SHOTS}/${name}_fullpage.png`, fullPage: true });
       const cmp = page.locator('[data-testid=compare]').first();
-      if (await cmp.count()) { await cmp.click(); await page.waitForSelector('[data-testid=compare-dialog] img'); await page.waitForTimeout(800); await page.screenshot({ path: `${SHOTS}/${name}_compare.png` }); await page.keyboard.press('Escape'); }
+      if (await cmp.count()) { await cmp.click(); await page.waitForSelector('[data-testid=pictures] img'); await page.waitForTimeout(800); await page.screenshot({ path: `${SHOTS}/${name}_compare.png` }); await page.keyboard.press('Escape'); }
     }
     await page.context().close();
   }

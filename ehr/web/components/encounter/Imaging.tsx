@@ -3,12 +3,12 @@
 // Grouped the way a retina physician reads it: one row per study type and eye (OD before OS), today's study first with its
 // images, then the earlier studies of the same type and eye as a dated timeline, each with its recorded interpretation and read
 // status. On top, today's scans nobody has read, each beside the last one, with the dictated words and one button for all (ScanReads).
-// "Compare" puts today's image next to the chosen earlier one, without leaving the encounter. Nothing here reads or
+// "Compare" opens today's image next to the chosen earlier one, large (components/PictureView.tsx), without leaving the encounter; a press on any picture opens it alone. Nothing here reads or
 // compares an image automatically; removal, revision and re-review rules stay in the Imaging Center and its viewer.
 import { useEffect, useRef, useState } from "react";
 import { DEMO, errText, link, role } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
-import { Modal } from "./Modal";
+import { Pictures, usePictures } from "@/components/PictureView";
 import { loadingScans, notCurrent, SCANS_CHANGED, ScanReads, unknownScans, useScanWords } from "@/components/ScanReads";
 import type { Note } from "@/lib/encounter/model";
 import { lastTime } from "@/lib/encounter/scans";
@@ -23,7 +23,6 @@ const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 export function EncounterImaging({ patientId, encounterId, note, editable, open, transcript = "", wait = "", again }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; open: boolean; transcript?: string | null; wait?: string; again?: string }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
-  const [cmp, setCmp] = useState<any[] | null>(null);
   const [show, setShow] = useState<Record<string, boolean>>({});
   const [earlierOpen, setEarlierOpen] = useState(false);
   const { urls, get } = useLinks();
@@ -35,23 +34,21 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
       .catch((x) => { if (mine === seq.current) setErr(errText(x)); });
   };
   useEffect(() => {
-    if (DEMO) return;
     setD(null); setErr(""); void load();
     return () => { seq.current++; };
   }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${again}`);
+  const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, role() === "provider", `${note?.draft_version ?? ""}${editable}${again}`);
   const stale = notCurrent(w, ready, werr, transcript, !!w && !CLOSED.includes(w.status), wait);
   const reload = () => Promise.all([load(), loadWords()]);
   // told to the signing window (scansHere), after the list below has been handed over: a parent's effect runs after its children's
-  const mine = !DEMO && role() === "provider", loading = mine && !((d || err) && (ready || werr)), unknown = mine && !(w && ready);     // an answer from before this note may miss a scan filed since
+  const mine = role() === "provider", loading = mine && !((d || err) && (ready || werr)), unknown = mine && !(w && ready);     // an answer from before this note may miss a scan filed since
   useEffect(() => {
     if (loading) loadingScans.add(encounterId);
     if (unknown) unknownScans.add(encounterId);
     window.dispatchEvent(new Event(SCANS_CHANGED));
     return () => { loadingScans.delete(encounterId); unknownScans.delete(encounterId); };
   }, [loading, unknown, encounterId]);
-  useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile
-  if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
+  useReturn(() => { void reload(); });   // the technician may have added a scan meanwhile
   const unread = new Set((w?.studies ?? []).map((s) => s.study_id));      // shown on top, so not a second time in the list
   const treated = editable && note ? [...new Set(note.billing.procedures.flatMap((p) => (p.modifiers ?? []).flatMap((m) => ({ RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] } as Record<string, string[]>)[m] ?? [])))] : undefined;
   // a study whose pictures were all taken away is left out, unless its read at this visit went out of date: the server refuses to sign until that one is closed.
@@ -64,7 +61,8 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   for (const s of studies.filter((x) => !unread.has(x.study_id) || x.read_status !== "none").sort(newest)) { const k = `${s.kind}|${s.eye}`; series.set(k, [...(series.get(k) ?? []), s]); }
   const rows = [...series.values()].sort((a, b) => (EYE_ORDER[a[0].eye] ?? 9) - (EYE_ORDER[b[0].eye] ?? 9) || String(a[0].kind).localeCompare(String(b[0].kind)));
   const priorWithImages = (list: any[], s: any) => list.find((o) => o.study_id !== s.study_id && imgs(o).length && new Date(studyKey(o)) < new Date(studyKey(s)));
-  const compare = (s: any, p: any) => setCmp([{ s: p, i: imgs(p)[0] }, { s, i: imgs(s)[0] }]);
+  // the same eye beside the same eye: the first pictures of a study of both eyes may be a right one and a left one
+  const pairOf = (s: any, p: any): [string, string] => { const a = imgs(s).find((i: any) => imgs(p).some((o: any) => o.laterality === i.laterality)) ?? imgs(s)[0]; return [a.instance_id, (imgs(p).find((o: any) => o.laterality === a.laterality) ?? imgs(p)[0]).instance_id]; };
   const today = studies.filter((s) => s.encounter_id === encounterId).length;
   // last time's pictures that ScanReads shows beside today's: a study is only folded when every one of its pictures stands there
   const beside = new Set((w ? studies : []).filter((s) => unread.has(s.study_id) && s.read_status === "none").flatMap((s) => { const eyes: string[] = imgs(s).map((i: any) => i.laterality);
@@ -74,17 +72,17 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
         return (
           <div key={`${cur.kind}|${cur.eye}`} className="series" data-testid="series">
             <Study s={cur} here={cur.encounter_id === encounterId} open={show[cur.study_id] ?? true} toggle={() => setShow({ ...show, [cur.study_id]: !(show[cur.study_id] ?? true) })} imgs={imgs(cur)} urls={urls} get={get}
-              action={p && <button className="link" onClick={() => compare(cur, p)} data-testid="compare">Compare with {studyShort(p)}</button>} />
+              action={p && <Compare ids={pairOf(cur, p)} testId="compare">Compare with {studyShort(p)}</Compare>} />
             {earlier.length > 0 && <ol className="timeline" aria-label={`Earlier ${KINDS[cur.kind] ?? cur.kind} ${cur.eye}`}>
               {earlier.map((s) => <li key={s.study_id}><Study s={s} here={s.encounter_id === encounterId} small open={!!show[s.study_id]} toggle={() => setShow({ ...show, [s.study_id]: !show[s.study_id] })} imgs={imgs(s)} urls={urls} get={get}
-                action={imgs(cur).length > 0 && imgs(s).length > 0 && s !== p && <button className="link" onClick={() => compare(cur, s)}>Compare</button>} /></li>)}
+                action={imgs(cur).length > 0 && imgs(s).length > 0 && s !== p && <Compare ids={pairOf(cur, s)}>Compare</Compare>} /></li>)}
             </ol>}
           </div>); };
-  return (
+  return (<Pictures patient={d?.patient} studies={d?.studies ?? []} encounterId={encounterId}>
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
         {/* taking pictures is the technician's page; the physician who has no technician opens the same one, in a tab of its own, so nothing here is lost */}
-        {open && role() === "provider" && <> <a className="btn" href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
+        {open && role() === "provider" && !DEMO && <> <a className="btn" href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
       <TryAgain what={d ? "The scans below may be out of date." : "The scans could not be loaded."} err={err} again={load} />
       <TryAgain what="Your dictated words could not be loaded for the scans." err={werr} again={loadWords} />
       {d && <HeldPictures to={d.patient} studies={d.studies} fresh={() => { if (w?.studies.length) setMore(true); else void reload(); }} />}
@@ -96,18 +94,11 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
       {now.map(one)}
       {/* beside today's unread scans stands the last one already: older ones wait behind one line until today's are read */}
       {old.length > 0 && <details className="earlier" open={earlierOpen} onToggle={(e) => setEarlierOpen((e.target as HTMLDetailsElement).open)}><summary data-testid="earlier-scans">Earlier scans ({old.flat().length}){notRead > 0 && ` · ${notRead} not read`}</summary>{earlierOpen && old.map(one)}</details>}
-      {cmp && (
-        <Modal label="Side-by-side imaging" onClose={() => setCmp(null)} testId="compare-dialog">
-          <div className="row between"><b>{d.patient.last_name}, {d.patient.first_name} · DOB {d.patient.dob}</b><button onClick={() => setCmp(null)} data-autofocus>Close</button></div>
-          <p className="muted">Shown side by side only. There is no automated comparison or interpretation.</p>
-          <div className="cmp">{cmp.map(({ s, i }) => (
-            <div key={i.instance_id}><div className="cmphead"><EyeTag eye={s.eye} big /> <b>{studyDate(s)}</b> · {KINDS[s.kind]} {s.encounter_id === encounterId ? <span className="pill ok">this visit</span> : <span className="pill">prior</span>}</div>
-              <ImageTile i={i} urls={urls} get={get} big />
-              {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">{s.read_after_signing ? "Read after signing" : "Read"}</span> {s.interpretation}</p>}</div>))}</div>
-        </Modal>)}
-    </section>
+    </section></Pictures>
   );
 }
+
+const Compare = ({ ids, testId, children }: { ids: [string, string]; testId?: string; children: React.ReactNode }) => { const large = usePictures(); return <button className="link" onClick={() => large?.show(...ids)} data-testid={testId}>{children}</button>; };
 
 const studyShort = (s: any) => { const k = studyKey(s); const t = new Date(k); return isNaN(+t) ? "prior" : t.toLocaleDateString([], { month: "short", year: "numeric" }); };
 
@@ -123,8 +114,8 @@ function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: a
           : s.read_status === "outdated" ? "Its images were taken away after it was read. The visit cannot be signed until the physician closes this study in the viewer." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)."
           : s.status === "no_images" ? "No picture has arrived yet." : "No stored images."}</span>}
         {action}
-        <a className="btn" href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
+        <a className="btn" href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer" title="Its file, its earlier reads">Details</a>
       </div>
-      {open && imgs.length > 0 && <div className="tiles2">{imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} />)}</div>}
+      {open && imgs.length > 0 && <div className="tiles2">{imgs.map((i: any) => <div key={i.instance_id}>{i.laterality !== s.eye && <EyeTag eye={i.laterality} />}<ImageTile i={i} urls={urls} get={get} lean /></div>)}</div>}
     </div>);
 }

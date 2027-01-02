@@ -1,0 +1,25 @@
+/* A picture over the whole screen (PictureView.tsx). Dark around it, as in a reading room; white lines with a dark edge, because blue, violet, teal, red and amber mean something else here. */
+.picview { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: #0c0e13; color: #e9ecf3; outline: none; overscroll-behavior: contain; }
+.picview header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; background: #171a22; } .picview .whose { margin-right: auto; } .picview .whose b { font-size: 17px; } .picview .whose span { color: #b9c0cf; margin-left: 6px; }
+.picview .tray { background: #2a2f3b; } .picview .tray button { color: #e9ecf3; } .picview .tray button[aria-pressed="true"] { background: #fff; color: #14171f; }
+.picview select { max-width: 300px; min-height: 40px; background: #2a2f3b; color: #fff; border: 1px solid #7d869a; } .picview option, .picview optgroup { background: #fff; color: #14171f; }
+.picview button.word { color: #e9ecf3; } .picview button.word:hover:not(:disabled) { background: rgba(255, 255, 255, .12); } .picview header .shut { background: #fff; color: #14171f; }
+.picview .panes { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); gap: 2px; } .picview .panes.two { grid-template-columns: 1fr 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+/* two beside each other share their rows: a read below one of them must not push its picture higher than the other */
+.picview .panes.two .pane { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; }
+.picview .pane { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; } .picview .pane figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 16px; font-size: 15px; }
+.picview .eyetag { background: #fff; } .picview .when { font-variant-numeric: tabular-nums; } .picview .pane .chip, .picview .pane .pill { background: #fff; } .picview .pane .pill:not(.ok) { color: #3d4454; }
+.picview .glass { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; cursor: zoom-in; } .picview .glass.grab { cursor: grab; } .picview .glass.cross { cursor: crosshair; }
+.picview .glass img { position: absolute; max-width: none; max-height: none; pointer-events: none; border-radius: 0; } .picview .glass svg { position: absolute; inset: 0; pointer-events: none; }
+.picview .dark { stroke: rgba(0, 0, 0, .75); stroke-width: 5; fill: none; } .picview .light { stroke: #fff; stroke-width: 2; } .picview .end { fill: rgba(255, 255, 255, .25); stroke: #fff; stroke-width: 2; }
+.picview svg text { fill: #fff; font-size: 13px; font-weight: 600; paint-order: stroke; stroke: rgba(0, 0, 0, .8); stroke-width: 3px; }
+.picview .len { position: absolute; transform: translateX(-50%); padding: 2px 9px; border-radius: 9px; background: rgba(10, 12, 17, .86); color: #fff; font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; } .picview .len b { opacity: .75; margin-right: 2px; }
+.picview .wait { margin: auto; padding: 24px; text-align: center; position: relative; } .picview .glass .wait { padding-top: 18vh; }
+.picview .interp { margin: 0; padding: 8px 16px; font-size: 14px; max-height: 22vh; overflow: auto; background: #171a22; color: #e9ecf3; } .picview .interp .lbl-inline { color: #b9c0cf; }
+.picview footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: #171a22; font-size: 14px; } .picview footer p { margin: 0; } .picview footer .how { color: #b9c0cf; } .picview footer .warn { color: #ffd58a; }
+.picview footer .acts { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 40px; }
+@media (max-width: 700px) and (orientation: portrait) { .picview .panes.two { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } .picview .panes.two .pane { display: flex; grid-row: auto; } .picview .panes.two .interp { display: none; } }
+@media (max-width: 900px) { .picview header .whose { flex: 1 1 60%; } .picview header > :not(.whose, .shut) { order: 1; } }      /* whose it is and the way out on one line */
+/* the picture on the page that opens it: no frame, no word, only the pointer and a light edge */
+button.pic { display: block; width: 100%; padding: 0; margin: 0; border: 0; border-radius: 11px; background: none; box-shadow: none; cursor: zoom-in; min-height: 0; } button.pic:hover:not(:disabled) { background: none; box-shadow: 0 0 0 3px rgba(28, 36, 60, .18); } button.pic:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+@media print { .picview { display: none; } }

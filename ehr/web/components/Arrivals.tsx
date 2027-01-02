@@ -7,7 +7,7 @@ import { imagesOf } from "@/lib/pictures";
 import { whenFree } from "@/lib/urgent";
 import { dateWords } from "@/lib/time";
 import { born } from "@/lib/people";
-import { EyeTag, KINDS, useLinks } from "@/components/Imaging";
+import { EyeTag, fileAt, KINDS, useLinks } from "@/components/Imaging";
 import { TryAgain } from "@/components/TryAgain";
 import { Menu, MenuItem } from "@/components/encounter/Menu";
 import { PatientPicker } from "@/components/PatientPicker";
@@ -58,7 +58,7 @@ export function ArrivalCard({ g: now, to, done }: { g: Held; /** the patient who
   return <div className="arrival" data-testid="arrival">
     <div className="tiles">{g.pictures.map((p) => { const l = urls[p.arrival_id], name = p.kind ? KINDS[p.kind] : p.what ?? p.modality; return (
       <figure key={p.arrival_id} className={"tile" + (out[p.arrival_id] ? " out" : "")} data-testid="arrival-picture">
-        {l?.view_url && shown[p.arrival_id] !== false ? <img src={"/api" + l.view_url} alt={`${name}, ${p.eye === "unknown" ? "eye not known" : p.eye}`} onLoad={() => setShown((s) => ({ ...s, [p.arrival_id]: true }))} onError={() => setShown((s) => ({ ...s, [p.arrival_id]: false }))} />
+        {l?.view_url && shown[p.arrival_id] !== false ? <img src={fileAt(l.view_url)} alt={`${name}, ${p.eye === "unknown" ? "eye not known" : p.eye}`} onLoad={() => setShown((s) => ({ ...s, [p.arrival_id]: true }))} onError={() => setShown((s) => ({ ...s, [p.arrival_id]: false }))} />
           : <p className="muted">{!p.has_preview ? `No preview${p.preview_note ? `: ${p.preview_note}` : ""}` : l ? "The picture could not be loaded." : "Loading…"}</p>}
         <figcaption>{p.eye !== "unknown" && <EyeTag eye={p.eye} />} {name}<div className="src">{p.taken_local ? `taken ${dateWords(p.taken_local.slice(0, 10))}, ${p.taken_local.slice(11, 16)}` : "the file does not say when"}</div>
           {p.eye === "unknown" && <select aria-label={`Which eye: ${name}`} value={eye[p.arrival_id] ?? ""} onChange={(e) => setEye({ ...eye, [p.arrival_id]: e.target.value })}><option value="">Which eye?</option><option value="OD">Right eye</option><option value="OS">Left eye</option><option value="OU">Both eyes</option></select>}

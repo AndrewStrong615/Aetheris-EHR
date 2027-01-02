@@ -5,3 +5,4 @@ next-env.d.ts
 public/speech/
 public/reader/
 public/engine/
+public/scans/

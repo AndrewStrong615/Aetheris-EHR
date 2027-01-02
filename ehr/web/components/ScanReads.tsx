@@ -12,6 +12,7 @@ import { inOrder, lastTime, offer, type ScanWords } from "@/lib/encounter/scans"
 import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/components/Imaging";
 import "./scans.css";
+import { Pictures, usePictures } from "@/components/PictureView";
 import { TryAgain } from "@/components/TryAgain";
 
 export type Scans = { encounter_id: string; transcript: string; note: number; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
@@ -163,12 +164,18 @@ export function ScanReads(props: ReadsProps) {
   useEffect(() => { window.dispatchEvent(new Event(SCANS_CHANGED)); }, [words, studies, live, stale]);
   useEffect(() => () => { openReads.delete(encounterId); }, [encounterId]);
   const { rows, ready, waiting, broken, loading, empty, Lost, msg, busy, save, put, urls, get, saw } = useReads(props);
+  // what was measured on a picture goes into the box of its scan, as words the physician typed
+  const boxes = usePictures()?.boxes;
+  useEffect(() => {
+    const here = boxes?.current, ids = rows.filter((r) => !r.viewer && !busy).map((r) => { here?.set(r.key, (words) => put(r.key, { text: [r.text.trim(), words].filter(Boolean).join(" ").slice(0, 2000), from: undefined, refused: "", name: r.name })); return r.key; });
+    return () => ids.forEach((id) => here?.delete(id));
+  });
   if (!rows.length) return msg || Lost.length ? <div className="scans">{msg && <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p>}{Lost}</div> : null;
   return (
     <div className="scans calm" data-testid="scan-reads">
       {rows.map((r) => (
         <article key={r.key} className="scan" data-testid="scan" data-study={r.key} aria-label={r.name}>
-          <header><EyeTag eye={r.eye} big /> <b>{kind(r.kind)}</b><a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>
+          <header><EyeTag eye={r.eye} big /> <b>{kind(r.kind)}</b><a className="btn" href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" title="Its file, its earlier reads" aria-label={`Details: ${r.name}`}>Details</a></header>
           {r.pairs.map(({ eye, imgs, prior }) => (
             <div key={eye} className={"pair" + (prior ? "" : " alone")}>
               {!["OD", "OS", "OU"].includes(eye) ? <div className="nopic">The eye of this picture is not recorded, so no earlier one is shown beside it.</div> : prior ? <div data-testid="scan-prior"><div className="cap">Last time · {studyDate(prior.s)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{prior.imgs.slice(0, eye === "OU" ? 2 : Math.max(1, imgs.length)).map((i: any) => <div key={i.instance_id}>{i.laterality !== eye && <EyeTag eye={i.laterality} />}<ImageTile i={i} urls={urls} get={get} lean /></div>)}
@@ -214,10 +221,10 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
   const here = d.studies.filter((s: any) => s.encounter_id === encounterId), open = new Set(w.studies.map((s) => s.study_id));
   const other = here.filter((s: any) => !open.has(s.study_id) && !["current", "resolved_no_images"].includes(s.read_status));   // to be read again, or without a picture
   const read = here.length > 0 && here.every((s: any) => ["current", "resolved_no_images"].includes(s.read_status));
-  return <>
+  return <Pictures patient={d.patient} studies={d.studies} encounterId={encounterId}>
     {Err}
     <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} stale={notCurrent(w, ready, werr, null, false, "")} />
     {other.map((s: any) => <p key={s.study_id} className="calm" data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a className="btn" href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
     {!w.studies.length && <p className="calm" data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a className="btn" href={link("/patients")}>Back to Patients</a></p>}
-  </>;
+  </Pictures>;
 }

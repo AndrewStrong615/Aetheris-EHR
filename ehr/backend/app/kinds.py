@@ -7,7 +7,7 @@ Also `at_hand`: when nothing in the record holds the words of a question, the pr
 import datetime as dt
 import re
 
-from . import cds, look_up, redness, story, told_meds, urgent, who
+from . import cds, dicom, look_up, redness, story, told_meds, urgent, who
 
 I = re.I      # noqa: E741
 _SHE, _HER, _ONE = r"(?:she|he|they|the patient|this patient)", r"(?:her|him|them|the patient|this patient)", r"(?:she|he|the patient|this patient)"
@@ -394,6 +394,9 @@ def _scan(kind):
         rows = [_row(e.on, e.title, e.text, e.eye) for e in _of(entries, *names)]
         none = f"No {_NAMES[kind] if kind.startswith('oct') else _NAMES[kind].lower()} is stored in this record."
         notes, title = ["Pictures taken elsewhere are here only if somebody filed them."], f"{_NAMES[kind]}, stored here"
+        if kind == "fundus_photo" and (others := _of(entries, *dicom.MORE.values())):
+            rows += [_row(e.on, e.title, e.text, e.eye) for e in others]
+            title += ", then the other pictures"
         if kind != "outside_report":      # done elsewhere, it may stand in a report or in what became of an order
             word = re.compile(rf"\b{_SCAN[kind]}\b", I)
             said = [_row(e.on, e.title, e.text, e.eye) for e in _of(entries, "Outside report") if word.search(e.text)]
