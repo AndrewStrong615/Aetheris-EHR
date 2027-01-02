@@ -849,3 +849,70 @@ def test_words_dictated_into_the_wrong_chart(both):
         out += [post("move", {"text": said, "start": 0, "to": eid, "expected_revision": 0}, other)]
         return out
     same(both, "the wrong chart", story)
+
+
+def test_a_patient_checks_in_on_the_tablet(both):
+    """The demo's tablet: the same questions, lines, press and drug checks as the server's (app/tablet.py)."""
+    PICK = ("state", "contact", "seen")
+    def story(a):      # noqa: E306
+        if isinstance(a, Real):
+            ok(a("admin", "PUT", "/clinic/tablet", {"on": True}))
+        tab = lambda method, path, body=None, key="": (r.status_code, r.json()) if isinstance(a, Real) and (r := a.c.request(method, "/tablet" + path, headers={"Authorization": f"Bearer {key}"}, json=body)) is not None else a("tablet:" + key, method, "/tablet" + path, body)      # noqa: E731
+        pid, old = new_visit(a, {"medications": [("Latanoprost 0.005%", "OU", "at bedtime"), ("Warfarin 5 mg", "NA", "daily")], "allergies": ["penicillin"], "problems": [("I10", "High blood pressure", "NA")]})
+        ok(a("provider", "POST", f"/encounters/{old}/cancel", {"reason": "opened by mistake", "seen": ["measurements"]}))
+        doctor = ok(a("frontdesk", "GET", "/providers"))[0]["user_id"]
+        soon = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+        booked = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": soon, "reason": "pressure check"}))["appointment_id"]
+        eid = ok(a("frontdesk", "POST", f"/appointments/{booked}/check-in"))["encounter"]["encounter_id"]
+        row = lambda: next(x for x in ok(a("frontdesk", "GET", "/appointments")) if x["appointment_id"] == booked)["tablet"]      # noqa: E731
+        code = row()["code"]
+        out = [row()["state"], tab("POST", "/start", {"code": "12"})]
+        token = ok(tab("POST", "/start", {"code": code}))["token"]
+        out.append(tab("POST", "/open", {"dob": "1957-03-15"}, token))
+        known = ok(tab("POST", "/open", {"dob": "1957-03-14"}, token))
+        key, ids = known.pop("key"), {x["name"]: x["id"] for x in known["medications"]} | {x["substance"]: x["id"] for x in known["allergies"]}
+        out += [{**known, "medications": [x["name"] for x in known["medications"]], "allergies": [x["substance"] for x in known["allergies"]]}, row()["state"]]
+        look = lambda: (r := ok(a("technician", "GET", f"/patients/{pid}/history?visit={eid}")), [[x["kind"], x["text"]] for x in (r["checkin"] or {"rows": []})["rows"]], r["tablet"] and r["tablet"]["state"], r["history"] and [r["history"]["said"], r["history"]["lines"], r["history"]["from_patient"]], len(r["earlier"]))      # noqa: E731
+        out.append(look()[1:])
+        said = {"contact": {"phone": "214-555-0199", "needs_interpreter": False}, "insurance": "changed", "reason": "sudden loss of vision in the right eye", "meds_added": [{"name": "Timolol", "how": "twice a day", "eye": "OD"}, {"name": "Aspirin 81 mg"}], "meds_off": [ids["Warfarin 5 mg"]],
+                "allergies_added": [{"substance": "sulfa", "reaction": "hives"}], "allergies_wrong": [ids["penicillin"]],
+                "history": {"health": ["pressure", "lung"], "eyes_none": True, "operations": [{"what": "cataract", "eye": "OS"}], "family": [{"what": "glaucoma", "who": ["mother"]}], "social": {"smoking": "never"}, "other": "gout"}}
+        out += [tab("PUT", "/answers", {"reason": 5}, key)[0], ok(tab("PUT", "/answers", said, key)), look()[1:], ok(tab("POST", "/done", None, key)), tab("PUT", "/answers", said, key), {k: row()[k] for k in PICK}]
+        drugs = lambda: ok(a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "Acetazolamide 250 mg", "sig": "twice a day", "eye": "NA"}, {"name": "Timolol 0.5%", "sig": "twice a day", "eye": "OU"}]}))      # noqa: E731
+        out += [drugs(), a("frontdesk", "POST", f"/encounters/{eid}/tablet")]
+        now = look()[0]["checkin"]
+        out.append(a("technician", "POST", f"/tablet-checkins/{now['checkin_id']}/review", {"keep": [], "state": "x"}))
+        keep = [x["id"] for x in now["rows"] if x["text"] != "gout"]
+        ok(a("technician", "POST", f"/tablet-checkins/{now['checkin_id']}/review", {"keep": keep, "state": now["state"]}))
+        out += [look()[1:], drugs(), ok(a("frontdesk", "POST", f"/tablet-checkins/{now['checkin_id']}/contact", {"keep": ["phone"], "state": row()["contact_state"]})), {k: row()[k] for k in PICK}]
+        c = ok(a("provider", "GET", f"/patients/{pid}"))
+        out += [c["phone"], [[m["name"], m.get("use_kind"), m.get("use_words")] for m in sorted(c["medications"], key=lambda m: m["name"])], sorted(p["description"] for p in c["problems"]), next(e for e in c["encounters"] if e["encounter_id"] == eid)["chief_complaint"], chart(a, pid)]
+        # written by the staff, and answers nobody looks at: one task at signing
+        h1 = look()[0]["history"]
+        new = {"after": h1["history_id"], "said": {**h1["said"], "family_none": False, "family": []}}
+        ok(a("technician", "POST", f"/patients/{pid}/history", new))
+        out += [look()[1:], a("technician", "POST", f"/patients/{pid}/history", new)]
+        code = ok(a("frontdesk", "POST", f"/encounters/{eid}/tablet"))["code"]
+        known = ok(tab("POST", "/open", {"dob": "1957-03-14"}, ok(tab("POST", "/start", {"code": code}))["token"]))
+        out.append([known["history"], known["answers"]])
+        ok(tab("PUT", "/answers", {"contact": {"phone": "214-555-0111"}, "allergies_added": [{"substance": "latex"}]}, known["key"]))
+        ok(tab("POST", "/done", None, known["key"]))
+        ok(a("technician", "PUT", f"/encounters/{eid}/findings", BASE))
+        _, body = draft(a, eid, "Lens OS clear. Assessment: dry eye. Plan: artificial tears. Return in 3 months.", [MILD])
+        return [out, sign(a, eid, body)[-1][0], chart(a, pid)]
+    same(both, "tablet", story)
+
+
+def test_the_histories_of_the_demos_patients_read_as_the_server_writes_them(both):
+    from app import checkin_answers as ca
+    demo = both[1]
+    ok(demo("technician", "GET", "/appointments"))
+    kept = demo.ask("store", "GET", "", None)[1] if hasattr(demo, "ask") else demo("store", "GET", "")[1]
+    assert len([h for h in kept["histories"] if h["by"] == "Demo Technician" and h["patient_id"] in ("p0", "p10")]) == 2
+    for h in kept["histories"]:
+        assert ca.Said(**h["said"]).model_dump() == h["said"]
+        assert [tuple(x) for x in h["lines"]] == ca.lines(h["said"])
+    [dev] = [t for t in kept["tablets"] if t["patient_id"] == "p3"]      # the technician finds his answers waiting
+    assert ca.Answers(**dev["answers"]).model_dump(mode="json") == dev["answers"] and dev["done_at"]
+    rows = ok(demo("technician", "GET", "/patients/p3/history"))["checkin"]["rows"]
+    assert {"Sulfa", "High blood pressure"} <= {w for r in rows for w in ("Sulfa", "High blood pressure") if w in r["text"]}, rows

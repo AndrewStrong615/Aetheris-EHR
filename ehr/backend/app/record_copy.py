@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, coding, config, db, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, told_meds, told_meds_routes
+from . import audit, auth, checkin_answers, coding, config, db, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, tablet, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -53,7 +53,9 @@ def _loose(conn, pid) -> dict:
     """What was said at a visit and nobody has settled yet (open tasks of signing, also once "not done" sent them on to the physicians): a list that said nothing about it would read as "no allergy", or
     as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, nor one typed when
     the staff took it off: a correction ("PF" to "Pred Forte") is a new line, and the old one is stopped."""
-    out = {"allergies": [], "problems": [], "stops": [], "taken": [words for _, words in told_meds_routes.unchecked(conn, pid)]}
+    typed = tablet.words(conn, pid)      # at check-in, and nobody has looked at it yet
+    out = {"allergies": [w for w in typed["words"] if w.startswith("Allergic to ")], "problems": [w for w in typed["words"] if w.startswith("Patient ")], "stops": [],
+           "taken": [words for _, words in told_meds_routes.unchecked(conn, pid) + typed["taken"]]}
     kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
     asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, created_at FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
                                                    (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in kinds])).fetchall(), "task_id")
@@ -129,6 +131,7 @@ def gather(conn, pid, since: dt.date | None) -> dict:
     return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "refills_ended": ended, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
             "former": conn.execute("SELECT DISTINCT f.first_name, f.last_name, f.dob FROM former_identities f JOIN patients p USING (patient_id) WHERE patient_id = %s AND (f.first_name, f.last_name, f.dob) IS DISTINCT FROM (p.first_name, p.last_name, p.dob)", (pid,)).fetchall(),
             "allergies": chart["allergies"](), "asked": chart["asked"](), "said": _loose(conn, pid), "wrong": wrong,
+            "history": audit.read(conn, "patient_histories", conn.execute("SELECT * FROM patient_histories WHERE patient_id = %s ORDER BY recorded_at DESC, history_id LIMIT 1", (pid,)).fetchall(), "history_id"),
             "medications": [m for m in meds if m["status"] == "active"],
             "earlier": [m for m in meds if m["status"] != "active" and new(of_day(m["stopped_at"])) and m["med_id"] not in slips], "slips": len(slips), "over_all": [{k: x[k] for k in ("code", "eye")} for x in problems if x["status"] in ("resolved", "replaced")],
             "problems": [x for x in problems if x["status"] == "active"], "over": [x for x in problems if x["status"] in ("resolved", "replaced") and new(of_day(x["ended_at"]))],
@@ -409,6 +412,7 @@ def write(d: dict, paper: bool, keep):
         _section("Problems", _table(("Problem", "Eye", "Code", "On the list since"), [(x["description"], on_eye(x), x["code"], day(of_day(x["recorded_at"]))) for x in d["problems"]]) if d["problems"] else "<p>None are on the list.</p>",
                  d["said"]["problems"] and "<p><b>Spoken about at a visit, and not settled yet whether it belongs on this list. Tell the clinic if you know:</b></p>" + _lines(d["said"]["problems"]),
                  "<h3>Earlier problems</h3>" + _table(("Problem", "Eye", "Code", "Ended"), [(x["description"], on_eye(x), x["code"], day(of_day(x["ended_at"])) + (", replaced by a new line" if x["status"] == "replaced" else "")) for x in d["over"]]) if d["over"] else ""),
+        _section("History", _lines(f"{label}: {text}" for label, text in checkin_answers.lines(d["history"][0]["said"])) + f"<p class='by'>Written down on {e(day(of_day(d['history'][0]['recorded_at'])))}</p>" if d["history"] else ""),
         _section("Measurements", _table(("Visit", *(f"{label}, {side}" for k, label in PAIRS[:3] for side in ("right", "left"))), rows) if (rows := _numbers(d)) else "",
                  "<h3>Target pressure</h3>" + _lines(f"{day(of_day(t['set_at']))}, {EYES[t['eye']]}: " + (f"{t['mmhg']} mmHg" if t["mmhg"] is not None else "no target any more") + f", set by {t['by']}" for t in d["targets"]) if d["targets"] else ""),
         _section("Lens planned for cataract surgery", _lines(f"{day(of_day(p['set_at']))}, {EYES[p['eye']]}: {p['words']}{'' if p['newest'] else ' (an earlier plan, not any more)'}, set by {p['by']}" for p in d["lens_plans"]) if d["lens_plans"] else "",
