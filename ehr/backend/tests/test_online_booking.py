@@ -125,7 +125,7 @@ def test_the_switch(env, h, outbox):
     t = every(c, "checkup")[0]
     assert a.put("/clinic/online-booking", headers=h["frontdesk"], json={"on": False}).status_code == 403
     assert a.put("/clinic/online-booking", headers=h["admin"], json={"on": False}).json() == {"on": False, "missing": None}
-    assert may(c) == {"on": False, "may": {}, "choices": [], "phone": False}
+    assert may(c) == {"on": False, "may": {}, "keep": [], "choices": [], "wanted": False, "phone": False}
     assert c.get("/portal/times", params={"what": "checkup"}).status_code == 409
     book(c, "checkup", t, want=409)
     force(env, "UPDATE clinics SET hours = NULL")
@@ -199,7 +199,7 @@ def test_what_is_booked_by_phone(env, h, outbox, reason):
     p, c = seen_patient(env, h, outbox)
     rid = due(env, p, today(env) + 5 * DAY, reason=reason)
     b = may(c)
-    assert b["phone"] and [x["what"] for x in b["choices"]] == ["glasses"] and reason not in json.dumps(b), "not even what it is for"
+    assert b["phone"] and b["wanted"] and b["choices"] == [] and reason not in json.dumps(b), "a doctor waits for them: nothing else is offered in its place, and not even what it is for"
     assert times(c, rid) == {"days": [], "later": None}
     vid, was = desk_books(env, h, p, workday(today(env) + 9 * DAY), reason=reason)
     force(env, "UPDATE patient_calls SET urgent = false WHERE patient_id = %s", p["id"])
@@ -415,6 +415,153 @@ def test_kinds_are_the_same_as_in_the_booking_form():
     assert dict(zip(said, json.loads(out))) == {r: ob.kind_of(r) for r in said}
 
 
+# ---------- what the separate review found ----------
+
+def last_in(c, what):
+    return max(x["at"][:10] for x in every(c, what))
+
+
+@pytest.mark.parametrize("reason, days", [("Avastin OS", ob.LATER["injection"]), ("glaucoma follow-up", ob.LATER_ELSE)])
+def test_cancelling_and_booking_again_is_a_move_too(env, h, outbox, reason, days):
+    """An injection wandered 44 days that way, a glaucoma check three months."""
+    p, c = seen_patient(env, h, outbox)
+    day = workday(today(env) + 4 * DAY)
+    vid, was = desk_books(env, h, p, day, reason=reason)
+    for n in range(ob.MOVES + 1):
+        if vid not in may(c)["may"]:
+            break
+        t = every(c, vid)
+        assert max(x["at"][:10] for x in t) <= str(day + days * DAY)
+        move(c, vid, was, t[-1])
+        if str(vid) not in may(c)["may"]:
+            break
+        cancel(c, vid, t[-1]["at"])
+        back = [x for x in may(c)["choices"] if x["kind"] == "return"]
+        if not back:
+            break
+        t = every(c, back[0]["what"])
+        assert t and max(x["at"][:10] for x in t) <= str(day + days * DAY)
+        book(c, back[0]["what"], t[-1])
+        a = rows(env, p)[-1]
+        vid, was = str(a["appointment_id"]), f"{a['starts_at']:%Y-%m-%dT%H:%M}"
+    assert n <= ob.MOVES and may(c)["may"] == {}, "a few changes, then a person looks at it"
+
+
+def test_a_missed_return_visit_is_not_replaced(env, h, outbox):
+    p, c = seen_patient(env, h, outbox)
+    rid = due(env, p, today(env) - DAY)
+    force(env, "UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s", rid)
+    force(env, "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id) SELECT clinic_id, patient_id, %s, now() - interval '1 day', 'glaucoma follow-up', %s FROM patients WHERE patient_id = %s", doctor(env), rid, p["id"])
+    b = may(c)
+    assert b["wanted"] and b["phone"] and b["choices"] == []
+    book(c, "checkup", {"at": f"{workday(today(env) + 5 * DAY)}T10:00", "provider": doctor(env)}, want=409)
+
+
+def test_booked_by_the_desk_without_its_follow_up(env, h, outbox):
+    p, c = seen_patient(env, h, outbox)
+    on = workday(today(env) + 3 * DAY)
+    due(env, p, on, days_ago=4)
+    vid, _ = desk_books(env, h, p, on, reason="pressure check")
+    late = owner(env, f"SELECT {ob.LATE_AFTER} FROM recalls r JOIN encounters e USING (encounter_id) WHERE r.patient_id = %s", (p["id"],))[0][0]
+    at = every(c, vid)
+    assert max([str(on), *(x["at"][:10] for x in at)]) <= str(late)
+
+
+@pytest.mark.parametrize("reason", ["corneal ulcer follow-up", "iritis follow-up", "uveitis f/u", "optic neuritis follow-up", "CRVO follow-up", "recheck", "2 day follow-up", "steroid follow-up", None])
+def test_watched_closely_or_nobody_knows(env, h, outbox, reason):
+    p, c = seen_patient(env, h, outbox)
+    vid, was = desk_books(env, h, p, workday(today(env) + 3 * DAY), reason=reason)
+    assert may(c)["may"] == {} or not reason and owner(env, "SELECT 1")
+    cancel(c, vid, was, want=409)
+
+
+def test_ordinary_reasons_of_the_desk_stay_open():
+    for w in ("glaucoma follow-up, 6 months", "annual eye exam", "cataract evaluation", "diabetic eye exam", "dry eye follow-up", "pressure check", "wet AMD follow-up", "Eylea injection OD", "new glasses", "contact lens check", "3 month follow-up", "plaquenil exam"):
+        assert not ob._by_phone(w, None), w
+
+
+def test_a_visit_the_doctor_wanted_soon_is_cancelled_by_phone(env, h, outbox):
+    p, c = seen_patient(env, h, outbox)
+    rid = due(env, p, workday(today(env) + 10 * DAY), days_ago=1)
+    t = every(c, rid)
+    book(c, rid, t[0])
+    vid = str(rows(env, p)[0]["appointment_id"])
+    assert may(c)["keep"] == [vid] and vid in may(c)["may"], "moved within the doctor's limit it may be"
+    cancel(c, vid, t[0]["at"], want=409)
+    assert rows(env, p)[0]["status"] == "scheduled"
+
+
+def test_any_visit_of_somebody_with_injections_keeps_the_four_weeks(env, h, outbox):
+    p, c = seen_patient(env, h, outbox)
+    force(env, "INSERT INTO treatments (clinic_id, patient_id, name, drug, eye, done_on, source, recorded_by) SELECT clinic_id, patient_id, 'Intravitreal injection', 'Eylea', 'OD', current_date - 16, 'technician', (SELECT user_id FROM users WHERE email = 'provider@demo.example') FROM patients WHERE patient_id = %s", p["id"])
+    day = workday(today(env) + 13 * DAY)
+    vid, _ = desk_books(env, h, p, day, reason="wet AMD follow-up")
+    at = every(c, vid)
+    assert at and min(x["at"][:10] for x in at) >= str(today(env) + 12 * DAY) and max(x["at"][:10] for x in at) <= str(day + 7 * DAY)
+
+
+def test_worse_again_after_the_doctors_answer(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    yes = lambda: c.post("/portal/book/worse", headers=OURS, json={"message_id": str(uuid.uuid4())}).json()
+    for _ in range(2):
+        assert yes() == {"call": "now"}
+    [w] = waiting_calls(env, h, p)
+    assert env["client"].post(f"/calls/{w['call_id']}/answer", headers=h["provider"], json={"answer_id": str(uuid.uuid4()), "answer": "week"}).status_code < 300
+    assert waiting_calls(env, h, p) == [] and yes() == {"call": "now"}
+    assert len(waiting_calls(env, h, p)) == 1, "after an answer it is news again"
+
+
+def test_many_complaints_do_not_bury_the_others(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    for n in range(12):
+        assert c.post("/portal/book", headers=OURS, json={"what": "checkup", "at": f"{today(env) + 5 * DAY}T10:00", "provider": doctor(env), "words": f"eye pain {n}", "worse": False}).json()["call"]
+    assert len(waiting_calls(env, h, p)) == ob.WORSE_A_DAY
+    assert c.post("/portal/messages", headers=OURS, json={"message_id": str(uuid.uuid4()), "words": "sudden loss of vision", "about": ""}).status_code < 300
+
+
+def test_an_own_operation_and_a_treatment_are_for_the_phone(env, h, outbox):
+    p, c = seen_patient(env, h, outbox)
+    vid, _ = desk_books(env, h, p, workday(today(env) + 3 * DAY), reason="biometry")
+    assert vid in may(c)["may"]
+    force(env, "INSERT INTO surgeries (clinic_id, patient_id, eye, kind, name, planned_on, surgeon, created_by, changed_by) SELECT clinic_id, patient_id, 'OD', 'cataract', 'Cataract surgery', current_date + 20, %s::uuid, %s::uuid, %s::uuid FROM patients WHERE patient_id = %s", doctor(env), doctor(env), doctor(env), p["id"])
+    assert may(c)["may"] == {} and may(c)["choices"] == [] and may(c)["phone"]
+    q, d = seen_patient(env, h, outbox)
+    force(env, "INSERT INTO treatments (clinic_id, patient_id, name, drug, eye, done_on, source, recorded_by) SELECT clinic_id, patient_id, 'Intravitreal injection', 'Eylea', 'OD', current_date - 2, 'technician', (SELECT user_id FROM users WHERE email = 'provider@demo.example') FROM patients WHERE patient_id = %s", q["id"])
+    assert may(d)["choices"] == [] and may(d)["phone"]
+
+
+def test_what_was_done_after_closing_time_is_seen_the_next_day(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    book(c, "glasses", every(c, "glasses")[0])
+    seen = lambda: p["id"] in [x["patient_id"] for x in env["client"].get("/appointments/online", headers=h["frontdesk"]).json()]
+    d = today(env) - DAY
+    while d.weekday() > 4 or any(d == x for x, _ in hours.holidays(d.year)):
+        d -= DAY
+    force(env, "UPDATE appointments SET by_patient_at = %s::timestamptz WHERE patient_id = %s", f"{d}T20:00Z", p["id"])
+    assert seen()
+    force(env, "UPDATE appointments SET by_patient_at = %s::timestamptz WHERE patient_id = %s", f"{d}T11:00Z", p["id"])
+    assert not seen()
+
+
+def test_an_injection_typed_as_a_checkup_is_read(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    assert book(c, "checkup", every(c, "checkup")[0], "Eylea injection")["booked"]
+    assert [x for x in env["client"].get("/messages", headers=h["frontdesk"]).json() if x["patient_id"] == p["id"]]
+
+
+def test_desk_and_patient_book_the_same_follow_up(env, h, outbox):
+    """They waited for each other for good: now one has it, the other is told."""
+    for _ in range(8):
+        p, c = seen_patient(env, h, outbox)
+        rid = due(env, p, workday(today(env) + 30 * DAY))
+        t = every(c, rid)
+        with ThreadPoolExecutor(2) as two:
+            a = two.submit(lambda: env["client"].post(f"/recalls/{rid}/schedule", headers=h["frontdesk"], json={"starts_at": t[3]["at"] + ":00Z", "provider_id": t[3]["provider"]}).status_code)
+            b = two.submit(lambda: c.post("/portal/book", headers=OURS, json={"what": rid, "at": t[3]["at"], "provider": t[3]["provider"], "words": "", "worse": False}).status_code)
+            got = sorted([a.result(), b.result()])
+        assert got[1] == 409 and got[0] in (200, 201) and len(rows(env, p)) == 1, got
+
+
 # ---------- random clinics, counted a second time ----------
 
 def _clinic(r):
@@ -428,6 +575,7 @@ def _clinic(r):
     recalls = [{"id": f"r{i}", "due_on": today + DAY * r.randint(-60, 60), "late_after": None, "provider": r.choice((None, *(d["id"] for d in docs))), "reason": r.choice(("glaucoma follow-up", "Eylea injection OD", "laser OD", "post-op", None, "eye pain")), "surgery": r.random() < .1, "ordered": r.random() < .7,
                 "injected": r.random() < .2, "kind": r.choice((None, "follow-up", "injection")), "status": r.choice(("due", "scheduled"))} for i in range(r.randint(0, 3))]
     for x in recalls:
+        x.update(soon=r.random() < .2, last=(l := r.choice((None, some() - DAY * 20))), was=l and r.choice((None, l - DAY * r.randint(0, 20))), moves=r.choice((0, 0, 1, 3)))
         x["late_after"] = x["due_on"] + DAY * r.randint(0, 30) if x["ordered"] else None
     visits = [{"id": f"v{i}", "at": some(), "provider": r.choice(docs)["id"], "kind": r.choice((None, "follow-up", "injection", "glasses", "laser")), "reason": r.choice(("glasses check", "Avastin OS", "glaucoma follow-up", "check red eye", "zorp")), "recall": r.choice((None, *(x["id"] for x in recalls))), "was": None, "moves": r.choice((0, 0, 1, 3)), "status": r.choice(("scheduled",) * 5 + ("checked-in",))} for i in range(r.randint(0, 3))]
     for v in visits:
@@ -435,7 +583,7 @@ def _clinic(r):
     busy = [(r.choice(docs)["id"], some(), r.choice((None, 15, 30, 60))) for _ in range(r.randint(0, 120))] + [(v["provider"], v["at"], 20) for v in visits]
     known = {"hours": h, "closures": shut, "holidays": [{"day": today + DAY * r.randint(1, 40), "name": "a holiday"}] * r.randint(0, 1), "types": {**hours.TYPES}, "time_zone": "UTC"}
     return {"now": now, "known": known, "doctors": docs, "regular": r.choice((None, docs[0]["id"])), "seen": r.random() < .7, "treated_on": r.choice((None, None, today - DAY * r.randint(0, 40))), "injected_on": r.choice((None, today - DAY * r.randint(0, 40))), "called": r.random() < .05, "mixed": r.random() < .05,
-            "changes": r.choice((0, 0, 1, 6)), "visits": visits, "recalls": recalls, "busy": busy, "operations": {(r.choice(docs)["id"], today + DAY * r.randint(1, 30)) for _ in range(r.randint(0, 3))}, "freed": [(r.choice(docs)["id"], some()) for _ in range(r.randint(0, 3))]}
+            "operation": r.random() < .05, "changes": r.choice((0, 0, 1, 6)), "visits": visits, "recalls": recalls, "busy": busy, "operations": {(r.choice(docs)["id"], today + DAY * r.randint(1, 30)) for _ in range(r.randint(0, 3))}, "freed": [(r.choice(docs)["id"], some()) for _ in range(r.randint(0, 3))]}
 
 
 def test_every_time_that_is_offered_is_free_and_in_time():
@@ -452,7 +600,7 @@ def test_every_time_that_is_offered_is_free_and_in_time():
                 t = ob.times(f, what, t["later"])
                 days += t["days"]
             v, rc = next((v for v in f["visits"] if v["id"] == what), None), next((x for x in f["recalls"] if x["id"] == what), None)
-            if f["called"] or f["mixed"] or f["changes"] >= ob.A_DAY or v and (v["status"] != "scheduled" or v["moves"] >= 3 or v["kind"] == "laser" or v["reason"] == "check red eye") or rc and (rc["surgery"] or rc["status"] != "due" or rc["reason"] in ("laser OD", "post-op", "eye pain")):
+            if f["called"] or f["mixed"] or f["operation"] or f["changes"] >= ob.A_DAY or v and (v["status"] != "scheduled" or v["moves"] >= 3 or v["kind"] == "laser" or v["reason"] == "check red eye") or rc and (rc["surgery"] or rc["status"] != "due" or rc["reason"] in ("laser OD", "post-op", "eye pain")):
                 assert not days and not p, lab
             mine = rc or v and next((x for x in f["recalls"] if x["id"] == v["recall"]), None)
             shot = (v or rc) and ((v or rc)["kind"] == "injection" or "Eylea" in ((v or rc)["reason"] or "") or "Avastin" in ((v or rc)["reason"] or "") or mine and mine["injected"])
@@ -472,11 +620,15 @@ def test_every_time_that_is_offered_is_free_and_in_time():
                     near = [y["at"].date() for y in f["visits"] if y is not v and (y["kind"] == "injection" or "Avastin" in y["reason"])] + [f["injected_on"]] * bool(f["injected_on"])
                     assert not any(abs((day - d).days) < 28 for d in near), lab
                 if rc:
-                    assert day >= rc["due_on"] - 3 * DAY and day <= max(rc["late_after"] or max(rc["due_on"], today) + 30 * DAY, max(rc["due_on"], today + DAY) + 14 * DAY if rc["ordered"] else dt.date.min), lab
+                    assert day >= min(rc["due_on"], (rc["was"] or rc["last"] or dt.datetime.combine(rc["due_on"], dt.time())).date() if not rc["ordered"] else rc["due_on"]) - 3 * DAY and day <= max(rc["late_after"] or (rc["was"] or rc["last"] or dt.datetime.combine(rc["due_on"], dt.time())).date() + 30 * DAY, max(rc["due_on"], today + DAY) + 14 * DAY), lab
+                    assert rc["moves"] < 3, lab
                 elif v:
                     assert day <= (max(mine["late_after"], v["at"].date()) if mine and mine["ordered"] else (v["was"] or v["at"]).date() + 30 * DAY), lab
                     assert not (mine and mine["ordered"]) or day >= min(mine["due_on"], (v["was"] or v["at"]).date()), lab
+                    assert mine and mine["ordered"] or not any(x["ordered"] and x["status"] == "due" and x["due_on"] <= v["at"].date() and day > max(x["late_after"], v["at"].date()) for x in f["recalls"]), lab
                 else:
+                    assert not (f["treated_on"] and (today - f["treated_on"]).days <= 14), lab
+                    assert what == "glasses" or all(x["status"] == "scheduled" and any(y["recall"] == x["id"] for y in f["visits"]) for x in f["recalls"]), lab
                     assert day <= today + 90 * DAY and not (what == "checkup" and any(y["status"] == "scheduled" for y in f["visits"])), lab
                 assert ob.slot(f, what, at, who), lab
     assert offered > 1000

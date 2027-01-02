@@ -6,13 +6,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { dateWords } from "@/lib/time";
 
-export type Offer = { on: boolean; may: Record<string, string>; choices: Choice[]; phone: boolean };
+export type Offer = { on: boolean; may: Record<string, string>; keep: string[]; choices: Choice[]; wanted: boolean; phone: boolean };
 type Choice = { what: string; kind: "return" | "checkup" | "glasses"; due: string | null; doctor: string | null };
 type Slot = { at: string; time: string; provider: string; doctor: string };
 type Days = { days: { day: string; times: Slot[] }[]; later: string | null };
 type Visit = { id: string; on: string; time: string; doctor: string };
 type Ask = (method: string, path: string, body?: unknown) => Promise<any>;
-export const NOTHING: Offer = { on: false, may: {}, choices: [], phone: false };
+export const NOTHING: Offer = { on: false, may: {}, keep: [], choices: [], wanted: false, phone: false };
 
 const NAME = { return: "Your return visit", checkup: "An eye exam", glasses: "Glasses or contact lenses" };
 const long = (d: string) => `${new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "long" })}, ${dateWords(d)}`;
@@ -25,7 +25,7 @@ export function Booking({ offer, visit, ask, failed, say, setSay, tel, now, back
   const call = tel ? <>call us: {tel}</> : "call us", wrong = say && <p className="wrong" role="alert">{say}</p>;
   useEffect(() => { scrollTo(0, 0); top.current?.focus(); }, [step]);
   const run = async (f: () => Promise<unknown>) => { if (busy) return; setBusy(true); setSay(""); try { await f(); } catch (x: any) { failed(x); } setBusy(false); };
-  const find = async (what: string, start = "") => { setGot(await ask("GET", `/times?what=${what}${start ? `&start=${start}` : ""}`)); setFrom(start); setStep("times"); };
+  const find = async (what: string, start = "") => { const d: Days = await ask("GET", `/times?what=${what}${start ? `&start=${start}` : ""}`); setGot(d); setFrom(start); setStep("times"); return d; };
   const what = visit?.id ?? choice?.what ?? "";
   const worse = () => run(async () => { await ask("POST", "/book/worse", { message_id: id.current }); setToday(false); setStep("call"); });
   const fine = () => (what ? run(() => find(what)) : Promise.resolve(setStep("what")));
@@ -37,7 +37,7 @@ export function Booking({ offer, visit, ask, failed, say, setSay, tel, now, back
       const r = await ask("POST", "/book", { ...b, what, words: choice?.kind === "return" ? "" : words.trim() });
       if (!r.booked) { setToday(r.call === "today"); setStep("call"); return; }
       done(`Your visit is booked: ${long(slot.at.slice(0, 10))}, ${slot.time}.`);
-    } catch (x: any) { if (x.status !== 409) throw x; await find(what, from); setSlot(null); setSay(x.message); }      // somebody was quicker: the times as they are now
+    } catch (x: any) { if (x.status !== 409) throw x; const d = await find(what, from); setSlot(null); if (!d.days.length) return done(`${x.message} This is how your visits stand now.`); setSay(x.message); }      // somebody was quicker: the times as they are now. None left: perhaps it was booked and the answer got lost
   });
   const cancel = () => run(async () => { await ask("POST", `/visits/${visit!.id}/cancel`, { was }); done("Your visit is cancelled."); });
   const head = (t: string) => <h1 ref={top} tabIndex={-1}>{t}</h1>, out = (to: () => void) => <button type="button" className="word back" disabled={busy} onClick={() => { setSay(""); to(); }}>Back</button>;
@@ -47,7 +47,7 @@ export function Booking({ offer, visit, ask, failed, say, setSay, tel, now, back
     {today ? <p className="now" role="alert"><b>Please call us today{tel && <>: {tel}</>}.</b> If it gets worse, call at once.</p> : now}
     <p>{visit ? "Your visit was not changed." : "No visit was booked."} The doctors can read what you told us, but do not wait for an answer here.</p></section>;
   if (step === "change") return <section data-testid="b-change">{out(back)}{head("Your visit")}{at}{wrong}
-    <button type="button" className="primary" disabled={busy} onClick={() => setStep("worse")}>Choose another time</button><button type="button" className="word" disabled={busy} onClick={() => setStep("cancel")}>Cancel this visit</button></section>;
+    <button type="button" className="primary" disabled={busy} onClick={() => setStep("worse")}>Choose another time</button>{offer.keep.includes(visit!.id) ? <p className="small">Your doctor wanted this visit soon. To cancel it, please {call}.</p> : <button type="button" className="word" disabled={busy} onClick={() => setStep("cancel")}>Cancel this visit</button>}</section>;
   if (step === "cancel") return <section data-testid="b-cancel">{out(() => setStep("change"))}{head("Cancel this visit?")}{at}{wrong}
     <p>Something new or worse with your eye? Then do not cancel, {call}.</p>
     <button type="button" className="primary" disabled={busy} onClick={() => void cancel()}>{busy ? "One moment..." : "Yes, cancel it"}</button><button type="button" className="word" disabled={busy} onClick={back}>Keep my visit</button></section>;

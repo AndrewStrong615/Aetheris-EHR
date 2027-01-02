@@ -2682,6 +2682,7 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
     the same, but the physicians get a task: only they can say whether the patient can wait."""
     if (body.starts_at is None) == (body.appointment_id is None):
         raise HTTPException(422, "give either starts_at (a new appointment) or appointment_id (one already booked)")
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM recalls WHERE recall_id = %s) FOR NO KEY UPDATE", (recall_id,))      # the chart before the follow-up and the doctor's day, as when a patient books it at home
     r = conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING *",
                      (recall_id,)).fetchone()
     if not r:

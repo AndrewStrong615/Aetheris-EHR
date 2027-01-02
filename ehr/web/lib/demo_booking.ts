@@ -18,7 +18,7 @@ export const kept = (body: Row, was: Row = {}): Row => { const visit_type = body
 export function gaveBack(db: Db, a: Row, id: () => string) {
   if (Date.parse(a.starts_at) < Date.now()) return;
   const f = (db.freed ??= []).find((x) => x.provider_id === a.provider_id && x.starts_at === a.starts_at);
-  if (!f) db.freed.push({ freed_id: id(), provider_id: a.provider_id, starts_at: a.starts_at });
+  if (f) f.freed_at = new Date().toISOString(); else db.freed.push({ freed_id: id(), provider_id: a.provider_id, starts_at: a.starts_at, freed_at: new Date().toISOString() });
 }
 const open = (db: Db) => db.appointments.filter((a) => !GONE.includes(a.status));
 function free(db: Db, hours: Hours, provider: string) {

@@ -107,14 +107,16 @@ def _online(conn, e, b, u):
     now = at(f["now"])
     known = {"hours": hours.USUAL, "types": {**hours.TYPES, **f["types"]}, "closures": [{**c, "provider": None, "from_day": on(c["from_day"]), "to_day": on(c["to_day"])} for c in f["closures"]]}
     f = {**f, "now": now, "known": {**known, "holidays": hours.offered(known, now.date())}, "mixed": False, "treated_on": on(f["treated_on"]), "injected_on": on(f["injected_on"]), "visits": [{**v, "at": at(v["at"]), "was": at(v["was"])} for v in f["visits"]],
-         "recalls": [{**r, "due_on": on(r["due_on"]), "late_after": on(r["late_after"])} for r in f["recalls"]], "busy": [(who, at(t), n) for who, t, n in f["busy"]],
+         "recalls": [{**r, "due_on": on(r["due_on"]), "late_after": on(r["late_after"]), "last": at(r["last"]), "was": at(r["was"])} for r in f["recalls"]], "busy": [(who, at(t), n) for who, t, n in f["busy"]],
          "operations": {(who, on(d)) for who, d in f["operations"]}, "freed": [(who, at(t)) for who, t in f["freed"]]}
     if b["ask"] == "offer":
         return online_booking.offer(f)
     if b["ask"] == "times":
         return online_booking.times(f, b["what"], on(b["start"]))
     any_, p = online_booking.plan(f, b["what"]), b["at"] and online_booking.slot(f, b["what"], at(b["at"]), b["provider"])
-    return {"any": bool(any_), "kind": p["kind"] if p else None, "recall": p["recall"] and str(p["recall"]["id"]) if p else None}
+    r = p and p["recall"]
+    was = r and not r["ordered"] and (r["was"] or r["last"] or at(b["at"]))
+    return {"any": bool(any_), "stays": bool(any_ and any_["visit"] and online_booking.stays(f, any_["visit"])), "kind": p["kind"] if p else None, "recall": r and str(r["id"]) or None, "was": was.isoformat() if was else None, "moves": r["moves"] if r else 0}
 
 
 # ---------- the patient's own page: messages and the bill (portal_messages.py) ----------
