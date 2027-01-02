@@ -4,6 +4,7 @@
 //   - Signing in says the same whether a number is known or not.
 //   - Ten minutes without a touch, and the page signs out; the Back button never brings anything back.
 //   - A message is read when the clinic is open, and the page says so before anything is typed. What may be urgent makes it say "call us"; the server puts it on the doctors' list (backend/app/portal_messages.py).
+//   - Visits are booked, moved and cancelled in Booking.tsx, if the clinic has switched that on.
 //   - The bill says only what is certain, in the words of the printed statement. Nothing can be paid here.
 import { useEffect, useRef, useState } from "react";
 import "@/components/checkin/checkin.css";
@@ -13,10 +14,11 @@ import { demoApi } from "@/lib/demo";
 import { dateWords } from "@/lib/time";
 import { Questions, type Known } from "@/components/checkin/Questions";
 import { SummaryPaper } from "@/components/SummaryPaper";
+import { Booking, NOTHING, type Offer } from "./Booking";
 import { type Bill, BillCard, Messages, type Written } from "./Talk";
 
 type Result = { study_id: string; kind: string; eye: string; taken_on: string; interpretation: string; words: string | null; released_on: string; by: string | null; pictures: { id: string; eye: string; src?: string }[] };
-type Me = { first_name: string; today: string; clinic: { name: string; phone: string | null; address_line: string | null; city: string | null; state: string | null; zip: string | null }; visits: { at: string; on: string; time: string; doctor: string }[]; pages: { encounter_id: string; on: string; doctor: string }[]; results: Result[]; form: { begun: boolean; sent_on: string | null } | null };
+type Me = { first_name: string; today: string; clinic: { name: string; phone: string | null; address_line: string | null; city: string | null; state: string | null; zip: string | null }; visits: { id: string; at: string; on: string; time: string; doctor: string }[]; pages: { encounter_id: string; on: string; doctor: string }[]; results: Result[]; form: { begun: boolean; sent_on: string | null } | null };
 const KIND: Record<string, string> = { fundus_photo: "Photo of the retina", oct_macula: "Scan of the center of the retina", oct_nerve: "Scan of the optic nerve", visual_field: "Visual field test", autofluorescence: "Photo of the retina, autofluorescence", angiography: "Photo of the blood vessels of the retina", front_photo: "Photo of the front of the eye", topography: "Map of the cornea", ultrasound: "Ultrasound of the eye" };
 const SIDE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
 const weekday = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "long" });
@@ -35,21 +37,22 @@ async function ask(method: string, path: string, body?: unknown): Promise<any> {
 }
 
 export default function Portal() {
-  const [view, setView] = useState<"" | "lost" | "who" | "code" | "home" | "page" | "ask" | "talk">(""), [say, setSay] = useState(""), [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"" | "lost" | "who" | "code" | "home" | "page" | "ask" | "talk" | "book">(""), [say, setSay] = useState(""), [busy, setBusy] = useState(false);
   const [me, setMe] = useState<Me | null>(null), [paper, setPaper] = useState<{ content: any; handed_on: string; out_of_date: boolean; newer_visit: string | null } | null>(null), [known, setKnown] = useState<Known | null>(null), [urgent, setUrgent] = useState(false), [thanks, setThanks] = useState(false);
   const [to, setTo] = useState(""), [born, setBorn] = useState({ m: "", d: "", y: "" }), [code, setCode] = useState(""), [hint, setHint] = useState("");      // hint: only in the public demo, where no message is sent
   const [talk, setTalk] = useState<Written[] | null>(null), [bill, setBill] = useState<Bill | null>(null), [about, setAbout] = useState<"" | "bill">(""), [draft, setDraft] = useState("");      // null: could not be read right now, which the page says
+  const [offer, setOffer] = useState<Offer>(NOTHING), [change, setChange] = useState<Me["visits"][0] | null>(null), [told, setTold] = useState("");      // told: what was just booked, moved or cancelled
   const pen = useRef(""), token = useRef(""), last = useRef<() => Promise<boolean>>(async () => true), touched = useRef(0);
-  const out = (why = "") => { setMe(null); setTalk(null); setBill(null); setDraft(""); setPaper(null); setKnown(null); setUrgent(false); setThanks(false); setCode(""); setBusy(false); token.current = ""; setSay(why); setView("who"); };
+  const out = (why = "") => { setMe(null); setOffer(NOTHING); setChange(null); setTold(""); setTalk(null); setBill(null); setDraft(""); setPaper(null); setKnown(null); setUrgent(false); setThanks(false); setCode(""); setBusy(false); token.current = ""; setSay(why); setView("who"); };
   const failed = (x: any) => { if (x.status === 401) out(view === "" ? "" : "You were signed out. Please sign in again."); else setSay(x.message); };
-  const home = async () => { setSay(""); try { const [m, t, b] = await Promise.all([ask("GET", "/me"), ask("GET", "/messages").then((x) => x.messages, () => null), ask("GET", "/bill").catch(() => null)]); setMe(m); setTalk(t); setBill(b); setPaper(null); setKnown(null); setView("home"); } catch (x: any) { if (x.status) failed(x); else { setSay(x.message); setView((v) => (v === "" ? "lost" : v)); } } };
+  const home = async () => { setSay(""); try { const [m, t, b, o] = await Promise.all([ask("GET", "/me"), ask("GET", "/messages").then((x) => x.messages, () => null), ask("GET", "/bill").catch(() => null), ask("GET", "/booking").catch(() => NOTHING)]); setMe(m); setOffer(o); setTalk(t); setBill(b); setPaper(null); setKnown(null); setView("home"); } catch (x: any) { if (x.status) failed(x); else { setSay(x.message); setView((v) => (v === "" ? "lost" : v)); } } };
   useEffect(() => {
     void (async () => { const as = DEMO && qs("as"); if (as) { history.replaceState(null, "", location.pathname); await ask("POST", "/as", { patient_id: as }).catch(() => {}); } void home(); })();
     const back = (e: PageTransitionEvent) => { if (e.persisted) location.reload(); };
     addEventListener("pageshow", back); return () => removeEventListener("pageshow", back);
   }, []);
   useEffect(() => { scrollTo(0, 0); }, [view]);
-  const inside = view === "talk" || view === "home" || view === "page" || view === "ask";
+  const inside = view === "talk" || view === "book" || view === "home" || view === "page" || view === "ask";
   const leave = async (why = "") => { const kept = view !== "ask" || (await Promise.race([last.current(), new Promise<boolean>((f) => setTimeout(f, 4000, false))])); const gone = await ask("POST", "/leave").then(() => true, () => false);
     out(!gone ? "No connection: this device may still be signed in. Please close the browser." : kept ? why : "You are signed out. Your last answers may be missing."); };
   const go = useRef(leave); go.current = leave;
@@ -68,6 +71,7 @@ export default function Portal() {
   const box = (k: "m" | "d" | "y", label: string, n: number, next?: string) => <label>{label}<input id={`p-${k}`} inputMode="numeric" autoComplete="off" maxLength={n} value={born[k]} placeholder={{ m: "MM", d: "DD", y: "YYYY" }[k]}
     onChange={(e) => { const v = e.target.value.replace(/\D/g, ""); setBorn({ ...born, [k]: v }); if (v.length === n && next) document.getElementById(next)?.focus(); }} onKeyDown={(e) => { if (e.key === "Enter" && real && to.trim()) void send(); }} /></label>;
   const questions = () => run(async () => { const k = await ask("POST", "/form", {}); pen.current = k.pen; setThanks(false); setKnown(k); setView("ask"); });      // pen: only the page that opened them last may write
+  const booking = (v: Me["visits"][0] | null) => { setSay(""); setTold(""); setChange(v); setView("book"); };
   const write = (b: "" | "bill") => { setSay(""); setAbout(b); setView("talk"); }, news = talk?.filter((m) => m.new) ?? [], lastWords = talk?.at(-1);
   const phone = me?.clinic.phone, tel = phone ? <a href={`tel:${phone.replace(/[^\d+]/g, "")}`}>{phone}</a> : null, wrong = say && <p className="wrong" role="alert">{say}</p>;
   const now = <p className="now" role="alert"><b>Please call us now{phone && <>: {tel}</>}.</b> Do not wait for your visit. If you cannot reach us, go to an emergency room.</p>;
@@ -84,9 +88,10 @@ export default function Portal() {
     {view === "code" && <section><h1>Type the code</h1><p>If this number or address belongs to a patient page, a code with 6 digits is on its way. It is good for 10 minutes.</p>{DEMO && hint && <p className="small">In this demo no message is sent. The code is {hint}.</p>}{wrong}
       <input className="code" aria-label="The 6 digits" inputMode="numeric" autoComplete="one-time-code" autoFocus value={code} onChange={(e) => { setSay(""); setCode(e.target.value.replace(/\D/g, "").slice(0, 6)); }} onKeyDown={(e) => { if (e.key === "Enter" && code.length === 6) void enter(); }} />
       <button className="primary" disabled={code.length !== 6 || busy} onClick={() => void enter()}>Sign in</button><button type="button" className="word" onClick={() => { setSay(""); setView("who"); }}>No code came: check the number or ask the clinic</button></section>}
-    {view === "home" && me && <section><h1>Hello, {me.first_name}</h1>{wrong}{urgent && now}{thanks && !urgent && <p role="status"><b>Thank you, your answers are with us.</b> Somebody will go through them with you at your visit.</p>}
+    {view === "home" && me && <section><h1>Hello, {me.first_name}</h1>{wrong}{urgent && now}{thanks && !urgent && <p role="status"><b>Thank you, your answers are with us.</b> Somebody will go through them with you at your visit.</p>}{told && <p role="status"><b>{told}</b></p>}
       {news.length > 0 && <div className="card fresh" data-testid="p-news"><h2>{news.length === 1 ? "The clinic has written to you" : `${news.length} new messages from the clinic`}</h2><button type="button" className="primary" onClick={() => write(news.at(-1)!.bill ? "bill" : "")}>Read {news.length === 1 ? "it" : "them"}</button></div>}
-      <div className="card" data-testid="p-visits"><h2>Your next visit</h2>{me.visits.length ? me.visits.map((v) => <p key={v.at}><b>{weekday(v.on)}, {dateWords(v.on)}, {v.time}</b><br />with {v.doctor}</p>) : <p>No visit is booked. Call us to make one.</p>}
+      <div className="card" data-testid="p-visits"><h2>Your next visit</h2>{me.visits.length ? me.visits.map((v) => <div key={v.id} className="end"><p><b>{weekday(v.on)}, {dateWords(v.on)}, {v.time}</b><br />with {v.doctor}</p>{offer.may[v.id] ? <button type="button" className="word" aria-label={`Change or cancel the visit on ${dateWords(v.on)}`} onClick={() => booking(v)}>Change or cancel</button> : offer.on && <small>To change it, please call us.</small>}</div>) : <p>No visit is booked.{!offer.choices.length && " Call us to make one."}</p>}
+        {offer.phone && me.visits.length > 0 && <p>You need another visit? Please call us to book it.</p>}{offer.choices.length > 0 && <button type="button" className={me.visits.length ? "word" : "primary"} onClick={() => booking(null)}>{me.visits.length ? "Book another visit" : "Book a visit"}</button>}
         {me.form && (me.form.sent_on ? <div className="end"><span>Check-in questions: answered</span><button type="button" className="word" disabled={busy} onClick={() => void questions()}>Change my answers</button></div>
           : <><p>Answer the check-in questions now and save time at the clinic. About 5 minutes.</p><button type="button" className="primary" disabled={busy} onClick={() => void questions()}>{me.form.begun ? "Go on with the questions" : "Answer the questions"}</button></>)}</div>
       {me.results.length > 0 && <div className="card" data-testid="p-results"><h2>Your results</h2>{me.results.map((r) => <details key={r.study_id} className="res"><summary><span><b>{KIND[r.kind] ?? "Picture of your eye"}</b><small>{[SIDE[r.eye], dateWords(r.taken_on)].filter(Boolean).join(", ")}</small></span></summary>
@@ -103,6 +108,7 @@ export default function Portal() {
       {paper.newer_visit ? <p className="now" data-testid="p-old"><b>You were here again on {paper.newer_visit}.</b> What you were told then counts more than this page. Not sure? Call us{phone && <> at {tel}</>}.</p>
         : paper.out_of_date ? <p className="now" data-testid="p-old"><b>Something has changed since you got this page on {dateWords(paper.handed_on)}.</b> Please call us{phone && <> at {tel}</>} before you follow it.</p> : <p className="small">This is the page you got on {dateWords(paper.handed_on)}.</p>}
       <SummaryPaper c={paper.content} home /></section>}
+    {view === "book" && <Booking key={change?.id ?? "new"} offer={offer} visit={change} ask={ask} failed={failed} say={say} setSay={setSay} tel={tel} now={now} back={() => void home()} done={(t) => void home().then(() => setTold(t))} />}
     {view === "talk" && <Messages talk={talk} set={setTalk} about={about} setAbout={setAbout} draft={draft} setDraft={setDraft} ask={ask} failed={failed} say={say} setSay={setSay} tel={tel} back={() => void home()} />}
     {view === "ask" && known && <Questions home now={now} known={known} last={last} urgent={urgent} setUrgent={setUrgent} over={() => out("You were signed out. Please sign in again; your answers are kept.")} idle={() => void go.current("You were signed out because nothing was touched for a while. Your answers are kept.")} toForms={() => void home()}
       ask={async (method, path, body) => (path === "/done" ? { ...(await ask("POST", `/form/send?pen=${pen.current}`, {})), forms: [] } : ask(method, path === "/answers" ? `/form?pen=${pen.current}` : path, body))} done={() => { setThanks(true); void home(); }} />}

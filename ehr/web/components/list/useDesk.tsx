@@ -15,13 +15,13 @@ const LOOK = 300_000;   // ms: the agent works every ten minutes
 /** texts: what the texts before visits did today (useTexts): one line says both. */
 export function useDesk(wanted: boolean, again: () => unknown, texts: Told | null): Source & { line: React.ReactNode } {
   const on = wanted && !DEMO;
-  const [rows, setRows] = useState<any[] | null>(null), [done, setDone] = useState<any>(null), [lost, setLost] = useState("");
+  const [rows, setRows] = useState<any[] | null>(null), [online, setOnline] = useState<any[]>([]), [done, setDone] = useState<any>(null), [lost, setLost] = useState("");
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ text: string; cls: string } | null>(null), [said, setSaid] = useState<{ text: string; cls: string } | null>(null);
   const turn = useRef(0);
   const load = (background = false) => { const n = ++turn.current;
-    return Promise.all([api("/desk/insurance", { background }), api("/desk/done", { background })]).then(([r, d]) => { if (n === turn.current) { setRows(r); setDone(d); setLost(""); } }).catch((x) => { if (n === turn.current && !background) setLost(errText(x)); }); };
+    return Promise.all([on ? api("/desk/insurance", { background }) : [], on ? api("/desk/done", { background }) : null, api("/appointments/online", { background })]).then(([r, d, o]) => { if (n === turn.current) { setRows(r); setDone(d); setOnline(o); setLost(""); } }).catch((x) => { if (n === turn.current && !background) setLost(errText(x)); }); };
   useEffect(() => {
-    if (!on) return;
+    if (!wanted) return;
     void load(); const back = () => void load(true), t = setInterval(back, LOOK);
     addEventListener("focus", back); return () => { clearInterval(t); removeEventListener("focus", back); };
   }, []);
@@ -40,12 +40,13 @@ export function useDesk(wanted: boolean, again: () => unknown, texts: Told | nul
   const admin = role() === "admin", list = (done?.rows ?? []) as any[], today = list.filter((x) => x.today), missed = list.filter((x) => x.kind === "missed"), plans = list.filter((x) => x.kind === "insurance"), bad = plans.filter((x) => x.result === "inactive"), good = plans.filter((x) => x.result === "active");
   const name = (x: any) => <a className="nmlink" href={link(`/patient?id=${x.patient_id}`)}>{nameOf(x)}</a>;
   const flip = (to: boolean) => press("/desk/agent", { method: "PUT", body: { on: to } }, setSaid, to ? "Switched on. It begins within ten minutes." : "Switched off. Nothing is done by itself any more: missed visits and insurance stand where the staff did them before.");
-  const agent = on && done && (list.length > 0 || done.trouble || admin), more = wanted && texts?.used ? texts : null, n = (agent ? today.length : 0) + (more?.today ?? 0);
-  const line = (agent || more) && <section className="didit" data-testid="desk-done">
+  const agent = on && done && (list.length > 0 || done.trouble || admin), more = wanted && texts?.used ? texts : null, n = (agent ? today.length : 0) + (more?.today ?? 0) + online.length;
+  const line = (agent || more || online.length > 0) && <section className="didit" data-testid="desk-done">
     <button type="button" className="fold1" aria-expanded={open} onClick={() => setOpen(!open)}><i className="tri" aria-hidden="true" />
       <span>{agent && !done.on && !more ? "The front desk agent is off" : n ? `${n} thing${n === 1 ? " was" : "s were"} done for you today` : !agent ? "Nothing was done by itself today" : list.length ? `${list.length} missed visit${list.length === 1 ? "" : "s"} marked for you this week` : done.trouble ? "The front desk agent has stopped" : !done.ran ? "The front desk agent has not begun yet" : "Nothing was done by itself today"}{!!more?.call && ` · ${more.call} to call before their visit`}</span>{(agent && done.on && done.trouble || more?.trouble) && <b className="warn">Look</b>}</button>
     {open && <div className="card">
       {more?.body}
+      {online.length > 0 && <div data-testid="online-done"><h3>Done by patients on their own page</h3><ul>{online.map((x) => <li key={x.appointment_id}><span>{name(x)} <span className="muted">{x.by_patient === "cancelled" ? `cancelled ${when(x.starts_at)}` : x.by_patient === "moved" ? `moved to ${when(x.starts_at)}${x.patient_was ? `, was ${when(x.patient_was)}` : ""}` : `booked ${when(x.starts_at)}`}</span></span></li>)}</ul></div>}
       {agent && <>
       {done.trouble && <p className="warn" role="status">{done.trouble}</p>}
       <Say m={said?.text ? said : null} />
@@ -58,5 +59,5 @@ export function useDesk(wanted: boolean, again: () => unknown, texts: Told | nul
       {admin && <button type="button" className="word" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}</>}
     </div>}
   </section>;
-  return { items, line, busy: false, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Say m={msg?.text ? msg : null} /><TryAgain what="Could not check whose insurance is not active before their visit." err={lost} again={() => load()} /></> };
+  return { items, line, busy: false, ready: !wanted || rows !== null || !!lost, lost: !!lost, head: wanted && <><Say m={msg?.text ? msg : null} /><TryAgain what={DEMO ? "Could not check what patients booked themselves." : "Could not check whose insurance is not active before their visit."} err={lost} again={() => load()} /></> };
 }
