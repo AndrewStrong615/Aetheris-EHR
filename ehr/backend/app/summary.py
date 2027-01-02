@@ -573,6 +573,11 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         "SELECT 1 FROM visit_summaries s WHERE patient_id = %(p)s AND kind = 'printed' AND jsonb_typeof(content->'schedule') = 'object' AND (encounter_id = %(e)s OR NOT EXISTS (SELECT 1 FROM visit_summaries x "
         "WHERE x.patient_id = s.patient_id AND x.kind = 'printed' AND x.encounter_id <> %(e)s AND x.content->>'newer_visit' IS NULL AND x.made_at > s.made_at)) LIMIT 1", {"p": pid, "e": eid}).fetchone())      # a page printed since has said it already
     page["glasses"], about_glasses = glasses.sheet(conn, e, _day, today, shown)
+    from . import contact_lens_routes      # late: main reads this module first
+    worn, about_lenses = contact_lens_routes.sheet(conn, e["encounter_id"], e["patient_id"], _day)
+    if worn:
+        audit.read(conn, "prescriptions", [{"rx_id": worn["rx"]}] if shown else [], "rx_id")
+        page["contacts"] = worn
     if newer:
         tell.append(f"There is a newer signed visit ({follow}). Its page has the medicines as they are now: give the patient that one.")
     if page["interpreter"]:
@@ -598,7 +603,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     tell += about_drops
     if page["old_schedule"]:
         tell.append("This patient has an eye drop sheet of ours at home that does not count any more. Tell them to throw it away.")
-    tell += about_glasses
+    tell += about_glasses + about_lenses
     if (page["glasses"] or {}).get("moved") and glasses.POWERS.search(f"{plan} {back} {fixes}"):
         tell.append("The glasses prescription was changed after the visit, and the doctor's words on the page still name glasses numbers. Show the patient that only the prescription sheet counts.")
     if re.search(r"\[[A-Z]{3,}\]", f"{plan} {back} {fixes}"):
@@ -611,6 +616,15 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
 def _medical(page: dict, with_medicines: bool) -> tuple:
     """What a patient would do something wrong with if it were old. A visit that was booked since, the clinic's address, or the drug that was filled in are not worth a call."""
     return (page["corrections"], page["diagnoses"], [d["name"] for d in page["done"]], *([page["medicines"], page["which_stops"]] if with_medicines else []))
+
+
+def _other_lenses(now: dict, printed: dict) -> bool:
+    """Is the contact lens prescription on the printed paper wrong by now? One that only expired (its last day stands on the paper) or that a newer visit replaced was not wrong."""
+    a, b = (p.get("contacts") or {"state": "none", "rx": None} for p in (now, printed))
+    if a["rx"] and a["rx"] == b["rx"] and a["state"] in ("newer", "expired"):
+        return False
+    a, b = (None if x["state"] else [x[k] for k in ("od", "os", "until", "replacement", "notes")] for x in (a, b))
+    return a != b
 
 
 _ALSO_DROPS = {"triamcinolone", "dexamethasone", "vancomycin", "ceftazidime", "ganciclovir", "methotrexate"}      # injected into eyes, and prescribed for home as well
@@ -690,7 +704,7 @@ def get_summary(encounter_id: UUID, conn=conn_for):
     said = glasses.pages(conn, e)                                            # against the paper alone, and against the paper after a "do not use it": the same numbers printed again are news then
     changed = any(glasses.news([r for r in said if r["kind"] == "printed" or stopped and (r["g"] or {}).get("state") == "withdrawn"], page["glasses"]) for stopped in (False, True))
     return {"encounter_id": encounter_id, **{k: e[k] for k in ("patient_id", "first_name", "last_name", "dob")}, "today": e["date_of_service"] == db.today(conn), "content": page, "tell": tell,
-            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or changed}}
+            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or changed or _other_lenses(page, last["content"])}}
 
 
 class Printed(BaseModel):

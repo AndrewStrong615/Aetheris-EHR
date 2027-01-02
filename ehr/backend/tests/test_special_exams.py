@@ -97,4 +97,4 @@ def test_from_the_technician_to_the_signed_note_and_the_next_visit(env, h):
     assert r.status_code == 200, r.text
     assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"special_tests": "ET 5."}).status_code == 409      # signed: nothing changes any more
     again = new_visit(c, h, pid=pid)[0]
-    assert c.get(f"/encounters/{again}/context", headers=h["provider"]).json()["previous"][0]["special_tests"] == said
+    assert c.get(f"/encounters/{again}", headers=h["provider"]).json()["context"]["previous"][0]["special_tests"] == said

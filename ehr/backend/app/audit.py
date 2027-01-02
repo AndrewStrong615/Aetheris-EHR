@@ -179,7 +179,7 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments", "/appointments/to-move", "/appointments/week", "/waiting",
          "/recalls", "/calls", "/approvals", "/stock/open", "/stock/given", "/imaging/unread", "/arrivals", "/arrivals/news", "/arrivals/likely", "/arrivals/aside", "/machine/worklist", "/claims", "/second-claims", "/balances", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/billing/done", "/encounters/{encounter_id}/move-words")
-REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words", "/encounters/{encounter_id}/missing-tests", "/patients/{patient_id}/history", "/patients/{patient_id}/consents")   # the worklist's "up next" card fetches its visit with every refresh
+REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words", "/encounters/{encounter_id}/missing-tests", "/patients/{patient_id}/history", "/patients/{patient_id}/consents", "/patients/{patient_id}/contact-lenses")   # the worklist's "up next" card fetches its visit with every refresh
 
 
 def chart_access(conn, patient_id, days):
