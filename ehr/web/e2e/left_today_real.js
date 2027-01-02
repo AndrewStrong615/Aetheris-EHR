@@ -47,7 +47,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const list = async () => { await page.goto(WEB + '/patients'); await page.getByTestId('bar-left').waitFor(); await page.waitForTimeout(500); };
   const say = async (words) => { await page.getByTestId('bar-box').fill(words); await page.getByTestId('bar-box').press('Enter'); await page.locator('[data-testid=clinic-answer]').filter({ hasText: words }).waitFor(); await line.waitFor(); return line.innerText(); };
   try {
-    await list(); check(/^Nothing on these lists is left for you: no open visit, no call, no scan or report, no task\.$/.test(await say('What is left before I go home?')) && !await rows.count(), 'an empty clinic: nothing is left');
+    await list(); check(/^Nothing on these lists is left for you: no open visit, no call, no scan or report, no operation, no task\.$/.test(await say('What is left before I go home?')) && !await rows.count(), 'an empty clinic: nothing is left');
 
     // the evening: Uma is here and urgent, Rae ready, Olga another doctor's; Finn's visit of last week has no signature; Lou left before being seen; Cal and Gil called; Sue's scan is not read;
     // Tom's result is to be read, Ida asked for by the desk, Zoe's task waits for a later day, one is about nobody; Otto's order is late with the staff; Ben is booked and has not come

@@ -1,5 +1,6 @@
 """Two charts of one person become one (app/join_charts.py, migration 048): everything moves, also what is locked, nothing is dropped, every check sees both lists,
 what speaks against one person is asked about, and a wrong join is taken back. Synthetic patients, real PostgreSQL."""
+import datetime as dt
 import json
 import threading
 import uuid
@@ -107,6 +108,9 @@ def full(env, h):
     lens = {"eye": "OD", "was": None, "charts": "", "model": "SN60WF", "power": 21.5, "target": -0.25}
     assert c.post(f"/patients/{pid}/lens-plan", headers=h["provider"], json=lens).status_code == 201
     assert c.post(f"/patients/{pid}/lens-check", headers=h["technician"], json={"birthday": str(p["dob"]), "eye": "OD", "model": "SN60WF", "power": 21.5}).status_code == 201
+    op = c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "pterygium", "eye": "OS"}).json()["operations"][0]
+    assert c.post(f"/surgeries/{op['surgery_id']}/note", headers=h["provider"], json={"rev": op["rev"], "day": str(dt.date.today()), "diagnosis": "Pterygium", "anesthesia": "topical", "description": "Removed, conjunctiva closed with glue.",
+                  "no_complications": True, "seen": ["There is another operative note."]}).status_code == 201
     assert c.post(f"/patients/{pid}/eligibility", headers=h["frontdesk"]).status_code == 200
     assert c.post(f"/patients/{pid}/prior-auths", headers=h["biller"], json={"cpt_code": "67028"}).status_code == 201
     assert c.post(f"/patients/{pid}/payments", headers=h["frontdesk"], json={"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": 40, "method": "cash"}).status_code == 201

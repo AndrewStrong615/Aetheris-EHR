@@ -9,7 +9,7 @@ import { notPrinted } from "@/components/encounter/Glasses";
 import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { Approvals } from "@/components/Approvals";
-import { LensLine } from "@/components/LensPlan";
+import { SurgeryLine } from "@/components/Surgery";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
 import { ChartAccess } from "@/components/ChartAccess";
 import { History } from "@/components/checkin/History";
@@ -70,7 +70,7 @@ export default function Chart() {
   const iop = measured.map((x: any) => ({ ...x, od: num(x.iop_od), os: num(x.iop_os) })).filter((x: any) => x.od != null || x.os != null);
   const vision = measured.filter((x: any) => F0.slice(2).some((k) => x[k] != null)).reverse();
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
-  const open = p.tasks.filter((t: any) => t.status === "open" && (role() !== "provider" || deskWork(t)));
+  const open = p.tasks.filter((t: any) => t.status === "open" && !t.operation && (role() !== "provider" || deskWork(t)));
   const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical", "letter", "call"].includes(t.kind));
   const ins = p.eligibility?.[0];
   const points = (k: "od" | "os") => iop.map((x: any, i: number) => ({ i, v: x[k] })).filter((q: any) => q.v != null)
@@ -141,7 +141,7 @@ export default function Chart() {
         {!tech && boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
         {["technician", "admin"].includes(role() ?? "") && <div className="box"><History pid={id} onChange={load} /></div>}
-        {role() === "technician" && !DEMO && <LensLine pid={id} />}
+        {role() !== "provider" && <SurgeryLine pid={id} lens={role() === "technician"} />}
         {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={false} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={role() === "technician"} canRemove={role() === "admin"} /></div>}
         {tech && boxes}

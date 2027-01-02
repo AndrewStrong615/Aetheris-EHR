@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, checkin_answers, claims, db, deid, insured, lens_plan, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod, told_meds
+from . import auth, checkin_answers, claims, db, deid, insured, lens_plan, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, surgery, told as told_mod, told_meds
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -192,6 +192,13 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"Cataract lens plan {p['eye']}: {lens_plan.label(p) if p['model'] else 'taken away'}, set on {_on(conn, p['set_at'])}: stands on {{kept}}. Ask the surgeon whose it is. No lens plan of either chart counts until the surgeon makes it again.")
     for c in since("lens_checks", "check_id"):
         clinical.append(f"A lens box ({c['model']}, {c['eye']}) was compared with the plan on {_on(conn, c['checked_at'])}: stands on {{kept}}.")
+    for s in since("surgeries", "surgery_id", "encounter_id IS NULL AND status <> 'off'"):
+        clinical.append(f"Operation {surgery.called(s)} ({'operative note signed' if s['status'] == 'done' else 'planned'}), entered on {_on(conn, s['created_at'])}: stands on {{kept}}. Ask the surgeon whose it is.")
+    # an operation goes where the visit goes that ordered it, and so does what its note had put on the list of treatments
+    for t in conn.execute("SELECT t.*, s.patient_id AS whose FROM treatments t JOIN surgeries s USING (surgery_id, clinic_id) WHERE t.patient_id = ANY(%s) AND s.patient_id = ANY(%s) AND s.patient_id <> t.patient_id AND t.removed_at IS NULL", ([kept, other], [kept, other])).fetchall():
+        conn.execute("UPDATE treatments SET removed_at = now(), removed_by = %s, removed_reason = 'it was another person''s: two charts had been joined by mistake' WHERE treatment_id = %s", (user["sub"], t["treatment_id"]))
+        conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, done_on, source, recorded_by, surgery_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s)", (t["whose"], t["name"], t["eye"], t["done_on"], t["source"], t["recorded_by"], t["surgery_id"]))
+        clinical.append(f"Operation {t['name']}{_eye(t)} of {_day(t['done_on'])}: stands on {where[t['whose']]}, with its operative note.")
     for x in since("patient_histories", "history_id", "encounter_id IS NULL"):
         clinical.append(f"History written on {_on(conn, x['recorded_at'])} ({'; '.join(': '.join(y) for y in checkin_answers.lines(x['said'])) or 'nothing in it'}): stands on {{kept}}. Ask both patients.")
     for x in since("patient_calls", "call_id"):
