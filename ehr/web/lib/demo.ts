@@ -22,7 +22,7 @@ import { askGeneral, consentData, liveCode, openForms, seedConsents, visitHere, 
 import { fileOf, fieldFiles, seedScans, studyOf } from "./demo_scans";
 import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStock, shelf, type DemoStock } from "./demo_stock";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; scans?: Row[]; stock?: DemoStock; consents?: DemoConsents; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; scans?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -65,7 +65,7 @@ const PATIENTS: Pt[] = [
   { id: "p4", first: "Eve", last: "Testova", dob: "1983-09-09", sex: "F", insured: false, meds: [["preservative-free artificial tears", "OU", "4 times daily"]],
     problems: [["H04.123", "Dry eye syndrome", "OU"]],
     history: [{ days: 196, reason: "dry eye", secs: 44, codes: [["H04.123", "Dry eye syndrome", "OU"]],
-      findings: { va_sc_od: "20/20", va_sc_os: "20/20", cornea_od: "inferior punctate staining", cornea_os: "trace punctate staining", assessment_text: "Dry eye OU, TBUT 6 s",
+      findings: { va_cc_od: "20/20", va_cc_os: "20/20", cornea_od: "inferior punctate staining", cornea_os: "trace punctate staining", assessment_text: "Dry eye OU, TBUT 6 s",
         plan_text: "preservative-free tears OU qid, warm compresses, return 6 months" } }] },
   { id: "p5", first: "Gus", last: "Exampleton", dob: "1954-08-03", sex: "M",
     meds: [["tamsulosin 0.4 mg", "NA", "daily (floppy-iris risk at surgery)"], ["aspirin 81 mg", "NA", "daily"]],
@@ -265,6 +265,17 @@ function seedTablets(db: Db, newDay: boolean) {
     history: { ...SAID, health: ["diabetes", "pressure"], eyes_none: true, operations: [{ what: "lasik", eye: "OU" }], family: [{ what: "retina", who: ["sibling"] }], social: { smoking: "never", alcohol: "some", driving: "yes" } } } });
 }
 
+/** Eve wears contact lenses: one prescription, of her last signed visit. */
+function seedLenses(db: Db) {
+  if (db.prescriptions) return false;
+  const e = db.encounters.filter((x) => x.patient_id === "p4" && x.signed_at).sort((a, b) => a.date_of_service.localeCompare(b.date_of_service))[0], note = e && db.notes.find((n) => n.encounter_id === e.encounter_id && n.kind === "signed");
+  for (const f of e ? [db.findings[e.encounter_id], note?.content.findings].filter(Boolean) : []) for (const k of ["od", "os"]) if (f["va_sc_" + k]) { f["va_cc_" + k] = f["va_sc_" + k]; delete f["va_sc_" + k]; }      // a demo opened before: 20/20 is with her lenses
+  const until = e && new Date(e.date_of_service + "T12:00:00"); until?.setFullYear(until.getFullYear() + 1);
+  db.prescriptions = e ? [{ rx_id: uid(), encounter_id: e.encounter_id, kind: "contacts", od: { brand: "Acuvue Oasys 2-Week", bc: 8.4, dia: 14, sph: -2.25 }, os: { brand: "Acuvue Oasys 2-Week", bc: 8.4, dia: 14, sph: -2.75 }, replacement: "2 weeks", notes: null, final: true, withdrawn: false, reason: null, pd_mm: null,
+    expires_on: ymd(until!), written_by: PROVIDER, created_at: e.signed_at, note_version: 1 }] : [];
+  return true;
+}
+
 function empty(): Db {
   return { patients: [], encounters: [], appointments: [], eligibility: [], allergies: [], medications: [], problems: [], notes: [], tasks: [], recalls: [], claims: [], findings: {}, meta: { days: [] } };
 }
@@ -277,8 +288,8 @@ function load(): Db {
   const day = seedToday(d), more = seedScans(d, today()) || day || !d.treatments || !d.stock || !d.consents;
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
-  seedTreatments(d); const walter = treatWalter(d); seedStock(d, FOR_STOCK); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
-  if (walter || more) save(d);
+  seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d); seedStock(d, FOR_STOCK); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
+  if (walter || lenses || more) save(d);
   return d;
 }
 let page: string | null = null;   // a browser that cannot store it (full, or switched off): the state lasts as long as this page, and the banner says so
@@ -359,6 +370,13 @@ const tasksOf = (db: Db, pid: string) => db.tasks.filter((t) => t.patient_id ===
 const awayOf = (db: Db, ...ids: string[]) => Object.fromEntries(ids.map((id) => { const a = db.away?.[id]; return [id, a && Date.parse(a.at) > Date.now() - 864e5 ? a.gone : []]; }));
 const lastVersion = (db: Db, id: string) => Math.max(0, db.moved?.[id]?.version ?? 0, ...db.notes.filter((n) => n.encounter_id === id).map((n) => n.version));
 const seenAt = (db: Db, id: string): string[] => (db.kept?.[id] ?? []).filter((x) => x.kind === "seen" && Date.parse(x.saved_at) > Date.now() - 864e5).map((x) => x.item);
+/** What bridge.py's database knows about one patient's contact lenses (backend/app/contact_lens_routes.py). */
+function lensData(db: Db, pid: string, e?: Row) {
+  const visits = new Map(db.encounters.filter((x) => x.patient_id === pid && x.status !== "cancelled").map((x) => [x.encounter_id as string, x]));
+  return { rows: (db.prescriptions ?? []).filter((r) => visits.has(r.encounter_id)).map((r) => { const v = visits.get(r.encounter_id)!; return { ...r, created_at: localIso(r.created_at), patient_id: pid, date_of_service: v.date_of_service, signed_at: v.signed_at ? localIso(v.signed_at) : null, provider_id: v.provider_id, by: "Dr. Demo Provider" }; }),
+    amended: db.notes.filter((n) => visits.has(n.encounter_id) && n.kind === "amendment" && !n.content.billing_codes).map((n) => ({ encounter_id: n.encounter_id, version: n.version })),
+    numbers: !e ? [] : earlierVisits(db, e).filter((x) => db.findings[x.encounter_id]?.refraction_od || db.findings[x.encounter_id]?.refraction_os).map((x) => ({ encounter_id: x.encounter_id, patient_id: pid, date_of_service: x.date_of_service, refraction_od: db.findings[x.encounter_id].refraction_od ?? null, refraction_os: db.findings[x.encounter_id].refraction_os ?? null, amended: false })) };
+}
 function visitOf(db: Db, e: Row, user: string) {
   const pid = e.patient_id, pt = db.patients.find((x) => x.patient_id === pid)!, before = [...(pt.corrections ?? [])].reverse();
   const of = (rows: Row[], ...status: string[]) => rows.filter((x) => x.patient_id === pid && (!status.length || status.includes(x.status))).sort(newest);
@@ -371,7 +389,7 @@ function visitOf(db: Db, e: Row, user: string) {
     // for "exam unchanged" (backend/app/unchanged.py: history)
     exams: earlierVisits(db, e).slice(0, 30).map((x) => ({ id: x.encounter_id, on: x.date_of_service, provider: "Dr. Demo Provider", findings: db.findings[x.encounter_id] ?? {}, note: signedNote(db, x.encounter_id),
       amended: amendedBy(db, x.encounter_id).filter((n) => !n.content.billing_codes && !n.content.glasses).map((n) => n.content.text ?? "") })),
-    consent: consentData(db, pid, e, localIso, USERS),
+    consent: consentData(db, pid, e, localIso, USERS), lenses: lensData(db, pid, e),
     given: (db.treatments ?? []).filter((t) => t.patient_id === pid && !t.removed_at).map((t) => ({ code: t.code, name: t.name, eye: t.eye, on: t.done_on })),
     seen: seenAt(db, e.encounter_id), away: awayOf(db, e.encounter_id), last_revision: db.moved?.[e.encounter_id]?.revision ?? 0, moved_revision: db.moved?.[e.encounter_id]?.revision ?? 0,
     ai_draft: draft ?? null, last_version: lastVersion(db, e.encounter_id), working: db.drafts?.find((x) => x.encounter_id === e.encounter_id) ?? null };
@@ -529,6 +547,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     for (const [table, row] of r.rows ?? []) {
       if (table === "consents") { const c = db.consents!; c.rows = [...c.rows.filter((x) => x.consent_id !== row.consent_id), row]; continue; }
       if (table === "consent_texts") { db.consents!.texts.push(row); continue; }
+      if (table === "prescriptions") { (db.prescriptions ??= []).push(row); continue; }
       if (eid) openEnc(eid);
       if (table === "scans") { Object.assign(db.scans!.find((s) => s.study_id === row.study_id)!, row, { reviewed_at: at_once }); continue; }
       if (table === "own_plans") { db.own_plans = [...(db.own_plans ?? []).filter((x) => x.plan_id !== row.plan_id), row]; continue; }
@@ -554,6 +573,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (r.rows?.length && name !== "sign") save(db);   // a signature is stored whole, or not at all
     return r.answer;
   };
+  /** Contact lenses, the same way. */
+  const lenses = (what: string, pid: string, e?: Row | null, more: Row = {}) => ask("contact-lenses", { do: what, role, patient: pid, visit: e?.encounter_id, ...more }, undefined, { ...(e ? visitOf(db, e, me.sub) : { patient: pat(pid) }), ...(e && { encounter: { signed_at: null, ...e }, patient: pat(pid) }), lenses: lensData(db, pid, e ?? undefined) });
   /** Consent forms: every route is the server's own (bridge.py: _consents). pid and e: whose, and at which visit. */
   const consent = (what: string, more: Row = {}, pid?: string, e?: Row | null, tab?: Row) => ask("consents", { do: what, role, patient: pid, ...more }, undefined, { ...(e ? visitOf(db, enc(e.encounter_id), me.sub) : { patient: pid ? pat(pid) : {} }), consent: { ...consentData(db, pid ?? "", e ?? null, localIso, USERS), tablet: tab && { ...timed(tab), dob: pat(tab.patient_id).dob } } });
   const met = (ids: string[]) => db.tasks.filter((t) => ids.includes(t.task_id)).forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: t.title.endsWith(ASK_MEDS) ? "the medication list says so now" : "recorded on the chart" }));
@@ -588,6 +609,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const r = t.forms_only ? { contact: [], contact_state: null, urgent: false } : await ask("tablet-done", sent(t), t.encounter_id, more), left = await waiting(t);
     if (left.forms.length) return { urgent: r.urgent, ...left };
     stored({ done_at: now(), contact: r.contact, contact_state: r.contact_state, urgent: r.urgent, key_until: until(5) }); return { urgent: r.urgent, forms: [] };
+  }
+  if (p[2] === "contact-lenses") {
+    need(role, ...(method === "GET" ? ["provider", "technician", "frontdesk", "admin"] : ["provider"]));
+    const e = p[0] === "encounters" ? enc(p[1]) : null;
+    if (e) return method === "GET" ? lenses("sheet", e.patient_id, e) : done(await lenses("set", e.patient_id, e, { body }));
+    const none = !lensData(db, p[1]).rows.length, empty = { rows: [], lenses: {}, mixed: false };
+    return none && !q.get("visit") ? empty : none ? lenses("list", p[1]).catch(() => empty) : lenses("list", p[1]);      // nothing on file: no page waits for the server's code, or says that it could not be loaded
   }
   if (path === "/clinic/consents") { need(role, "frontdesk", "technician", "provider", "admin"); if (method === "PUT") { need(role, "admin"); db.consents!.off = !body.on; save(db); } return consent("switch"); }
   if (p[0] === "consent-forms") { need(role, "admin"); return p[1] ? consent("save", { id: p[1], body }) : consent("forms"); }
@@ -717,7 +745,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const ids = new Set(encs.map((e) => e.encounter_id));
     const all: Row = { encounters: [...encs].sort((a, b) => b.created_at.localeCompare(a.created_at)),
       appointments: db.appointments.filter((a) => a.patient_id === p[1]), eligibility: db.eligibility.filter((e) => e.patient_id === p[1]).reverse(),
-      prior_auths: [], prescriptions: [], imaging: scansOf(db, p[1]), recalls: db.recalls.filter((r) => r.patient_id === p[1]), ...lists(p[1]), treatments: treated(p[1]),
+      prior_auths: [], prescriptions: lensData(db, p[1]).rows.length ? await lenses("chart", p[1]).catch(() => []) : [], imaging: scansOf(db, p[1]), recalls: db.recalls.filter((r) => r.patient_id === p[1]), ...lists(p[1]), treatments: treated(p[1]),
       notes: db.notes.filter((n) => ids.has(n.encounter_id) && n.kind !== "ai_draft").reverse(), next_time: nextRows(db, p[1]),
       tasks: db.tasks.filter((t) => t.patient_id === p[1] && (!SECTIONS[role] || t.role === role)), claims: db.claims.filter((c) => ids.has(c.encounter_id)) };
     if (!SECTIONS[role]) return { ...pt, ...all };
@@ -996,7 +1024,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     openEnc(p[1]);
     const seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
     if (reason.length < 3) fail("a reason is needed", 422);
-    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(db.scans?.some((s) => s.encounter_id === p[1]) ? ["an imaging order", "images"] : []), ...(db.consents!.rows.some((r) => r.encounter_id === p[1] && r.signed_at && !r.ended_at) ? ["a signed consent form"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
+    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(db.scans?.some((s) => s.encounter_id === p[1]) ? ["an imaging order", "images"] : []), ...(db.consents!.rows.some((r) => r.encounter_id === p[1] && r.signed_at && !r.ended_at) ? ["a signed consent form"] : []), ...(db.prescriptions?.some((r) => r.encounter_id === p[1]) ? ["a glasses or contact lens prescription"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
     if (has.some((h) => !seen.includes(h))) { const message = `This visit already has ${has.join(", ")}.`; fail(message, 409, { code: "has_content", message, has }); }
     await tabletEnd(openEnc(p[1]));
     const e = db.encounters.find((x) => x.encounter_id === p[1])!;

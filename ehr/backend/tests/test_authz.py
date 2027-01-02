@@ -57,6 +57,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/record-copies"): FRONT,
     ("POST", "/record-copies/{copy_id}/given"): FRONT,
     ("POST", "/saves/{number}/settle"): {"provider", "technician", "frontdesk", "biller", "admin"},   # only one's own saves: test_saves
+    ("GET", "/patients/{patient_id}/contact-lenses"): FRONT, ("GET", "/encounters/{encounter_id}/contact-lenses"): FRONT, ("POST", "/encounters/{encounter_id}/contact-lenses"): {"provider"},      # test_contact_lenses
     ("GET", "/clinic/tablet"): FRONT, ("PUT", "/clinic/tablet"): {"admin"},       # the patient checks in on a tablet, all eight: test_tablet
     ("POST", "/encounters/{encounter_id}/tablet"): FRONT, ("POST", "/tablet-checkins/{checkin_id}/contact"): FRONT,
     ("GET", "/patients/{patient_id}/consents"): FRONT, ("POST", "/patients/{patient_id}/consents"): FRONT, ("GET", "/consents/{consent_id}"): FRONT, ("POST", "/consents/{consent_id}/paper"): FRONT,      # consent forms: test_consents
@@ -416,6 +417,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/bring-over/{bring_id}/take-back"): {"reason": "the wrong file"},
         ("POST", "/record-copies/{copy_id}/given"): {"to": "Rosa Marchetti"},
         ("POST", "/patients/{patient_id}/statement"): {"statement_id": str(uuid.uuid4()), "version": "x", "last": None},
+        ("POST", "/encounters/{encounter_id}/contact-lenses"): {"was": None, "final": True, "reason": "x x x", "od": {"brand": "MyDay", "bc": "8.4", "dia": "14.2", "sph": "-2.00"}},
         ("POST", "/encounters/{encounter_id}/glasses"): {"withdrawn": True, "reason": "x x x", "was": None, "note_version": 1},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/urgent-check"): {"iop_od": 12},
