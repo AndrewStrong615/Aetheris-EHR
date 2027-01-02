@@ -712,6 +712,23 @@ def test_a_plan_saved_and_used_at_the_next_patient(both):
     same(both, "a doctor's own plan", story)
 
 
+def test_what_the_doctor_usually_writes(both):
+    """backend/app/usual.py: the same habit after the same three signed visits (the demo has made-up notes of its own behind them: lib/demo_usual.ts).
+    Return visits are left out: only the six most frequent are offered, and the other tests here have signed many."""
+    def story(a):
+        out = []
+        for k in range(3):
+            _, eid = new_visit(a)
+            _, body = draft(a, eid, "Lids with meibomian gland dysfunction both eyes. Assessment: dry eye syndrome both eyes. Plan: Blink often at the computer. Return in 7 weeks.", [{"code": "H04.123", "description": "Dry eye syndrome of bilateral lacrimal glands", "eye": "OU"}])
+            body["medications"] = [{"name": "Xiidra 5%", "eye": "OU", "sig": "one drop twice a day"}]
+            assert sign(a, eid, body)[-1][0] == 200
+            got = ok(a("provider", "GET", "/usual-choices"))
+            out.append([[d for d in got["directions"] if d["name"] == "Xiidra 5%"], [x for x in got["lines"] if "Blink" in x["text"]]])
+        assert out[1] == [[], []] and [len(x) for x in out[2]] == [1, 1] and a("frontdesk", "GET", "/usual-choices")[0] == 403
+        return out
+    same(both, "what the doctor usually writes", story)
+
+
 def test_corrections_of_the_finished_note(both):
     """backend/app/corrections.py: a row for the note, and none for an instruction about a drug on the list."""
     def story(a):

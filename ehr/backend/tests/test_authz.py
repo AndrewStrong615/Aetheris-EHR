@@ -114,6 +114,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/whose"): {"provider"},            # these three: tested in test_wrong_chart
     ("POST", "/encounters/{encounter_id}/move-words"): {"provider"},
     ("POST", "/encounters/{encounter_id}/move"): {"provider"},
+    ("GET", "/usual-choices"): {"provider"},                                # tested in test_usual
     ("GET", "/own-plans"): {"provider"},                                    # these six: tested in test_own_plans
     ("POST", "/own-plans"): {"provider"},
     ("POST", "/own-plans/{plan_id}/rename"): {"provider"},

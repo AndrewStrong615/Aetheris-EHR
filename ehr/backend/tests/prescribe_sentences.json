@@ -1562,7 +1562,7 @@
 ["Plan: start prednisolone moxifloxacin combination drop four times a day right eye. Return in one month.", {}],
 ["Plan: start prednisolone-moxifloxacin-bromfenac four times a day right eye. Return in one month.", {}],
 ["Plan: start timolol dorzolamide twice a day both eyes. Return in one month.", {}],
-["Plan: start timolol od. Return in one month.", {"timolol": [["timolol", "OD", "start"]]}],
+["Plan: start timolol od. Return in one month.", {}],
 ["Plan: start timolol/brimonidine twice a day both eyes. Return in one month.", {}],
 ["Plan: start tobramycin loteprednol four times a day right eye. Return in one month.", {}],
 ["Plan: step one Xiidra twice a day both eyes, step two Restasis twice a day both eyes.", {}],

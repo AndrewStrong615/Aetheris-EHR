@@ -4,13 +4,17 @@
 import { Fragment, useEffect, useRef } from "react";
 import { writeRx, type Item, type Note, type Write, type Writing } from "@/lib/encounter/model";
 
+import { bare, directionsFor, type Usual } from "@/lib/encounter/usual";
+import { from, OFTEN } from "./Usual";
+
 const EYES = [["OD", "Right eye"], ["OS", "Left eye"], ["OU", "Both eyes"], ["NA", "Not for the eye"]] as const;
 /** The form for these words. A drop whose eye was not said waits for it. */
 export const startWriting = (lines: Write[], item?: string): Writing => ({ item, rows: lines.map((x) => ({ ...x, pick: x.eye === "NA" && !x.oral })) });
 
-export function WriteRx({ v, set, note, item, file, disabled }: { v: Writing; set: (v: Writing | null) => void; note: Note; item?: Item; file: (make: (n: Note) => Note | null) => void; disabled: boolean }) {
+export function WriteRx({ usual, ask, v, set, note, item, file, disabled }: { usual: Usual | null; ask: () => void; v: Writing; set: (v: Writing | null) => void; note: Note; item?: Item; file: (make: (n: Note) => Note | null) => void; disabled: boolean }) {
   const box = useRef<HTMLDivElement>(null), opened = useRef(Date.now());
   useEffect(() => { const t = setTimeout(() => { box.current?.scrollIntoView({ block: "center" }); box.current?.querySelector<HTMLElement>("[data-first]")?.focus(); }); return () => clearTimeout(t); }, []);      // later: a window that closes gives the cursor back first
+  useEffect(ask, []);      // eslint-disable-line react-hooks/exhaustive-deps
   const { label, note: ready } = writeRx(note, v.rows, item);
   const edit = (k: number, x: Partial<Writing["rows"][number]>) => set({ ...v, rows: v.rows.map((r, j) => j === k ? { ...r, ...x } : r) });
   return (
@@ -22,8 +26,18 @@ export function WriteRx({ v, set, note, item, file, disabled }: { v: Writing; se
         <label>Eye<select value={r.pick ? "" : r.eye} data-first={k === 0 && r.pick || undefined} disabled={disabled} onChange={(e) => edit(k, e.target.value ? { eye: e.target.value, pick: false } : { eye: "NA", pick: true })}>
           {r.pick && <option value="" disabled>Choose…</option>}{EYES.map(([e, say]) => <option key={e} value={e}>{say}</option>)}</select></label>
         <label className="wide">Directions<textarea rows={2} value={r.sig} maxLength={500} data-first={k === 0 && !r.pick || undefined} disabled={disabled} onChange={(e) => edit(k, { sig: e.target.value })} /></label>
+        <Often offers={r.open ? directionsFor(usual, r.name, !!r.pick || r.eye !== "NA") : []} sig={r.sig} disabled={disabled} write={(sig) => edit(k, { sig })} />
         {v.rows.length > 1 && <button onClick={() => set({ ...v, rows: v.rows.filter((_, j) => j !== k) })}>Not this one</button>}
       </Fragment>)}
       <div className="acts even"><button disabled={disabled || !ready} onClick={() => { file((n) => writeRx(n, v.rows, item).note); set(null); }} data-testid="write-rx-file">{label}</button><button onClick={() => set(null)}>Cancel</button></div>
     </div>);
+}
+
+/** No directions were said: how this doctor usually writes them for this very medicine, to press. Never beside directions that were said or typed, and none is marked as the right one. */
+function Often({ offers, sig, disabled, write }: { offers: ReturnType<typeof directionsFor>; sig: string; disabled: boolean; write: (sig: string) => void }) {
+  const since = useRef(0), shown = offers.length > 0 && (!sig.trim() || offers.some((o) => bare(o.say) === bare(sig)));
+  useEffect(() => { since.current = Date.now(); }, [shown]);
+  return shown ? <div className="often wide" role="group" aria-label={OFTEN} data-testid="usual-directions"><span className="small muted">{OFTEN}</span>
+    {offers.map((o) => <button key={`${o.name}|${o.say}`} type="button" className="word" aria-pressed={bare(o.say) === bare(sig)} disabled={disabled} title={from(o.patients)}
+      onClick={() => { if (Date.now() - since.current > 400) write(o.say); }}>{o.say}{o.name && <span className="small muted"> for {o.name}</span>}</button>)}</div> : null;
 }
