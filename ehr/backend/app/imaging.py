@@ -282,7 +282,7 @@ def unread(conn=conn_for):
         "t.resolution AS note, coalesce(t.urgent, false) AS urgent, e.date_of_service AS signed_visit, s.encounter_id "
         "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN tasks t ON t.report_study_id = s.study_id LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
-        "WHERE (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
+        "WHERE coalesce(s.paper, 'report') IN ('report', 'other') AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
         "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
         "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY urgent DESC, s.created_at").fetchall()
     audit.read(conn, "patients", rows, "patient_id")
@@ -724,8 +724,8 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
             if i["status"] not in ("stored", "replaced"):
                 raise HTTPException(409, f"only a stored image can be removed (this one is {i['status']})")
             pid = conn.execute("SELECT patient_id FROM imaging_studies WHERE study_id = %s", (i["study_id"],)).fetchone()["patient_id"]
-            from . import machine_pictures      # late: it reads this module first
-            again = machine_pictures.back_to_waiting(conn, user["clinic"], user["sub"], i, pid) if i["sent_by"] else ""
+            from . import documents, machine_pictures      # late: they read this module first
+            again = machine_pictures.back_to_waiting(conn, user["clinic"], user["sub"], i, pid) if i["sent_by"] else documents.back_to_waiting(conn, user, i, body.reason) if i["status"] == "stored" else ""
             conn.execute("UPDATE imaging_instances SET status = %s, removed_reason = %s, removed_by = %s, "
                          "removed_at = now(), updated_at = now() WHERE instance_id = %s",
                          ("withdrawn" if signed else "deleted", body.reason, user["sub"], instance_id))

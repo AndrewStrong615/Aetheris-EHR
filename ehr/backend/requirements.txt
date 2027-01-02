@@ -16,4 +16,5 @@ pillow==13.0.0        # JPEG/PNG checks, PNG previews
 numpy==2.5.3        # pixel scaling for previews
 boto3==1.45.0       # IMAGING_STORAGE=s3 (any S3-compatible store)
 moto[s3]==5.2.7     # tests only: in-process S3 for the S3 backend test
+pypdfium2==5.15.2     # pages of a PDF that came in by fax, drawn and read (app/pdf_pages.py)
 pynetdicom==3.0.4    # tests only: the made-up eye machine and the program it talks to (ehr/bridge has its own requirements)

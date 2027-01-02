@@ -11,9 +11,9 @@ API_TS = Path(__file__).parents[2] / "web" / "lib" / "api.ts"
 
 
 def everything(env):  # noqa: F811
-    """One hash per table: whatever a request writes shows, the access log apart."""
+    """One hash per table: whatever a request writes shows, the access log apart, and the minute in which somebody was last active (written once a minute: a slow machine needs longer than that for all of them)."""
     tables = [t for t, in owner(env, "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'audit_logs'")]
-    return {t: owner(env, f'SELECT md5(coalesce(string_agg(x::text, chr(10) ORDER BY x::text), \'\')) FROM "{t}" x')[0][0] for t in tables}
+    return {t: owner(env, f'SELECT md5(coalesce(string_agg((to_jsonb(x) - \'last_activity_at\')::text, chr(10) ORDER BY x::text), \'\')) FROM "{t}" x')[0][0] for t in tables}
 
 
 def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path, monkeypatch):  # noqa: F811

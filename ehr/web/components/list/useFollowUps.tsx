@@ -16,7 +16,7 @@ const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelle
 export const TOLD = " It is later than the doctor asked, so the physicians were told.";
 const LABEL: Record<string, string> = { "no-show": "No-show", cancelled: "Cancelled", left: "Left without being seen" };
 
-export function useFollowUps(on: boolean): Source & { load: () => unknown } {
+export function useFollowUps(on: boolean): Source & { load: () => unknown; /** its booking form opens as soon as it is on the list */ book: (recall_id: string) => unknown } {
   const [rows, setRows] = useState<any[] | null>(null);
   const [past, setPast] = useState<any[]>([]);
   const [providers, setProviders] = useState<Doctor[]>([]);
@@ -49,6 +49,8 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
     const provider = r.provider_id ?? providers[0]?.user_id ?? "";
     setOpen({ id: r.recall_id, who: name(r), how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });
   };
+  const [wanted, setWanted] = useState("");
+  useEffect(() => { const r = wanted && !open && !busy && rows?.find((x) => x.recall_id === wanted); if (r) { setWanted(""); start(r, "book"); } }, [wanted, rows, open, busy]);      // eslint-disable-line react-hooks/exhaustive-deps
   const today = ymd(new Date());
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
   const missed = past.map((a): Item => ({
@@ -59,7 +61,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
   }));
   const due = (rows ?? []).map((r): Item => ({
     key: `recall ${r.recall_id}`, pid: r.patient_id, p: r, testid: "follow-up", group: "away", rank: 1, at: r.due_on, what: r.surgery_id ? `visit to book, ${r.reason}` : `return visit to book${r.reason ? `, ${r.reason}` : ""}`,
-    line: <><span className="what">Return visit: {r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {dateWords(r.due_on)}</span></span>
+    line: <><span className="what">{r.encounter_id || r.surgery_id || !/^Referr(ed|al)\b/.test(r.reason ?? "") ? "Return visit: " : "To book: "}{r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {dateWords(r.due_on)}</span></span>
       <span className="sub2">{r.phone ?? "no phone on file"}{r.last_status && ` · ${LAST[r.last_status] ?? r.last_status} ${when(r.last_starts_at)}`}
         {r.other_appointment_id && <> · already has {when(r.other_starts_at)} ({r.other_reason ?? "visit"}) <button className="mini" disabled={busy}
           onClick={() => act(`/recalls/${r.recall_id}/schedule`, { appointment_id: r.other_appointment_id }, `${name(r)}: that appointment now covers this follow-up.`)}>Use it for this</button>{late(r, ymd(new Date(r.other_starts_at))) && <span className="warn"> later than the doctor asked: the physicians will be told</span>}</>}</span></>,
@@ -76,7 +78,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
       <button type="button" className="mini" disabled={busy} onClick={() => setOpen(null)}>Back</button>
     </form>,
   }));
-  return { items: [...missed, ...due], load, busy: !!open || busy, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Say m={msg} />
+  return { items: [...missed, ...due], load, book: (id: string) => { setWanted(id); return load(); }, busy: !!open || busy, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Say m={msg} />
     <TryAgain what={rows ? "The follow-ups to book may be out of date." : "The follow-ups to book could not be loaded."} err={lost} again={() => load()} />
     <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} /></> };
 }

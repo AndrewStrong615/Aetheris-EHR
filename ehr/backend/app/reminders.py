@@ -270,8 +270,10 @@ def incoming(conn, phone: str, said: str) -> dict:
     off = lambda t: all(a["status"] == "cancelled" for a in of(t)) and bool(of(t))
     stands = lambda t: len(of(t)) == len(t["named"]) and when(of(t)) == t["words"] and all(a["status"] == "scheduled" and number(a["phone"]) == phone for a in of(t)) and not shut & set(t["named"])
     sure = lambda t: all(a["confirmed_at"] for a in of(t))
-    # the visits an answer may be about; a booking that was announced again counts with its newest text only
-    ahead = [t for i, t in enumerate(told) if t["starts_at"] > now and not any(set(t["named"]) & set(x["named"]) for x in told[:i])]
+    # the visits an answer may be about; a booking that was announced again counts with its newest text only. One that stood beside it and was moved since still counts: nobody has told them its new day yet
+    again = lambda i, t: [x for x in t["named"] if any(x in n["named"] for n in told[:i])]      # noqa: E731
+    left = lambda i, t: [x for x in t["named"] if x not in again(i, t) and not (x in booked and booked[x]["status"] == "cancelled")]      # noqa: E731
+    ahead = [t for i, t in enumerate(told) if t["starts_at"] > now and (not again(i, t) or left(i, t))]
     others = [x for x in ahead if x is not t and not off(x)]
     unread = conn.execute("SELECT 1 FROM patient_texts WHERE phone = %s AND state = 'open'", (phone,)).fetchone()
     if heard and last["sentence"] or kind == "thanks" and not unread and all(sure(x) for x in ahead):

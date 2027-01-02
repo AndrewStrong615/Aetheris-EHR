@@ -22,6 +22,7 @@ import { find, near } from "./demo_patients";
 import { askGeneral, consentData, liveCode, openForms, seedConsents, visitHere, type DemoConsents } from "./demo_consents";
 import { isOperation, KEYS, notNeeded, putRow, seedSurgery, surgData } from "./demo_surgery";
 import { fileOf, fieldFiles, seedScans, studyOf } from "./demo_scans";
+import { papers as demoPapers, seedPapers } from "./demo_papers";
 import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStock, shelf, type DemoStock } from "./demo_stock";
 import { remind, texts as textsOf } from "@/lib/demo_reminders";
 import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } from "@/lib/demo_booking";
@@ -31,7 +32,7 @@ import { brought, notCome, portalRoutes, seedPortal } from "@/lib/demo_portal";
 import { usualRows } from "@/lib/demo_usual";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -311,6 +312,7 @@ function empty(): Db {
 // the usual hours, closed on two holidays; entering others is not in the demo
 const hoursOf = (): Hours => { const y = new Date().getFullYear();
   return { hours: null, types: LENGTHS, closures: [y, y + 1].flatMap((k) => [[`${k}-01-01`, "New Year's Day"], [`${k}-12-25`, "Christmas Day"]]).map(([d, label]) => ({ closure_id: d, provider_id: null, from_day: d, to_day: d, label })) } as Hours; };
+const paperHelp = (db: Db) => ({ uid, now, today, ago: (m: number) => new Date(Date.now() - m * 60000).toISOString(), task: (pid: string, kind: string, title: string, r: string, detail: string | null) => void task(db, pid, null, kind, title, null, r, null, detail) });
 // a booking is cancelled, as the front desk does it: to be booked again, and its time is free
 function cancelled(db: Db, a: Row) {
   const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
@@ -327,8 +329,8 @@ function load(): Db {
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
   seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d), plan = seedPlan(d, uid, today(), (n) => addDays(-n).toISOString(), (n) => ymd(addDays(n))); seedStock(d, FOR_STOCK); const operated = seedSurgery(d, { uid, today: today(), day: (n) => ymd(addDays(n)), at: (n) => addDays(-n).toISOString(), doctor: USERS[0], technician: USERS[1] }); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
-  const booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d)), home = seedPortal(d, uid, now());
-  if (home || booked || told || walter || plan || operated || lenses || more) save(d);
+  const came = seedPapers(d, paperHelp(d)), booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d)), home = seedPortal(d, uid, now());
+  if (home || booked || came || told || walter || plan || operated || lenses || more) save(d);
   return d;
 }
 /** A short mark of some rows: another mark, other rows (FNV, twice 32 bits). */
@@ -692,6 +694,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const c = db.consents!.rows.find((r) => r.consent_id === p[1]) ?? fail("form not found", 404);
     return consent(p[2] ?? "one", { id: p[1], body }, c.patient_id, { encounter_id: c.encounter_id });
   }
+  if (p[0] === "documents") { need(role, "frontdesk", "admin"); const r = demoPapers(db, p, q, method, body, { ...paperHelp(db), fail: (why: string, status: number, detail?: any) => fail(why, status, detail) }); return method === "GET" ? r : done(r); }
   if (p[0] === "surgeries") {
     need(role, ...(["change", "off"].includes(p[2]) || p[1] === "open" ? ["frontdesk", "admin", "technician", "provider"] : ["provider"]));
     if (p[1] === "open") {   // every list of patients asks this, and the server's code takes seconds to start on a new page: the answer stands until one of the rows it is made from changes
@@ -1353,7 +1356,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // pictures (backend/app/imaging.py): made up, files beside the page (lib/demo_scans.ts). None can be added here; a read is checked and stored by the server's own code.
   if (path === "/imaging/unread") {
     need(role, "provider");
-    return (db.scans ?? []).filter((s) => !s.read_revision && ["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === s.encounter_id)?.status ?? "signed")).sort((a, b) => a.created_at.localeCompare(b.created_at))
+    return (db.scans ?? []).filter((s) => !s.read_revision && !["refill", "insurer", "records"].includes(s.paper) && ["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === s.encounter_id)?.status ?? "signed")).sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map((s) => ({ ...withName(db, s), read_outdated_at: null, note: null, urgent: false, signed_visit: db.encounters.find((e) => e.encounter_id === s.encounter_id)?.date_of_service ?? null }));
   }
   if (p[0] === "imaging") {

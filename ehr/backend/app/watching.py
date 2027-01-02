@@ -178,7 +178,8 @@ def of(conn, e, today: dt.date, say=_line) -> list[dict]:
     for s in audit.read(conn, "imaging_studies", conn.execute(
             "SELECT s.study_id, s.kind, s.description, s.interpretation, coalesce(s.study_local::date, s.study_at::date) AS on, coalesce(v.date_of_service, s.created_at::date) AS filed, "
             "EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') AS stored, "
-            "EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id) AS had, EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'uploading') AS coming FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id WHERE s.patient_id = %(p)s", p).fetchall(), "study_id"):
+            "EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id) AS had, EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'uploading') AS coming FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id WHERE s.patient_id = %(p)s "
+            "AND coalesce(s.paper, 'report') IN ('report', 'other')", p).fetchall(), "study_id"):
         # its pictures were taken off, or never arrived (one on its way today counts); a study that never had one may still speak of a test
         if s["had"] and not s["stored"] and not (s["coming"] and s["filed"] == today):
             continue
