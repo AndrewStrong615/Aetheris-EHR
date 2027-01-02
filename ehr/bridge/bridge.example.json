@@ -1,0 +1,12 @@
+{
+  "ehr": "http://127.0.0.1:8000",
+  "key_file": "machine.key",
+  "listen": "127.0.0.1",
+  "port": 11112,
+  "ae_title": "AETHERIS",
+  "machines": [
+    { "ae_title": "FAKE_OCT", "address": "127.0.0.1", "name": "OCT room 2" },
+    { "ae_title": "FAKE_CAMERA", "address": "127.0.0.1", "name": "Fundus camera", "makes": "fundus_photo" },
+    { "ae_title": "FAKE_FIELD", "address": "127.0.0.1", "name": "Visual field room" }
+  ]
+}

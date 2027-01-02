@@ -16,6 +16,7 @@ import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
 import { people } from "@/lib/patientList";
 import { tellLists } from "@/lib/useLists";
+import { ofWhom } from "@/lib/pictures";
 import { leaveWith } from "@/lib/assistant/handover";
 import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
@@ -133,6 +134,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
         one("unread", r === "provider", "/imaging/unread", keep("unread"));
         one("overlooked", r === "provider", "/tasks/overlooked", keep("overlooked"));
         one("approvals", (desk || r === "biller") && !DEMO, "/approvals", keep("approvals"));
+        one("arrivals", (r === "technician" || r === "provider") && !DEMO, "/arrivals", (x) => keep("arrivals")(x.waiting));
         one("claims", has("/claims"), "/claims/count", (x) => setClaims(x.attention));
       };
       load();
@@ -173,8 +175,8 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   const more = calls.filter((c) => c.first).length - 1;
   const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
   // one number beside "Patients": how many people need this role now, and red as soon as one of them must not wait
-  const mine = me === "frontdesk" ? [] : today.filter((e) => (tech ? waiting(e) : ready(e) || waitsFirst(e))), { calls: phoned = [], appts = [], ...rest } = lists;
-  const n = (h: string) => (h === "/claims" ? claims : h === "/patients" ? people(me === "admin" ? [] : mine, phoned, appts.filter((a) => a.status === "scheduled"), ...Object.values(rest)) : 0);
+  const mine = me === "frontdesk" ? [] : today.filter((e) => (tech ? waiting(e) : ready(e) || waitsFirst(e))), { calls: phoned = [], appts = [], arrivals = [], ...rest } = lists;
+  const n = (h: string) => (h === "/claims" ? claims : h === "/patients" ? people(me === "admin" ? [] : mine, phoned, appts.filter((a) => a.status === "scheduled"), arrivals.map((g) => ofWhom(g) ?? { task_id: g.id }), ...Object.values(rest)) : 0);
   const red = (href: string) => href === "/patients" && (!!urgent || calls.some((c) => c.first) || [lists.tasks, lists.overlooked, lists.unread].some((all) => (all ?? []).some((t) => t.urgent && !(t.due_on > new Date().toLocaleDateString("en-CA")))));
   const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at ?? (e === urgent ? e.created_at : null); return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
 

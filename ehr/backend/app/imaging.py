@@ -334,9 +334,146 @@ REPLACED_MEANWHILE = ("the original image was removed or replaced by someone els
                       "uploading, so this file was not stored (nothing changed); look at the study again")
 
 
+def _record(conn, user, study_id, info, eye, iid, confirmation=(None, ""), replaces=None, known=None, sent_by=None):
+    """Every check of one file against its study, patient and eye, then its row as 'uploading', all in the caller's transaction. known: (identity_check, detail) when the caller
+    has compared the patient already; sent_by: the machine it came from (machine_pictures.py), where user["sub"] may be empty. Returns where the file and its preview belong in the storage."""
+    from psycopg.types.json import Jsonb
+    meta = info["metadata"]
+    # the visit before the study, the order a cancellation takes them in: otherwise the two could deadlock
+    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM imaging_studies WHERE study_id = %s) "
+                 "FOR SHARE", (study_id,))
+    s = conn.execute(
+        "SELECT s.*, p.first_name, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
+        "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
+        "WHERE s.study_id = %s FOR UPDATE OF s", (study_id,)).fetchone()   # before any insert: the image triggers need this lock,
+    # and two uploads to one study that each inserted first would wait for each other
+    if not s:
+        raise HTTPException(404, "study not found")
+    if s["encounter_status"] == "cancelled":
+        raise HTTPException(409, "this study's visit was cancelled: file a new study under the patient")
+    if s["encounter_status"] in ("signed", "billed"):
+        raise HTTPException(409, "this study belongs to a signed visit: images cannot be added to it "
+                                 "(file a new study under the patient)")
+    if info["format"] != "dicom" and s["released"] and s["study_instance_uid"]:
+        raise HTTPException(409, "the scan of this study was removed, so nothing else is added to it: file a new study")
+    # The eye. A file that states its laterality decides it; the uploader may only fill in a file that does not.
+    file_eye = info["laterality"]
+    report = s["kind"] == "outside_report"
+    if info["format"] == "pdf" and not report:
+        raise HTTPException(409, "a PDF can only be filed as an outside report")
+    if report and eye is None:
+        eye = s["eye"]   # a letter is not a picture of an eye: it goes with the study's
+    if info["format"] != "dicom":
+        if eye is None:
+            raise HTTPException(422, "state which eye this photo shows (OD, OS, OU, unknown or NA)")
+        lat, source = eye, "uploader"
+    elif file_eye in ("OD", "OS", "OU"):
+        if eye is not None and eye != file_eye:
+            raise HTTPException(409, f"the file says {file_eye}, the upload said {eye}: nothing was stored")
+        lat, source = file_eye, "file"
+    else:
+        lat, source = (eye, "uploader") if eye else ("unknown", "none")
+    if s["eye"] in FITS and lat not in FITS[s["eye"]]:
+        raise HTTPException(409, f"this image is {lat} but the study is {s['eye']}: nothing was stored")
+    ident, ident_detail = "not_applicable", None
+    if info["format"] == "dicom":
+        mod = meta["Modality"]
+        if mod not in dicom.KIND_MODALITIES[s["kind"]]:
+            raise HTTPException(409, f"a {mod} file does not belong in a {s['kind'].replace('_', ' ')} study")
+        ident, ident_detail = known or dicom.identity(info["identity"], s["first_name"], s["last_name"], s["dob"])
+        if ident == "mismatch":
+            findings = {k: ident_detail[k] for k in ("conflict", "uncertain", "missing")}
+            token, reason = confirmation
+            if not token or not _confirmation_ok(token, user, s, info["sha256"], findings):
+                words = [dicom.FIELD_WORDS[f] for f in ident_detail["conflict"] + ident_detail["uncertain"]]
+                raise HTTPException(409, {
+                    "code": "identity_mismatch", "conflicts": ident_detail["conflict"],
+                    "uncertain": ident_detail["uncertain"], "missing": ident_detail["missing"],
+                    "confirmation": _confirmation_token(user, s, info["sha256"], findings),
+                    "message": ("The confirmation given does not apply to this file, study or finding. " if token
+                                else "") +
+                               f"The {' and '.join(words)} in this file do{'es' if len(words) == 1 else ''} not "
+                               "exactly match this chart. Nothing was stored. Check that the file is this "
+                               "patient's; store it only if you are sure, giving the reason (it will be marked as "
+                               "stored despite a mismatch)."})
+            ident = "mismatch_confirmed"
+            ident_detail["confirmation"] = {"by": user["sub"], "at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                            "reason": reason}
+        uid = meta["StudyInstanceUID"]
+        if s["study_instance_uid"] and s["study_instance_uid"] != uid:
+            raise HTTPException(409, "this file belongs to a different DICOM study than this one")
+        alone = not user["sub"]      # two sittings under one study number, because the machine was still set to the last patient: a person may tell them apart, the machine's pictures by themselves may not
+        # a study whose images, or whose scan's images, were all removed or withdrawn no longer holds its identifiers (released, migration 030)
+        if conn.execute("SELECT 1 FROM imaging_studies WHERE study_instance_uid = %s AND study_id <> %s AND NOT released "
+                        "AND (patient_id <> %s AND (%s OR sent_by IS NULL) OR %s AND sent_by IS NULL OR %s::text IS NULL)", (uid, study_id, s["patient_id"], alone, alone, sent_by)).fetchone():
+            raise HTTPException(409, "this file's DICOM study is already filed as another study (if that was a mistake, its "
+                                     "images have to be removed there first)")
+        if not s["study_instance_uid"]:
+            acc = meta.get("AccessionNumber")
+            if acc and (s["accession_number"] or conn.execute(
+                    "SELECT 1 FROM imaging_studies WHERE accession_number = %s AND NOT released", (acc,)).fetchone()):
+                acc = None   # keep the study's own (or the other study's) accession: never overwritten
+            when = meta.get("StudyDateTime")
+            try:
+                conn.execute(   # fill blanks only (the database refuses to change a known identifier)
+                    "UPDATE imaging_studies SET study_instance_uid = %s, accession_number = coalesce(accession_number, %s), "
+                    "study_local = coalesce(study_local, %s::timestamp), modality = coalesce(modality, %s), "
+                    "body_part = coalesce(body_part, %s), source_device = coalesce(source_device, %s), "
+                    "updated_at = now(), updated_by = %s WHERE study_id = %s",
+                    (uid, acc, when, mod, meta.get("BodyPartExamined"), meta.get("Device"), user["sub"] or None, study_id))
+            except psycopg.errors.UniqueViolation:   # filed elsewhere at the same moment
+                raise HTTPException(409, "this file's DICOM study was just filed as another study") from None
+        ser = conn.execute("SELECT x.series_id, x.study_id FROM imaging_series x JOIN imaging_studies o USING (study_id) WHERE x.series_instance_uid = %s AND "
+                           "(x.study_id = %s OR (NOT x.released AND (o.patient_id <> %s AND (%s OR o.sent_by IS NULL) OR %s AND o.sent_by IS NULL OR %s::text IS NULL))) ORDER BY x.study_id <> %s, x.released",
+                           (meta["SeriesInstanceUID"], study_id, s["patient_id"], alone, alone, sent_by, study_id)).fetchone()
+        if ser and ser["study_id"] != study_id:
+            raise HTTPException(409, "this file's DICOM series is already filed in another study")
+        if not ser:
+            ser = conn.execute(
+                "INSERT INTO imaging_series (clinic_id, study_id, series_instance_uid, modality, laterality, "
+                "series_number, description) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s) RETURNING series_id",
+                (study_id, meta["SeriesInstanceUID"], mod, dicom.LATERALITY.get(meta.get("Laterality") or "U"),
+                 meta.get("SeriesNumber"), meta.get("SeriesDescription"))).fetchone()
+        if conn.execute("SELECT 1 FROM imaging_instances WHERE sop_instance_uid = %s AND status IN "
+                        "('uploading', 'stored')", (meta["SOPInstanceUID"],)).fetchone():
+            raise HTTPException(409, "this DICOM image (SOP Instance UID) is already stored")
+    if conn.execute("SELECT 1 FROM imaging_instances WHERE study_id = %s AND sha256 = %s AND status IN "
+                    "('uploading', 'stored')", (study_id, info["sha256"])).fetchone():
+        raise HTTPException(409, "this exact file is already in this study")
+    if replaces and not conn.execute("SELECT 1 FROM imaging_instances WHERE instance_id = %s AND study_id = %s "
+                                     "AND status = 'stored'", (replaces, study_id)).fetchone():
+        raise HTTPException(409, "only a stored image of this same study can be replaced")
+    key = storage.key_for(user["clinic"], iid, "original")
+    pkey = storage.key_for(user["clinic"], iid, "preview") if info["preview"] else None
+    try:
+        conn.execute(
+            "INSERT INTO imaging_instances (instance_id, clinic_id, study_id, series_id, sop_instance_uid, "
+            "sop_class_uid, format, content_type, size_bytes, sha256, laterality, laterality_source, acquired_local, "
+            "identity_check, identity_detail, metadata, object_key, preview_key, preview_note, replaces_instance_id, "
+            "created_by, sent_by) VALUES (%s, current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+            "%s::timestamp, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (iid, study_id, ser["series_id"] if info["format"] == "dicom" else None, meta.get("SOPInstanceUID"),
+             meta.get("SOPClassUID"), info["format"], info["content_type"], info["size"], info["sha256"], lat,
+             source, meta.get("AcquisitionDateTime"), ident, Jsonb(ident_detail) if ident_detail else None, Jsonb(meta), key, pkey, info["preview_note"],
+             replaces, user["sub"] or None, sent_by))
+    except psycopg.errors.UniqueViolation as exc:
+        if exc.diag.constraint_name == "imaging_instances_one_successor":
+            raise HTTPException(409, "this image is already being replaced (or was replaced) by another upload: "
+                                     "nothing was stored") from None
+        if exc.diag.constraint_name in ("imaging_studies_uid", "imaging_studies_accession", "imaging_series_uid"):
+            raise HTTPException(409, "this study's images were removed and its scan has been filed as another study since: "
+                                     "nothing was stored (file a new study)") from None
+        raise HTTPException(409, "this image is already stored (same identifier or same file)") from None
+    if ident == "mismatch_confirmed":   # who confirmed, why, for which file and finding: in the audit history
+        audit.event(conn, "CREATE", "imaging_instances", iid, {
+            "identity_confirmed": True, "reason": ident_detail["confirmation"]["reason"], "sha256": info["sha256"],
+            "patient_id": str(s["patient_id"]), "findings": {k: ident_detail[k] for k in ("conflict", "uncertain",
+                                                                                          "missing")}})
+    return key, pkey
+
+
 def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
     """Validate, record as 'uploading' (committed), write to storage, then mark 'stored' (or 'failed')."""
-    from psycopg.types.json import Jsonb
     try:
         info = dicom.inspect(data, ctype)
     except dicom.Refused as exc:
@@ -345,138 +482,10 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
         store = storage.backend()
     except storage.StorageError as exc:
         raise HTTPException(503, f"image storage unavailable: {exc}") from None
-    meta = info["metadata"]
     iid = uuid.uuid4()
     with _db("record"), db.scoped(user["clinic"], user["sub"]) as conn:
         stale = sweep(conn)
-        # the visit before the study, the order a cancellation takes them in: otherwise the two could deadlock
-        conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM imaging_studies WHERE study_id = %s) "
-                     "FOR SHARE", (study_id,))
-        s = conn.execute(
-            "SELECT s.*, p.first_name, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
-            "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
-            "WHERE s.study_id = %s FOR UPDATE OF s", (study_id,)).fetchone()   # before any insert: the image triggers need this lock,
-        # and two uploads to one study that each inserted first would wait for each other
-        if not s:
-            raise HTTPException(404, "study not found")
-        if s["encounter_status"] == "cancelled":
-            raise HTTPException(409, "this study's visit was cancelled: file a new study under the patient")
-        if s["encounter_status"] in ("signed", "billed"):
-            raise HTTPException(409, "this study belongs to a signed visit: images cannot be added to it "
-                                     "(file a new study under the patient)")
-        if info["format"] != "dicom" and s["released"] and s["study_instance_uid"]:
-            raise HTTPException(409, "the scan of this study was removed, so nothing else is added to it: file a new study")
-        # The eye. A file that states its laterality decides it; the uploader may only fill in a file that does not.
-        file_eye = info["laterality"]
-        report = s["kind"] == "outside_report"
-        if info["format"] == "pdf" and not report:
-            raise HTTPException(409, "a PDF can only be filed as an outside report")
-        if report and eye is None:
-            eye = s["eye"]   # a letter is not a picture of an eye: it goes with the study's
-        if info["format"] != "dicom":
-            if eye is None:
-                raise HTTPException(422, "state which eye this photo shows (OD, OS, OU, unknown or NA)")
-            lat, source = eye, "uploader"
-        elif file_eye in ("OD", "OS", "OU"):
-            if eye is not None and eye != file_eye:
-                raise HTTPException(409, f"the file says {file_eye}, the upload said {eye}: nothing was stored")
-            lat, source = file_eye, "file"
-        else:
-            lat, source = (eye, "uploader") if eye else ("unknown", "none")
-        if s["eye"] in FITS and lat not in FITS[s["eye"]]:
-            raise HTTPException(409, f"this image is {lat} but the study is {s['eye']}: nothing was stored")
-        ident, ident_detail = "not_applicable", None
-        if info["format"] == "dicom":
-            mod = meta["Modality"]
-            if mod not in dicom.KIND_MODALITIES[s["kind"]]:
-                raise HTTPException(409, f"a {mod} file does not belong in a {s['kind'].replace('_', ' ')} study")
-            ident, ident_detail = dicom.identity(info["identity"], s["first_name"], s["last_name"], s["dob"])
-            if ident == "mismatch":
-                findings = {k: ident_detail[k] for k in ("conflict", "uncertain", "missing")}
-                token, reason = confirmation
-                if not token or not _confirmation_ok(token, user, s, info["sha256"], findings):
-                    words = [dicom.FIELD_WORDS[f] for f in ident_detail["conflict"] + ident_detail["uncertain"]]
-                    raise HTTPException(409, {
-                        "code": "identity_mismatch", "conflicts": ident_detail["conflict"],
-                        "uncertain": ident_detail["uncertain"], "missing": ident_detail["missing"],
-                        "confirmation": _confirmation_token(user, s, info["sha256"], findings),
-                        "message": ("The confirmation given does not apply to this file, study or finding. " if token
-                                    else "") +
-                                   f"The {' and '.join(words)} in this file do{'es' if len(words) == 1 else ''} not "
-                                   "exactly match this chart. Nothing was stored. Check that the file is this "
-                                   "patient's; store it only if you are sure, giving the reason (it will be marked as "
-                                   "stored despite a mismatch)."})
-                ident = "mismatch_confirmed"
-                ident_detail["confirmation"] = {"by": user["sub"], "at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                                                "reason": reason}
-            uid = meta["StudyInstanceUID"]
-            if s["study_instance_uid"] and s["study_instance_uid"] != uid:
-                raise HTTPException(409, "this file belongs to a different DICOM study than this one")
-            # a study whose images, or whose scan's images, were all removed or withdrawn no longer holds its identifiers (released, migration 030)
-            if conn.execute("SELECT 1 FROM imaging_studies WHERE study_instance_uid = %s AND study_id <> %s AND NOT released",
-                            (uid, study_id)).fetchone():
-                raise HTTPException(409, "this file's DICOM study is already filed as another study (if that was a mistake, its "
-                                         "images have to be removed there first)")
-            if not s["study_instance_uid"]:
-                acc = meta.get("AccessionNumber")
-                if acc and (s["accession_number"] or conn.execute(
-                        "SELECT 1 FROM imaging_studies WHERE accession_number = %s AND NOT released", (acc,)).fetchone()):
-                    acc = None   # keep the study's own (or the other study's) accession: never overwritten
-                when = meta.get("StudyDateTime")
-                try:
-                    conn.execute(   # fill blanks only (the database refuses to change a known identifier)
-                        "UPDATE imaging_studies SET study_instance_uid = %s, accession_number = coalesce(accession_number, %s), "
-                        "study_local = coalesce(study_local, %s::timestamp), modality = coalesce(modality, %s), "
-                        "body_part = coalesce(body_part, %s), source_device = coalesce(source_device, %s), "
-                        "updated_at = now(), updated_by = %s WHERE study_id = %s",
-                        (uid, acc, when, mod, meta.get("BodyPartExamined"), meta.get("Device"), user["sub"], study_id))
-                except psycopg.errors.UniqueViolation:   # filed elsewhere at the same moment
-                    raise HTTPException(409, "this file's DICOM study was just filed as another study") from None
-            ser = conn.execute("SELECT series_id, study_id FROM imaging_series WHERE series_instance_uid = %s AND "
-                               "(study_id = %s OR NOT released) ORDER BY released", (meta["SeriesInstanceUID"], study_id)).fetchone()
-            if ser and ser["study_id"] != study_id:
-                raise HTTPException(409, "this file's DICOM series is already filed in another study")
-            if not ser:
-                ser = conn.execute(
-                    "INSERT INTO imaging_series (clinic_id, study_id, series_instance_uid, modality, laterality, "
-                    "series_number, description) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s) RETURNING series_id",
-                    (study_id, meta["SeriesInstanceUID"], mod, dicom.LATERALITY.get(meta.get("Laterality") or "U"),
-                     meta.get("SeriesNumber"), meta.get("SeriesDescription"))).fetchone()
-            if conn.execute("SELECT 1 FROM imaging_instances WHERE sop_instance_uid = %s AND status IN "
-                            "('uploading', 'stored')", (meta["SOPInstanceUID"],)).fetchone():
-                raise HTTPException(409, "this DICOM image (SOP Instance UID) is already stored")
-        if conn.execute("SELECT 1 FROM imaging_instances WHERE study_id = %s AND sha256 = %s AND status IN "
-                        "('uploading', 'stored')", (study_id, info["sha256"])).fetchone():
-            raise HTTPException(409, "this exact file is already in this study")
-        if replaces and not conn.execute("SELECT 1 FROM imaging_instances WHERE instance_id = %s AND study_id = %s "
-                                         "AND status = 'stored'", (replaces, study_id)).fetchone():
-            raise HTTPException(409, "only a stored image of this same study can be replaced")
-        key = storage.key_for(user["clinic"], iid, "original")
-        pkey = storage.key_for(user["clinic"], iid, "preview") if info["preview"] else None
-        try:
-            conn.execute(
-                "INSERT INTO imaging_instances (instance_id, clinic_id, study_id, series_id, sop_instance_uid, "
-                "sop_class_uid, format, content_type, size_bytes, sha256, laterality, laterality_source, acquired_local, "
-                "identity_check, identity_detail, metadata, object_key, preview_key, preview_note, replaces_instance_id, "
-                "created_by) VALUES (%s, current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                "%s::timestamp, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (iid, study_id, ser["series_id"] if info["format"] == "dicom" else None, meta.get("SOPInstanceUID"),
-                 meta.get("SOPClassUID"), info["format"], info["content_type"], info["size"], info["sha256"], lat,
-                 source, meta.get("AcquisitionDateTime"), ident, Jsonb(ident_detail) if ident_detail else None, Jsonb(meta), key, pkey, info["preview_note"],
-                 replaces, user["sub"]))
-        except psycopg.errors.UniqueViolation as exc:
-            if exc.diag.constraint_name == "imaging_instances_one_successor":
-                raise HTTPException(409, "this image is already being replaced (or was replaced) by another upload: "
-                                         "nothing was stored") from None
-            if exc.diag.constraint_name in ("imaging_studies_uid", "imaging_studies_accession", "imaging_series_uid"):
-                raise HTTPException(409, "this study's images were removed and its scan has been filed as another study since: "
-                                         "nothing was stored (file a new study)") from None
-            raise HTTPException(409, "this image is already stored (same identifier or same file)") from None
-        if ident == "mismatch_confirmed":   # who confirmed, why, for which file and finding: in the audit history
-            audit.event(conn, "CREATE", "imaging_instances", iid, {
-                "identity_confirmed": True, "reason": ident_detail["confirmation"]["reason"], "sha256": info["sha256"],
-                "patient_id": str(s["patient_id"]), "findings": {k: ident_detail[k] for k in ("conflict", "uncertain",
-                                                                                              "missing")}})
+        key, pkey = _record(conn, user, study_id, info, eye, iid, confirmation, replaces)
     if stale:
         _cleanup_now(user["clinic"], user["sub"])
     try:   # the row is committed as 'uploading' first, so an interruption here leaves a visible, sweepable record
@@ -620,11 +629,14 @@ def links(instance_id: UUID, user=Depends(auth.require_role(*VIEW)), conn=conn_f
     the clinic (RLS) and the image's status on every use, and audits it."""
     i = conn.execute("SELECT instance_id, status, format, preview_key FROM imaging_instances WHERE instance_id = %s",
                      (instance_id,)).fetchone()
-    if not i:
+    waits = None if i or user["role"] not in UPLOAD else conn.execute(      # a picture of a machine that waits for a person (machine_pictures.py)
+        "SELECT arrival_id, 'stored' AS status, 'dicom' AS format, preview_key FROM imaging_arrivals WHERE arrival_id = %s AND status = 'held'", (instance_id,)).fetchone()
+    if not i and not waits:
         raise HTTPException(404, "image not found")
-    if i["status"] not in ("stored", "replaced"):
+    if i and i["status"] not in ("stored", "replaced"):
         raise HTTPException(409, f"image is not available ({i['status']})")
-    audit.read(conn, "imaging_instances", [i], "instance_id")
+    audit.read(conn, "imaging_instances" if i else "imaging_arrivals", [i or waits], "instance_id" if i else "arrival_id")
+    i = i or waits
     exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=config.IMAGING_LINK_SECONDS)
 
     def tok(part):
@@ -653,12 +665,16 @@ def content(token: str):
     with _db("content"), db.scoped(c["clinic"], c["sub"]) as conn:
         i = conn.execute("SELECT instance_id, object_key, preview_key, content_type, format FROM imaging_instances "
                          "WHERE instance_id = %s AND status IN ('stored', 'replaced')", (c["iid"],)).fetchone()
+        table = "imaging_instances"
+        if not i and c["role"] in UPLOAD:
+            table = "imaging_arrivals"
+            i = conn.execute("SELECT arrival_id AS instance_id, object_key, preview_key, 'application/dicom' AS content_type, 'dicom' AS format FROM imaging_arrivals WHERE arrival_id = %s AND status = 'held'", (c["iid"],)).fetchone()
         if not i:
             raise HTTPException(404, "image not available")
         key = i["preview_key"] if c["part"] == "preview" else i["object_key"]
         if key is None:
             raise HTTPException(404, "image not available")
-        audit.event(conn, "READ", "imaging_instances", i["instance_id"], {"part": c["part"], "via": "signed_link"})
+        audit.event(conn, "READ", table, i["instance_id"], {"part": c["part"], "via": "signed_link"})
     try:
         data = storage.backend().get(key)
     except storage.ObjectMissing:
@@ -701,12 +717,15 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
             signed = bool(visit) and visit["status"] in ("signed", "billed")
             if signed and user["role"] != "provider":
                 raise HTTPException(403, "this visit is signed: only a provider can withdraw its images")
-            i = conn.execute("SELECT status, study_id FROM imaging_instances WHERE instance_id = %s FOR NO KEY UPDATE",
+            i = conn.execute("SELECT instance_id, status, study_id, sent_by, object_key FROM imaging_instances WHERE instance_id = %s FOR NO KEY UPDATE",
                              (instance_id,)).fetchone()   # not FOR UPDATE: a replacement being uploaded refers to this row while it holds the study
             if not i:
                 raise HTTPException(404, "image not found")
             if i["status"] not in ("stored", "replaced"):
                 raise HTTPException(409, f"only a stored image can be removed (this one is {i['status']})")
+            pid = conn.execute("SELECT patient_id FROM imaging_studies WHERE study_id = %s", (i["study_id"],)).fetchone()["patient_id"]
+            from . import machine_pictures      # late: it reads this module first
+            again = machine_pictures.back_to_waiting(conn, user["clinic"], user["sub"], i, pid) if i["sent_by"] else ""
             conn.execute("UPDATE imaging_instances SET status = %s, removed_reason = %s, removed_by = %s, "
                          "removed_at = now(), updated_at = now() WHERE instance_id = %s",
                          ("withdrawn" if signed else "deleted", body.reason, user["sub"], instance_id))
@@ -715,7 +734,6 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
                          "' the report was removed from the chart, get it again: ', %s::text)) WHERE report_study_id = %s AND status = 'done' "
                          "AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = %s AND status = 'stored')",
                          (" ".join(body.reason.split()), i["study_id"], i["study_id"]))
-            pid = conn.execute("SELECT patient_id FROM imaging_studies WHERE study_id = %s", (i["study_id"],)).fetchone()["patient_id"]
             scan_orders.settle(conn, pid, user["sub"])   # an order that this scan had closed opens again too
             jobs = [r["cleanup_id"] for r in conn.execute(
                 "SELECT cleanup_id FROM imaging_object_cleanup WHERE instance_id = %s", (instance_id,)).fetchall()]
@@ -730,13 +748,13 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
     if signed:
         return {"instance_id": instance_id, "status": "withdrawn", "file_deletion": None,
                 "message": "Withdrawn: nobody can open this image any more. The file and your reason are kept with the signed visit. "
-                           "The signed note has not changed; if it relied on this image, add an amendment."}
+                           "The signed note has not changed; if it relied on this image, add an amendment." + again}
     done = _cleanup_now(user["clinic"], user["sub"], ids=jobs)
     state = _deletion([done.get(j, "pending") for j in jobs])
     return {"instance_id": instance_id, "status": "deleted", "file_deletion": state,
             "message": "Removed from the record. " + (
                 "The file was deleted from image storage." if state == "done" else
-                "Deleting the file from image storage did not succeed yet; it is queued and retried automatically.")}
+                "Deleting the file from image storage did not succeed yet; it is queued and retried automatically.") + again}
 
 
 # ---------- storage cleanup queue (admins) ----------

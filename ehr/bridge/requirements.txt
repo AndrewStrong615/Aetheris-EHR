@@ -1,0 +1,3 @@
+pydicom==3.0.2
+pynetdicom==3.0.4   # DICOM over the network: receiving pictures, answering the worklist
+numpy==2.5.3        # fake_machine.py only

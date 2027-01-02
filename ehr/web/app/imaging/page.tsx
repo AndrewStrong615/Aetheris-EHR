@@ -12,6 +12,9 @@ import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@
 import { TryAgain } from "@/components/TryAgain";
 
 // /imaging?visit=<encounter id>: every unread scan of one visit, each beside the last one, one button to save the reads.
+/** A machine, a person, or both: a machine sent it and a person said whose it is. */
+const filer = (x: any) => [x.sent_by, x.created_by_name].filter(Boolean).join(", filed by ") || "unknown";
+
 export default function Imaging() {
   const [visit, setVisit] = useState<string | null>(null);
   useEffect(() => setVisit(qs("visit") ?? ""), []);
@@ -81,7 +84,7 @@ function Viewer() {
     ["Visit", s.encounter_id ? <a href={link(`/visit?id=${s.encounter_id}`)}>{s.date_of_service} ({s.encounter_status})</a> : "none (filed under the patient)"],
     ["Accession", nr(s.accession_number)], ["Study Instance UID", nr(s.study_instance_uid)], ["Body part", nr(s.body_part)],
     ["Ordering provider", nr(s.ordering_provider)], ["Performing organization", nr(s.performing_organization)], ["Device", nr(s.source_device)],
-    ["Description", nr(s.description)], ["Filed by", `${s.created_by_name ?? "unknown"} · ${when(s.created_at)} (${s.provenance?.created_via ?? "unknown"})`],
+    ["Description", nr(s.description)], ["Filed by", `${filer(s)} · ${when(s.created_at)} (${s.provenance?.created_via ?? "unknown"})`],
     ["Read", s.read_status === "current" ? `${s.interpretation} (${s.reviewed_by_name ?? "provider"}, ${when(s.reviewed_at)})`
       : s.read_status === "outdated" ? <span key="r"><ReadPill s={s} /> {s.read_outdated_reason} ({when(s.read_outdated_at)}). The last read is in the history below and is not current.</span>
         : s.read_status === "resolved_no_images" ? <span key="r"><ReadPill s={s} /> {s.no_images_reason} ({s.reviewed_by_name ?? "provider"}, {when(s.reviewed_at)})</span>
@@ -101,7 +104,7 @@ function Viewer() {
       right={s.image_revision != null ? <span className="chipl">Image set {s.image_revision}</span> : undefined}>
       <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{KINDS[s.kind] ?? s.kind} · <EyeTag eye={s.eye} /></h1>
-          <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {s.created_by_name ?? "unknown"} {when(s.created_at)}</div></div>
+          <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {filer(s)} {when(s.created_at)}</div></div>
           <div className="r"><a className="btn" href={link(`/patient?id=${p.patient_id}`)}>Chart</a></div></div>
         <Msg m={msg} />{again}
         {!s.storage.production_ready && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
@@ -113,7 +116,7 @@ function Viewer() {
             {i.format === "dicom" && <details><summary className="muted">File metadata</summary>
               <table><tbody>{Object.entries(i.metadata).filter(([k]) => k !== "missing").map(([k, v]) => <tr key={k}><td className="muted">{k}</td><td>{v === null ? <span className="muted">not in the file</span> : String(v)}</td></tr>)}</tbody></table>
               {i.metadata.missing?.length > 0 && <p className="warn">Not in the file: {i.metadata.missing.join(", ")}</p>}</details>}
-            <div className="src">Uploaded by {i.created_by_name} · {when(i.created_at)} · {(i.size_bytes / 1024).toFixed(0)} KB · sha256 {i.sha256.slice(0, 12)}...</div>
+            <div className="src">{i.sent_by ? "Sent" : "Uploaded"} by {filer(i)} · {when(i.created_at)} · {(i.size_bytes / 1024).toFixed(0)} KB · sha256 {i.sha256.slice(0, 12)}...</div>
           </div>))}</div>
       </div>
       <aside className="chartside">

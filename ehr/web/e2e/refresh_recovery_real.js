@@ -256,7 +256,8 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
       check(r.status === 401 && reason(sid) === 'refresh_reuse' && audits(sid, 'refresh_reuse') === 1,
         `${label}: refused (401) and the session ended as refresh_reuse`);
       await breakToken(p);
-      await p.reload();
+      // one of the page's own list requests may be answered first: then it is on its way to the sign-in page already and the browser drops this reload. Where it ends is checked either way.
+      await p.reload().catch((e) => { if (!/ERR_ABORTED|Not attached to an active page/.test(e.message)) throw e; });
       await expectEnded(p, `${label}: the open tab`);
       await c.close();
     }

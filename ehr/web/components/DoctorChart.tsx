@@ -14,6 +14,7 @@ import { EXAM } from "@/lib/encounter/model";
 import { notPrinted, rxLine } from "./encounter/Glasses";
 import { EyeB, Measurements } from "./encounter/Header";
 import { ImagingPanel, KINDS } from "./Imaging";
+import { HeldPictures } from "./Arrivals";
 import { LanguageChip } from "./Language";
 import { DoneAt, TreatmentHistory, TreatmentsBox } from "./Treatments";
 import { EYE } from "./Shell";
@@ -86,6 +87,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       {top}
       {p.calls && !DEMO && <DoctorCalls patient={id} answered={load} again={again} />}
       {(p.next_time ?? []).length > 0 && <NextTime rows={p.next_time} visit={null} today={today} provider change={load} reload={load} />}
+      {!DEMO && <HeldPictures to={{ patient_id: id, first_name: p.first_name, last_name: p.last_name, dob: p.dob }} fresh={load} />}
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>
       {now ? <section aria-label="Measurements" data-testid="measurements">
         <Measurements chart edit={{ pid: id, done: load }} enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given, pressure: p.pressure } }} />
@@ -109,7 +111,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         {rows.length === 0 && <p className="muted">Nothing yet.</p>}
         {rows.map((r) => <div key={r.key} className="visit">{r.href ? <a href={r.href} aria-label={r.say}>{dateWords(r.at)}</a> : <span>{dateWords(r.at)}</span>}<div>{r.body}</div></div>)}</section>
     </div></div>
-    <details className="fold" data-testid="fold-images"><summary>Images: show, compare, add or remove</summary><ImagingPanel pid={id} changed={load} canUpload canRemove /></details>
+    <details className="fold" data-testid="fold-images"><summary>Images: show, compare, add or remove</summary><ImagingPanel pid={id} changed={load} canUpload canRemove heldElsewhere /></details>
     {children}</>
   );
 }

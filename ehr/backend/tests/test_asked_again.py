@@ -72,7 +72,8 @@ def test_a_read_asked_again_is_one_look_at_the_chart(env):  # noqa: F811
     c, pid = env["client"], patient(env, "Ada")
     desk = heads(env, "frontdesk")[0]
     look = lambda number=None, **h: c.get(f"/patients/{pid}", headers={**desk, **({audit.READ_HEADER: number} if number else {}), **h})      # noqa: E731
-    opened = lambda: report(env, pid)["frontdesk"]["opened"]      # noqa: E731
+    # the report has a line per day, and the looks are moved back up to ten minutes: just after midnight they are yesterday's
+    opened = lambda: sum(x["opened"] for x in c.get(f"/patients/{pid}/access?days=90", headers=heads(env, "admin")[0]).json() if x["role"] == "frontdesk")      # noqa: E731
     logged = lambda: owner(env, "SELECT count(*) FROM audit_logs WHERE action = 'READ' AND record_id = %s", (pid,))[0][0]      # noqa: E731
     was, n = opened(), logged()
     assert look(NUMBER).status_code == 200

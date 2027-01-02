@@ -9,6 +9,7 @@ import { useReturn } from "@/lib/useReturn";
 import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
 import { TryAgain } from "@/components/TryAgain";
+import { HeldPictures } from "@/components/Arrivals";
 
 export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field", outside_report: "Outside report" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
@@ -42,7 +43,7 @@ async function openPdf(iid: string) {
   catch (x) { w?.close(); alert(errText(x)); }
 }
 
-const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date" };
+const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date", patient_number: "patient number" };
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
 // lean: the picture and its warnings, without the file facts (they are in the viewer). onShown: the picture itself is on the screen.
@@ -69,6 +70,7 @@ export function ImageTile({ i, urls, get, big, lean, facing, onShown }: { i: any
         {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
         {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
+        {i.identity_check === "by_number" && <span className="chip" title="The file has the number of this chart (the patient was picked from the machine's list), but not both name and birth date">matched by patient number</span>}
         {!facing && i.metadata?.VisualField && <div className="sm" data-testid="field-numbers">{i.metadata.VisualField}</div>}
         {lean && i.preview_note && l?.view_url && <span className="chip warn">{i.preview_note}</span>}
         {!lean && <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>}
@@ -77,7 +79,7 @@ export function ImageTile({ i, urls, get, big, lean, facing, onShown }: { i: any
     </figure>);
 }
 
-export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, changed, onForm, visitDay }: { pid: string; encounterId?: string; visitDay?: string; changed?: () => void; onForm?: (open: boolean) => void; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
+export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, changed, onForm, visitDay, heldElsewhere }: { /** the page itself shows the line about pictures that wait */ heldElsewhere?: boolean; pid: string; encounterId?: string; visitDay?: string; changed?: () => void; onForm?: (open: boolean) => void; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
   const [d, setD] = useState<any>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [pick, setPick] = useState<string[]>([]);
@@ -121,6 +123,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       </div>
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />{again}
+      <HeldPictures to={d.patient} studies={d.studies} fresh={load} quiet={heldElsewhere} />
       {unread > 0 && <p className="callout"><a className="btn" href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
       {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm} look={load}
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
