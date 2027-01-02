@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, checkin_answers, coding, config, consent_forms, contact_lenses, db, dicom, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, tablet, told_meds, told_meds_routes
+from . import audit, auth, checkin_answers, coding, config, consent_forms, contact_lenses, db, dicom, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, surgery_routes, tablet, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -140,6 +140,7 @@ def gather(conn, pid, since: dt.date | None) -> dict:
             "consents": audit.read(conn, "consents", conn.execute("SELECT consent_id, title, eye, sheet, statement, example, doctor, signed_at, signed_how, signer, relation, interpreter, ink, patient_name, ended_at, ended_kind, patient_name <> ALL(SELECT first_name || ' ' || last_name FROM patients WHERE patient_id = %(p)s UNION SELECT first_name || ' ' || last_name FROM former_identities WHERE patient_id = %(p)s) AS others_name FROM consents WHERE patient_id = %(p)s AND signed_at IS NOT NULL "
                                                                   "AND ended_kind IS DISTINCT FROM 'mistake' AND (%(s)s::date IS NULL OR signed_at::date >= %(s)s OR ended_at::date >= %(s)s) ORDER BY signed_at DESC, consent_id", {"p": pid, "s": since}).fetchall(), "consent_id"),
             "lens_plans": lens_plan.told(conn, pid),
+            "surgeries": surgery_routes.told(conn, pid),
             "lens_checks": audit.read(conn, "lens_checks", conn.execute("SELECT c.*, u.full_name AS by FROM lens_checks c JOIN users u ON u.user_id = c.checked_by WHERE c.patient_id = %s ORDER BY c.checked_at DESC", (pid,)).fetchall(), "check_id"),
             "treatments": [t for t in given if not t["removed_at"] and (ours(t) or any(map(new, (t["done_on"], of_day(t["recorded_at"]), of_day(t["filled_at"] or t["recorded_at"])))))], "taken_off": [t for t in given if t["removed_at"] and t["encounter_id"]],
             "prescriptions": [x for x in scripts if ours(x)],
@@ -434,6 +435,7 @@ def write(d: dict, paper: bool, keep):
         _section("History", _lines(f"{label}: {text}" for label, text in checkin_answers.lines(d["history"][0]["said"])) + f"<p class='by'>Written down on {e(day(of_day(d['history'][0]['recorded_at'])))}</p>" if d["history"] else ""),
         _section("Measurements", _table(("Visit", *(f"{label}, {side}" for k, label in PAIRS[:3] for side in ("right", "left"))), rows) if (rows := _numbers(d)) else "",
                  "<h3>Target pressure</h3>" + _lines(f"{day(of_day(t['set_at']))}, {EYES[t['eye']]}: " + (f"{t['mmhg']} mmHg" if t["mmhg"] is not None else "no target any more") + f", set by {t['by']}" for t in d["targets"]) if d["targets"] else ""),
+        _section("Operations", "".join(f"<h3>{e(s['what'])}, {e(day(s['on'] if s['done'] else s['written']))}</h3>" + _lines(f"{k}: {v}" for k, v in s["lines"]) + (f"<p class='by'>Signed by {e(s['by'])}</p>" if s["done"] else "") for s in d["surgeries"])),
         _section("Lens planned for cataract surgery", _lines(f"{day(of_day(p['set_at']))}, {EYES[p['eye']]}: {p['words']}{'' if p['newest'] else ' (an earlier plan, not any more)'}, set by {p['by']}" for p in d["lens_plans"]) if d["lens_plans"] else "",
                  "<h3>Lens boxes compared with the plan</h3>" + _lines(f"{day(of_day(c['checked_at']))}, {EYES[c['eye']]}: {lens_plan.label(c)}, {'the same as the plan' if c['result'] == 'same' else ' '.join(c['why'])} ({c['by']})" for c in d["lens_checks"]) if d["lens_checks"] else ""),
         _section("Signed forms", "".join(_consent(x) for x in d["consents"])),

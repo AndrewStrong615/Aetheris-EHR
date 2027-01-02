@@ -175,6 +175,14 @@ POLICY = {
     ("POST", "/approvals/{auth_id}/not-needed"): {"frontdesk", "biller", "admin"},
     ("POST", "/approvals/{auth_id}/remove"): ALL,
     ("GET", "/patients/{patient_id}/lens-plan"): {"provider", "technician"},
+    ("GET", "/patients/{patient_id}/surgeries"): {"provider", "technician", "frontdesk", "biller", "admin"},
+    ("GET", "/surgeries/open"): {"provider", "technician", "frontdesk", "admin"},
+    ("GET", "/surgeries/my-text/{kind}"): {"provider"},
+    ("POST", "/patients/{patient_id}/surgeries"): {"provider"},
+    ("POST", "/surgeries/{surgery_id}/change"): {"provider", "technician", "frontdesk", "admin"},
+    ("POST", "/surgeries/{surgery_id}/off"): {"provider", "technician", "frontdesk", "admin"},
+    ("POST", "/surgeries/{surgery_id}/note"): {"provider"},
+    ("POST", "/surgeries/{surgery_id}/take-back"): {"provider"},
     ("POST", "/patients/{patient_id}/lens-plan"): {"provider"},
     ("POST", "/patients/{patient_id}/lens-check"): {"provider", "technician"},
     ("POST", "/encounters/{encounter_id}/prescriptions"): {"provider"},
@@ -270,7 +278,7 @@ def routes():
 def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
-                          ("patient_id", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
+                          ("patient_id", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
                            "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id")})
 
 
@@ -358,7 +366,9 @@ def other(env, heads):
                                  (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
-    return {"form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
+    surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
+    return {"surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -473,6 +483,11 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/draws/{draw_id}/end"): {"how": "back"},
         ("POST", "/treatments/{treatment_id}/box"): {"lot_id": other["lot_id"]},
         ("POST", "/approvals/{auth_id}/remove"): {"reason": "entered in error"},
+        ("POST", "/patients/{patient_id}/surgeries"): {"kind": "cataract", "eye": "OS"},
+        ("POST", "/surgeries/{surgery_id}/change"): {"rev": 1, "place": "Here"},
+        ("POST", "/surgeries/{surgery_id}/off"): {"rev": 1, "reason": "not wanted"},
+        ("POST", "/surgeries/{surgery_id}/note"): {"rev": 1, "day": "2026-01-01", "diagnosis": "Cataract", "anesthesia": "topical", "no_implant": True, "description": "What was done, in enough words.", "no_complications": True},
+        ("POST", "/surgeries/{surgery_id}/take-back"): {"rev": 1, "reason": "wrong eye"},
         ("POST", "/patients/{patient_id}/lens-plan"): {"eye": "OD", "was": None, "charts": "", "model": "SN60WF", "power": 21.5, "target": -0.25},
         ("POST", "/patients/{patient_id}/lens-check"): {"birthday": "1950-01-01", "eye": "OD", "model": "SN60WF", "power": 21.5},
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "contacts", "od": {"sph": 0, "bc": 8.6, "dia": 14.2}, "os": {"sph": 0, "bc": 8.6, "dia": 14.2}},
@@ -534,7 +549,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
                 assert not any(n in r.text for n in names), (method, path, role)
     assert tried > 60
     # list endpoints never show them either
-    for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
+    for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"), ("frontdesk", "/surgeries/open"),
                        ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/approvals"),
                        ("biller", "/stock"), ("biller", "/stock/given"), ("technician", "/stock/open")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])

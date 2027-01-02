@@ -22,11 +22,11 @@ export const CheckedLine = ({ c }: { c: LensCheck | null }) => c && <span classN
   {c.result === "same" ? "Lens box compared: the same" + (c.why.length ? ". " + c.why.join(" ") : "") : c.result === "backup" ? "Lens box compared: the BACKUP lens" : "Lens box compared: NOT this plan"} ({when(c.checked_at)}{c.by && `, ${c.by}`})</span>;
 
 /** One line on the chart (`offer`: also for a patient with a cataract and no plan yet) and on the visit. Nothing for everybody else. */
-export function LensLine({ pid, offer }: { pid: string; offer?: boolean }) {
+export function LensLine({ pid, offer, skip = [] }: { pid: string; offer?: boolean; /** eyes whose operation stands above and says the lens itself (Surgery.tsx) */ skip?: LensEye[] }) {
   const [d, setD] = useState<Lenses | null>(null), [lost, setLost] = useState("");
   const load = () => api(`/patients/${pid}/lens-plan`).then((x) => { setD(x); setLost(""); }, (x) => setLost(errText(x)));
   useEffect(() => { void load(); }, [pid]);
-  const some = (["OD", "OS"] as const).filter((e) => d && d.eyes[e].state !== "none");
+  const some = (["OD", "OS"] as const).filter((e) => d && d.eyes[e].state !== "none" && !skip.includes(e));
   if (!d || (!some.length && !(offer && d.offer))) return <TryAgain what="The cataract lens plan could not be loaded." err={lost} again={load} />;
   return <section className="line" data-testid="lens-line"><h3>Cataract lens plan</h3>
     {some.map((e) => <div key={e} className="item"><Eye eye={e} />{" "}

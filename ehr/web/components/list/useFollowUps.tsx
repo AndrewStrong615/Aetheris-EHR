@@ -58,7 +58,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
     menu: a.note_started ? undefined : (a.status === "scheduled" ? ["no-show", "cancelled"] : ["left"]).map((s) => ({ label: LABEL[s], off: busy, run: () => act(`/appointments/${a.appointment_id}/status`, { status: s }, `${name(a)}: now in the follow-ups to book.`) })),
   }));
   const due = (rows ?? []).map((r): Item => ({
-    key: `recall ${r.recall_id}`, pid: r.patient_id, p: r, testid: "follow-up", group: "away", rank: 1, at: r.due_on, what: `return visit to book${r.reason ? `, ${r.reason}` : ""}`,
+    key: `recall ${r.recall_id}`, pid: r.patient_id, p: r, testid: "follow-up", group: "away", rank: 1, at: r.due_on, what: r.surgery_id ? `visit to book, ${r.reason}` : `return visit to book${r.reason ? `, ${r.reason}` : ""}`,
     line: <><span className="what">Return visit: {r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {dateWords(r.due_on)}</span></span>
       <span className="sub2">{r.phone ?? "no phone on file"}{r.last_status && ` · ${LAST[r.last_status] ?? r.last_status} ${when(r.last_starts_at)}`}
         {r.other_appointment_id && <> · already has {when(r.other_starts_at)} ({r.other_reason ?? "visit"}) <button className="mini" disabled={busy}

@@ -101,9 +101,11 @@ class RemoveTreatment(BaseModel):
 @app.post("/treatments/{treatment_id}/remove")
 def remove_treatment(treatment_id: UUID, body: RemoveTreatment, background: BackgroundTasks, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
     """Recorded by mistake. The row stays on file with who and why. One a physician signed is a physician's to take off."""
-    t = conn.execute("SELECT source FROM treatments WHERE treatment_id = %s AND removed_at IS NULL FOR UPDATE", (treatment_id,)).fetchone()
+    t = conn.execute("SELECT source, surgery_id FROM treatments WHERE treatment_id = %s AND removed_at IS NULL FOR UPDATE", (treatment_id,)).fetchone()
     if not t:
         raise HTTPException(409, "treatment not found or already taken off")
+    if t["surgery_id"]:
+        raise HTTPException(409, "This stands here because an operative note says so. The surgeon takes that note back on the page Surgery, and it goes with it.")
     if t["source"] == "signed visit" and user["role"] != "provider":
         raise HTTPException(403, "this treatment is part of a signed note: only a physician can take it off")
     t = conn.execute("UPDATE treatments SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE treatment_id = %s RETURNING *",

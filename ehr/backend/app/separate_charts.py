@@ -13,7 +13,7 @@ import psycopg
 from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from . import auth, checkin_answers, claims, db, deid, insured, lens_plan, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, told as told_mod, told_meds
+from . import auth, checkin_answers, claims, db, deid, insured, lens_plan, letters, med_list, next_time, paper_words, problem_list, said_risks, same_again, scan_orders, second_claims, summary, surgery, told as told_mod, told_meds
 from .join_charts import BUSY, DESK, DESK_ONLY, GROUPS, MIXED, MIXED_DESK, _checked_again, _day, _hold, _locked, _on, _unsent, leads_on
 from .main import _latest_draft, _reminders_met, _send_rx, _task, app, chart_lists, conn_for, order_due
 from .textcheck import required_text
@@ -192,6 +192,11 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         clinical.append(f"Cataract lens plan {p['eye']}: {lens_plan.label(p) if p['model'] else 'taken away'}, set on {_on(conn, p['set_at'])}: stands on {{kept}}. Ask the surgeon whose it is. No lens plan of either chart counts until the surgeon makes it again.")
     for c in since("lens_checks", "check_id"):
         clinical.append(f"A lens box ({c['model']}, {c['eye']}) was compared with the plan on {_on(conn, c['checked_at'])}: stands on {{kept}}.")
+    for s in since("surgeries", "surgery_id", "encounter_id IS NULL AND status <> 'off'"):
+        clinical.append(f"Operation {surgery.called(s)} ({'operative note signed' if s['status'] == 'done' else 'planned'}), entered on {_on(conn, s['created_at'])}: stands on {{kept}}. Ask the surgeon whose it is.")
+    # its note, its visits afterwards, its treatment and its tasks have gone with it (migration 077)
+    for x in conn.execute("SELECT * FROM surgeries WHERE patient_id = %s AND (changed_at > %s OR created_at > %s) AND status <> 'off' ORDER BY created_at, eye", (other, at, at)).fetchall():
+        clinical.append(f"Operation {surgery.called(x)} ({'operative note signed' if x['status'] == 'done' else 'planned'}): stands on {{other}}, with everything written about it.")
     for x in since("patient_histories", "history_id", "encounter_id IS NULL"):
         clinical.append(f"History written on {_on(conn, x['recorded_at'])} ({'; '.join(': '.join(y) for y in checkin_answers.lines(x['said'])) or 'nothing in it'}): stands on {{kept}}. Ask both patients.")
     for x in since("patient_calls", "call_id"):

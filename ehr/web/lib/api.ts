@@ -119,12 +119,15 @@ export function refreshSession(): Promise<boolean | null> {
 }
 
 // Nobody is signed in any more: the chart leaves the screen at once, whatever is unsaved, and the sign-in page says so when something was.
+let leftAt = 0;
 export function sessionEnded(): Promise<never> {
   for (const k of ["token", "aetheris.talk", "aetheris.live", "aetheris.handover"]) sessionStorage.removeItem(k);      // what was said to the assistant names patients
   const lost = wouldLose() ? "&lost=1" : "";
   document.documentElement.dataset.covered = "Your session ended.";
   leaveAnyway();
-  go("/?ended=1" + lost);
+  // Every request under way ends like this, one after the other. Each new call would cancel the journey that has begun, so only the first one goes (again after 3 s, if the page still stands here).
+  // Put back by the Back button, it has to leave anew.
+  if (Date.now() - leftAt > 3000) { leftAt = Date.now(); addEventListener("pageshow", () => { leftAt = 0; }, { once: true }); go("/?ended=1" + lost); }
   return new Promise(() => {});   // leaving the page
 }
 

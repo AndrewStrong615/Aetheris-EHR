@@ -22,6 +22,8 @@ def _rows(conn, pid) -> dict:
                          "AND coalesce(f.lens_od, f.lens_os) IS NOT NULL ORDER BY e.date_of_service DESC, e.created_at DESC LIMIT 5", (pid,)).fetchall()
     audit.read(conn, "clinical_findings", exams, "encounter_id")
     orders = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, eye FROM tasks WHERE patient_id = %s AND status = 'open' AND kind IN ('order', 'referral') ORDER BY created_at DESC", (pid,)).fetchall(), "task_id")
+    # one planned by hand has no order
+    orders += [{"task_id": None, "title": s["name"], "eye": s["eye"]} for s in audit.read(conn, "surgeries", conn.execute("SELECT surgery_id, name, eye FROM surgeries WHERE patient_id = %s AND status = 'planned' AND task_id IS NULL ORDER BY created_at DESC", (pid,)).fetchall(), "surgery_id")]
     return {"treatments": treatments.history(conn, pid), "orders": [o for o in orders if each_eye.SURGERY.search(o["title"])],
             "lens": {eye: next(({"words": x[k], "on": x["on"]} for x in exams if x[k]), None) for eye, k in (("OD", "lens_od"), ("OS", "lens_os"))},
             "charts": lens_plan.charts(conn, pid)}

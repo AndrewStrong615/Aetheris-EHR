@@ -5,7 +5,7 @@ import type { Code, Note } from "./model";
 
 export type Detail = { code: string; eye: string; drug: string | null; lot: string | null };
 export type Done = Detail & { name: string };
-export type Given = { treatment_id: string; encounter_id: string | null; code: string | null; name: string; eye: string; drug: string | null; lot: string | null; done_on: string; note: string | null;
+export type Given = { surgery_id?: string | null; treatment_id: string; encounter_id: string | null; code: string | null; name: string; eye: string; drug: string | null; lot: string | null; done_on: string; note: string | null;
   source: string; recorded_by_name?: string; filled_at?: string | null; removed_at?: string | null; removed_by_name?: string; removed_reason?: string | null; va?: string | null; iop?: number | null };
 
 const SURGERY = /^(6[5-8]\d{3}|0253T|0449T|0465T|0671T)$/, SIDES: Record<string, string[]> = { RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"], E1: ["OS"], E2: ["OS"], E3: ["OD"], E4: ["OD"] };

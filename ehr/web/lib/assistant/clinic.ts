@@ -9,6 +9,7 @@ import { closedDay, GONE, notFilled, places, plusDays, taken, visitMinutes, type
 import { byPatient } from "../late.ts";
 import { callRow, lateRows, leftAnswer, leftAsk, scanRows, taskRow, type LeftAsk, type Rules } from "./leftToday.ts";
 import { readyAnswer, readyAsk, type Part, type Ready } from "./ready.ts";
+import type { OpenSurgeries } from "../surgery.ts";
 import { clock, dateWords, span } from "../time.ts";
 import { nextUrgent, say, waitsFirst } from "../urgent.ts";
 
@@ -223,8 +224,8 @@ export async function askClinic(ask: ClinicAsk, get: Get, where: Where): Promise
 
   if (kind === "left") {
     const some = <T,>(want: boolean, path: string): Promise<T[]> => (want ? get(path) : Promise.resolve([])), all = !ask.only;
-    const [visits, unsigned, calls, unread, tasks, late, booked] = await Promise.all([some<any>(all, "/encounters"), some<any>(all, "/encounters/unsigned"), some<any>(ask.only !== "results" && !where.demo, "/calls?brief=true"), some<any>(ask.only !== "messages", "/imaging/unread"), get("/tasks") as Promise<any[]>, some<any>(all, "/tasks/overlooked"), some<any>(all, "/appointments")]);
-    const a = leftAnswer({ visits, unsigned, calls, unread, tasks, late, coming: waited(booked, visits) }, { ...rules, me, here: where.here, demo: where.demo }, ask.only); return out(a.line, a.rows, a.notes, { to: ["Open the patient list", "/patients"] });
+    const [visits, unsigned, calls, unread, tasks, late, booked, surgeries] = await Promise.all([some<any>(all, "/encounters"), some<any>(all, "/encounters/unsigned"), some<any>(ask.only !== "results" && !where.demo, "/calls?brief=true"), some<any>(ask.only !== "messages", "/imaging/unread"), get("/tasks") as Promise<any[]>, some<any>(all, "/tasks/overlooked"), some<any>(all, "/appointments"), (all ? get("/surgeries/open") : Promise.resolve({ today, rows: [] })) as Promise<OpenSurgeries>]);
+    const a = leftAnswer({ surgeries, visits, unsigned, calls, unread, tasks, late, coming: waited(booked, visits) }, { ...rules, me, here: where.here, demo: where.demo }, ask.only); return out(a.line, a.rows, a.notes, { to: ["Open the patient list", "/patients"] });
   }
   if (kind === "next" || kind === "waiting") {
     const { all, here } = await encounters(), rows = all.filter(open), ready = rows.filter((e) => e.intake_done_at), intake = rows.filter((e) => !e.intake_done_at), at = (e: any) => e.intake_done_at ?? e.created_at;
