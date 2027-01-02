@@ -11,10 +11,12 @@ import { saidNone } from "@/components/ChartLists";
 import { byEye, what } from "@/lib/encounter/treatments";
 import { otherKind, trends, under } from "@/lib/encounter/trend";
 import { UrgentLine } from "@/components/UrgentLine";
+import { EyeB } from "./EyeB";
+import { GlanceWord } from "./Glance";
 import { above, PressureGoal, TargetWords, type Pressure } from "./PressureGoal";
 import { Trend } from "./Trend";
 
-export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
+export { EyeB };
 const missing = (x: unknown) => x == null || x === "";
 const many = (l?: any[]) => (l?.length ?? 0) > 5 ? "many" : undefined;   // a long list: one per line, so none is read past
 const NR = <span className="missing">not recorded</span>;
@@ -55,7 +57,7 @@ export function Header({ enc, open, secs, provider, refresh, menu }: { enc: any;
         <dt>Medications</dt><dd className={many(ctx.medications)}>{(ctx.medications ?? []).length ? ctx.medications.map((x: any) => <span key={x.med_id} title={x.source}>{x.name}{eyeOf(x, x.name)}{x.sig ? ` ${x.sig}` : ""}<UseWords m={x} /></span>)
           : <i>{noMeds ? `none: patient asked ${dateWords(noMeds.asked_on)}` : "none recorded"}</i>}</dd>
       </dl>
-      <Measurements enc={enc} edit={open && provider ? { pid: enc.patient_id, done: refresh } : undefined} />
+      <Measurements enc={enc} edit={open && provider ? { pid: enc.patient_id, done: refresh } : undefined} years={provider && <GlanceWord enc={enc} />} />
     </header>
   );
 }
@@ -68,7 +70,7 @@ const Value = ({ v, unit, urgent, over }: { v: string; unit: string; urgent?: bo
 const KINDS: [string, string][] = [["va_sc", "vision sc"], ["va_cc", "vision cc"], ["iop", "pressure"]];
 // chart: on the full chart it shows the last signed visit that measured something, not today's (DoctorChart.tsx)
 // edit: who may set a target pressure here (the physician, on an open visit or the chart)
-export function Measurements({ enc, chart, edit }: { enc: any; chart?: boolean; edit?: { pid: string; done: () => unknown } }) {
+export function Measurements({ enc, chart, edit, years }: { enc: any; chart?: boolean; /** the word that opens the years of this patient (Glance.tsx) */ years?: React.ReactNode; edit?: { pid: string; done: () => unknown } }) {
   const f = enc.findings ?? {}, trend: any[] = enc.context.trend ?? [], el = enc.context.eligibility, goals: Pressure | null = enc.context.pressure ?? null;
   const has = (k: string) => !missing(f[k + "_od"]) || !missing(f[k + "_os"]);
   const usual = under(["va_cc_od", "va_cc_os", "va_sc_od", "va_sc_os"], trend)?.key.slice(0, 5) ?? "va_sc";
@@ -110,6 +112,7 @@ export function Measurements({ enc, chart, edit }: { enc: any; chart?: boolean; 
     <p className="facts" data-testid="facts">
       {chart && <b data-testid="as-of">Measured {dateWords(enc.date_of_service)}{enc.notes.length > 0 && ", note amended later"}</b>}
       {base && <span>Compared with {dateWords(base)}</span>}
+      {years}
       {(lines || stars) && <span data-testid="trend-key">{lines && `Lines since ${dateWords(lines.since)}`}{drawn.some(([, l]) => l.marks.length) && <> · <i className="given" aria-hidden="true" /> treatment</>}{drawn.some(([k]) => k.startsWith("va")) && " · vision: up is better"}{drawn.some(([, l]) => l.runs.length > 1 || l.last) && " · gap: not measured"}{(open || stars) && `${lines ? " · " : ""}${[open && "hollow dot", stars && "*"].filter(Boolean).join(", ")}: note amended later`}</span>}
       {!chart && <><span>Pupils: {pupils}</span><span>Dilated: {f.dilation_time ? clock(f.dilation_time) : NR}</span></>}
       {!chart && !enc.intake_done_at && <span className="missing" data-testid="intake-missing">Not finished by the technician: blank means not measured, never normal.</span>}

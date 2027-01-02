@@ -37,7 +37,7 @@ const PROVIDER = "u-provider";
 // Production never runs this file: it is the in-browser backend of NEXT_PUBLIC_DEMO=1 only.
 type Hist = { days: number; reason: string; findings: Row; codes?: [string, string, string][]; secs?: number };
 type Pt = { id: string; first: string; last: string; dob: string; sex: string; insured?: boolean; language?: string; needs_interpreter?: boolean;
-  allergies?: [string, string, string][]; meds?: [string, string, string][]; problems?: [string, string, string][]; history?: Hist[] };
+  allergies?: [string, string, string][]; meds?: [string, string, string][]; problems?: [string, string, string, number?][]; history?: Hist[] };
 const PATIENTS: Pt[] = [
   { id: "p0", first: "Ada", last: "Synthetic", dob: "1957-03-14", sex: "F", allergies: [["sulfa", "rash", "moderate"]],
     meds: [["latanoprost 0.005%", "OU", "1 drop qHS"]], problems: [["H40.1130", "Primary open-angle glaucoma, stage unspecified", "OU"]],
@@ -91,7 +91,39 @@ const PATIENTS: Pt[] = [
     history: [...([[104, 16, 15, "Mild glaucoma both eyes, pressure controlled", "continue latanoprost both eyes at bedtime, return in 3 months"], [290, 17, 16, "Mild glaucoma both eyes, timolol burns", "stop timolol, continue latanoprost both eyes at bedtime, return in 6 months"],
       [470, 21, 20, "Mild glaucoma both eyes", "start latanoprost both eyes at bedtime, return in 6 months"]] as const).map(([days, iop_od, iop_os, assessment_text, plan_text]) => ({ days, reason: "glaucoma follow-up", secs: 49, codes: [["H40.1131", "Primary open-angle glaucoma, mild stage", "OU"]] as [string, string, string][],
       findings: { va_sc_od: "20/25", va_sc_os: "20/20", iop_od, iop_os, cornea_od: "clear", cornea_os: "clear", lens_od: "1+ nuclear sclerosis", lens_os: "artificial lens, clear", optic_nerve_od: "0.6 cup, intact rim", optic_nerve_os: "0.55 cup, intact rim", assessment_text, plan_text } }))] },
+  // four years of glaucoma and of wet macular degeneration, for the overview of the chart (components/encounter/Glance.tsx; seedWalter adds the drops and treatments)
+  { id: "p11", first: "Walter", last: "Fictionby", dob: "1948-04-19", sex: "M", allergies: [["sulfa", "hives", "moderate"]],
+    problems: [["H40.1112", "Primary open-angle glaucoma, right eye, moderate stage", "OD", 1462], ["H40.1121", "Primary open-angle glaucoma, left eye, mild stage", "OS", 1462], ["H35.3112", "Nonexudative AMD, intermediate dry stage", "OD", 820], ["H35.3221", "Exudative AMD with active CNV", "OS", 820]],
+    history: WALTER().map(([days, reason, iop_od, iop_os, va_sc_od, va_sc_os, more, assessment_text, plan_text]) => ({ days, reason, secs: 52, findings: { va_sc_od, va_sc_os, iop_od, iop_os, ...more, assessment_text, plan_text },
+      codes: [["H40.1112", "Primary open-angle glaucoma, right eye, moderate stage", "OD"], ["H40.1121", "Primary open-angle glaucoma, left eye, mild stage", "OS"], ...(days <= 820 ? [["H35.3221", "Exudative AMD with active choroidal neovascularization", "OS"]] : [])] as [string, string, string][] })) },
 ];
+// His visits: days ago, reason, pressure and vision (right, left), what was seen, assessment, plan. Made up, like everything here.
+type Seen = [number, string, number, number, string, string, Row, string, string];
+function WALTER(): Seen[] {
+  const g = "glaucoma follow-up", inj = "wet AMD injection visit, left eye", dry = "drusen, no fluid";
+  return [
+    [1462, "new patient: told of high eye pressure", 27, 25, "20/25", "20/25", { optic_nerve_od: "0.65 cup, inferior thinning, average RNFL 82 µm", optic_nerve_os: "0.55 cup, intact rim, average RNFL 91 µm", visual_fields_od: "early superior arcuate defect, 24-2 MD -3.1 dB", visual_fields_os: "full, 24-2 MD -0.8 dB", macula_od: "few drusen", macula_os: "drusen" }, "Primary open angle glaucoma both eyes", "start latanoprost both eyes at bedtime, return in 3 months"],
+    [1371, g, 21, 19, "20/25", "20/25", { optic_nerve_od: "0.65 cup, inferior thinning", optic_nerve_os: "0.55 cup, intact rim" }, "Glaucoma both eyes, pressure lower on latanoprost", "continue latanoprost, return in 6 months with a visual field"],
+    [1189, g, 20, 18, "20/25", "20/25", { optic_nerve_od: "0.65 cup, inferior thinning, average RNFL 81 µm", optic_nerve_os: "0.55 cup, intact rim, average RNFL 90 µm", visual_fields_od: "superior arcuate defect, 24-2 MD -3.4 dB", visual_fields_os: "full, 24-2 MD -1.0 dB", macula_od: "drusen", macula_os: "drusen" }, "Glaucoma both eyes", "continue latanoprost, return in 6 months"],
+    [1006, g, 23, 19, "20/25", "20/30", { optic_nerve_od: "0.7 cup, inferior thinning, average RNFL 78 µm", optic_nerve_os: "0.55 cup, intact rim", visual_fields_od: "superior arcuate defect, 24-2 MD -4.2 dB", visual_fields_os: "full, 24-2 MD -1.1 dB" }, "Glaucoma both eyes, right eye above where we want it", "add timolol 0.5% both eyes twice a day, return in 3 months"],
+    [911, g, 17, 16, "20/25", "20/30", { optic_nerve_od: "0.7 cup, inferior thinning", optic_nerve_os: "0.55 cup, intact rim" }, "Glaucoma both eyes, pressure lower with timolol", "continue latanoprost and timolol, return in 4 months"],
+    [820, "straight lines look bent, left eye", 17, 17, "20/25", "20/100", { macula_od: dry, macula_os: "subretinal fluid, small hemorrhage, CST 428 µm" }, "New wet macular degeneration left eye", "aflibercept left eye today, return in 4 weeks"],
+    [792, inj, 16, 17, "20/25", "20/80", { macula_os: "subretinal fluid, CST 371 µm" }, "Wet macular degeneration left eye", "aflibercept left eye today, return in 4 weeks"],
+    [764, inj, 17, 16, "20/25", "20/60", { macula_os: "trace subretinal fluid, CST 322 µm" }, "Wet macular degeneration left eye", "aflibercept left eye today, return in 6 weeks"],
+    [722, inj, 18, 16, "20/25", "20/50", { macula_od: dry, macula_os: "dry, CST 284 µm" }, "Wet macular degeneration left eye", "aflibercept left eye today, return in 8 weeks"],
+    [666, inj, 24, 17, "20/30", "20/50", { macula_os: "dry, CST 279 µm", optic_nerve_od: "0.7 cup, inferior notch", optic_nerve_os: "0.55 cup, intact rim" }, "Wet macular degeneration left eye; pressure right eye 24", "aflibercept left eye today, return in 2 weeks for the pressure"],
+    [652, g, 29, 17, "20/30", "20/50", { optic_nerve_od: "0.75 cup, inferior notch, disc hemorrhage inferotemporal, average RNFL 71 µm", optic_nerve_os: "0.55 cup, intact rim, average RNFL 89 µm", visual_fields_od: "dense superior arcuate defect, nasal step, 24-2 MD -6.3 dB", visual_fields_os: "full, 24-2 MD -1.2 dB" }, "Glaucoma right eye, pressure 29 on two drops", "SLT right eye today, return in 6 weeks"],
+    [610, inj, 19, 16, "20/30", "20/70", { macula_od: dry, macula_os: "subretinal fluid, CST 356 µm" }, "Wet macular degeneration left eye, fluid again after 8 weeks", "aflibercept left eye today, return in 6 weeks"],
+    [568, inj, 18, 16, "20/30", "20/60", { macula_os: "subretinal fluid, CST 338 µm" }, "Wet macular degeneration left eye; slow pulse on timolol", "change to faricimab left eye today, stop timolol, start brimonidine right eye twice a day, return in 4 weeks"],
+    [540, inj, 17, 17, "20/30", "20/50", { macula_os: "trace subretinal fluid, CST 301 µm" }, "Wet macular degeneration left eye", "faricimab left eye today, return in 4 weeks"],
+    [512, inj, 16, 17, "20/30", "20/50", { macula_od: dry, macula_os: "dry, CST 276 µm" }, "Wet macular degeneration left eye", "faricimab left eye today, return in 8 weeks"],
+    [456, inj, 16, 16, "20/30", "20/40", { macula_os: "dry, CST 268 µm", optic_nerve_od: "0.75 cup, inferior notch, average RNFL 70 µm", optic_nerve_os: "0.55 cup, intact rim, average RNFL 89 µm", visual_fields_od: "dense superior arcuate defect, nasal step, 24-2 MD -6.5 dB", visual_fields_os: "full, 24-2 MD -1.4 dB" }, "Glaucoma both eyes; wet macular degeneration left eye", "faricimab left eye today, return in 10 weeks"],
+    [386, inj, 15, 16, "20/30", "20/40", { macula_od: dry, macula_os: "dry, CST 265 µm" }, "Wet macular degeneration left eye", "faricimab left eye today, return in 12 weeks"],
+    [302, inj, 16, 15, "20/30", "20/40", { macula_os: "dry, CST 270 µm", optic_nerve_od: "0.75 cup, inferior notch", optic_nerve_os: "0.6 cup, intact rim" }, "Glaucoma both eyes; wet macular degeneration left eye", "faricimab left eye today, return in 14 weeks with a visual field"],
+    [204, inj, 15, 16, "20/30", "20/40", { macula_od: dry, macula_os: "dry, CST 264 µm", optic_nerve_od: "0.75 cup, inferior notch, average RNFL 70 µm", optic_nerve_os: "0.6 cup, intact rim, average RNFL 87 µm", visual_fields_od: "dense superior arcuate defect, nasal step, 24-2 MD -6.4 dB", visual_fields_os: "full, 24-2 MD -1.3 dB" }, "Glaucoma both eyes; wet macular degeneration left eye", "faricimab left eye today, return in 14 weeks"],
+    [106, inj, 16, 15, "20/30", "20/40", { macula_od: dry, macula_os: "dry, CST 262 µm", optic_nerve_od: "0.75 cup, inferior notch", optic_nerve_os: "0.6 cup, intact rim" }, "Glaucoma both eyes; wet macular degeneration left eye", "faricimab left eye today, return in 15 weeks with a visual field"],
+  ];
+}
 export const ASSISTANT_PATIENT = "p10";
 // One clinic day. ago = minutes since arrival (intake = minutes since the technician finished; none = still in intake);
 // later = minutes from now for a booking nobody has checked in yet; signed = seen and signed earlier today.
@@ -104,6 +136,7 @@ const DAY: Visit[] = [
   { pid: "p2", reason: "diabetic eye exam", ago: 30, intake: 14, tech: { va_sc_od: "20/20", va_sc_os: "20/30", iop_od: 16, iop_os: 17, pupils_od: "PERRL", pupils_os: "PERRL" } },
   { pid: "p5", reason: "cataract evaluation, glare driving at night", ago: 21, intake: 6, tech: { va_sc_od: "20/60", va_sc_os: "20/30", iop_od: 17, iop_os: 16 } },
   { pid: "p10", reason: "glaucoma follow-up", ago: 18, intake: 4, tech: { va_sc_od: "20/30", va_sc_os: "20/20", iop_od: 28, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL" } },
+  { pid: "p11", reason: "wet AMD injection visit, left eye, and visual field", ago: 15, intake: 3, tech: { va_sc_od: "20/30", va_sc_os: "20/40", iop_od: 16, iop_os: 15, pupils_od: "PERRL", pupils_os: "PERRL" } },
   { pid: "p4", reason: "dry eye, burning OU", ago: 12 },
   { pid: "p3", reason: "new floaters OD", ago: 4 },
   { pid: "p1", reason: "wet AMD injection visit", later: 5 },     // at the front desk now: check-in, then intake (the demo's walk-through)
@@ -122,8 +155,8 @@ function addPatient(db: Db, p: Pt) {
     db.allergies.push({ allergy_id: uid(), patient_id: p.id, substance, reaction, severity, source: "frontdesk", recorded_at: old(400) });
   for (const [name, eye, sig] of p.meds ?? [])
     db.medications.push({ med_id: uid(), patient_id: p.id, name, eye, sig, status: "active", erx_status: "n/a", source: "signed visit", recorded_at: old(120) });
-  for (const [code, description, eye] of p.problems ?? [])
-    db.problems.push({ problem_id: uid(), patient_id: p.id, code, description, eye, status: "active", source: "signed visit", recorded_at: old(400) });
+  for (const [i, [code, description, eye, since]] of (p.problems ?? []).entries())      // a second apart: a list has one order, here and on the server
+    db.problems.push({ problem_id: uid(), patient_id: p.id, code, description, eye, status: "active", source: "signed visit", recorded_at: new Date(Date.parse(old(since ?? 400)) + i * 1000).toISOString() });
   for (const h of p.history ?? []) {
     const at = old(h.days), e = { encounter_id: uid(), patient_id: p.id, provider_id: PROVIDER, date_of_service: ymd(addDays(-h.days)), status: "billed",
       chief_complaint: h.reason, created_at: at, signed_at: at, intake_done_at: at, physician_seconds: h.secs ?? 55, edits: 1, uncertain_count: 0 };
@@ -157,15 +190,33 @@ function seedNora(db: Db) {
   db.appointments.push({ appointment_id: uid(), patient_id: "p10", provider_id: PROVIDER, starts_at: at(12), reason: "glaucoma follow-up", status: "no-show", encounter_id: null });
 }
 
+// Walter's drops by the days they stood on his list, his laser and his injections, each on the visit where it was done.
+function seedWalter(db: Db) {
+  const at = (days: number) => addDays(-days).toISOString(), seen = (days: number) => db.encounters.find((e) => e.patient_id === "p11" && e.date_of_service === ymd(addDays(-days)))!.encounter_id;
+  const add = (name: string, eye: string, sig: string, days: number, more: Row = {}) => db.medications.push({ med_id: uid(), patient_id: "p11", name, eye, sig, status: "active", erx_status: "n/a", source: "signed visit", recorded_at: at(days), encounter_id: seen(days), ...more });
+  add("latanoprost 0.005%", "OU", "1 drop at bedtime", 1462);
+  add("timolol 0.5%", "OU", "1 drop twice daily", 1006, { status: "stopped", stopped_at: at(568), stopped_reason: "slow pulse", stopped_encounter: seen(568), stopped_by_name: "Dr. Demo Provider" });
+  add("brimonidine 0.2%", "OD", "1 drop twice daily", 568);
+}
+const WALTERS: [number, string, string, string, string | null][] = [[652, "65855", "Selective laser trabeculoplasty (SLT)", "OD", null],
+  ...[820, 792, 764, 722, 666, 610].map((d) => [d, "67028", "Intravitreal injection", "OS", "aflibercept 2 mg (Eylea)"] as [number, string, string, string, string]), ...[568, 540, 512, 456, 386, 302, 204, 106].map((d) => [d, "67028", "Intravitreal injection", "OS", "faricimab (Vabysmo)"] as [number, string, string, string, string])];
+function treatWalter(db: Db) {      // after seedTreatments; counted from his first visit, because the demo may be opened again on another day
+  const visits = db.encounters.filter((e) => e.patient_id === "p11" && e.status === "billed").sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)), first = visits.at(-1);
+  if (!first || db.treatments!.some((t) => t.patient_id === "p11")) return false;
+  for (const [days, code, name, eye, drug] of WALTERS) { const e = visits.find((x) => (Date.parse(x.date_of_service) - Date.parse(first.date_of_service)) / 864e5 === 1462 - days);
+    if (e) db.treatments!.push({ treatment_id: uid(), patient_id: "p11", encounter_id: e.encounter_id, code, name, eye, drug, lot: null, done_on: e.date_of_service, note: null, source: "signed visit", recorded_by_name: "Dr. Demo Provider", recorded_at: e.signed_at }); }
+  return true;
+}
+
 function seedToday(db: Db) {
   db.meta ??= { days: [] };
-  const d = today(), opened = db.meta.days.includes(d), late = ASSISTANT_PATIENT;   // a demo that was opened today before this patient existed gets her as well
-  if (opened && db.patients.some((x) => x.patient_id === late)) return false;
-  const met = db.patients.some((x) => x.patient_id === late);
+  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
+  if (opened && !late.length) return false;
   for (const p of PATIENTS) addPatient(db, p);
-  if (!met) seedNora(db);
+  if (late.includes(ASSISTANT_PATIENT)) seedNora(db);
+  if (late.includes("p11")) seedWalter(db);
   DAY.forEach((v, k) => {
-    if (opened && v.pid !== late) return;
+    if (opened && !late.includes(v.pid)) return;
     // someone booked or seen today already (in this browser) keeps that visit: no second one
     if (db.appointments.some((a) => a.patient_id === v.pid && ymd(new Date(a.starts_at)) === d) ||
       db.encounters.some((e) => e.patient_id === v.pid && e.date_of_service === d)) return;
@@ -205,7 +256,7 @@ function load(): Db {
   d ??= empty();
   const more = seedToday(d) || !d.treatments;
   seedTreatments(d);
-  if (more) save(d);
+  if (treatWalter(d) || more) save(d);
   return d;
 }
 let page: string | null = null;   // a browser that cannot store it (full, or switched off): the state lasts as long as this page, and the banner says so
