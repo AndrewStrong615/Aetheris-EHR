@@ -68,6 +68,8 @@ POLICY = {
     ("POST", "/consents/{consent_id}/end"): FRONT, ("GET", "/clinic/consents"): FRONT, ("PUT", "/clinic/consents"): {"admin"}, ("GET", "/consent-forms"): {"admin"}, ("PUT", "/consent-forms/{form}"): {"admin"},
     ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
+    ("GET", "/messages"): DESK | {"biller"}, ("GET", "/patients/{patient_id}/messages"): FRONT | {"biller"}, ("POST", "/patients/{patient_id}/messages"): FRONT | {"biller"},      # what patients write from home: test_portal_messages
+    ("POST", "/patients/{patient_id}/messages/over"): FRONT | {"biller"}, ("POST", "/patients/{patient_id}/messages/{message_id}/take-back"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/portal/end"): FRONT, ("POST", "/patients/{patient_id}/portal/release"): {"provider"}, ("POST", "/patients/{patient_id}/portal/hide"): {"provider"},
     ("GET", "/statements"): {"frontdesk", "biller", "admin"},       # bills and receipts on paper: test_statements
     ("POST", "/statements"): {"frontdesk", "biller", "admin"},
@@ -288,7 +290,7 @@ MACHINE = {("POST", "/machine/fax"), ("POST", "/machine/pictures"), ("GET", "/ma
 TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question"), ("POST", "/tablet/here")}
 # The patient's own page from home: a code, the birthday and a cookie of its own, nobody's sign-in. Tested in test_portal, also that its key opens none of the staff's routes.
 PORTAL = {("POST", "/portal/ask"), ("POST", "/portal/enter"), ("POST", "/portal/leave"), ("GET", "/portal/me"), ("GET", "/portal/summaries/{encounter_id}"), ("GET", "/portal/images/{instance_id}"),
-          ("POST", "/portal/form"), ("PUT", "/portal/form"), ("POST", "/portal/form/send")}
+          ("GET", "/portal/messages"), ("POST", "/portal/messages"), ("POST", "/portal/messages/eye"), ("POST", "/portal/messages/read"), ("GET", "/portal/bill"), ("POST", "/portal/form"), ("PUT", "/portal/form"), ("POST", "/portal/form/send")}
 
 
 def routes():
@@ -303,7 +305,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "document_id", "n", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id", "message_id")})
 
 
 @pytest.fixture(scope="module")
@@ -391,13 +393,15 @@ def other(env, heads):
                                    "WHERE encounter_id = %s RETURNING consent_id", (open_eid,)).fetchone()[0])
         text = str(conn.execute("INSERT INTO patient_texts (clinic_id, patient_id, way, phone, body, state, appointment_id, starts_at, read_as, result) SELECT clinic_id, patient_id, 'in', '2145550123', 'x', 'open', appointment_id, starts_at, 'other', 'desk' "
                                 "FROM appointments WHERE appointment_id = %s RETURNING text_id", (appt["appointment_id"],)).fetchone()[0])
+        message = str(conn.execute("INSERT INTO portal_messages (message_id, clinic_id, patient_id, words) SELECT gen_random_uuid(), clinic_id, patient_id, 'a question' FROM appointments WHERE appointment_id = %s RETURNING message_id",
+                                   (appt["appointment_id"],)).fetchone()[0])
         freed = str(conn.execute("INSERT INTO freed_times (clinic_id, provider_id, starts_at) SELECT clinic_id, provider_id, now() + interval '20 days' FROM appointments WHERE appointment_id = %s RETURNING freed_id",
                                  (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"message_id": message, "text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -450,6 +454,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/calls"): {"call_id": str(uuid.uuid4()), "said": "eye pain"},
         ("POST", "/patients/{patient_id}/calls/check"): {"said": "eye pain"},
         ("POST", "/calls/{call_id}/answer"): {"answer": "today"},
+        ("POST", "/patients/{patient_id}/messages"): {"message_id": str(uuid.uuid4()), "words": "x"}, ("POST", "/patients/{patient_id}/messages/over"): {"seen": str(uuid.uuid4()), "how": "nothing"},
         ("POST", "/texts/{text_id}/over"): {"how": "dealt"}, ("PUT", "/patients/{patient_id}/texts"): {"on": False}, ("POST", "/patients/{patient_id}/texts/answer"): {"said": "no"}, ("POST", "/appointments/{appointment_id}/confirm"): {"starts_at": when},
         ("POST", "/patients/{patient_id}/consents"): {"form": "slt", "eye": "OD"}, ("POST", "/consents/{consent_id}/end"): {"kind": "not needed"},
         ("POST", "/patients/{patient_id}/history"): {"after": None, "said": {"operations_none": True}},

@@ -14,7 +14,7 @@ A patient sees only what the clinic has handed over: the take-home page as it wa
 Access ends by itself when it may not be the same person's any more: see portal_alive() in the migration.
 
 What is typed at home never changes the chart. It counts in every drug check at once (`words`), and at check-in, or when a visit without one ends, it becomes a check-in that is done (`brought`), which a technician looks at like one from the tablet.
-No reason for the visit is asked at home and nothing can be written to the clinic: nobody reads it before the visit, and the page says so.
+No reason for the visit is asked there: nobody reads these answers before the visit, and the page says so. What needs an answer is written as a message (portal_messages.py, with the bill).
 
 Staff: GET, POST /patients/{id}/portal (invite), .../end, .../release, .../hide; GET, PUT /clinic/portal.
 
