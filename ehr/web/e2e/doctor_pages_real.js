@@ -83,9 +83,17 @@ const atMost = (list, n, where) => check(list.length <= n, `${where}: ${list.len
   const lines = await page.locator('.rv.shut .rvline').evaluateAll((l) => l.map((e) => ({ h: e.getBoundingClientRect().height, label: e.getAttribute('aria-label'), x: e.getAttribute('aria-expanded') })));
   check(lines.every((l) => l.h >= 30 && /^Open: \S/.test(l.label)), 'every closed one is a line that can be pressed and says what it is about');
   check(await page.locator('.rv.shut').evaluateAll((l) => l.every((e) => e.innerText.trim().split(/\s+/).length >= 2)), 'and its first words can be read without opening it');
-  // a warning about a drug is never folded away: its words stand there in full whichever question is open
-  const risk = page.locator('.review .rv').filter({ hasText: /sulfa|sulfonamide/i }).first();
-  if (await risk.count()) check(await risk.evaluate((e) => { const m = e.querySelector('.msg'); return m.scrollWidth <= m.clientWidth + 1; }), 'the warning about the allergy is not cut short, open or not');
+  // ---- a double press never answers the question that comes up under it (found by a reviewer: the second half prescribed, or chose an eye)
+  const twice = async (at) => { const b = await at.boundingBox(); await page.mouse.click(b.x + Math.min(b.width / 2, 120), b.y + b.height / 2); await page.waitForTimeout(110); await page.mouse.click(b.x + Math.min(b.width / 2, 120), b.y + b.height / 2); await page.waitForTimeout(600); };
+  const left = () => page.locator('[data-testid=review-item][data-open=true]').count(), eyes = () => page.locator('.review .eyes [aria-pressed=true]').count();
+  { const n = await left(); for (let i = await page.locator('.rv.shut .rvline').count() - 1; i >= 0; i--) await twice(page.locator('.rv.shut .rvline').nth(Math.min(i, await page.locator('.rv.shut .rvline').count() - 1))); check(await left() === n && await eyes() === 0, 'a double press on a closed line opens it and answers nothing'); }
+  // ---- a drug the patient is allergic to: the warning comes up by itself, and whether it is closed, open or answered its reason can be read whole
+  await page.locator('[data-testid=review-item]').filter({ hasText: /acetazolamide/i }).first().locator('.acts button').filter({ hasText: /^Prescribe/ }).first().click();
+  const risk = page.locator('[data-testid=review-item]:is([data-kind=alert], [data-kind=allergy])').first(); await risk.waitFor({ state: 'attached' }); await page.waitForTimeout(900);
+  check(await risk.evaluate((e) => e.classList.contains('now')), 'a warning caused by this press is the next thing that is open');
+  const whole = () => risk.evaluate((e) => /sulfa/i.test(e.innerText) && [...e.querySelectorAll('.msg, .body')].filter((x) => x.checkVisibility()).every((m) => m.scrollHeight <= m.clientHeight + 2 || getComputedStyle(m).display === 'inline'));
+  check(await whole(), 'its reason stands there'); await page.locator('.rv.shut .rvline').first().click(); await page.waitForTimeout(600); check(await risk.evaluate((e) => e.classList.contains('shut')) && await whole(), 'and also while another question is open');
+  await risk.locator('[data-testid=confirm-item]').click(); await page.waitForTimeout(900); check(await risk.evaluate((e) => e.classList.contains('done')) && await whole(), 'and after "Seen, keep it"');
   const first = await name();
   await page.locator('.rv.shut .rvline').nth(1).click(); await page.waitForTimeout(500);
   check(await open().count() === 1 && await name() !== first, 'a press on another line opens that one and closes the first'); const second = await name();

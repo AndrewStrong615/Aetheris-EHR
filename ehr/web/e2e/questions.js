@@ -2,6 +2,7 @@
 // and so does a script: whatever it clicks, fills, chooses or waits to see inside a CLOSED question, that question's line is pressed first, with a real press. Nothing else is helped: a button that is not there, is
 // covered or switched off fails as before. Loaded by visit.js; a script that does not use that one loads this itself. What the list promises by itself is checked in doctor_pages_real.js.
 const { chromium } = require('playwright');
+const SAFETY = ':is([data-kind=alert], [data-kind=allergy], [data-kind=contradiction], [data-kind=laterality]).shut';      // what a warning says must be seen without opening it: a wait for its words never opens it
 let press, wait;
 // a button that is looked for by its name is not found while its question is closed (Playwright leaves out what nobody can see): here it is
 const also = (at) => at.page().locator(String(at._selector).replace(/internal:role=(\w+)/g, 'internal:role=$1[include-hidden=true]'));
@@ -18,7 +19,7 @@ function teach(locator, page) {
   if (press) return;      // two browsers started at once
   press = locator.click; wait = locator.waitFor;
   // waiting for words that stand inside a question: they can be read once it is open
-  locator.waitFor = async function (o = {}) { if (!o.state || o.state === 'visible') { await wait.call(also(this), { ...o, state: 'attached' }).catch(() => {}); if (!await this.isVisible().catch(() => true)) await unfoldQuestion(this, { timeout: 1000 }); } return wait.call(this, o); };
+  locator.waitFor = async function (o = {}) { if (!o.state || o.state === 'visible') { await wait.call(also(this), { ...o, state: 'attached' }).catch(() => {}); if (!await this.isVisible().catch(() => true) && !await also(this).evaluate((e) => !!e.closest(SAFETY) && !e.closest('.acts'), null, { timeout: 500 }).catch(() => false)) await unfoldQuestion(this, { timeout: 1000 }); } return wait.call(this, o); };
   const options = (a) => (a.at(-1) && typeof a.at(-1) === 'object' ? a.at(-1) : {});
   for (const does of ['click', 'fill', 'check', 'selectOption', 'focus', 'press', 'pressSequentially']) {
     const was = locator[does]; locator[does] = async function (...a) { await unfoldQuestion(this, options(a)); return was.apply(this, a); };

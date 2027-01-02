@@ -261,12 +261,13 @@ function SidePick({ at, w }: { at: number; w: E }) {
 
 // One question at a time. `cur` is the one that is unfolded: the first open one, then always the one behind the question just answered, or the line somebody pressed.
 // Every other question stays on the page as one line, a warning in full. `list` is what stands there now, in its order; `wants` = it still needs an answer.
-type Ask = { id: string; wants: boolean; /** comes up by itself the moment it appears */ first?: boolean };
+type Ask = { id: string; wants: boolean; /** comes up by itself the moment it appears */ first?: boolean; /** nobody waits for it, but it comes back when nothing else is open */ last?: boolean };
 function useOneOpen() {
-  const at = useRef<{ cur: string | null; order: string[]; wish?: string }>({ cur: null, order: [] }), timer = useRef<ReturnType<typeof setTimeout>>(undefined), pressed = useRef(false), seen = useRef<string | null>(null), [, again] = useState(0), [hush, setHush] = useState<string | null>(null);
+  const at = useRef<{ cur: string | null; order: string[]; wish?: string; forced?: string | null; /** the open form, or the question asked in words, whose place a press on another line took */ past?: string | null }>({ cur: null, order: [] }), timer = useRef<ReturnType<typeof setTimeout>>(undefined), pressed = useRef(false), seen = useRef<string | null>(null), [, again] = useState(0), [hush, setHush] = useState<string | null>(null);
   const pick = (list: Ask[], forced?: string | null): string | null => {
     const { cur, order } = at.current, want = (id?: string | null) => !!id && list.some((x) => x.id === id && x.wants);
-    if (forced && list.some((x) => x.id === forced)) return forced;
+    at.current.forced = forced; if (forced !== at.current.past) at.current.past = null;
+    if (forced && !at.current.past && list.some((x) => x.id === forced)) return forced;
     const came = order.length ? list.find((x) => x.first && !order.includes(x.id)) : undefined;
     if (came) return came.id;
     if (want(at.current.wish)) return at.current.wish!;      // "Undo": it is open again only when the server has said so
@@ -274,17 +275,18 @@ function useOneOpen() {
     const i = cur ? order.indexOf(cur) : -1;
     if (i >= 0 && !list.some((x) => x.id === cur) && list[i]?.wants && !order.includes(list[i].id)) return list[i].id;      // the same question in other words: the server numbered it anew
     for (const id of i < 0 ? [] : order.slice(i + 1)) if (want(id)) return id;
-    return list.find((x) => x.wants)?.id ?? (list.some((x) => x.id === cur) ? cur : null);
+    return list.find((x) => x.wants)?.id ?? list.find((x) => x.last)?.id ?? (list.some((x) => x.id === cur) ? cur : null);
   };
   // after the page has changed: what stood there; a question that came up by itself takes no press for a moment (the second half of a double click would answer it)
+  const rest = (id: string) => { setHush(id); clearTimeout(timer.current); timer.current = setTimeout(() => setHush(null), HUSH); };
   const settle = (cur: string | null, order: string[]) => {
-    const was = seen.current; at.current = { cur, order, wish: cur === at.current.wish ? undefined : at.current.wish }; seen.current = cur;
+    const was = seen.current; at.current = { ...at.current, cur, order, wish: cur === at.current.wish ? undefined : at.current.wish }; seen.current = cur;
     if (!cur || cur === was || was === null) return;
     const byHand = pressed.current; pressed.current = false;
-    setHush(cur); clearTimeout(timer.current); timer.current = setTimeout(() => setHush(null), HUSH);
-    if (byHand && (document.activeElement === document.body || !document.activeElement)) document.querySelector<HTMLElement>("[data-testid=review] .rv.now")?.focus({ preventScroll: true });      // the pressed button is gone: the keyboard goes on from the next question
+    rest(cur); const on = document.activeElement as HTMLButtonElement | null;
+    if (byHand && (!on || on === document.body || on.disabled || on.closest(".rv:not(.now)"))) document.querySelector<HTMLElement>("[data-testid=review] .rv.now")?.focus({ preventScroll: true });      // the pressed button is gone or switched off: the keyboard goes on from the next question
   };
-  return { pick, settle, hush, pressed, open: (id: string) => { at.current.cur = id; at.current.wish = id; seen.current = id; again((n) => n + 1); setTimeout(() => document.querySelector<HTMLElement>("[data-testid=review] .rv.now")?.focus({ preventScroll: true })); } };
+  return { pick, settle, hush, pressed, open: (id: string) => { rest(id); at.current.past = at.current.forced === id ? null : at.current.forced; at.current.cur = id; at.current.wish = id; seen.current = id; again((n) => n + 1); setTimeout(() => document.querySelector<HTMLElement>("[data-testid=review] .rv.now")?.focus({ preventScroll: true })); } };
 }
 const HUSH = 400;
 /** The whole closed line is its button; the question's own words stand under it. */
@@ -296,6 +298,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
     let last = 0;
     const key = (e: KeyboardEvent) => {
       if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
+      if (document.querySelector("[data-testid=review] .rv.now.hush")) return;   // it has just come up: a key takes its rest too
       if (e.repeat || e.timeStamp - last < 300) return;           // a key hit twice by mistake would answer the next card as well
       last = e.timeStamp;
       const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv.now[data-open=true] .acts:not(.writerx .acts) button')[Number(e.key) - 1];
@@ -313,7 +316,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
   const [dxStays, setDxStays] = useState<unknown>(null);      // the codes stay after the first press, for a second one, until "Done" or the next question
   useEffect(() => { if (needDx) setDxStays(note?.draft_version); }, [needDx, note?.draft_version]);
   const dxHere = !!needDx || !!note && dxStays === note.draft_version && editable;
-  const one = useOneOpen(), list: Ask[] = !note ? [] : [...rows.map((r) => ({ id: r.id, wants: r.state === "open" || r.state === "reopened" })), ...others.map((b) => ({ id: b.id, wants: true, first: b.fix === "dictation" })), ...(dxHere ? [{ id: DX, wants: !!needDx }] : [])];
+  const one = useOneOpen(), list: Ask[] = !note ? [] : [...rows.map((r) => ({ id: r.id, wants: r.state === "open" || r.state === "reopened", first: r.kind === "alert" || r.kind === "allergy" })), ...others.map((b) => ({ id: b.id, wants: true, first: b.fix === "dictation" })), ...(dxHere ? [{ id: DX, wants: !!needDx, last: true }] : [])];
   const at = one.pick(list, writing?.item ?? (answers.asked === needDx?.id ? needDx && DX : answers.asked)), ids = list.map((x) => x.id).join("\n");
   useEffect(() => one.settle(at, ids ? ids.split("\n") : []), [at, ids]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!note) return null;
@@ -326,6 +329,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
     dispatchEvent(new Event(OPEN_EXAM));
     setTimeout(() => { if (l && (l.structure === "eom" || l.structure === TESTS)) focus(l.structure); else if (row && eye) focus(`${row}_${eye === "OS" ? "os" : "od"}`); else { b?.focus(); (row ? document.getElementById(`f-${row}_od`) : b)?.scrollIntoView({ block: row ? "center" : "start" }); } }, 30); };
   const left = w.openCount, total = rows.length;
+  const openOne = (id: string) => { if (answers.asked && answers.asked !== id) answers.drop(); one.open(id); };      // pressed: what was asked in words steps back, or an answer in words would go to a card that is closed
   const now = note.added && !w.saidMore && !add.live && stillAdded(note, baseline);      // while more is being said, the last addition is old news
   const came = now ? [...now.fields.map((k) => label(k.replace(/_text$/, ""))), ...now.lines] : [];
   // the form stands in the card it came from; one asked for in the signing window, or whose card is gone meanwhile, on top
@@ -374,9 +378,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
         const edit = r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
                   : !drop && !rx && !write && !bill && !again && r.code !== PLAN_LINE && side < 0 && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (tests || testsOdd ? toExam({ structure: TESTS, eye: null, words: "" }) : r.field === UNCHANGED || r.field === TAKEN_OVER ? toExam() : glasses ? toExam({ structure: GLASSES, eye: lines[0]?.eye ?? "OD", words: "" }) : r.code === NOT_IN_DRAFT && !isF ? /^findings/.test(r.field ?? "") ? toExam(lines[0], r.field) : focus("plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : lines.length || glasses || r.field === UNCHANGED ? "Write it yourself" : r.field === TAKEN_OVER ? "Edit the exam" : "Edit below"}</button>;   // a dictated finding: "Leave it out" stands last, so that key 1 twice files and then writes, never dismisses
-        const open = at === r.id, gist = lines.length + (r.rest?.length ?? 0) > 0 && !same ? [...lines.map((l) => l.words), ...(r.rest ?? [])].join(" · ") : r.code === PLAN_LINE && r.tasks ? jobs.map((t) => t.words).join(" · ") : r.code === NOT_IN_DRAFT ? [...r.message.matchAll(/"([^"]{6,})"/g)].map((m) => `“${m[1].replace(/^(?:assessment and plan|plan)[:,.]? +/i, "")}”`).join(" ") : "";
+        const open = at === r.id, quote = [...r.message.matchAll(/["“]([^"”]{6,})["”]/g)].map((m) => m[1]).join(" · "), gist = done ? (quote.length > 110 ? quote.slice(0, 108) + "…" : quote) : inCard(r) ? "The prescription is not finished yet." : lines.length + (r.rest?.length ?? 0) > 0 && !same ? [...lines.map((l) => l.words), ...(r.rest ?? [])].join(" · ") : r.code === PLAN_LINE && r.tasks ? jobs.map((t) => t.words).join(" · ") : r.code === NOT_IN_DRAFT ? [...r.message.matchAll(/"([^"]{6,})"/g)].map((m) => `“${m[1].replace(/^(?:assessment and plan|plan)[:,.]? +/i, "")}”`).join(" ") : "";
         return (
-          <div key={r.id} className={"rv " + (done ? "done" : (open ? "now" : "shut") + (answers.asked === r.id ? " asked" : "") + (one.hush === r.id ? " hush" : ""))} tabIndex={open && !done ? -1 : undefined} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
+          <div key={r.id} className={"rv " + (done ? "done" : (open ? "now" : "shut") + (answers.asked === r.id ? " asked" : "") + (one.hush === r.id ? " hush" : ""))} tabIndex={open && !done ? -1 : undefined} data-kind={r.kind} data-testid="review-item" data-open={!done} data-late={later || undefined} data-state={r.state} data-item={r.id}>
             <div className="rvbody" title={done ? r.message : undefined}><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
               {(() => { // a short title (what), then the reason in grey: "IOP OS" / "dictated 24, technician measured 21"
                 const k = r.message.indexOf(": "), head = k > 0 && k < 60 ? r.message.slice(0, k) : "", body = head ? r.message.slice(k + 2) : r.message;
@@ -398,9 +402,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
                 : <EyePick about={r.message.split(":")[0]} on={eye} disabled={!canAct} pick={(e) => setEyeOf((m) => ({ ...m, [eyeKey]: m[eyeKey] === e ? undefined : e }))} />}</div>}
               {isF && !pick && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : r.kind === "alert" ? "seen, kept" : "as dictated"})` : ""}</div>}
-              {!done && !open && gist && <div className="gist">{gist}</div>}
+              {(done ? !/^(alert|allergy|contradiction|laterality)$/.test(r.kind) : !open) && gist && <div className="gist">{gist}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
-            {!done && !open && <Unfold title={r.message.slice(0, 120)} onOpen={() => one.open(r.id)} />}
+            {!done && !open && <Unfold title={r.message.slice(0, 120)} onOpen={() => openOne(r.id)} />}
             {inCard(r) ? form(r) : <div className={r.code === NOT_IN_DRAFT && (/^procedures/.test(r.field ?? "") && !enough || rx || write) || bill || doubted ? "acts even" : "acts"}>
               {/* No answers before the server has read the words: they may be other ones, in another order, and "Prescribe" would come up where a finger is on its way to "Keep". */}
               {done ? <button className="word" onClick={() => { one.open(r.id); undecide(r); }} disabled={!editable} data-testid="undo-confirm">Undo</button> : (r.code === NOT_IN_DRAFT || r.code === PLAN_LINE) && mode !== "off" && !r.fingerprint ? <span className="muted small">Reading the words…</span> : <>
@@ -427,9 +431,9 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
             </div>}
             {!done && answers.asked === r.id && <AskedLine a={answers} open={left} />}
           </div>); })}
-      {others.map((b, i, all) => <Requirement key={b.id} b={b} w={w} state={(at === b.id ? "now" : "shut") + (one.hush === b.id ? " hush" : "")} onOpen={() => one.open(b.id)} add={add} onCodes={onCodes} answers={answers}
+      {others.map((b, i, all) => <Requirement key={b.id} b={b} w={w} state={(at === b.id ? "now" : "shut") + (one.hush === b.id ? " hush" : "")} onOpen={() => openOne(b.id)} add={add} onCodes={onCodes} answers={answers}
         recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
-      {(needDx || at === DX) && <Diagnosis key={note.draft_version} need={needDx} w={w} problems={problems} missingBase={missingBase} now={at === DX} hush={one.hush === DX} onOpen={() => one.open(DX)} onDone={() => setDxStays(null)} />}
+      {dxHere && <Diagnosis key={note.draft_version} need={needDx} w={w} problems={problems} missingBase={missingBase} now={at === DX} hush={one.hush === DX} onOpen={() => openOne(DX)} onDone={() => setDxStays(null)} />}
       {rejected && <div className="rejected" role="alert" data-testid="sign-rejected"><b>The server did not sign this note.</b>
         {rejected.code === "review_required" ? <span> {rejected.problems?.length ?? 0} review item{rejected.problems?.length === 1 ? " is" : "s are"} still open (listed above).</span>
           : <ul>{rejected.problems?.map((p) => <li key={p}>{p}</li>)}</ul>}
@@ -448,7 +452,7 @@ function Diagnosis({ need, w, problems, missingBase, now, hush, onOpen, onDone }
   const said = w.note?.findings.assessment_text;
   return (
     <div className={"rv dxcard " + (now ? "now" : "shut") + (hush ? " hush" : "")} tabIndex={now ? -1 : undefined} data-testid={need ? "requirement" : "dx-card"} data-group="billing" data-fix="add_diagnosis">
-      <div className="rvbody">{need ? <><span className="kind billing">Billing</span><div className="msg">{need.message}</div></> : <div className="sechead"><b>Diagnosis codes</b><button className="word" onClick={onDone} data-testid="dx-close">Done</button></div>}
+      <div className="rvbody">{!need && !now ? <div className="msg">Diagnosis codes</div> : need ? <><span className="kind billing">Billing</span><div className="msg">{need.message}</div></> : <div className="sechead"><b>Diagnosis codes</b><button className="word" onClick={onDone} data-testid="dx-close">Done</button></div>}
         <div className="muted small" data-testid="today-assessment">Today's assessment: {said ? <q>{said}</q> : <i>not written yet</i>}</div>
         <DxPick w={w} id="dx-search" />
         {need && missingBase.length > 0 && <button className="primary" disabled={!w.editable} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
