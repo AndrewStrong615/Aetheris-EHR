@@ -24,3 +24,10 @@ export const dueWords = (r: { recall_id: string; due_on: string; status: string;
   const late = (alerts ?? []).some((a) => a.id === "cds:recall:" + r.recall_id);
   return { late, say: `${late ? "was due" : "due"} ${dateWords(r.due_on)}${r.status !== "scheduled" ? "" : r.booked_for_this_visit ? ", this visit" : ", booked"}` };
 };
+/** A birthday, always with its year: a baby is born this year. */
+export const birthWords = (s?: string | null) => s ? new Date(s.slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "";
+const soon = (day: string) => day && new Date(Date.parse(day) + 3 * 864e5).toISOString().slice(0, 10);
+/** The follow-ups a visit can complete. The visits after ONE operation (day 1, week 1, month 1) come one after the other: while an earlier one is booked for this visit, or the note is signed, the later
+ *  ones are not offered (a wrong tick on day 1 would lose the week's visit). One that is over or due within three days (day 1 came late), of another operation, or ticked already, always stands there. */
+export const canComplete = <R extends { recall_id: string; due_on: string; surgery_id?: string | null; booked_for_this_visit?: boolean }>(recalls: R[], ticked: Set<string> | null | undefined, day: string, signed = false): R[] =>
+  recalls.filter((r) => ticked?.has(r.recall_id) || !r.surgery_id || r.due_on.slice(0, 10) <= soon(day) || !(signed || recalls.some((x) => x.surgery_id === r.surgery_id && x.booked_for_this_visit && x.due_on < r.due_on)));
