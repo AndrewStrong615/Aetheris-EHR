@@ -45,6 +45,8 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   await api(`/encounters/${signed}/sign`, { token: token.provider, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
   const open = await visit(anna), study = await scan(anna, open, 55);
   await api(`/encounters/${open}/findings`, { method: 'PUT', token: token.technician, body: { iop_od: 15, iop_os: 16 } });
+  await api('/stock/receive', { token: token.technician, body: { product: 'Eylea', lot: 'WEAK1', expires_on: new Date(Date.now() + 200 * 864e5).toISOString().slice(0, 10), count: 2, source: 'bought' } });
+  await api(`/patients/${anna}/treatments`, { token: token.technician, body: { name: 'Intravitreal injection', eye: 'OD', drug: 'aflibercept 2 mg (Eylea)', done_on: '2026-01-05' } });      // the drug line of the technician's page
   const doctor = psql(`SELECT user_id FROM users WHERE email = ${lit(mails.provider)}`);
   await api('/appointments', { token: token.frontdesk, body: { patient_id: bert, provider_id: doctor, starts_at: `${new Date().toISOString().slice(0, 10)}T23:30:00Z`, reason: 'pressure check' } });
   const letter = psql(`SELECT letter_id FROM letters WHERE patient_id = '${anna}' LIMIT 1`);
@@ -69,7 +71,7 @@ const where = (r) => { const u = new URL(r.url()); return `${r.method()} ${u.pat
   const becomes = async (page, want, ms) => { const end = Date.now() + ms; let got; do { got = await words(page); if (got === want) return ''; await sleep(200); } while (Date.now() < end); return differs(want, got); };
   const plan = {
     provider: ['/patients', `/visit?id=${open}`, `/visit?id=${signed}`, `/patient?id=${anna}`, `/imaging?visit=${open}`, `/imaging?id=${study}`, `/lens?id=${anna}`],
-    technician: ['/patients', `/intake?id=${open}`, `/patient?id=${anna}`, `/lens?id=${anna}&check=1`],
+    technician: ['/patients', '/stock', `/intake?id=${open}`, `/patient?id=${anna}`, `/lens?id=${anna}&check=1`],
     frontdesk: ['/patients', '/patients?show=find', `/patient?id=${anna}`, '/balances', `/statement?id=${anna}`, `/letter?id=${letter}`, `/paper?id=${paper}`, `/summary?id=${signed}`, `/record?id=${anna}`, `/join?a=${anna}&b=${bert}`],
     biller: ['/claims', '/claims/prices', '/patients'],
     admin: ['/patients', '/balances', '/claims', '/staff', '/settings', '/bring', '/reports', `/patient?id=${anna}`],

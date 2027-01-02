@@ -105,6 +105,8 @@ def _doubts(conn, encounter_id, rows) -> str | None:
         out.append(f"next to the treatment it says {_quoted(said)}: did the clinic pay for the drug, and was the whole dose given?")
     if lots := [t["lot"] for t in rows if not _plain_lot(t["lot"])]:
         out.append(f"the lot number reads {_quoted(lots)}: did the clinic pay for this drug?")
+    if which := stock.unnamed(conn, encounter_id, rows):
+        out.append(which)
     off = _taken_off(conn, encounter_id)
     if said := [t["removed_reason"] for t in off if drug_words.doubt([t["removed_reason"] or ""])]:
         out.append(f"a treatment of this visit was taken off the chart: {_quoted(said)}. Did the clinic pay for this drug?")
@@ -179,7 +181,7 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str], bool]
                           "AND concat_ws(' ', n.transcript, n.content->'findings', n.content->>'text') ~* %s) AS notes FROM encounters now JOIN encounters e USING (patient_id, clinic_id) "
                           "LEFT JOIN billing_claims b ON b.encounter_id = e.encounter_id WHERE now.encounter_id = %s AND e.encounter_id <> now.encounter_id ORDER BY e.date_of_service DESC, e.created_at DESC, b.created_at DESC", (drug_words.SUPPLY_SQL, encounter_id)):
         visits.setdefault(v["visit"], []).append(v)
-    chart = conn.execute("SELECT t.treatment_id::text AS id, t.encounter_id, t.done_on, t.drug, t.lot, t.note, t.name, t.drug AS given, t.removed_at, t.removed_reason FROM treatments t JOIN encounters now USING (patient_id, clinic_id) WHERE now.encounter_id = %s",
+    chart = conn.execute(f"SELECT t.treatment_id::text AS id, t.encounter_id, t.done_on, t.drug, {treatments.LOT_SQL} AS lot, t.note, t.name, t.drug AS given, t.removed_at, t.removed_reason FROM treatments t JOIN encounters now USING (patient_id, clinic_id) WHERE now.encounter_id = %s",
                          (encounter_id,)).fetchall() if visits else []
     against, seen, yes, spoken = [], set(), False, False                                # `seen`: marks a yes at a LATER visit was given in spite of
     for eid, versions in visits.items():                                 # the newest claim row of a visit first
@@ -247,7 +249,7 @@ def _given(conn, encounter_id, services) -> list[dict]:
     codes, out, seen = {code for code, _ in billed}, [], set()
     # how the signed note named each of them: one taken off and entered again by hand has the name only
     called = {n.lower(): c for c, n in treatments.NAMES.items()} | {r["name"].lower(): r["code"] for r in conn.execute("SELECT name, code FROM treatments WHERE encounter_id = %s", (encounter_id,))}
-    rows = conn.execute("SELECT t.treatment_id::text AS id, t.encounter_id, t.code, t.name, t.eye, t.drug, t.lot, t.note FROM treatments t JOIN encounters e USING (patient_id, clinic_id) WHERE e.encounter_id = %s "
+    rows = conn.execute(f"SELECT t.treatment_id::text AS id, t.encounter_id, t.code, t.name, t.eye, t.drug, {treatments.LOT_SQL} AS lot, t.note FROM treatments t JOIN encounters e USING (patient_id, clinic_id) WHERE e.encounter_id = %s "
                         "AND t.removed_at IS NULL AND (t.encounter_id = e.encounter_id OR t.encounter_id IS NULL AND t.done_on = e.date_of_service) ORDER BY t.encounter_id IS NULL, t.recorded_at, t.eye, t.treatment_id",
                         (encounter_id,)).fetchall()
     for t in rows:
@@ -686,4 +688,4 @@ def drug_box(conn, c) -> list[dict]:
     return out
 
 
-from . import approvals, claims  # noqa: E402   # both need what is above
+from . import approvals, claims, stock  # noqa: E402   # they need what is above

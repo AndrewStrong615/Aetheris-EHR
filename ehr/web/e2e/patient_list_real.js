@@ -45,6 +45,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (role === 'provider') { add(await g('/encounters/unsigned'), 'a visit not signed', (x) => [x.note_started ? 'note not signed' : x.left_unseen ? 'left before being seen' : 'no note yet']); add(await g('/imaging/unread'), 'an unread scan', () => []); add(await g('/tasks/overlooked'), 'work past its time', (x) => [x.title]); add(await g('/calls'), 'a call', (x) => [x.said]); }
     if (clinical) add(await g('/arrivals').then((all) => all.waiting.map((a) => ({ ...a, patient_id: a.likely?.length === 1 ? a.likely[0].patient_id : '+' + a.id }))), 'pictures that wait for somebody', (x) => ['picture', x.machine]);
     if (role === 'technician') add(await g('/missing-tests'), 'tests to ask about', (x) => ['Tests to ask the doctor about', ...x.tests.map((t) => t.text)]);
+    if (['technician', 'admin'].includes(role)) { const o = await g('/stock/open'); add(o.unused, 'a dose taken out and not in the signed note', (x) => [x.drug, 'What became of it?']); add(o.boxes, 'an injection whose box nobody named', (x) => [x.drug, 'which box was used?']); }
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
     if (['frontdesk', 'biller', 'admin'].includes(role)) add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]);
     if (['frontdesk', 'admin'].includes(role)) add(await g('/desk/insurance'), 'a plan that is not active before the visit', () => ['Insurance not active for the visit on']);
@@ -107,7 +108,9 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     await api(`/appointments/${C}/status`, { token: T.frontdesk, body: { status: 'no-show' } }); await nobodyLost('one did not come'); check(await group('frontdesk', bo) !== 'done', 'who did not come has a return visit to book: not folded away with what is over');
     const B1 = (await api(`/appointments/${B}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter; await api(`/appointments/${B}/status`, { token: T.frontdesk, body: { status: 'left' } }); await nobodyLost('one left without being seen'); check((await group('provider', lea)) && B1.encounter_id, 'and still stands on the doctor’s list');
     await sign(R.encounter_id, 'Cornea OU clear. Assessment: cataract OU. Plan: observe. Return in 2 weeks.'); await nobodyLost('one visit is signed'); check(await group('frontdesk', rita) === 'day', 'signed: the front desk still has them, for the check-out');
-    const C2 = await visit(bo, 'walk-in'); await nobodyLost('a walk-in'); await api(`/encounters/${C2}/cancel`, { token: T.provider, body: { reason: 'Opened by mistake', seen: [] } }); await nobodyLost('opened by mistake, cancelled');
+    const C2 = await visit(bo, 'walk-in'); await nobodyLost('a walk-in');
+    const box = await api('/stock/receive', { token: T.technician, body: { product: 'Eylea', lot: 'LIST1', expires_on: day(300), count: 2, source: 'bought' } }); await api(`/encounters/${C2}/draws`, { token: T.technician, body: { lot_id: box.lot_id, eye: 'OD' } });      // and a dose lies there for a visit that is then cancelled
+    await api(`/encounters/${C2}/cancel`, { token: T.provider, body: { reason: 'Opened by mistake', seen: [] } }); await nobodyLost('opened by mistake, cancelled');
     sql(`UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = ${lit(B1.encounter_id)}; UPDATE appointments SET starts_at = starts_at - interval '1 day' WHERE patient_id IN (${lit(rita)}, ${lit(lea)}, ${lit(bo)})`); await nobodyLost('the next morning');
 
     // ---- L4: what the separate reviewer of the list found (2026-12-31); each of these went wrong once
