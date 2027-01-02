@@ -252,7 +252,7 @@ def todo(o: dict, today: dt.date) -> dict | None:
         return {"what": "late", "says": f"They were expected on {day(o['due'])}.", "hot": False, "about": None}
     if state == "came":
         but = "" if not o["came"] else " They were not measured." if not o["came"]["measured"] else " They were kept although they differ. " + " ".join(o["came"]["wrong"]) if o["came"]["wrong"] else ""
-        return {"what": "tell", "says": f"They are here.{but} Tell the patient{f", and that ${o['money']['left']:.2f} is left to pay" if (o["money"]["left"] or 0) > 0 else ""}.", "hot": False, "about": None}
+        return {"what": "tell", "says": f"They are here.{but} Tell the patient{f", and that ${o['money']['left']:.2f} is left to pay" if (o["money"]["left"] or 0) > 0 else f", and that ${-o['money']['left']:.2f} goes back to them" if (o["money"]["left"] or 0) < 0 else ""}.", "hot": False, "about": None}
     if state == "told" and (today - o["since"]).days >= WAITS:
         return {"what": "waiting", "says": f"The patient was told on {day(o['since'])} and has not picked them up.", "hot": False, "about": None}
     m = o["money"]

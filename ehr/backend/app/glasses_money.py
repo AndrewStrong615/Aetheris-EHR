@@ -1,4 +1,4 @@
-"""What a pair of glasses costs (glasses_shop_routes.py, migration 087): rules over numbers, no database. web/lib/glassesMoney.ts does the same sums while somebody types, and for the public demo: tests/glasses_money_cases.json
+"""What a pair of glasses costs (glasses_shop_routes.py, migration 088): rules over numbers, no database. web/lib/glassesMoney.ts does the same sums while somebody types, and for the public demo: tests/glasses_money_cases.json
 holds both to it, change it first.
 
 The price list is the clinic's own (Settings). WHAT NOBODY HAS ENTERED IS NEVER TAKEN FOR 0: such a line has to be typed, or the pair has no price yet. A price on the list stands; to ask for less is a discount with its reason.
@@ -30,11 +30,12 @@ def price(of: list[tuple[str, str]], listed: dict, was: dict | None, ask: dict) 
     """The bill. listed: {key: amount}, the price list and the frame's own price, without what nobody entered. was: the price that was agreed before, whose listed amounts stand when it is corrected: a new price list changes no old
     order. ask: {"typed": {key: amount}, "items": [[what, amount]], "discount", "why", "plan", "plan_pays"}. {"missing": [names]} when a line has no amount yet; ValueError says what cannot be."""
     agreed = {k: a for k, _, a, by_hand in (was or {}).get("lines", []) if not by_hand}
+    by_us = {k: a for k, _, a, by_hand in (was or {}).get("lines", []) if by_hand and k != "item"}          # said by a person: it stands too, until a person says another one
     rate = Decimal(str((was or {}).get("rate") or 0)) if was else Decimal(str(listed.get("tax") or 0))
     lines, missing = [], []
     for key, name in of:
-        by_hand = key not in agreed and key not in listed
-        a = agreed.get(key, listed.get(key, ask.get("typed", {}).get(key)))
+        by_hand, typed = key in by_us or key not in agreed and key not in listed, ask.get("typed", {}).get(key)
+        a = (by_us[key] if typed is None else typed) if key in by_us else agreed.get(key, listed.get(key, typed))
         if a is None:
             missing.append(name)
         else:

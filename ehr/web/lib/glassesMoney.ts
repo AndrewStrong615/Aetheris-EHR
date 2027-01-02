@@ -16,8 +16,8 @@ export const parts = (use: string, material: string, extras: string[], frame: st
   [...(frame ? [["frame", `Frame: ${frame}`]] : []), [use, NAMES[use]], ...(material !== "plastic" ? [[material, NAMES[material]]] : []), ...ADDED.filter((x) => extras.includes(x)).map((x) => [x, NAMES[x]])] as [string, string][];
 
 export function price(of: [string, string][], listed: PriceList, was: Pick<Price, "lines" | "rate"> | null, ask: Ask): Price | { missing: string[] } | { error: string } {
-  const agreed: PriceList = Object.fromEntries((was?.lines ?? []).filter((l) => !l[3]).map((l) => [l[0], l[2]])), rate = Number((was ? was.rate : listed.tax) || 0), lines: Line[] = [], missing: string[] = [];
-  for (const [key, name] of of) { const a = agreed[key] ?? listed[key] ?? ask.typed?.[key]; if (a == null) missing.push(name); else lines.push([key, name, money(cents(a)), !(key in agreed) && !(key in listed)]); }
+  const agreed: PriceList = Object.fromEntries((was?.lines ?? []).filter((l) => !l[3]).map((l) => [l[0], l[2]])), byUs: PriceList = Object.fromEntries((was?.lines ?? []).filter((l) => l[3] && l[0] !== "item").map((l) => [l[0], l[2]])), rate = Number((was ? was.rate : listed.tax) || 0), lines: Line[] = [], missing: string[] = [];
+  for (const [key, name] of of) { const ours = key in byUs, a = ours ? ask.typed?.[key] ?? byUs[key] : agreed[key] ?? listed[key] ?? ask.typed?.[key]; if (a == null) missing.push(name); else lines.push([key, name, money(cents(a)), ours || !(key in agreed) && !(key in listed)]); }
   if (missing.length) return { missing };
   for (const [what, a] of ask.items ?? []) lines.push(["item", what, money(cents(a)), true]);
   const full = lines.reduce((n, l) => n + cents(l[2]), 0), less = cents(ask.discount || 0), plan = cents(ask.plan_pays || 0);

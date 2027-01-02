@@ -1406,7 +1406,7 @@ def test_the_money_of_the_glasses_shop_is_the_same_in_the_demo(both, env, h):  #
     ok(real("admin", "PUT", "/clinic/glasses-shop", {"on": True}))
     assert ok(real("admin", "PUT", "/clinic/glasses-prices", {"prices": {k: v for k, v in prices.items() if k != "tax"}, "tax": prices["tax"]})) == prices
     rx = {**ok(demo("frontdesk", "GET", "/patients/p1/glasses"))["rx"]}
-    total = {"none": ("161.60", {}), "case": ("171.70", {"items": [{"what": "Case", "amount": 10}]}), "less": ("90.90", {"discount": 70, "why": "Second pair"}), "plan": ("61.60", {"plan": "Madeup Vision", "plan_pays": 100}), "free": ("0.00", {"discount": 160, "why": "Our mistake"}), "wrong": ("1.00", {}), "much": ("0.00", {"discount": 900, "why": "x"})}
+    total = {"none": ("161.60", {}), "case": ("171.70", {"items": [{"what": "Case", "amount": 10}]}), "less": ("90.90", {"discount": 70, "why": "Second pair"}), "plan": ("61.60", {"plan": "Madeup Vision", "plan_pays": 100}), "free": ("0.00", {"discount": 160, "why": "Our mistake"}), "wrong": ("1.00", {}), "much": ("0.00", {"discount": 900, "why": "Too dear"})}
     for _ in range(int(os.environ.get("GLASSES_N", 3))):
         eid, pid = signed_glasses(c, h)
         who = [(real, pid, eid, get_glasses(c, h, pid)["rx"]), (demo, "p1", rx["encounter_id"], rx)]

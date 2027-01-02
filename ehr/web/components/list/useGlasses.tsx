@@ -22,7 +22,7 @@ export function useGlasses(on: boolean): Source & { foot: React.ReactNode } {
       return { key: `glasses ${o.order_id}`, pid: o.patient_id, p: o, testid: "glasses-row", group: "away", rank: t.hot ? 0 : 2, at: o.since, what: WHAT[t.what], hot: t.hot,
         line: <><span className={"what" + (t.hot ? " bad" : "")}>{t.what === "changed" && o.state !== "picked" ? `Glasses, order ${o.number}: stop. ${t.says}` : `Glasses, order ${o.number}: ${t.says}`}</span><span className="sub2">{[lensWords(o), o.frame, tell && (o.phone || "no phone number on file")].filter(Boolean).join(" · ")}</span></>,
         act: tell ? press(o, "told", t.what === "tell" ? "Told them" : "Told them again", `${nameOf(o)} knows that the glasses are ready.`) : open(o),
-        menu: tell ? [...((o.money.left ?? 0) > 0 ? [] : [press(o, "picked", "Picked up", `${nameOf(o)}: order ${o.number} picked up.`)]), open(o)] : undefined }; }),
+        menu: tell ? [...(o.money.left ? [] : [press(o, "picked", "Picked up", `${nameOf(o)}: order ${o.number} picked up.`)]), open(o)] : undefined }; }),
     busy: false, ready: !on || d !== null || !!lost, lost: !!lost,
     head: on && <><Say m={msg} /><TryAgain what="Could not check the glasses that were ordered." err={lost} again={() => load()} /></>,
     foot: on && !!d?.on && <p className="stocknews" data-testid="glasses-foot"><a href={link("/glasses")}>Glasses shop</a> <span className="muted">{d.open ? `${d.open} ${d.open === 1 ? "pair" : "pairs"} on the way or ready` : "no open orders"}</span></p> };

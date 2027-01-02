@@ -1,4 +1,4 @@
-"""What a pair of glasses costs, what was paid for it, and a pair that comes back (app/glasses_money.py, glasses_shop_routes.py, migration 087). SEED=, MONEY_N= for the random steps."""
+"""What a pair of glasses costs, what was paid for it, and a pair that comes back (app/glasses_money.py, glasses_shop_routes.py, migration 088). SEED=, MONEY_N= for the random steps."""
 import datetime as dt
 import json
 import os
@@ -251,12 +251,140 @@ def test_money_follows_its_order_when_two_charts_are_separated(shop, h, env):  #
     assert was["money"]["left"] == -10 and now["money"]["left"] == 168
 
 
+def anew(c, h, o, **kw):  # noqa: F811
+    return ordered(c, h, o["encounter_id"], o["patient_id"], instead_of=o["order_id"], instead_step=o["steps"][-1]["n"], **kw)
+
+
+def again(c, h, o):  # noqa: F811
+    return next(x for x in get(c, h, o["patient_id"])["orders"] if x["order_id"] == o["order_id"])
+
+
+def refused(c, h, o, kind, text, **kw):  # noqa: F811
+    o = again(c, h, o)
+    r = c.post(f"/glasses-orders/{o['order_id']}/steps", headers=h["technician"], json={"kind": kind, "step": o["steps"][-1]["n"], **kw})
+    assert r.status_code == 409 and text in r.text, r.text
+
+
+def test_one_sale_is_never_two_pairs(shop, h):  # noqa: F811
+    """A, ordered anew as B, ordered anew as D: A came back beside D, and went out without its money."""
+    _, a = bought(shop, h)
+    a = paid(shop, h, a, 100)
+    b = anew(shop, h, a, price={"pays": 168})
+    d = anew(shop, h, b, price={"pays": 168})
+    for x in (a, b):
+        assert again(shop, h, x)["replaced_by"] == d["number"] and not again(shop, h, x)["can_go_back"]
+        refused(shop, h, x, "back", f"order {d['number']} took the place of this one")
+    d = press(shop, h, d, "cancelled", reason="Gave up", paid=100, give_back=100)
+    a = press(shop, h, again(shop, h, a), "back")
+    assert a["money"]["left"] == 69.05
+    refused(shop, h, d, "back", f"order {a['number']} is made in its place by now")
+    refused(shop, h, b, "back", f"order {a['number']} is made in its place by now")
+
+
+def test_what_was_kept_of_a_returned_pair_pays_for_no_other(shop, h):  # noqa: F811
+    _, a = bought(shop, h)
+    b = press(shop, h, anew(shop, h, a, price={"pays": 168}), "cancelled", reason="Gave up")
+    a = paid(shop, h, press(shop, h, again(shop, h, a), "back"), 169.05)
+    a = press(shop, h, press(shop, h, ready(shop, h, a), "picked"), "returned", reason="Too heavy", paid=169.05, give_back=100)
+    assert a["money"]["holds"] and a["money"]["left"] == -100 and a["over"] == "returned"          # its bill and receipt stay with it, although another order is newer
+    assert not again(shop, h, b)["money"]["holds"] and not again(shop, h, b)["can_go_back"]
+    refused(shop, h, b, "back", f"the patient has had order {a['number']} instead")
+
+
+def test_money_never_lies_at_a_pair_without_a_price(shop, h):  # noqa: F811
+    _, a = bought(shop, h)
+    b = press(shop, h, anew(shop, h, a), "cancelled", reason="Gave up")          # nothing was paid yet: no price needed
+    a = paid(shop, h, press(shop, h, again(shop, h, a), "back"), 100)
+    r = send(shop, h, a["encounter_id"], get(shop, h, a["patient_id"])["rx"], instead_of=a["order_id"], instead_step=a["steps"][-1]["n"])
+    assert r.status_code == 409 and "$100.00 was paid" in r.text and again(shop, h, a)["state"] == "lab"
+    press(shop, h, a, "cancelled", reason="Gave up", paid=100, give_back=0)
+    refused(shop, h, b, "back", "this order has no price, and $100.00 was paid")
+
+
+def test_an_agreed_price_typed_by_hand_stands_against_a_new_list(shop, h):  # noqa: F811
+    eid, pid = signed(shop, h)
+    o = ordered(shop, h, eid, pid, material="trivex", price={"typed": {"trivex": 30}, "pays": 157.5})
+    try:
+        assert shop.put("/clinic/glasses-prices", headers=h["admin"], json={**LIST, "prices": {**LIST["prices"], "trivex": 90}}).status_code == 200
+        o = steps(shop, h, o, "price", discount=10, why="friend", pays=147)
+        assert ["trivex", "Trivex", "30.00", True] in o["money"]["price"]["lines"]
+    finally:
+        shop.put("/clinic/glasses-prices", headers=h["admin"], json=LIST)
+
+
+def test_too_much_paid_is_said_while_the_patient_stands_there(shop, h):  # noqa: F811
+    _, o = bought(shop, h)
+    o = steps(shop, h, paid(shop, h, o, 169.05), "price", discount=100, why="sale", pays=63)
+    o = press(shop, h, o, "came", **FITS)
+    assert "$106.05 goes back to them" in o["todo"]["says"]
+    refused(shop, h, o, "picked", (why := "$106.05 goes back to the patient: too much was paid."))
+    assert press(shop, h, o, "picked", unpaid=why)["todo"]["what"] == "give"
+
+
+def test_no_debt_arises_while_the_shop_is_switched_off(shop, h, env):  # noqa: F811
+    _, o = bought(shop, h)
+    o = press(shop, h, ready(shop, h, paid(shop, h, o, 169.05)), "picked")
+    turn = lambda on: owner_rows(env, "UPDATE clinics SET glasses_shop = %s WHERE clinic_id = (SELECT clinic_id FROM glasses_orders WHERE order_id = %s) RETURNING 1", on, o["order_id"])  # noqa: E731
+    void = lambda: shop.post(f"/payments/{o['money']['payments'][0]['payment_id']}/void", headers=h["biller"], json={"payment_id": str(uuid.uuid4()), "reason": "card declined"})  # noqa: E731
+    try:
+        turn(False)
+        assert void().status_code == 409 and "switch it on first" in void().text
+    finally:
+        turn(True)
+    assert void().status_code == 201 and again(shop, h, o)["money"]["left"] == 169.05
+
+
+def test_a_payment_and_a_void_do_not_stop_each_other(shop, h):  # noqa: F811
+    for _ in range(6):
+        _, o = bought(shop, h)
+        o = paid(shop, h, o, 69.05)
+        first, got = o["money"]["payments"][0]["payment_id"], {}
+        do = [lambda: shop.post(f"/glasses-orders/{o['order_id']}/payments", headers=h["frontdesk"], json={"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": 100, "method": "cash", "left": 100}),  # noqa: B023
+              lambda: shop.post(f"/payments/{first}/void", headers=h["biller"], json={"payment_id": str(uuid.uuid4()), "reason": "declined"})]  # noqa: B023
+        all_ = [threading.Thread(target=lambda i=i, f=f: got.update({i: f().status_code})) for i, f in enumerate(do)]  # noqa: B023
+        [t.start() for t in all_], [t.join() for t in all_]
+        assert got[1] == 201 and got[0] in (201, 409)          # the void first: another sum is left by now, and the desk hears it
+        assert again(shop, h, o)["money"]["paid"] == (100 if got[0] == 201 else 0)
+
+
+def test_what_went_back_while_two_charts_were_joined_is_nobodys_debt(shop, h, env):  # noqa: F811
+    pid, a = bought(shop, h)
+    a = paid(shop, h, a, 100)
+    visit, other = signed(shop, h)
+    j = joined(env, h, pid, other)
+    n = ordered(shop, h, visit, pid, instead_of=a["order_id"], instead_step=a["steps"][-1]["n"], price={"pays": 168})
+    n = press(shop, h, paid(shop, h, n, 68), "cancelled", reason="Gave up", paid=168, give_back=150, method="cash", payment_id=str(uuid.uuid4()))
+    assert n["money"]["left"] == 0 and sorted((y["kind"], y["amount"]) for y in n["money"]["payments"]) == [("payment", "100.00"), ("payment", "68.00"), ("refund", "68.00"), ("refund", "82.00")]
+    assert separate(env, h, j).status_code == 200
+    [x], [y] = get(shop, h, pid)["orders"], get(shop, h, other)["orders"]
+    assert (x["money"]["paid"], x["money"]["left"], y["money"]["paid"], y["money"]["left"]) == (18, -18, 0, 0)          # the $18 the clinic kept were the first one's money
+    desk = owner_rows(env, "SELECT detail FROM tasks WHERE patient_id = %s AND role = 'frontdesk'", pid)
+    assert any(f"Glasses order {n['number']}" in t["detail"] and "Ask whose glasses they are" in t["detail"] for t in desk)
+
+
+def test_two_people_and_then_one_again_have_two_purses(shop, h, env):  # noqa: F811
+    pid, a = bought(shop, h)
+    a = paid(shop, h, a, 100)
+    visit, other = signed(shop, h)
+    j = joined(env, h, pid, other)
+    n = ordered(shop, h, visit, pid, instead_of=a["order_id"], instead_step=a["steps"][-1]["n"], price={"pays": 168})
+    separate(env, h, j)
+    a = press(shop, h, again(shop, h, a), "back")
+    assert a["money"]["left"] == 69.05 and get(shop, h, other)["orders"][0]["money"]["left"] == 168
+    joined(env, h, pid, other)
+    now = {o["number"]: o for o in get(shop, h, pid)["orders"]}
+    assert {k: (o["state"], o["money"]["holds"], o["money"]["left"]) for k, o in now.items()} == {a["number"]: ("lab", True, 69.05), n["number"]: ("lab", True, 168)}          # both are really being made, each with its own money
+    assert press(shop, h, now[a["number"]], "came", **FITS)["state"] == "came"
+
+
 def test_the_price_list(on, h):  # noqa: F811
     c = on
     put = lambda who="admin", **b: c.put("/clinic/glasses-prices", headers=h[who], json=b)  # noqa: E731
     assert put("frontdesk", prices={}).status_code == 403 and put(prices={"gold": 5}).status_code == 422 and put(prices={"distance": -1}).status_code == 422 and put(prices={}, tax=30).status_code == 422
     assert put(prices={"distance": "99.5"}, tax="8.250").json() == {"distance": "99.50", "tax": "8.25"} == c.get("/clinic/glasses-prices", headers=h["technician"]).json()
-    assert put(prices={}).json() == {} == c.get("/clinic/glasses-prices", headers=h["technician"]).json()
+    stale = put(prices={"distance": 100}, was={})          # a page from before: what somebody else has entered since stays
+    assert stale.status_code == 409 and "changed the prices meanwhile" in stale.text
+    assert put(prices={}, was={"distance": "99.50", "tax": "8.25"}).json() == {} == c.get("/clinic/glasses-prices", headers=h["technician"]).json()
 
 
 def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
@@ -266,18 +394,31 @@ def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
     asks = {"none": {}, "case": {"items": [{"what": "Case", "amount": 10}]}, "free": {"discount": 160, "why": "Our mistake"}, "less": {"discount": 70, "why": "Second pair"}}
     for _ in range(int(os.environ.get("MONEY_N", 5))):
         eid, pid = signed(c, h)
-        sale, agreed, state, hist, keeps, cash, place = {}, {}, {}, {}, {}, {}, {}      # order -> sale; order -> price; order -> state; its states; sale -> what is kept of the last end; sale -> {payment: amount}
-        carries = lambda s: next((k for k in reversed(sale) if sale[k] == s and state[k] != "cancelled"), next(k for k in reversed(sale) if sale[k] == s))  # noqa: E731, B023
-        live = lambda k: [n for n, old in place.items() if old == k and state[n] != "cancelled"]  # noqa: E731, B023
-        for _ in range(22):
+        sale, agreed, state, hist, keeps, cash, place = {}, {}, {}, {}, {}, {}, {}      # order -> sale; order -> price; order -> state; its states; order -> what is kept of its last end; sale -> {payment: amount}
+        ended, came_back = {}, set()                                                     # order -> when it ended; those that ended with the glasses coming back
+        carries = lambda s: next((k for k in sale if sale[k] == s and state[k] != "cancelled"), max((k for k in sale if sale[k] == s), key=lambda k: ended.get(k, (0, 0))))  # noqa: E731, B023
+        after = lambda k: [x for n, old in place.items() if old == k for x in (n, *after(n))]  # noqa: E731, B023
+        live = lambda k: [n for n in after(k) if state[n] != "cancelled"]  # noqa: E731, B023
+        first = lambda k: first(place[k]) if k in place else k  # noqa: E731, B023
+        family = lambda k: [x for x in (first(k), *after(first(k))) if x != k]  # noqa: E731, B023
+        over = lambda k, kept=0, back=False: (state.update({k: "cancelled"}), hist[k].append("cancelled"), keeps.update({k: D(kept)}), ended.update({k: (len(ended), sum(map(len, hist.values())))}), came_back.add(k) if back else came_back.discard(k))  # noqa: E731, B023
+
+        def booked(x, k, a):          # one press may be two rows: what goes back is written where it came in
+            new = {y["payment_id"]: D(y["amount"]) * (-1 if y["kind"] == "refund" else 1) for o in get(c, h, pid)["orders"] if o["order_id"] == x.json()["order_id"] for y in o["money"]["payments"] if y["payment_id"] not in cash[sale[k]]}  # noqa: B023
+            assert sum(new.values()) == a, (new, a)
+            cash[sale[k]].update(new)  # noqa: B023
+
+        for _ in range(26):
             seen = {o["order_id"]: o for o in get(c, h, pid)["orders"]}
             for k, o in seen.items():
                 m, s = o["money"], sale[k]
                 assert o["state"] == state[k] and m["holds"] == (carries(s) == k)
                 if m["holds"]:
                     got = sum(cash[s].values(), D(0))
-                    due = agreed.get(k) if state[k] != "cancelled" else min(got, keeps.get(s, D(0)))
+                    due = agreed.get(k) if state[k] != "cancelled" else min(got, keeps[k])
                     assert D(str(m["paid"])) == got and (m["due"] is None if due is None else D(str(m["left"])) == due - got), (m, due, got, hist[k])
+            for s in {*sale.values()}:          # one sale, never two pairs
+                assert sum(state[k] != "cancelled" or k in came_back for k in sale if sale[k] == s) <= 1
             assert D(str(account(env, h, pid)["balance"])) == 0
             o = r.choice([*seen.values()]) if seen else None
             what = r.choice(["order", "price", "price", "pay", "pay", "pay", "give", "void", "anew", "come", "picked", "end", "end", "back"]) if o else "order"
@@ -294,6 +435,9 @@ def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
                 x = send(c, h, eid, get(c, h, pid)["rx"], **kw)
                 if x.status_code == 409 and isinstance(x.json()["detail"], dict):
                     x = send(c, h, eid, get(c, h, pid)["rx"], **kw, looked=x.json()["detail"]["lines"])
+                if what == "anew" and not p and state[k] != "picked" and sum(cash[sale[k]].values()):
+                    assert x.status_code == 409 and "goes over to the new one: enter its price" in x.text
+                    continue
                 assert x.status_code == 201, x.text
                 n = x.json()["order_id"]
                 sale[n] = sale[k] if what == "anew" and state[k] != "picked" else n
@@ -304,9 +448,7 @@ def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
                 if what == "anew":
                     place[n] = k
                     if state[k] != "picked":
-                        state[k] = "cancelled"
-                        hist[k].append("cancelled")
-                        keeps[sale[k]] = D(0)
+                        over(k)
             elif what == "price":
                 p = r.choice([*asks])
                 x = c.post(f"/glasses-orders/{k}/price", headers=h["technician"], json={**at, **asks[p], "pays": str(total[p])})
@@ -322,7 +464,7 @@ def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
                 fine = bool(most) and 0 < a <= most
                 assert (x.status_code == 201) == fine, (x.text, most, a)
                 if fine:
-                    cash[sale[k]][y] = a if what == "pay" else -a
+                    booked(x, k, a if what == "pay" else -a)
             elif what == "void" and cash[sale[k]]:
                 y = r.choice([*cash[sale[k]]])
                 x = c.post(f"/payments/{y}/void", headers=h["technician"], json={"payment_id": str(uuid.uuid4()), "reason": "a mistake"})
@@ -332,7 +474,7 @@ def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
                     del cash[sale[k]][y]
             elif what in ("come", "picked"):
                 kw = {"kind": "came", "unmeasured": True, "reason": "no lensmeter"} if what == "come" else {"kind": "picked"}
-                says = None if what == "come" else f"${m['left']:.2f} is left to pay." if (m["left"] or 0) > 0 else "Nobody has entered a price for these glasses." if m["due"] is None else None
+                says = None if what == "come" else f"${m['left']:.2f} is left to pay." if (m["left"] or 0) > 0 else f"${-m['left']:.2f} goes back to the patient: too much was paid." if (m["left"] or 0) < 0 else "Nobody has entered a price for these glasses." if m["due"] is None else None
                 fine = state[k] == ("lab" if what == "come" else "came")
                 x = c.post(f"/glasses-orders/{k}/steps", headers=h["technician"], json={**at, **kw})
                 assert (x.status_code == 200) == (fine and not says), x.text
@@ -349,17 +491,15 @@ def test_any_order_of_steps_keeps_the_books_right(shop, h, env):  # noqa: F811
                 fine = state[k] != "cancelled" and (kind == "returned" or not live(k))
                 assert (x.status_code == 200) == fine, x.text
                 if fine:
-                    state[k] = "cancelled"
-                    hist[k].append("cancelled")
-                    keeps[sale[k]] = got - back if got else D(0)
+                    over(k, got - back if got else 0, kind == "returned")
                     if got and back and now:
-                        cash[sale[k]][y] = -back
+                        booked(x, k, -back)
             elif what == "back":
-                old = place.get(k) if state[k] == "cancelled" else None
-                blocked = old and (live(old) or state[old] not in (("cancelled",) if sale[old] == sale[k] else ("cancelled", "picked")))
+                blocked = state[k] == "cancelled" and (any(state[x] in ("lab", "came") or sale[x] == sale[k] and (state[x] == "picked" or x in came_back) for x in family(k)) or k not in agreed and sum(cash[sale[k]].values()))
                 fine = len(hist[k]) > 1 and not live(k) and not blocked
                 x = c.post(f"/glasses-orders/{k}/steps", headers=h["technician"], json={**at, "kind": "back"})
                 assert (x.status_code == 200) == bool(fine), (x.text, hist[k])
                 if fine:
                     hist[k].pop()
+                    came_back.discard(k)
                     state[k] = hist[k][-1]

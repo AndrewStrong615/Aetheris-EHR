@@ -34,7 +34,7 @@ def account(patient_id: UUID, conn=conn_for):
         raise HTTPException(404, "patient not found")
     audit.read(conn, "patients", [b], "patient_id")
     from .estimate_routes import standing      # it needs this module's neighbours first
-    # what is open for glasses stands beside the balance, never in it (migration 087)
+    # what is open for glasses stands beside the balance, never in it (migration 088)
     glasses = conn.execute("SELECT o.number, b.left_to_pay FROM glasses_bills b JOIN glasses_orders o USING (order_id) WHERE b.patient_id = %s AND b.left_to_pay <> 0 ORDER BY o.number", (patient_id,)).fetchall()
     return {**b, "glasses": glasses, "plans": standing(conn, patient_id).get(patient_id, []), "visits": could_go_to(conn, patient_id, audit.read(conn, "billing_claims", conn.execute(
                 "SELECT * FROM visit_shares WHERE patient_id = %s ORDER BY date_of_service DESC", (patient_id,)).fetchall(), "claim_id")),
@@ -44,6 +44,13 @@ def account(patient_id: UUID, conn=conn_for):
                 "(SELECT o.number FROM glasses_orders o WHERE o.order_id = y.for_order) AS order_number "
                 "FROM patient_payments y JOIN users u ON u.user_id = y.taken_by WHERE patient_id = %s ORDER BY taken_at DESC",
                 (patient_id,)).fetchall(), "payment_id")}
+
+
+def lock_sale(conn, order_id) -> None:
+    """One desk at a time at the money of a pair of glasses. Always before the patient (the rules of the book lock them): the other way round a payment and a void stop each other."""
+    for o in ("(SELECT coalesce(bill_id, order_id) FROM glasses_orders WHERE order_id = %s)", "%s"):          # the sale, then the order
+        if not conn.execute(f"SELECT 1 FROM glasses_orders WHERE order_id = {o} FOR UPDATE", (order_id,)).fetchone():
+            raise HTTPException(404, "this order is not on file")
 
 
 def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None, for_claim=None, for_order=None):
@@ -148,4 +155,8 @@ def void_payment(payment_id: UUID, body: VoidIn, user=Depends(auth.current_user)
         raise HTTPException(404, "payment not found")
     if p["kind"] == "writeoff" and user["role"] not in ("biller", "admin"):
         raise HTTPException(403, "only a biller or an administrator can take back a write-off")
+    if p["for_order"]:
+        if not conn.execute("SELECT glasses_shop FROM clinics WHERE clinic_id = current_clinic()").fetchone()["glasses_shop"]:          # the money would be open again, and nobody would hear of it
+            raise HTTPException(409, "the glasses shop is switched off in Settings: switch it on first, or nobody would follow what is left to pay")
+        lock_sale(conn, p["for_order"])
     return _record(conn, p["patient_id"], body.payment_id, "void", -p["amount"], p["method"], body.reason, payment_id, p["for_claim"], p["for_order"])

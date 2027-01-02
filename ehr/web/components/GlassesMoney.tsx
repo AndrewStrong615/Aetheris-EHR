@@ -16,11 +16,13 @@ const amountOk = (x: string) => /^\d{1,4}(\.\d{1,2})?$/.test(x.trim());
 
 /** What these boxes come to. `price`: all is said. `says`: why not yet. `touched`: somebody has typed something, so it must not be left out in silence. */
 export function worked(of: [string, string][], listed: PriceList, was: Price | null, v: Typed): { price: Price | null; missing: string[]; says: string; touched: boolean; body: object | null } {
-  const need = of.filter(([k]) => listed[k] == null && !was?.lines.some((l) => l[0] === k && !l[3])), typed = Object.fromEntries(need.filter(([k]) => v.typed[k]?.trim()).map(([k]) => [k, v.typed[k].trim()]));
+  const byUs = (k: string) => !!was?.lines.some((l) => l[0] === k && l[3]), need = of.filter(([k]) => byUs(k) || listed[k] == null && !was?.lines.some((l) => l[0] === k)), typed = Object.fromEntries(need.filter(([k]) => v.typed[k]?.trim()).map(([k]) => [k, v.typed[k].trim()]));
   const touched = !!Object.keys(typed).length || v.items.length > 0 || !!v.discount?.trim() || !!v.plan_pays?.trim(), no = (says: string, missing: string[] = []) => ({ price: null, missing, says, touched, body: null });
   const odd = [...Object.values(typed), ...v.items.map((x) => x.amount), v.discount ?? "", v.plan_pays ?? ""].find((x) => x.trim() && !amountOk(x));
   if (odd) return no(`“${odd}” is no amount`);
   if (v.items.some((x) => x.what.trim().length < 2 || !x.amount.trim())) return no("name the added item and its price, or take it off");
+  const empty = need.filter(([k]) => byUs(k) && !typed[k]).map(([, name]) => name);      // it was typed once and is taken out now: that is no price, not the old one
+  if (empty.length) return no(`no price yet for: ${empty.join(", ")}`, empty);
   const ask = { typed, items: v.items.map((x): [string, string] => [x.what.trim(), x.amount.trim()]), discount: v.discount?.trim() || "0", why: v.why.trim() || null, plan: v.plan.trim() || null, plan_pays: v.plan_pays?.trim() || "0" }, p = price(of, listed, was, ask);
   if ("missing" in p) return no(`no price yet for: ${p.missing.join(", ")}`, p.missing);
   if ("error" in p) return no(p.error);
@@ -32,7 +34,7 @@ const below = (p: Price): [string, string][] => [...(Number(p.discount) ? [[`Dis
 
 /** The boxes: what the price list says stands there, what it lacks is typed. */
 export function PriceBoxes({ of, listed, was, v, set }: { of: [string, string][]; listed: PriceList; was: Price | null; v: Typed; set: (v: Typed) => void }) {
-  const w = worked(of, listed, was, v), fixed = (k: string) => was?.lines.find((l) => l[0] === k && !l[3])?.[2] ?? listed[k];
+  const w = worked(of, listed, was, v), fixed = (k: string) => { const l = was?.lines.find((x) => x[0] === k); return l ? (l[3] ? null : l[2]) : listed[k]; };
   const box = (label: string, x: string, on: (t: string) => void, hint?: string) => <input aria-label={label} className="amt" inputMode="decimal" maxLength={7} autoComplete="off" placeholder={hint ?? "0.00"} value={x} onChange={(e) => on(e.target.value)} />;
   return <div className="gbill" data-testid="price-boxes">
     {of.map(([k, name]) => <Row key={k} name={name} amount={fixed(k) != null ? usd(fixed(k)) : <>$ {box(`Price of ${name}`, v.typed[k] ?? "", (t) => set({ ...v, typed: { ...v.typed, [k]: t } }))}</>} />)}
@@ -78,6 +80,7 @@ export function GlassesReceipt({ o, clinic, today }: { o: Pair; clinic: any; tod
     {o.over && <p><b>These glasses were {o.over} on {longDay(o.since)}.</b></p>}
     {p && <table className="plain"><tbody>{([...p.lines.map((l) => [l[1], usd(l[2])]), ...below(p), [<b key="p">{o.over ? "Price" : "You pay"}</b>, <b key="a">{usd(p.pays)}</b>]] as [React.ReactNode, React.ReactNode][]).map(R)}</tbody></table>}
     {m.payments.length > 0 && <table className="plain"><tbody>{m.payments.map((x, i) => R([`${x.kind === "refund" ? "Given back" : "Paid"}, ${longDay(x.day)}`, `${usd(x.amount)}${x.method === "other" ? "" : `, ${x.method}`}`], i))}</tbody></table>}
+    {o.over && !!m.due && <p>The clinic keeps {usd(m.due)}.</p>}
     {m.left !== null && <p className="ask"><span>{m.left < 0 ? "We owe you" : "Left to pay"}</span> <b>{usd(Math.abs(m.left))}</b></p>}
     <footer>{!o.over && "Thank you. "}Please keep this page{clinic?.phone ? `. Questions: ${clinic.phone}` : ""}.</footer></Sheet>;
 }

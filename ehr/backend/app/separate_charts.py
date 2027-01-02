@@ -240,6 +240,9 @@ def _sort_out(conn, j: dict, before: dict, user, doubtful: list[dict]) -> tuple[
         desk.append(f"Follow-up due on {_day(r['due_on'])} was closed on {_on(conn, r['done_at'])} (\u201c{r['closed_reason']}\u201d): it is due again on {where[r['patient_id']]}.")
     for y in since("patient_payments", "payment_id", "for_order IS NULL"):          # what was paid for glasses stands where the order does
         desk.append(f"{y['kind'].capitalize()} of ${abs(y['amount'])} ({y['method']}) on {_on(conn, y['taken_at'])}: stands on {{kept}}. If it belongs to {{other}}, take it back on {{kept}} and enter it on {{other}}.")
+    for x in conn.execute("SELECT n.number, o.number AS old, v.patient_id, w.patient_id AS olds FROM glasses_orders n JOIN encounters v USING (encounter_id) JOIN glasses_orders o ON o.order_id = n.instead_of JOIN encounters w ON w.encounter_id = o.encounter_id "
+                          "WHERE v.patient_id <> w.patient_id AND v.patient_id = ANY(%s) AND w.patient_id = ANY(%s) AND n.ordered_at > %s ORDER BY n.number", ([kept, other], [kept, other], j["joined_at"])).fetchall():
+        desk.append(f"Glasses order {x['number']} on {where[x['patient_id']]} took the place of order {x['old']} on {where[x['olds']]}: each has its own price and payments now. Ask whose glasses they are, and who paid.")
     for x in since("payment_plans", "plan_id", "ended_at IS NULL"):
         desk.append(f"Payment plan for ${x['total']}, ${x['monthly']} a month from {_day(x['first_on'])} on: stands on {{kept}}, for that patient's own visits only. Agree on it again with both patients.")
     for x in since("prior_auths", "auth_id"):

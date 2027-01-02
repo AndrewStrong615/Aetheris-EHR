@@ -4,27 +4,29 @@ ALTER TABLE clinics ADD COLUMN glasses_prices jsonb;      -- what the clinic cha
 GRANT UPDATE (glasses_prices) ON clinics TO ehr_app;
 
 -- One pair that is ordered anew before it was picked up is still one sale: what was paid goes along. NULL: the order is a sale of its own.
-ALTER TABLE glasses_orders ADD COLUMN bill_id uuid REFERENCES glasses_orders;
+ALTER TABLE glasses_orders ADD COLUMN bill_id uuid, ADD FOREIGN KEY (bill_id, clinic_id) REFERENCES glasses_orders (order_id, clinic_id);
 CREATE INDEX glasses_orders_bill ON glasses_orders ((coalesce(bill_id, order_id)));
 
 -- price: what was agreed (the newest one counts, it changes nothing about where the pair is); returned: picked up and brought back. facts.keeps of 'returned' and 'cancelled': what the clinic keeps of the money.
 ALTER TABLE glasses_order_steps DROP CONSTRAINT glasses_order_steps_kind_check,
   ADD CONSTRAINT glasses_order_steps_kind_check CHECK (kind IN ('lab', 'later', 'came', 'again', 'told', 'picked', 'kept', 'cancelled', 'back', 'price', 'returned')),
-  ADD CONSTRAINT step_price CHECK (kind <> 'price' OR (jsonb_typeof(facts -> 'pays') = 'string' AND (facts ->> 'pays')::numeric >= 0));
+  ADD CONSTRAINT step_price CHECK (kind <> 'price' OR coalesce(jsonb_typeof(facts -> 'pays') = 'string' AND facts ->> 'pays' ~ '^\d+\.\d\d$', false));
 
 ALTER TABLE patient_payments ADD COLUMN for_order uuid, ADD FOREIGN KEY (for_order, clinic_id) REFERENCES glasses_orders (order_id, clinic_id),
   ADD CONSTRAINT payment_for_one_thing CHECK (for_order IS NULL OR (for_claim IS NULL AND method <> 'writeoff'));
 CREATE INDEX payments_by_order ON patient_payments (for_order) WHERE for_order IS NOT NULL;
 
--- The bill of every sale, per patient, at the order that carries it: the one that is not over, else the newest. due: its newest price (NULL: nobody has said one); when every order is over, what the clinic keeps, never more than came in.
+-- The bill of every sale, per patient, at the order that carries it: the one that is not over (there is never more than one, glasses_shop_routes.py), else the one that ended last.
+-- due: its newest price (NULL: nobody has said one); when every order is over, what the clinic keeps of it, never more than came in.
 CREATE VIEW glasses_bills WITH (security_invoker = true) AS
   SELECT h.order_id, h.patient_id, h.bill, h.live, m.paid, d.due, d.due - m.paid AS left_to_pay
-  FROM (SELECT DISTINCT ON (coalesce(o.bill_id, o.order_id), e.patient_id) o.order_id, e.patient_id, coalesce(o.bill_id, o.order_id) AS bill, o.state <> 'cancelled' AS live
-        FROM glasses_orders o JOIN encounters e USING (encounter_id) ORDER BY coalesce(o.bill_id, o.order_id), e.patient_id, o.state = 'cancelled', o.number DESC) h,
+  FROM (SELECT DISTINCT ON (coalesce(o.bill_id, o.order_id), e.patient_id) o.order_id, e.patient_id, coalesce(o.bill_id, o.order_id) AS bill, o.state <> 'cancelled' AS live, x.keeps
+        FROM glasses_orders o JOIN encounters e USING (encounter_id)
+        LEFT JOIN LATERAL (SELECT s.done_at, coalesce((s.facts ->> 'keeps')::numeric, 0) AS keeps FROM glasses_order_steps s WHERE o.state = 'cancelled' AND s.order_id = o.order_id AND s.kind IN ('cancelled', 'returned') ORDER BY s.n DESC LIMIT 1) x ON true
+        ORDER BY coalesce(o.bill_id, o.order_id), e.patient_id, o.state = 'cancelled', x.done_at DESC, o.number DESC) h,
        LATERAL (SELECT coalesce(sum(y.amount), 0) AS paid FROM patient_payments y JOIN glasses_orders b ON b.order_id = y.for_order WHERE coalesce(b.bill_id, b.order_id) = h.bill AND y.patient_id = h.patient_id) m,
        LATERAL (SELECT CASE WHEN h.live THEN (SELECT (s.facts ->> 'pays')::numeric FROM glasses_order_steps s WHERE s.order_id = h.order_id AND s.kind = 'price' ORDER BY s.n DESC LIMIT 1)
-                            ELSE least(m.paid, coalesce((SELECT coalesce((s.facts ->> 'keeps')::numeric, 0) FROM glasses_order_steps s JOIN glasses_orders b USING (order_id) JOIN encounters v USING (encounter_id)
-                                                         WHERE coalesce(b.bill_id, b.order_id) = h.bill AND v.patient_id = h.patient_id AND s.kind IN ('cancelled', 'returned') ORDER BY s.done_at DESC LIMIT 1), 0)) END AS due) d;
+                            ELSE greatest(0, least(m.paid, h.keeps)) END AS due) d;
 GRANT SELECT ON glasses_bills TO ehr_app;
 
 -- as in 053, without what was paid for glasses
@@ -56,11 +58,18 @@ BEGIN
     END IF;
   ELSIF NEW.amount < 0 AND NEW.amount +$x$],
     ['WHERE patient_id = NEW.patient_id AND (method =', 'WHERE patient_id = NEW.patient_id AND for_order IS NULL AND (method =']] LOOP
-    IF strpos(def, part[1]) = 0 THEN RAISE EXCEPTION 'patient_payment_rules() has changed: look at migration 087 again'; END IF;
+    IF strpos(def, part[1]) = 0 THEN RAISE EXCEPTION 'patient_payment_rules() has changed: look at migration 088 again'; END IF;
     def := replace(def, part[1], part[2]);
   END LOOP;
   EXECUTE def;
   def := pg_get_functiondef('chart_separate(uuid, text)'::regprocedure);
-  IF strpos(def, 'WHEN ''patient_payments'' THEN ''') = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 087 again'; END IF;
-  EXECUTE replace(def, 'WHEN ''patient_payments'' THEN ''', 'WHEN ''patient_payments'' THEN ''x.for_order IN (SELECT order_id FROM glasses_orders WHERE encounter_id = ANY($4)) OR ');
+  IF strpos(def, 'WHEN ''patient_payments'' THEN ''') = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 088 again'; END IF;
+  def := replace(def, 'WHEN ''patient_payments'' THEN ''', 'WHEN ''patient_payments'' THEN ''x.for_order IN (SELECT order_id FROM glasses_orders WHERE encounter_id = ANY($4)) OR ');
+  IF strpos(def, '  UPDATE chart_joins SET moving = NULL, undone_at') = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 088 again'; END IF;
+  EXECUTE replace(def, '  UPDATE chart_joins SET moving = NULL, undone_at', $x$  -- a sale of glasses whose orders belong to two people now is two sales, for good: joined once more, each still has its own money
+  UPDATE glasses_orders o SET bill_id = nullif(g.first, o.order_id)
+    FROM (SELECT x.order_id, first_value(x.order_id) OVER (PARTITION BY x.bill_id, e.patient_id ORDER BY x.number) AS first
+          FROM glasses_orders x JOIN encounters e USING (encounter_id) JOIN glasses_orders r ON r.order_id = x.bill_id JOIN encounters v ON v.encounter_id = r.encounter_id
+          WHERE e.patient_id IN (j.kept, j.other) AND v.patient_id <> e.patient_id) g WHERE o.order_id = g.order_id;
+  UPDATE chart_joins SET moving = NULL, undone_at$x$);
 END $do$;
