@@ -70,7 +70,7 @@ export function leftAsk(s: string, alone = false): LeftAsk | null {
 // ---------- the answer ----------
 const n = (k: number, one: string, more = `${one}s`) => `${k} ${k === 1 ? one : more}`;
 const nameOf = (x: any) => (x.last_name ? `${x.last_name}, ${x.first_name}` : undefined);
-const KIND: Record<string, string> = { fundus_photo: "fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "visual field", outside_report: "outside report" };
+const KIND: Record<string, string> = { fundus_photo: "fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "visual field", outside_report: "outside report", autofluorescence: "autofluorescence photo", angiography: "angiography", front_photo: "photo of the front of the eye", topography: "corneal topography", ultrasound: "ultrasound" };
 /** Written by a colleague outside a visit (POST /tasks in backend/app/main.py). */
 const ASKED = /^Asked by [^\n]* \((?!physician)[^()\n]*\), not from a visit\./, BY_DOCTOR = /^Asked by [^\n]* \(physician\), not from a visit\./, RESULTS = /^Read the (?:result|report)\b/;
 export type LeftRow = { key: string; group?: string; when?: string; name?: string; text: string; tag?: string; href: string; urgent?: boolean };

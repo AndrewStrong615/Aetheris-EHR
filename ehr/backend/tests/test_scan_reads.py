@@ -208,7 +208,13 @@ def test_dictated_words_of_an_older_note_are_refused(env, h, ada):
     assert r.status_code == 409 and r.json()["detail"]["code"] == "words_changed"
     new, got = words(c, h, eid)
     assert got[ids["OS"]]["said"] == ["OCT macula left eye dry"]
-    assert put(interpretation="OCT macula left eye dry", words="filled", **beside(new, ids["OS"])).status_code == 200
+    # words measured on the picture behind them change nothing about that: the dictated ones in front are judged
+    size = "Measured by hand on the picture, left eye: 390 \u00b5m."
+    r = put(interpretation=f"OCT macula left eye trace fluid {size}", words="filled", measured=size, **beside(new, ids["OS"]))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "words_changed"
+    assert put(interpretation=f"OCT macula left eye dry {size}", words="filled", **beside(new, ids["OS"])).status_code == 409      # not said that they were measured
+    r = put(interpretation=f"OCT macula left eye dry {size}", words="filled", measured=size, **beside(new, ids["OS"]))
+    assert r.status_code == 200 and r.json()["interpretation"].endswith(size)
     assert put(interpretation="typed").status_code == 409                     # already read: not about the words
 
 

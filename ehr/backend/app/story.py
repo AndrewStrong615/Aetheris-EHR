@@ -6,7 +6,7 @@ folded together ("7 times") only what is word for word the same. A question is u
 import datetime as dt
 import re
 
-from . import over_time, worked_out
+from . import dicom, over_time, worked_out
 
 I = re.I      # noqa: E741
 _HER = r"(?:her|him|them|this (?:patient|chart|record)|the (?:patient|chart|record)|(?:her|his|their) (?:chart|record|history|eye history|eyes?|case))"
@@ -19,7 +19,7 @@ _OPEN = re.compile(r"(?:what|which things?)(?: is|'s| are)? (?:still |left )?(?:
                    r"(?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for (?:anything|something)(?: now| today)?|what (?:is|are) (?:she|he|they|the patient|this patient) (?:over)?due for(?: now| today)?|what's (?:she|he) (?:over)?due for|(?:(?:are|is) there |has (?:she|he|they) )?(?:any |the |all |what |her |his )?(?:open|outstanding|pending|overdue) (?:items|things|tasks|orders|referrals|orders and (?:tasks|referrals))|(?:what|which) (?:orders|referrals|tasks|orders and referrals) are (?:still )?(?:open|outstanding|pending|overdue)|are (?:all )?(?:the |her |his )?(?:orders|referrals|tasks) (?:done|finished|complete|still open|open)|what(?: is|'s) left to (?:do|be done)|what (?:still )?(?:needs|has) to be done|what are we (?:still )?waiting for(?: (?:for|with) (?:her|him|them|this patient))?", I)
 _POLITE = re.compile(r"^(?:(?:hey|ok|okay|and|so|please|can you|could you|would you|just|quickly|give me|show me|show|tell me|i need|i want|let me see|let's see)\b[ ,]*)+|[ ,]*(?:please|quickly|again|real quick|thanks|thank you)$", I)
 
-SCANS = {"oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "visual_field": "Visual field test", "fundus_photo": "Fundus photo", "outside_report": "Outside report"}
+SCANS = {"oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "visual_field": "Visual field test", "fundus_photo": "Fundus photo", "outside_report": "Outside report", **dicom.MORE}
 SIDES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 _EYES = re.compile(r"\b(?:right eye|left eye|both eyes)\b", I)      # "Dr. Lee, OD" is a title: an eye that stands there twice does no harm
 _FOR_AN_EYE = re.compile(r"\b(?:eye|ophth\w*|drops?|gtts?|ointment|gel)\b|\d ?%", I)

@@ -2571,6 +2571,7 @@ class ReadIn(BaseModel):
     words: Literal["filled", "picked"] | None = None
     note: int = 0                                  # with `words`: the note, and this scan's exam findings, they were chosen beside
     exam: list[str | None] = Field([], max_length=20)
+    measured: str | None = Field(None, max_length=2000)      # with `words`: what the physician measured on the picture, written behind them; the words in front are judged as ever
 
 
 @app.put("/imaging/{study_id}")
@@ -2580,7 +2581,10 @@ def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_ro
     lists what changed. One review per image set; after a change, a new review (even with the same words) is a new
     event, and the earlier one stays in imaging_reads. The database enforces the same rules."""
     from . import imaging, scan_reads
-    if body.words and not scan_reads.still_said(conn, user, study_id, body.interpretation, body.words == "filled", body.note, body.exam):
+    said = body.interpretation
+    if body.measured and said.endswith(body.measured):
+        said = trim(said[:-len(body.measured)])
+    if body.words and not scan_reads.still_said(conn, user, study_id, said, body.words == "filled", body.note, body.exam):
         raise HTTPException(409, {"code": "words_changed", "message": "the note does not say this about the scan any more, or not yet"})
     return imaging.review(conn, user, study_id, body.image_revision, interpretation=body.interpretation)
 

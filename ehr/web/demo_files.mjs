@@ -15,8 +15,11 @@ const WHEELS = {
   "de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39",
   "49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
 };
-rmSync(OUT, { recursive: true, force: true });
+const SCANS = join(HERE, "public/scans");      // the made-up pictures (demo_scans/make.py); the real EHR gets none of them
+rmSync(OUT, { recursive: true, force: true }); rmSync(SCANS, { recursive: true, force: true });
 if (process.env.NEXT_PUBLIC_DEMO !== "1") process.exit(0);
+mkdirSync(SCANS, { recursive: true });
+for (const f of readdirSync(join(HERE, "demo_scans"))) if (f.endsWith(".webp")) copyFileSync(join(HERE, "demo_scans", f), join(SCANS, f));
 
 async function wheel(path, sum) {
   const at = join(KEEP, path.split("/").pop()), right = (b) => createHash("sha256").update(b).digest("hex") === sum;

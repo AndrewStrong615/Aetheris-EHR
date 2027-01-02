@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, db, diagnoses, lens_plan, letters, logsafe, own_words, redness, test_results, told_meds
+from . import audit, auth, cds, db, diagnoses, dicom, lens_plan, letters, logsafe, own_words, redness, test_results, told_meds
 from . import main
 from .look_up_names import SAME, THEMSELVES
 from .told import MOST as MOST_TOLD, Sentence
@@ -27,7 +27,7 @@ from .main import _own_open_encounter, app, conn_for
 log = logging.getLogger(__name__)
 I = re.I
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
-KINDS = {"fundus_photo": "Fundus photo", "oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "visual_field": "Visual field test", "outside_report": "Outside report"}
+KINDS = {"fundus_photo": "Fundus photo", "oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "visual_field": "Visual field test", "outside_report": "Outside report", **dicom.MORE}
 PAIRS = [("va_sc", "Vision without correction"), ("va_cc", "Vision with correction"), ("iop", "Eye pressure"), ("refraction", "Glasses measurement"), *letters.EXAM]
 WHOLE = [("eom", "Eye movements"), ("test_results", "Tests"), ("assessment_text", "Assessment"), ("plan_text", "Plan")]
 MOST = {"chart": 12, "visits": 8}          # shown at once; how many more there are is said
@@ -59,7 +59,7 @@ SOFT = [(re.compile(rf"\b(?:{a})\b", I), re.compile(rf"\b(?:{b})", I)) for a, b 
 LISTS = [(re.compile(rf"\b(?:{a})\b", I), re.compile(b)) for a, b in (
     (r"drops?|medic(?:ines?|ations?)|med(?:s| list)?|drugs?|prescriptions?|(?:what|which|anything)\b.*\b(?:is|are|was) (?:she|he|they|(?:the )?patient) (?:on|taking|using)|(?:does|did|do) (?:she|he|they|(?:the )?patient) (?:take|use)", r"^Medication list"),
     (r"problems?|diagnos(?:is|es)|conditions?|diseases?", r"^(?:Problem list|Assessment)"), (r"treat(?:ed|ments?)|therapy", r"^Treatment"),
-    (r"tests?|testing|scans?|results?|imaging|pictures?|photos?", r"^(?:OCT|Fundus photo|Visual field test|Outside report|Tests)"),
+    (r"tests?|testing|scans?|results?|imaging|pictures?|photos?", r"^(?:OCT|Fundus photo|Visual field test|Outside report|Tests|Autofluorescence photo|Angiography|Photo of the front|Corneal topography|Ultrasound of)"),
     (r"last (?:time|visit|note|exam)|previous (?:visit|note|exam)|(?:visit|exam|eye|medical|ocular) (?:history|notes?)|history", r"^(?:Assessment|Plan)$"))]
 MONTHS = {m: i % 12 + 1 for i, m in enumerate("january february march april may june july august september october november december jan feb mar apr may jun jul aug sep oct nov dec".split())} | {"sept": 9}
 _M, _Y = r"(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b\.?", r"(?:19|20)\d\d"

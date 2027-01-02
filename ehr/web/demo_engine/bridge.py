@@ -98,7 +98,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -208,7 +208,14 @@ class Db:
                 (r"SELECT sex FROM patients", lambda: [v["patient"]]),
                 (r"SELECT 1 FROM patients .* FOR NO KEY UPDATE", lambda: [{}]),
                 (r"SELECT recall_id FROM recalls .* status = 'closed'", lambda: [r for r in v["recalls"] if r["status"] == "closed" and r["recall_id"] in args[-1]] if args else []),
-                (r"SELECT 1 FROM imaging_(instances|studies) ", list),       # no scans in the demo
+                (r"SELECT revision, instance_id, change, changed_at FROM imaging_revisions", list),      # the pictures of the demo never change
+                (r"SELECT 1 FROM imaging_(instances|studies) ", list),       # none of them is on its way, or was changed after it was read
+                (r"SELECT encounter_id, patient_id, provider_id, status, date_of_service FROM encounters", lambda: [v["encounter"]]),      # scan_reads.py, and the read itself (main.interpret_imaging)
+                (r"SELECT s\.study_id, s\.kind, s\.eye, s\.read_revision FROM imaging_studies", lambda: v["scans"]),
+                (r"SELECT DISTINCT ON \(kind\) note_id", lambda: [max((n for n in v["notes"] if n["kind"] == k and "glasses" not in n["content"]), key=lambda n: n["version"]) for k in sorted({n["kind"] for n in v["notes"] if "glasses" not in n["content"]})]),
+                (r"SELECT 1 FROM ambient_finalizations ", list),
+                (r"SELECT s\.\*, e\.status AS encounter_status FROM imaging_studies s", lambda: v["scans"]),
+                (r"SELECT status FROM imaging_instances", lambda: [{"status": "stored"}]),
                 (r"SELECT .* FROM spoken_words ", lambda: [w for w in [v.get("words", {}).get(str(args[0]))] if w]),      # words in no note yet: lib/demo.ts keeps them itself, and shows them only to a move
                 (r"SELECT .* FROM clinic_prices ", list)):                   # nor prices of its own
             if m := re.match(pattern, q):
@@ -273,7 +280,9 @@ class Db:
                 (r"SELECT e\.encounter_id, e\.chief_complaint, .*EXISTS .* patient_calls", lambda: [] if notes(now, "ai_draft") else [      # urgent._WORDS without calls: the demo takes none
                     {"encounter_id": now, "chief_complaint": visit["chief_complaint"], "typed": [t["answers"]["reason"] for t in self._typed() if t["encounter_id"] == now and t["answers"].get("reason")], "call_id": None, "treated": any(0 <= (visit["date_of_service"] - t["done_on"]).days <= args["lately"] for t in given)}]),
                 (r"SELECT .* FROM patient_calls ", list),
-                (r"SELECT .* FROM imaging_studies ", list),      # no scans
+                (r"SELECT s\.study_id, s\.kind, s\.description, s\.interpretation", lambda: [{**s, "on": s["study_at"].date(), "filed": s["date_of_service"] or s["created_at"].date(), "stored": True, "had": True, "coming": False} for s in c["imaging"]]),      # watching.of
+                (r"SELECT s\.study_id, s\.kind, s\.eye, s\.description, coalesce", lambda: sorted(({**s, "on": s["study_at"].date(), "title": None, "outdated": False} for s in c["imaging"]      # before_leaving._unread
+                                                                                              if s["read_revision"] is None and (not s["encounter_id"] or s["encounter_status"] in ("signed", "billed") or args[1] and s["encounter_status"] in ("queued", "in-progress"))), key=lambda s: s["created_at"], reverse=True)),
                 (r"SELECT .* FROM iop_targets ", list),          # and no target pressures in the demo
                 (r"SELECT note_id, encounter_id, kind, content FROM notes", lambda: [n for n in c["notes"] if n["encounter_id"] in args[0] and n["kind"] != "ai_draft"]),
                 (r"SELECT .* FROM (lens_plans|surgeries) ", list),       # whoever needs them brings them along (_surgery)
@@ -547,6 +556,9 @@ class Db:
     def _update(self, q, args):
         """med_list.stop(): a line leaves the list; its prescription nobody has called in is not needed any more, one on hold says so."""
         v = self.v
+        if q.startswith("UPDATE imaging_studies SET interpretation"):      # imaging.review has checked it
+            self.writes.append(["scans", {"study_id": str(args[3]), "interpretation": args[0], "read_revision": args[4]}])
+            return []
         if q.startswith("UPDATE medications SET status = 'stopped'"):
             by, why, visit, new, mistake, med = args
             rows = [m for m in v["medications"] if m["med_id"] == med]
@@ -583,8 +595,9 @@ def _typed(x, key=""):
     return x
 
 
-# Every name a patient had is masked, as deid.NAMES does it in SQL. No log of who looked, no scans, no letters and no glasses prescription: the demo says so.
+# Every name a patient had is masked, as deid.NAMES does it in SQL. No log of who looked, no letters and no glasses prescription: the demo says so.
 audit.read, audit.event = lambda conn, table, rows, key: rows, lambda *a, **k: None
+imaging.studies = lambda conn, where, params: conn.v["scans"]      # the one that was read
 imaging.sweep = lambda conn: None
 letters.wanted = lambda *a: []
 papers.wanted = lambda *a: []
@@ -826,9 +839,17 @@ def _ask_all(conn, asked, u) -> dict:
     blank = {"kind": "boxes", "dilated": False, "boxes": None}
     rows["tests"] = [{**blank, "patient_id": x["patient_id"], "on": x["on"], "dilated": bool(x["findings"].get("dilation_time")), "boxes": [x["findings"].get(f"{b}_{s}") for b in ask_all.watching.BEHIND for s in ("od", "os")]} for x in rows.pop("boxes")]
     rows["tests"] += [{**blank, "patient_id": x["patient_id"], "on": x["on"], "kind": ask_all.watching.CODES[c[:5]]} for x in rows.pop("billed") for c in x["codes"] if c[:5] in ask_all.watching.CODES]
+    rows["tests"] += [{**blank, **x, "on": day(x["on"])} for x in rows.pop("scans")]
     out = ask_all.answer(asked, lambda name, **_: rows[name], u["sub"], db.today(conn))
     return {**out, "rows": [{k: v for k, v in r.items() if k != "read"} for r in out["rows"]]}
 
+
+
+def _read(conn, e, b, u) -> dict:
+    """One read of one picture, by the server's own rules; what the database would do with it (read_revision, the history) is lib/demo.ts's."""
+    study = b.pop("study")
+    main.interpret_imaging(study, main.ReadIn(**b), u, conn)
+    return {"study_id": study}
 
 
 def _get_ready(conn, u) -> list:
@@ -861,12 +882,14 @@ CALLS = {
     "use-plan": (own_plans.Use, lambda conn, e, b, u: own_plans.use_plan(e, b, u, conn)),
     "rename-plan": (dict, lambda conn, e, b, u: own_plans.rename_plan(b["plan_id"], own_plans.Name(name=b["name"]), u, conn)),
     "remove-plan": (dict, lambda conn, e, b, u: own_plans.remove_plan(b["plan_id"], u, conn)),
+    "scan-words": (dict, lambda conn, e, b, u: scan_reads.scan_words(e, u, conn)),      # what was said about today's pictures, and a read of one
+    "read-scan": (dict, _read),
     "recap": (dict, lambda conn, e, b, u: recap.recap(e, u, conn)),
     "missing-tests": (dict, lambda conn, e, b, u: {"tests": missing_tests.of(conn, {**conn.v["patient"], **conn.v["encounter"]}, "technician", db.today(conn))}),      # for the technician, before the doctor comes in
     "ask-all": (ask_all.Ask, lambda conn, e, b, u: _ask_all(conn, b, u)),      # a question about all patients: the demo's rows instead of the database's
     "get-ready": (dict, lambda conn, e, b, u: _get_ready(conn, u)),      # the day's patients, before the first one comes in
-    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"imaging": [], "calls": [], "history": tablet.of_patient(conn, conn.v["encounter"]["patient_id"]), **conn.v["chart"], **_operated(conn), "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no scans and no calls
-    "over-time": (dict, lambda conn, e, b, u: glance.build(conn.v["chart"], db.today(conn))),
+    "look-up": (look_up.AskHere, lambda conn, e, b, u: look_up.search(b.question, {"calls": [], "history": tablet.of_patient(conn, conn.v["encounter"]["patient_id"]), **conn.v["chart"], **_operated(conn), "me": conn.v["user"], "said": main.said_today(conn, {**conn.v["patient"], **conn.v["encounter"]}, b.transcript, b.told)}, db.today(conn))),      # a question in the doctor's own words; the demo has no calls
+    "over-time": (dict, lambda conn, e, b, u: glance.build(conn.v["chart"], db.today(conn), conn.v["chart"].get("field_files", ()))),
     "whose": (wrong_chart.Said, lambda conn, e, b, u: wrong_chart.whose(e, b, u, conn)),      # dictated into the wrong chart
     "move-words": (wrong_chart.Where, lambda conn, e, b, u: wrong_chart.where_to(e, b, u, conn)),
     "move": (wrong_chart.Move, lambda conn, e, b, u: wrong_chart.move(uuid.UUID(e), b, u, conn)),
