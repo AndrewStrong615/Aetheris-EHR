@@ -161,10 +161,10 @@ async function apiLogin(seeded) {
       const x = await window_(), sent = []; x.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/spoken-words')) sent.push(r.postDataJSON().words); });
       await x.addInitScript((typed) => {
         const Real = window.MessageChannel, real = window.fetch;      // React draws behind such a message
-        window.MessageChannel = class extends Real { constructor() { super(); const send = this.port2.postMessage.bind(this.port2); this.port2.postMessage = (...a) => setTimeout(() => send(...a), 80); } };
+        window.MessageChannel = class extends Real { constructor() { super(); const send = this.port2.postMessage.bind(this.port2); const go = (a) => window.__hold ? setTimeout(go, 10, a) : send(...a); this.port2.postMessage = (...a) => setTimeout(go, 80, a); } };
         if (typed) window.fetch = async (...a) => {
           const r = await real(...a), b = document.querySelector('#tx, textarea[aria-label="Dictation"]');
-          if (/spoken-words/.test(String(a[0]?.url ?? a[0])) && (a[1]?.method ?? 'GET') === 'GET' && b && !window.__typed) setTimeout(() => { window.__typed = b.value; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(b, b.value + typed); b.dispatchEvent(new Event('input', { bubbles: true })); }, 30);
+          if (/spoken-words/.test(String(a[0]?.url ?? a[0])) && (a[1]?.method ?? 'GET') === 'GET' && b && !window.__asked) { window.__asked = window.__hold = true; setTimeout(() => { window.__typed = b.value; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(b, b.value + typed); b.dispatchEvent(new Event('input', { bubbles: true })); window.__hold = false; }, 30); }      // nothing is drawn before the letter was typed, however slow this machine is
           return r;
         };
       }, typed);
