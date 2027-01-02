@@ -11,10 +11,10 @@ import { Tray } from "@/components/OperativeNote";
 import { Word } from "@/components/list/Rows";
 
 export type Write = (body: Record<string, any> & { part: string }, said: string) => Promise<void>;
-/** was: the entry that is corrected. now(): the clinic's clock, null when the day is over. changed(): somebody else has written meanwhile, the page is read again. */
+/** was: the entry that is corrected. now(): the clinic's clock, null when the day is over. changed(): true = somebody else has written meanwhile; the page says so and is read again. */
 /** The public demo has no wristband to look at. */
 const Wrist = ({ d }: { d: SurgeryDay }) => process.env.NEXT_PUBLIC_DEMO === "1" ? <p className="muted small">In this demo the wristband says {born(d.patient.dob)}, and the {d.operation.eye === "OD" ? "right" : "left"} eye is marked.</p> : null;
-type All = { d: SurgeryDay; write: Write; changed: (x: any) => Promise<void>; now: () => string | null; was?: DayEntry; close?: () => void };
+type All = { d: SurgeryDay; write: Write; changed: (x: any) => Promise<boolean>; now: () => string | null; was?: DayEntry; close?: () => void };
 const SIDES = [["OD", "Right eye"], ["OS", "Left eye"]] as const;
 /** A whole number that was typed: null = left empty, undefined = not a number. */
 const whole = (s: string) => (!s.trim() ? null : /^\d{1,4}$/.test(s.trim()) ? Number(s) : undefined);
@@ -28,7 +28,7 @@ function useEntry(a: All, part: string, name: string) {
   const send = async (body: object, said: string) => { if (busy) return; const time = at ?? a.now(); if (!time) { setAt(""); return setErr("Write the time, please."); }
     setBusy(true); setErr(""); setStop("");
     try { await a.write({ part, at: time, note: t(note ?? ""), ...(a.was ? { corrects: a.was.entry_id, reason: reason.trim() } : {}), seen: look?.lines.map((x) => x.text) ?? [], ...(look?.stops && part === "timeout" ? { despite: despite.trim() } : {}), ...body }, said); mark(part, ""); setLook(null); setAt(late ? "" : null); setNote(null); setBusy(false); return true; }
-    catch (x: any) { const c = x?.detail?.code; if (c === "look") setLook(x.detail); else if (c === "stop") { setStop(x.detail.message); setLook(null); } else { setErr(errText(x)); setLook(null); await a.changed(x); } setBusy(false); } };
+    catch (x: any) { const c = x?.detail?.code; if (c === "look") setLook(x.detail); else if (c === "stop") { setStop(x.detail.message); setLook(null); } else { setLook(null); if (!await a.changed(x)) setErr(errText(x)); } setBusy(false); } };
   const typed = (yes: boolean) => useEffect(() => { mark(part, yes || !!note && note !== (a.was?.content.note ?? null) ? `${name} is not saved yet. Leave and lose what you typed?` : ""); return () => mark(part, ""); }, [yes, note]);
   /** Time and remark: one quiet line until somebody needs them. */
   const more = <div className="small2">{at === null ? <Word act={{ label: "Another time than now", off: busy, run: () => setAt("") }} /> : <label>Time<input type="time" value={at} onChange={(e) => { setAt(e.target.value); touched(); }} disabled={busy} /></label>}

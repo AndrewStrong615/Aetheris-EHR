@@ -21,7 +21,7 @@ import "../surgery.css";
 const PARTS: Record<DayStep["key"], string[]> = { arrival: ["arrival"], anesthesia: ["anesthesia"], timeout: ["timeout"], room: ["moment", "vitals", "drug"], home: ["release", "home"] };
 
 export default function DayPage() {
-  const [d, setD] = useState<SurgeryDay | null>(null), [lost, setLost] = useState(""), [open, setOpen] = useState<DayStep["key"] | null>(null), [fix, setFix] = useState<DayEntry | null>(null), [anew, setAnew] = useState(false), [lists, setLists] = useState<any>(null), [msg, setMsg] = useState(""), [err, setErr] = useState("");
+  const [d, setD] = useState<SurgeryDay | null>(null), [lost, setLost] = useState(""), [open, setOpen] = useState<DayStep["key"] | null>(null), [fix, setFix] = useState<DayEntry | null>(null), [anew, setAnew] = useState(false), [lists, setLists] = useState<any>(null), [msg, setMsg] = useState(""), [err, setErr] = useState(""), [news, setNews] = useState("");
   const op = useRef(""), pid = useRef(""), got = useRef(0), { ask } = useUnsaved(), { print, paper } = usePaper(), doctor = role() === "provider";
   usePatientHere(d?.patient);
   const take = (x: SurgeryDay) => { got.current = Date.now(); setD(x); setLost(""); };
@@ -37,12 +37,12 @@ export default function DayPage() {
   // the birthday and the eye are typed blind while one of these two is being written, the time-out also when it is corrected
   const blind = !shut && !off && (fix ? fix.part === "timeout" : open === "arrival" && anew || (open === "arrival" || open === "timeout") && d.steps.find((s) => s.key === open)!.state !== "done");
   /** Saves one entry. Lines to read come back as an answer, everything else that is refused as an error. */
-  const write: Write = async (body, said) => { setMsg(""); setErr("");
+  const write: Write = async (body, said) => { setMsg(""); setErr(""); setNews("");
     const x = await api<SurgeryDay>(`/surgeries/${o.surgery_id}/day`, { body: { rev: o.rev, ...body } });
     take(x); setMsg(said); chartChanged(p.patient_id); begin(x); if (PARTS.room.includes(body.part)) setOpen("room"); };      // in the room one thing follows the other
-  const changed = async (x: any) => { if (x?.detail?.code === "changed") await load(); };      // what is typed stays
+  const changed = async (x: any) => { if (x?.detail?.code !== "changed") return false; setNews(errText(x)); await load(); return true; };      // what is typed stays; said by the page, because the form may be gone once the page is read again
   const back = async (e: DayEntry, reason: string) => { const x = await api<SurgeryDay>(`/surgeries/${o.surgery_id}/day/take-back`, { body: { rev: o.rev, entry_id: e.entry_id, reason } }); take(x); begin(x); setMsg("Taken back. It stays on file as taken back."); chartChanged(p.patient_id); };
-  const flip = (k: DayStep["key"]) => { if (ask()) { setFix(null); setAnew(false); setMsg(""); setOpen(open === k ? null : k); } };
+  const flip = (k: DayStep["key"]) => { if (ask()) { setFix(null); setAnew(false); setMsg(""); setNews(""); setOpen(open === k ? null : k); } };
   const of = (k: DayStep["key"]) => d.entries.filter((e) => PARTS[k].includes(e.part)), entry = (part: string) => d.entries.find((e) => e.part === part) ?? null;
   /** The time on the clinic's clock now; null once the day is over: then it has to be typed. */
   const now = () => { if (o.planned_on !== d.today) return null; const m = Number(d.clock.slice(0, 2)) * 60 + Number(d.clock.slice(3)) + Math.floor((Date.now() - got.current) / 6e4); return m > 1439 ? null : `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
@@ -74,7 +74,7 @@ export default function DayPage() {
           return <section key={s.key} className={"part step " + s.state} data-testid={`step-${s.key}`} data-state={s.state}>
             <div className={"line" + (can ? " goes" : "")} onClick={can ? onRow(() => flip(s.key)) : undefined}><span className="what"><b>{s.name}</b><span className={s.state === "open" ? "look" : s.state === "done" ? "" : "muted"}>{blind && s.state === "done" ? "written" : s.line ?? (s.state === "open" ? "not written" : s.state === "next" ? "now" : s.state === "skip" ? "not needed" : "")}</span></span>
               {can && <Arrow open={on} of={s.name} flip={() => flip(s.key)} />}</div>
-            {on && can && <div className="stepbody">{body(s)}</div>}</section>; })}
+            {on && can && <div className="stepbody">{body(s)}{news && <p className="bad" role="alert">{news}</p>}</div>}</section>; })}
         {lens && !blind && <div className="part"><div className="line"><span className="what"><b>Lens</b><span>{lens}</span></span>{!shut && !off && <a className="word" href={link(`/lens?id=${p.patient_id}&check=1&op=${o.surgery_id}`)}>Compare the box</a>}</div></div>}
         <div className="part"><div className="line"><span className="what"><b>Operative note</b><span className={o.status === "done" ? "" : "muted"}>{o.status === "done" ? "signed" : `${o.surgeon_name} writes it`}</span></span><a className="word" href={link(`/surgery?id=${p.patient_id}&op=${o.surgery_id}`)}>Open</a></div></div>
       </div>
