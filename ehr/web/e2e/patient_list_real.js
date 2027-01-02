@@ -50,7 +50,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (['frontdesk', 'admin'].includes(role)) add(await g('/desk/insurance'), 'a plan that is not active before the visit', () => ['Insurance not active for the visit on']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
-      add(await g('/appointments/to-move'), 'booked on a closed day', () => ['call and move']); add(await g('/recalls'), 'a return visit to book', (x) => [x.due_on]);
+      add(await g('/appointments/to-move'), 'booked on a closed day', () => ['call and move']); add(await g('/recalls'), 'a return visit to book', (x) => [new Date(x.due_on + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(x.due_on.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) })]);
       for (const [a, b] of await g('/chart-doubles')) out.push([`${a.patient_id}+${b.patient_id}`, [a.last_name], 'two charts']);
     }
     return out;
@@ -114,16 +114,19 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     const [two, ulla, dora, wen] = await Promise.all(['Twi', 'Ulla', 'Dora', 'Wen'].map((n, i) => someone(n, { dob: `194${i}-1${i % 3}-0${i + 3}`, phone: `214-555-02${i}0`, ...(n === 'Wen' && { insurance_payer_id: undefined, insurance_member_id: undefined }) })));
     const row = (role, pid) => pages[role].locator(`.one .li[data-patient="${pid}"]`), fresh = async (role, f, what) => { const end = Date.now() + 25000; for (;;) { if (await f().catch(() => false)) return check(true, what); if (Date.now() > end) { check(false, what); } await pages[role].evaluate(() => dispatchEvent(new Event('focus'))); await pages[role].waitForTimeout(400); } };
     const [t1, t2] = [await book(two, `${day(0)}T23:35:00Z`, 'first'), await book(two, `${day(0)}T23:55:00Z`, 'second')], fd = pages.frontdesk;
-    await fresh('frontdesk', async () => (await row('frontdesk', two).getByTestId('row-menu').count()) > 0 && (await row('frontdesk', two).textContent()).includes('Also: booked 11:55'), 'a patient with two bookings today is one row');
-    await row('frontdesk', two).getByTestId('row-menu').first().click(); await fd.getByRole('menuitem', { name: 'Cancel' }).waitFor();
+    await fresh('frontdesk', async () => (await row('frontdesk', two).getByTestId('row-more').count()) > 0 && (await row('frontdesk', two).textContent()).includes('Also: booked 11:55'), 'a patient with two bookings today is one row');
+    await row('frontdesk', two).getByTestId('row-more').click(); const mine = row('frontdesk', two).locator(':scope > .more.things > .choices'); await mine.getByRole('button', { name: /^Cancel/ }).waitFor();
     await api(`/appointments/${t1}/move`, { token: T.frontdesk, body: { starts_at: `${day(2)}T15:00:00Z`, provider_id: doc } });
     await fresh('frontdesk', async () => !(await row('frontdesk', two).textContent()).includes('Also: booked') , 'the first one is moved at another desk');
-    const left = await fd.getByRole("menuitem").allInnerTexts(), st = sql(`SELECT status FROM appointments WHERE appointment_id = ${lit(t2)}`); check(!left.length && st === "scheduled", 'the open menu closes: it never becomes the menu of the other booking');
+    const left = await mine.isVisible(), st = sql(`SELECT status FROM appointments WHERE appointment_id = ${lit(t2)}`); check(!left && st === "scheduled", 'the open row closes: its steps never become those of the other booking');
     // an urgent task about somebody who is here: the row says first that they are here, and what is to be done with them
     const D1 = (await api(`/appointments/${await book(dora, `${day(0)}T23:30:00Z`, 'flashes')}/check-in`, { token: T.frontdesk, method: 'POST' })).encounter.encounter_id;
     for (const [role, title] of [['technician', 'OCT macula today'], ['frontdesk', 'Refer to retina today']]) sql(`INSERT INTO tasks (clinic_id, patient_id, kind, title, role, urgent, due_on, created_at) SELECT clinic_id, patient_id, ${lit(role === 'technician' ? 'order' : 'referral')}, ${lit(title)}, ${lit(role)}, true, current_date - 1, now() - interval '3 days' FROM encounters WHERE encounter_id = ${lit(D1)}`);
     for (const [role, state] of [['technician', 'needs intake'], ['frontdesk', 'with technician'], ['provider', 'with technician']]) await fresh(role, async () => { const r = row(role, dora), w = flat(await r.textContent()); return await r.evaluate((e) => e.closest('[data-group]').dataset.group) === 'first' && w.includes(state) && w.includes('Also:') && await r.locator('.also b.bad').count() > 0; }, `${role}: here, and urgent work beside it: on top, “${state}”, the work in red behind it`);
     check(await row('technician', dora).locator('> .a').getByText('Start intake').count() === 1, 'and the technician still starts the intake with one press');
+    // "/patients?at=task <id>": the row is unfolded, and it stays so when the lists are read again
+    const one = sql(`SELECT task_id FROM tasks WHERE title = 'OCT macula today' AND patient_id = (SELECT patient_id FROM encounters WHERE encounter_id = ${lit(D1)})`), tp = pages.technician; await tp.goto(`${WEB}/patients?at=task%20${one}`);
+    await tp.locator('.thing:visible').filter({ hasText: 'OCT macula today' }).waitFor(); await tp.waitForTimeout(1500); check(await tp.locator('.thing:visible').filter({ hasText: 'OCT macula today' }).count() === 1, 'come for one task: its row is unfolded, and stays unfolded'); await tp.goto(WEB + '/patients'); await tp.getByTestId('patient-list').waitFor();
     await api(`/encounters/${D1}/findings`, { method: 'PUT', token: T.technician, body: { iop_od: 15, iop_os: 16 } }); await api(`/encounters/${D1}/intake-done`, { token: T.technician, method: 'POST' });
     await fresh('provider', async () => (await row('provider', dora).locator('> .a').getByText('Open visit').count()) === 1 && (await pages.provider.locator('.one .li.next').count()) === 1, 'the doctor opens the visit from the row, and one patient is marked as the next');
     const kbd = await pages.provider.evaluate(() => document.querySelector('.wlfoot .kh')?.textContent ?? ''); check(/N/.test(kbd), 'N opens the next patient');

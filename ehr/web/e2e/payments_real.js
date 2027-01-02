@@ -148,10 +148,8 @@ async function apiLogin(email) {
     await bp.fill('input[autocomplete=one-time-code]', await freshCode(secrets['biller@demo.example']));
     await bp.click('button:has-text("Sign in")');
     await bp.waitForURL('**/claims');
-    const cr = bp.locator('tr', { hasText: last2 });
-    await cr.locator('text=no insurance on file').waitFor();
-    await cr.locator('button:has-text("Approve and submit")').click();
-    await bp.locator('.bad:has-text("no insurance on file")').first().waitFor();
+    const cr = bp.getByTestId('claim-row').filter({ hasText: last2 });
+    await cr.locator('text=No insurance on file').waitFor();
     await cr.locator('button:has-text("Bill the patient")').click();
     const sp = bp.locator('[data-testid=self-pay-form]');
     await sp.getByLabel('Why').fill('Patient has no insurance');

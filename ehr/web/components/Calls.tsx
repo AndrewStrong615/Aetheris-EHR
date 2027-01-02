@@ -109,7 +109,7 @@ function Waiting({ c, done, hold, say }: { c: any; done: () => unknown; hold: (o
   return <div className={"waitcall" + (c.first ? " first" : "")} data-testid="waiting-call">
     <div>“{c.said}” <Why c={c} /></div>
     <div className="m">{c.state === "told" ? <b>{c.doctor}: {ANSWER[c.answer]}. The patient has not been told: it stands in the front desk&apos;s tasks.</b> : c.state === "callback" ? <>{c.doctor} will call the patient ({age(c.answered_at)})</> : c.answer === "again" ? <><b>Asked again.</b> {c.answer_words}</> : <b>No doctor has answered yet</b>} · called {age(c.taken_at)}
-      {!c.answer && why === null && <> <button className="link" onClick={() => setWhy("")}>Not this patient…</button></>}</div>
+      {!c.answer && why === null && <> <button className="word" onClick={() => setWhy("")}>Not this patient…</button></>}</div>
     {why !== null && <form className="row" onSubmit={(e) => { e.preventDefault(); void off(); }}><label style={{ flex: "1 1 200px" }}>Why does this call not belong here?<input autoFocus required minLength={3} maxLength={300} value={why} onChange={(e) => setWhy(e.target.value)} /></label>
       <button className="mini" disabled={busy}>Take it off</button><button type="button" className="mini" onClick={() => setWhy(null)}>Back</button></form>}
     {err && <p className="bad" role="alert">{err}</p>}

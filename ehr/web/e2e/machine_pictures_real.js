@@ -75,7 +75,7 @@ const free = () => new Promise((ok) => { const s = net.createServer().listen(0, 
   const row = tech.locator(`.one .li[data-patient="${otto}"]`); await row.getByText('2 pictures to check').waitFor({ timeout: 30000 });
   check(/2 pictures to check/.test(await row.innerText()), 'the patient’s own row on the list says that two pictures are to be checked');
   check(await row.locator('.a').first().locator('button:visible').count() <= 2 && !/Put/.test(await row.innerText()), 'with no new button beside what the row had');
-  await row.getByTestId('row-show').click();
+  await row.getByTestId('row-more').click();
   const thing = row.getByTestId('pictures-row'); await shot(tech, '2_waiting'); await thing.getByRole('button', { name: /^Look at/ }).click();
   const card = tech.getByTestId('arrival'); await card.locator('img').nth(1).waitFor(); await tech.waitForFunction(() => [...document.querySelectorAll('.arrival img')].every((i) => i.complete && i.naturalWidth));
   check(/No patient here has exactly this name and birthday/.test(await card.innerText()) && (await card.innerText()).includes(`${last}, Oto`), 'the card shows the pictures, the name in the file and why they wait');

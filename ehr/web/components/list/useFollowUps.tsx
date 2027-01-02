@@ -3,7 +3,7 @@
 // with a reason; and past appointments of which nobody said what happened. The server decides what is on it (GET /recalls, GET /appointments?unresolved=true).
 import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { clock } from "@/lib/time";
+import { clock, dateWords } from "@/lib/time";
 import { days } from "@/lib/hours";
 import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TryAgain } from "@/components/TryAgain";
@@ -47,7 +47,7 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
   const start = (r: any, how: "book" | "close") => {   // from tomorrow on; BookingTime goes to the day it is due, or the nearest open one
     const now = ymd(new Date()), urgent = r.due_on <= now && r.late_after && (r.late_after === now || days(r.due_on, r.late_after) < 3);   // today is its last day, or it was wanted within days
     const provider = r.provider_id ?? providers[0]?.user_id ?? "";
-    setOpen({ id: r.recall_id, who: name(r), how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });      // n: pressed again, the form begins anew
+    setOpen({ id: r.recall_id, who: name(r), how, at: `${urgent ? now : ymd(new Date(Date.now() + 864e5))}T09:00`, provider, reason: "", auto: "looking", n: Date.now() });
   };
   const today = ymd(new Date());
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
@@ -59,12 +59,12 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
   }));
   const due = (rows ?? []).map((r): Item => ({
     key: `recall ${r.recall_id}`, pid: r.patient_id, p: r, testid: "follow-up", group: "away", rank: 1, at: r.due_on, what: `return visit to book${r.reason ? `, ${r.reason}` : ""}`,
-    line: <><span className="what">Return visit: {r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {r.due_on}</span></span>
+    line: <><span className="what">Return visit: {r.reason || "follow-up"}, <span className={r.due_on < today ? "bad" : ""}>{r.due_on < today ? "overdue since" : "due"} {dateWords(r.due_on)}</span></span>
       <span className="sub2">{r.phone ?? "no phone on file"}{r.last_status && ` · ${LAST[r.last_status] ?? r.last_status} ${when(r.last_starts_at)}`}
         {r.other_appointment_id && <> · already has {when(r.other_starts_at)} ({r.other_reason ?? "visit"}) <button className="mini" disabled={busy}
           onClick={() => act(`/recalls/${r.recall_id}/schedule`, { appointment_id: r.other_appointment_id }, `${name(r)}: that appointment now covers this follow-up.`)}>Use it for this</button>{late(r, ymd(new Date(r.other_starts_at))) && <span className="warn"> later than the doctor asked: the physicians will be told</span>}</>}</span></>,
     pill: r.due_on < today ? ["late", "warn"] : undefined,
-    act: { label: "Book", aria: `Book ${name(r)}`, off: busy, open: open?.id === r.recall_id && open!.how === "book", run: () => start(r, "book") }, menu: [{ label: "Close…", off: busy, run: () => start(r, "close") }],
+    act: { label: "Book", aria: `Book ${name(r)}`, off: busy, open: open?.id === r.recall_id && open!.how === "book", run: () => { if (open?.id !== r.recall_id || open?.how !== "book") start(r, "book"); /* open already: what was typed stays, "Back" closes it */ } }, menu: [{ label: "Close…", off: busy, run: () => start(r, "close") }],
     form: open?.id === r.recall_id && <form className="row" onSubmit={(e) => { e.preventDefault(); open!.how === "book"
       ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
       : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>

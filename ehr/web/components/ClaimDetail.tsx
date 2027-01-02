@@ -4,13 +4,12 @@
 import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usd } from "@/components/Account";
+import { CORRECTABLE, STATUS, takenBack } from "@/lib/claimList";
 import { TryAgain } from "@/components/TryAgain";
 
 export const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-") + (c.units > 1 ? ` x${c.units}` : "")).join(" · ");
 const dxText = (r: any) => (r.icd10_codes ?? []).map((d: any) => d.code).join(" · ");
 export const billing = () => ["biller", "admin"].includes(role() ?? "");
-export const takenBack = (c: any) => c.frequency_code === "8" && c.clearinghouse_status === "paid";
-export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 
 export function ClaimDetail({ id, edit, onDone, onChange, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onChange: () => void; onClose: () => void }) {
   const [c, setC] = useState<any>(null);
@@ -26,16 +25,17 @@ export function ClaimDetail({ id, edit, onDone, onChange, onClose }: { id: strin
       <ol style={{ margin: "0 0 12px", paddingLeft: 20 }}>
         {c.versions.map((v: any) => (
           <li key={v.claim_id} style={{ marginBottom: 6 }}>
-            <span className="mono">{codeText(v)}</span> · <span className="mono">{dxText(v)}</span> · {usd(v.total_charges)} · <b>{v.clearinghouse_status}</b>
+            <span className="mono">{codeText(v)}</span> · <span className="mono">{dxText(v)}</span> · {usd(v.total_charges)} · <b>{STATUS[v.clearinghouse_status]?.[0] ?? v.clearinghouse_status}</b>
             {takenBack(v) && ": the payer took the claim back"}{!takenBack(v) && v.cancelled && " (taken back)"}{v.superseded_at && " (replaced)"}{v.denial_code && ` · denied ${v.denial_code}`}{v.paid_amount != null && ` · paid $${v.paid_amount}`}
             {v.ack_277ca && ` · 277CA ${v.ack_277ca}`}{v.payer_claim_number && ` · payer's number ${v.payer_claim_number}`}
             <div className="muted">{v.replaces_claim_id
               ? `${v.frequency_code === "8" ? "Take-back requested" : "Corrected"} ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · ${v.frequency_code === "8" ? "of" : "replaces"} payer claim ${v.original_ref}` : ""}`
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
             {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}{v.payer_id && ` to ${v.payer_id}, member ${v.member_id ?? "none"}`}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
+            {(v.ack_999 || v.environment === "test") && <div className="muted" title={v.coding_version ?? ""}>{v.ack_999 && `999: ${v.ack_999}. `}{v.environment === "test" && "TEST claim: not sent to a payer"}</div>}
             {v.closed_at && <div>{v.self_pay_amount != null ? `Billed to the patient (${usd(v.self_pay_amount)})` : "Closed"} {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
             {v.check_on && <div className="muted" style={{ whiteSpace: "pre-line" }}>{v.status_detail}</div>}
-            {(v.superseded_at || (v.closed_at && ["error", "rejected"].includes(v.clearinghouse_status))) && ["submitted", "accepted", "error", ...(c.versions.some((x: any) => x.self_pay_amount != null) ? ["rejected"] : [])].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
+            {(v.superseded_at || (v.closed_at && ["error", "rejected"].includes(v.clearinghouse_status))) && ["submitted", "accepted", "error", ...(c.versions.some((x: any) => x.self_pay_amount != null) ? ["rejected"] : [])].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The insurer answered this one after all: record it</button>}
           </li>))}
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
@@ -117,7 +117,7 @@ function CloseClaim({ id, onDone }: { id: string; onDone: (text: string) => void
   const [err, setErr] = useState("");
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await api(`/claims/${id}/close`, { body: { reason } }); onDone("Claim closed. It stays in the Closed list, and correcting it there bills it again."); }
+    try { await api(`/claims/${id}/close`, { body: { reason } }); onDone("Claim closed. It stays under All claims, and correcting it there bills it again."); }
     catch (x) { setErr(errText(x)); setBusy(false); }
   };
   return (

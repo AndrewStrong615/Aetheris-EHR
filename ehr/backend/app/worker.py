@@ -386,17 +386,21 @@ def purge_saves(url=None) -> int:
         return conn.execute("SELECT saves_purge() AS n").fetchone()["n"]
 
 
-def desk_agent() -> None:
-    """The front desk agent (app/desk.py). Loaded here and not at the top: it is part of the API's code, and billing goes on when it cannot be loaded."""
+def agents() -> None:
+    """The front desk agent (app/desk.py) and the billing agent (app/bill_agent.py), one after the other. Loaded here and not at the top: they are part of the API's code, and billing goes on when they cannot be loaded."""
     if not config.DATABASE_URL:
-        return print("front desk agent: not running, it needs DATABASE_URL (role ehr_app) beside WORKER_DATABASE_URL")
+        return print("agents: not running, they need DATABASE_URL (role ehr_app) beside WORKER_DATABASE_URL")
     try:
         from . import main  # noqa: F401   # first: its parts import each other
-        from . import desk
-        if n := desk.run_due():
-            print("front desk agent: did", n, "things")
+        from . import bill_agent, desk
     except Exception as exc:
-        print("front desk agent failed, will retry:", logsafe.error(exc))
+        return print("agents failed to load, will retry:", logsafe.error(exc))
+    for name, agent in (("front desk agent", desk), ("billing agent", bill_agent)):      # one that fails does not stop the other
+        try:
+            if n := agent.run_due():
+                print(f"{name}: did", n, "things")
+        except Exception as exc:
+            print(name, "failed, will retry:", logsafe.error(exc))
 
 
 def run():
@@ -438,7 +442,7 @@ def run():
             except Exception as exc:
                 print("saves purge failed, will retry:", type(exc).__name__)
         if time.time() - desk_at > 60 and not (desk and desk.is_alive()):      # asks every minute which clinics are due; each is due every ten
-            desk_at, desk = time.time(), threading.Thread(target=desk_agent, daemon=True)      # beside the claims: a slow insurer must not hold them up
+            desk_at, desk = time.time(), threading.Thread(target=agents, daemon=True)      # beside the claims: a slow insurer must not hold them up
             desk.start()
         try:
             done = run_once()
