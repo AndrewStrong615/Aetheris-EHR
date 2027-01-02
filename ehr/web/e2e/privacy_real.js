@@ -54,6 +54,7 @@ function filesWith(dir, text) {
     await page.click('button:has-text("Sign in")');
     await page.waitForURL(/patients/);
     // Find the patient by name, as the desk does all day, and open the chart
+    await page.locator('[data-testid=patient-list]').waitFor();      // the page listens to keys only once it is there
     await page.keyboard.press('Control+k');
     await page.fill('.palette input', last);
     await page.locator('.palette [role=option]', { hasText: last }).click();

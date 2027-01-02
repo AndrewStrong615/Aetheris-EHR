@@ -38,8 +38,8 @@ const agent = () => JSON.parse(execFileSync('python', ['-c', `import json; from 
   const sign = async (p, words) => { const n = await api(`/encounters/${p.visit}/process`, { token: T.provider, body: { transcript: words } }); return api(`/encounters/${p.visit}/sign`, { token: T.provider, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) }); };
   const paid = (p) => sql(`SELECT coalesce(string_agg(method || ' ' || amount, ',' ORDER BY taken_at), '') FROM patient_payments WHERE patient_id = ${lit(p.id)}`), ahead = (p) => Number(sql(`SELECT count(*) FROM appointments WHERE patient_id = ${lit(p.id)} AND status = 'scheduled' AND starts_at > now() + interval '20 days'`));
 
-  // ---- yesterday: one patient came, one never did. Then the next days: a plan that is not active, and one that is
-  const came = await arrive(await book(await someone('Came'), at(0), 'check')), gone = await book(await someone('Gone'), at(0), 'pressure check');
+  // ---- yesterday: one patient came, one never did (in the morning: the list asks after twelve hours, also when this runs soon after midnight). Then the next days: a plan that is not active, and one that is
+  const came = await arrive(await book(await someone('Came'), at(0), 'check')), gone = await book(await someone('Gone'), at(0, 8), 'pressure check');
   for (const p of [came, gone]) sql(`SET session_replication_role = replica; UPDATE appointments SET starts_at = starts_at - interval '1 day', created_at = created_at - interval '9 days' WHERE appointment_id = ${lit(p.booking)}; UPDATE encounters SET date_of_service = date_of_service - 1 WHERE encounter_id = (SELECT encounter_id FROM appointments WHERE appointment_id = ${lit(p.booking)})`);
   const old = await book(await someone('Oldplan', 'X1'), at(1), 'cataract check'), fine = await book(await someone('Fine'), at(1, 16), 'check');
   const two = await arrive(await book(await someone('Takes'), at(0, 9), 'dry eye')), out = await arrive(await book(await someone('Leaves'), at(0, 10), 'glaucoma check'));
