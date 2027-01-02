@@ -9,6 +9,7 @@ import { ageOf, clock, dateWords } from "@/lib/time";
 import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/treatments";
 import { CallHistory, DoctorCalls } from "./Calls";
 import { History } from "./checkin/History";
+import { Consents } from "./consent/Consents";
 import { ChartLists } from "./ChartLists";
 import { FollowUps, LastVisit } from "./encounter/Context";
 import { EXAM } from "@/lib/encounter/model";
@@ -104,6 +105,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
           : <><h3>Treatments</h3><TreatmentHistory rows={given} visit={{ encounter_id: "", date_of_service: today }} /></>}</Editable></section>
         <Editable name="family and social history">{(edit) => <History pid={id} read={!edit} onChange={load} />}</Editable>
         {!DEMO && <LensLine pid={id} offer />}
+        <Consents pid={id} where="chart" />
         {due.length > 0 && <FollowUps recalls={due} alerts={due.filter((r: any) => r.status === "due" && r.due_on < today).map((r: any) => ({ id: "cds:recall:" + r.recall_id }))} />}
         <CallHistory calls={p.calls} change={(c) => { setAgain({ ...c, first_name: p.first_name, last_name: p.last_name, language: p.language, needs_interpreter: p.needs_interpreter, mine: true }); scrollTo({ top: 0 }); }} />
         {tasks.length > 0 && <section className="line"><h3>Still open</h3>{tasks.map((t: any) => <div key={t.task_id} className="item">{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on && ` · due ${dateWords(t.due_on)}`} <span className="src">{t.kind} · {t.role}</span>

@@ -4,6 +4,7 @@ Checking somebody in at the front desk makes an 8 digit code. The tablet is NOT 
   POST /tablet/start    {"code"}        the code is right: a token, which says nothing about anybody
   POST /tablet/open     {"dob"}         the birthday is right: a key for this one check-in, the patient's first name and what is already known
   PUT  /tablet/answers  (the key)       everything answered so far; goes nowhere but into this check-in
+  POST /tablet/sign, /tablet/question   a consent form that waits for this patient (consents.py)
   POST /tablet/done     (the key)       finished: the key is worth nothing any more
 
 WHAT A TABLET IN A PATIENT'S HAND CAN DO: read and answer its own check-in, nothing else. No route here takes a number of a patient, a visit or a check-in: whose it is follows from the key alone.
@@ -107,11 +108,12 @@ def _row(conn, found, who=None) -> dict:
     """The check-in as long as it can still be filled in. The visit is locked first, as in every route: what arrives while it is being signed is stored before the signature looks at it, or refused.
     who: the key of a tablet that asks once more whether it is done, because it never heard the answer."""
     conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM tablet_checkins WHERE checkin_id = %s) FOR SHARE", (found["checkin_id"],))
-    t = conn.execute("SELECT t.*, e.status AS visit, p.dob, p.first_name, p.sex, c.tablet_checkin, t.code_until > clock_timestamp() AS fresh FROM tablet_checkins t JOIN encounters e USING (encounter_id, clinic_id) "
+    t = conn.execute("SELECT t.*, e.status AS visit, p.dob, p.first_name, p.sex, c.tablet_checkin, c.consent_forms, t.code_until > clock_timestamp() AS fresh FROM tablet_checkins t JOIN encounters e USING (encounter_id, clinic_id) "
                      "JOIN patients p ON p.patient_id = t.patient_id JOIN clinics c ON c.clinic_id = t.clinic_id WHERE t.checkin_id = %s FOR UPDATE OF t", (found["checkin_id"],)).fetchone()
     if t and who and t["done_at"] and t["key_hash"] == who:
         return t
-    if not t or t["done_at"] or t["closed_at"] or t["reviewed_at"] or t["visit"] not in OPEN or not t["tablet_checkin"]:
+    if not t or t["done_at"] or t["closed_at"] or t["reviewed_at"] or not (
+            t["consent_forms"] and t["visit"] in (*OPEN, "signed", "billed") if t["forms_only"] else t["tablet_checkin"] and t["visit"] in OPEN):      # forms are also signed when the doctor has finished the note
         raise HTTPException(401, "please start again")
     return t
 
@@ -126,7 +128,8 @@ def tablet_open(body: OpenIn, who: bytes = Depends(_bearer)):
         right = body.dob == t["dob"]
         if right:
             key = secrets.token_urlsafe(32)
-            answer = {"key": key, **_known(conn, t)}
+            forms = {"forms": consents.waiting(conn, t), **consents.who_signs(conn, t), "forms_only": t["forms_only"]}
+            answer = {"key": key, **forms, **({"first_name": t["first_name"], "shown": {}} if t["forms_only"] else _known(conn, t))}      # only to sign: nothing of the chart is sent
             shown = answer.pop("shown")
             conn.execute("UPDATE tablet_checkins SET key_hash = %s, key_until = clock_timestamp() + make_interval(mins => %s), opened_at = coalesce(opened_at, now()), wrong = 0, shown = %s WHERE checkin_id = %s",
                          (_hash(key), KEY_MINUTES, Jsonb(shown), t["checkin_id"]))
@@ -203,8 +206,11 @@ def tablet_answers(body: ca.Answers, who: bytes = Depends(_bearer)):
     found, scope = _mine(who, "/tablet/answers")
     with auth.db_required("tablet"), scope as conn:
         t = _row(conn, found)
+        if t["forms_only"]:
+            raise HTTPException(409, "there is nothing to answer here")
         conn.execute("UPDATE tablet_checkins SET answers = %s, saved_at = now(), key_until = clock_timestamp() + make_interval(mins => %s) WHERE checkin_id = %s", (Jsonb(body.model_dump(mode="json")), KEY_MINUTES, t["checkin_id"]))
-        return {"urgent": bool(urgent.strong_words(conn, t["encounter_id"], body.reason))}
+        t["answers"] = body.model_dump(mode="json")
+        return {"urgent": bool(urgent.strong_words(conn, t["encounter_id"], body.reason)), "forms": consents.waiting(conn, t), **consents.who_signs(conn, t)}
 
 
 @app.post("/tablet/done")
@@ -212,11 +218,14 @@ def tablet_done(who: bytes = Depends(_bearer)):
     found, scope = _mine(who, "/tablet/done")
     with auth.db_required("tablet"), scope as conn:
         t = _row(conn, found, who)
-        if t["answers"] is None:
+        if t["answers"] is None and not t["forms_only"]:
             raise HTTPException(409, "nothing has been answered yet")
+        told = {"urgent": bool(t["answers"] and urgent.strong_words(conn, t["encounter_id"], t["answers"].get("reason")))}
         if not t["done_at"]:
+            if left := consents.waiting(conn, t):      # the staff asked for one while the patient was answering
+                return {**told, "forms": left, **consents.who_signs(conn, t)}
             conn.execute("UPDATE tablet_checkins SET done_at = now() WHERE checkin_id = %s", (t["checkin_id"],))
-        return {"urgent": bool(urgent.strong_words(conn, t["encounter_id"], t["answers"].get("reason")))}
+        return {**told, "forms": []}
 
 
 # ---------- the front desk ----------
@@ -241,16 +250,38 @@ def make(conn, user, e) -> None:
     """A code for this visit, when the clinic uses the tablet. An older one of the visit is over; what was answered with it stays until somebody has looked at it."""
     if not conn.execute("SELECT tablet_checkin FROM clinics WHERE clinic_id = current_clinic()").fetchone()["tablet_checkin"] or e["status"] not in OPEN:
         return
+    _insert(conn, user, e)
+    consents.general(conn, user, e)
+
+
+def _insert(conn, user, e, forms_only=False) -> None:
     conn.execute("UPDATE tablet_checkins SET closed_at = now() WHERE encounter_id = %s AND done_at IS NULL AND closed_at IS NULL", (e["encounter_id"],))
     for _ in range(5):
         new = uuid4()
         try:
             with conn.transaction():
-                conn.execute("INSERT INTO tablet_checkins (checkin_id, patient_id, encounter_id, code_hash, made_by) VALUES (%s, %s, %s, %s, %s)", (new, e["patient_id"], e["encounter_id"], _hmac("hash", code_of(new)), user["sub"]))
+                conn.execute("INSERT INTO tablet_checkins (checkin_id, patient_id, encounter_id, code_hash, made_by, forms_only) VALUES (%s, %s, %s, %s, %s, %s)",
+                             (new, e["patient_id"], e["encounter_id"], _hmac("hash", code_of(new)), user["sub"], forms_only))
             return
         except psycopg.errors.UniqueViolation:      # the same 8 digits are in use somewhere
             continue
     raise HTTPException(503, "no code could be made: try again")
+
+
+def _live(conn, visit):
+    """The code of this visit that opens something now."""
+    return conn.execute("SELECT t.* FROM tablet_checkins t JOIN encounters e USING (encounter_id, clinic_id) JOIN clinics c ON c.clinic_id = t.clinic_id WHERE t.encounter_id = %s AND t.done_at IS NULL AND t.closed_at IS NULL AND t.reviewed_at IS NULL "
+                        "AND t.code_until > clock_timestamp() AND CASE WHEN t.forms_only THEN c.consent_forms ELSE c.tablet_checkin AND e.status IN ('queued', 'in-progress') END", (visit,)).fetchone()
+
+
+def for_forms(conn, user, e) -> None:
+    """A consent form waits for this patient: the code they have for the questions shows it too, at the end. Without one (answered already, or the clinic does not ask on the tablet): a code that opens the forms alone."""
+    if not _live(conn, e["encounter_id"]):
+        _insert(conn, user, e, forms_only=True)
+
+
+def live_code(conn, visit) -> str | None:
+    return code_of(t["checkin_id"]) if (t := _live(conn, visit)) else None
 
 
 @app.post("/encounters/{encounter_id}/tablet", status_code=201)
@@ -272,7 +303,7 @@ def of_visits(conn, ids) -> dict:
     contact: what the front desk takes over, of the newest check-in that has ended and was not looked at; an unfinished one counts once it is over for good, or the rest of it would be lost."""
     out = {}
     for t in conn.execute("SELECT t.*, e.status IN ('queued', 'in-progress') AS visit_open, t.code_until > now() AS fresh, c.tablet_checkin, p.phone, p.email, p.address_line, p.city, p.state, p.zip, p.emergency_contact, p.language, p.needs_interpreter FROM tablet_checkins t "
-                          "JOIN encounters e USING (encounter_id, clinic_id) JOIN clinics c ON c.clinic_id = t.clinic_id JOIN patients p ON p.patient_id = t.patient_id WHERE t.encounter_id = ANY(%s) ORDER BY t.encounter_id, t.made_at DESC", (list(ids),)).fetchall():
+                          "JOIN encounters e USING (encounter_id, clinic_id) JOIN clinics c ON c.clinic_id = t.clinic_id JOIN patients p ON p.patient_id = t.patient_id WHERE t.encounter_id = ANY(%s) AND NOT t.forms_only ORDER BY t.encounter_id, t.made_at DESC", (list(ids),)).fetchall():
         over = _over(t)
         state = "done" if t["done_at"] else "over" if over or not t["tablet_checkin"] else "filling in" if t["opened_at"] else "waiting"
         v = out.setdefault(t["encounter_id"], {"checkin_id": t["checkin_id"], "state": state, "code": code_of(t["checkin_id"]) if state in ("waiting", "filling in") else None, "done_at": t["done_at"], "seen": bool(t["reviewed_at"]),
@@ -460,14 +491,17 @@ def _close(conn, user, pid, title, how, visit=None):
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE patient_id = %s AND title = %s AND status = 'open' AND coalesce(encounter_id = %s::uuid, true)", (user["sub"], how, pid, title, visit))
 
 
-def at_end(conn, e) -> None:
-    """The visit is signed, or about to be cancelled, or the patient has left: its tablet is shut, and what nobody has looked at is one task for the technician, and one for the front desk about a
+def at_end(conn, e, gone=False) -> None:
+    """The visit is signed, or (gone) about to be cancelled, or the patient has left: its tablet is shut, and what nobody has looked at is one task for the technician, and one for the front desk about a
     new phone number. Until then the drug checks go on reading the answers."""
     pid, visit = e["patient_id"], e["encounter_id"]
-    conn.execute("UPDATE tablet_checkins SET closed_at = now() WHERE encounter_id = %s AND done_at IS NULL AND closed_at IS NULL", (visit,))
+    conn.execute("UPDATE tablet_checkins SET closed_at = now() WHERE encounter_id = %s AND done_at IS NULL AND closed_at IS NULL AND (%s OR NOT forms_only)", (visit, gone))      # a form is often signed after the note: "book the laser"
     opened = conn.execute("SELECT title, encounter_id FROM tasks WHERE patient_id = %s AND status = 'open' AND title = ANY(%s)", (pid, [TASK, CONTACT_TASK])).fetchall()
     if _unread(conn, pid) and not any(x["title"] == TASK for x in opened):
         _task(conn, pid, visit, "clinical", TASK, None, "technician", detail="The visit was over before anybody put the patient's own answers onto the chart. They stand on the patient's page under History.")
     new = (of_visits(conn, [visit]).get(visit) or {}).get("contact")
     if new and not any(x["title"] == CONTACT_TASK and x["encounter_id"] == visit for x in opened):
         _task(conn, pid, visit, "insurance", CONTACT_TASK, None, "frontdesk", detail="; ".join(f"{x['label']}: {x['new']}" if x["new"] else x["label"] for x in new) + ". Enter it on the patient's page.")
+
+
+from . import consents  # noqa: E402   # it needs this module's check-in, and this one shows its forms

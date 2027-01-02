@@ -1,0 +1,13 @@
+/* Consent forms: on the tablet large and calm like the rest of it (checkin.css), on the staff's pages one quiet line, on paper a sheet. Colours and corners come from globals.css. */
+.csheet h2 { margin: 26px 0 6px; } .csheet p { margin: 0 0 10px; } .csheet ul { margin: 0 0 12px; padding-left: 1.2em; } .csheet li { margin: 6px 0; }
+.ceye { font-weight: 620; } .ceye.od { color: var(--od); } .ceye.os { color: var(--os); } .ceye.ou { color: var(--ou); }
+.cink { display: block; width: 100%; } .cink path { fill: none; stroke: #16181d; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; } .cink line { stroke: var(--field); stroke-width: 2; }
+.tablet .cform > :is(.csheet, .cpad, .cstate) { width: 100%; max-width: 720px; } .tablet .ceye { font-size: 26px; } .tablet .cform > .ceye { color: var(--ink); } .tablet .ceye.od b { color: var(--od); } .tablet .ceye.os b { color: var(--os); } .tablet .ceye.ou b { color: var(--ou); }
+.tablet .cstate { color: var(--ink) !important; } .cpad svg { background: #fff; border: 2px solid var(--field); border-radius: 20px; touch-action: none; cursor: crosshair; } .cpad p { margin: 6px 0 0; min-height: 48px; color: var(--muted); } .tablet footer button:disabled { opacity: .45; }
+/* the staff */
+.cons .line { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; } .cons .line + .line { margin-top: 10px; } .cons .what { min-width: 0; } .cons h3 { margin: 0 0 2px; } .cons .steps { flex: none; } .cons .ask { color: var(--warn); font-weight: 550; } .cons .code8 { font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.cons details summary { min-height: 30px; color: var(--muted); } .crare-in { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; } .cpick { display: grid; gap: 10px; justify-items: start; margin-top: 6px; } .cpick select { max-width: 100%; }
+.csigned { list-style: none; margin: 6px 0 0; padding: 0; } .csigned li { padding: 6px 0; } .csigned .src { margin-left: 8px; } .cwhy { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin-top: 8px; }
+.cons.visit { margin: 10px 0; }
+/* paper */
+.cpaper h1 { font-size: 22px; } .cpaper .csheet h2 { font-size: 15px; margin: 14px 0 2px; } .cpaper .cstate { margin-top: 18px; font-weight: 550; } .cpaper .cink { width: 300px; } .csign { margin-top: 16px; break-inside: avoid; } .cblank { display: grid; gap: 34px; margin-top: 34px; } .cblank span { border-top: 1px solid #333; padding-top: 4px; max-width: 420px; }

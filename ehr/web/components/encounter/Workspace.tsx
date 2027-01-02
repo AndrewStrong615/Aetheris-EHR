@@ -37,6 +37,7 @@ import { MovedAway, WrongChart } from "./WrongChart";
 import { Corrections } from "./Corrections";
 import { ForPatient } from "./ForPatient";
 import { History } from "@/components/checkin/History";
+import { Consents } from "@/components/consent/Consents";
 import { NextTime } from "./NextTime";
 import { NotApproved } from "@/components/Approvals";
 import { LensLine } from "@/components/LensPlan";
@@ -195,7 +196,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
-  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NotApproved rows={enc.context.approvals} />{w.open && !DEMO && <LensLine pid={enc.patient_id} />}<NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} /><History brief pid={enc.patient_id} read={!w.open || !w.provider} onChange={() => w.refreshChart()} />
+  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} top={<><NotApproved rows={enc.context.approvals} />{w.open && !DEMO && <LensLine pid={enc.patient_id} />}<NextTime rows={enc.context.next_time} visit={id} today={enc.date_of_service} provider={w.provider} off={!w.open} change={(rows) => w.setNextTime(id, rows)} reload={w.refreshChart} /><History brief pid={enc.patient_id} read={!w.open || !w.provider} onChange={() => w.refreshChart()} /><Consents pid={enc.patient_id} visit={id} where="visit" turn={w.savedAt} />
     {!draft && helper.can && helper.mode !== "off" && enc.provider_id === claim("sub") && <Recap enc={enc} />}</>} />;
   // why nothing that was said may stand as the read of a scan right now (components/ScanReads.tsx notCurrent)
   const scanWait = dict.pending || !!finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."

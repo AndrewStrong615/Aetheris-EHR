@@ -24,6 +24,7 @@ function Lines() {
   return <div className="card slip settings">
     {!DEMO && <><ClinicDetails /><ClinicHours /></>}
     <OnTablet />
+    <ConsentForms />
     <Prices />
     <BillingRules />
     {!DEMO && <><People /><Setting id="bring" name="Patients from an old system" says="Brings patients, bookings and chart lists over from files, once, when the clinic starts." href="/bring" /></>}
@@ -39,6 +40,28 @@ function OnTablet() {
   return <Setting id="tablet" name="Patients check in on a tablet" says={on === null ? null : on ? "On: checking somebody in makes a code for the tablet." : "Off"} lost={lost} again={load}>
     <span className="tray" role="group" aria-label="Patients check in on a tablet">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={on === x} disabled={busy || on === null} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
     <p className="muted sm">On the tablet, open <b>{typeof location !== "undefined" && `${location.host}${link("/tablet")}`}</b> and do not sign in there. Lock the tablet to that one page before it goes to patients (iPad: Guided Access). The patient types the code from the patient list and the birthday, and sees only the own questions.</p>
+  </Setting>;
+}
+
+// consent forms the patient signs on the tablet (app/consents): on or off, and the clinic's own approved wording in place of our examples
+type FormText = { form: string; title: string; sheet: string; statement: string; example: boolean; approved_by: string | null };
+function ConsentForms() {
+  const [on, setOn] = useState<{ on: boolean; examples: number } | null>(null), [forms, setForms] = useState<FormText[]>([]), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const [edit, setEdit] = useState<{ form: string; sheet: string; statement: string; approved_by: string } | null>(null), was = forms.find((f) => f.form === edit?.form), unsaved = !!edit && !!was && (edit.sheet !== was.sheet || edit.statement !== was.statement || !!edit.approved_by.trim());
+  useSaved(unsaved, "The wording of the consent form is not saved yet. Leave without saving it?");
+  const load = () => Promise.all([api("/clinic/consents"), api("/consent-forms")]).then(([a, b]) => { setOn(a); setForms(b); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const press = async (f: () => Promise<unknown>, done?: string) => { if (busy) return; setBusy(true); setM(null); try { await f(); await load(); if (done) setM({ text: done, cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  const open = (f: FormText) => { if (!unsaved || confirm("The wording you typed is not saved. Close it?")) setEdit(edit?.form === f.form ? null : { form: f.form, sheet: f.sheet, statement: f.statement, approved_by: "" }); };
+  return <Setting id="consents" name="Consent forms on the tablet" says={on === null ? null : on.on ? "On: patients read and sign them on the tablet." : "Off"} warn={on?.on && on.examples > 0 && `${on.examples} of ${forms.length} are our example wording: not approved for real patients.`} unsaved={unsaved} lost={lost} again={load}>
+    <span className="tray" role="group" aria-label="Consent forms on the tablet">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={on?.on === x} disabled={busy || on === null} onClick={() => void press(() => api("/clinic/consents", { method: "PUT", body: { on: x } }))}>{t}</button>)}</span>
+    <p className="muted sm">Your doctor and your lawyer approve every wording before a real patient signs it. A line that begins with “## ” is a heading, one that begins with “- ” a point of a list.</p>
+    {forms.map((f) => <div key={f.form} className="part"><div className="line"><span className="what">{f.title}<span className={f.example ? "warn sm" : "muted sm"}> {f.example ? "Example, not approved yet" : `Approved by ${f.approved_by}`}</span></span>
+      <button type="button" className="word" aria-expanded={edit?.form === f.form} aria-label={`${edit?.form === f.form ? "Close" : "Read or change"}: ${f.title}`} onClick={() => open(f)}>{edit?.form === f.form ? "Close" : "Read or change"}</button></div>
+      {edit?.form === f.form && <div className="fields"><label>Information for the patient<textarea rows={16} value={edit.sheet} onChange={(e) => setEdit({ ...edit, sheet: e.target.value })} /></label><label>What the patient signs<textarea rows={4} value={edit.statement} onChange={(e) => setEdit({ ...edit, statement: e.target.value })} /></label>
+        <label>Who approved this wording?<input maxLength={200} value={edit.approved_by} onChange={(e) => setEdit({ ...edit, approved_by: e.target.value })} /></label>
+        <button type="button" className="primary" disabled={busy || edit.approved_by.trim().length < 3} onClick={() => void press(async () => { await api(`/consent-forms/${f.form}`, { method: "PUT", body: { sheet: edit.sheet, statement: edit.statement, approved_by: edit.approved_by } }); setEdit(null); }, "Saved. Forms signed before keep the words they were signed with.")}>Save this wording</button></div>}</div>)}
+    <Msg m={m} />
   </Setting>;
 }
 

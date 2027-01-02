@@ -10,12 +10,14 @@ import { useEffect, useRef, useState } from "react";
 import "@/components/checkin/checkin.css";
 import { DEMO, detailText, qs, refreshSession, signOut } from "@/lib/api";
 import { demoApi } from "@/lib/demo";
+import { Forms, type Who } from "@/components/consent/Forms";
+import type { Form } from "@/components/consent/Text";
 import { Diseases, EYES, Family, NOTHING_SAID, Operations, Pick, Social, Tray, type Eye, type Said } from "@/components/checkin/parts";
 
 type Med = { name: string; how: string; eye: Eye | null };
 type AllergyIn = { substance: string; reaction: string };
 type Answers = { contact: Record<string, any>; insurance: string | null; reason: string; meds_added: Med[]; meds_off: string[]; meds_right: boolean; allergies_added: AllergyIn[]; allergies_wrong: string[]; allergies_right: boolean; history: Said };
-type Known = { key: string; first_name: string; quiet: boolean; ask_pregnant: boolean; /** the answers were given here, not at an earlier check-in */ mine: boolean; contact: Record<string, any>; insured: boolean | null; medications: { id: string; name: string; eye: string; how: string }[]; allergies: { id: string; substance: string }[]; history: Said | null; answers: Answers | null };
+type Known = Who & { key: string; first_name: string; /** consent forms to read and sign */ forms: Form[]; /** the questions are answered: this code opens the forms alone */ forms_only: boolean; quiet: boolean; ask_pregnant: boolean; /** the answers were given here, not at an earlier check-in */ mine: boolean; contact: Record<string, any>; insured: boolean | null; medications: { id: string; name: string; eye: string; how: string }[]; allergies: { id: string; substance: string }[]; history: Said | null; answers: Answers | null };
 
 const IDLE_MS = 180000, BYE_MS = 20000, NO_ANSWER = "No connection right now.", LOST = "There was no connection. Your last answers may be missing: please tell the front desk.";
 const TOKEN = "aetheris.tablet";      // the code was right: says nothing about anybody, and asks for the birthday again
@@ -34,12 +36,13 @@ async function ask(method: string, path: string, bearer: string, body?: unknown)
 const spaced = (d: string) => d.replace(/^(\d{4})(\d)/, "$1 $2");
 
 export default function Tablet() {
-  const [view, setView] = useState<"" | "lost" | "staff" | "code" | "born" | "ask" | "done">(""), [say, setSay] = useState("");
+  const [view, setView] = useState<"" | "lost" | "staff" | "code" | "born" | "ask" | "forms" | "done">(""), [say, setSay] = useState("");
   const [code, setCode] = useState(""), [born, setBorn] = useState({ m: "", d: "", y: "" }), [busy, setBusy] = useState(false);
   const [known, setKnown] = useState<Known | null>(null), [urgent, setUrgent] = useState(false);
+  const [forms, setForms] = useState<Form[]>([]), only = useRef(false);
   const token = useRef(""), [hint, setHint] = useState("");      // hint: only in the public demo, where nobody knows the made-up birthdays
   const keep = (t: string) => { token.current = t; if (t) sessionStorage.setItem(TOKEN, t); else sessionStorage.removeItem(TOKEN); };
-  const again = (v: "code" | "born", why = "") => { setKnown(null); setBorn({ m: "", d: "", y: "" }); setCode(""); setUrgent(false); setBusy(false); if (v === "code") keep(""); setSay(why); setView(v); };
+  const again = (v: "code" | "born", why = "") => { setKnown(null); setForms([]); setBorn({ m: "", d: "", y: "" }); setCode(""); setUrgent(false); setBusy(false); if (v === "code") keep(""); setSay(why); setView(v); };
   const look = async () => {      // is somebody of the staff signed in on this device?
     setView("");
     const t = sessionStorage.getItem(TOKEN) ?? "", staff = DEMO ? false : await refreshSession();
@@ -64,7 +67,7 @@ export default function Tablet() {
   const day = `${born.y}-${born.m.padStart(2, "0")}-${born.d.padStart(2, "0")}`, real = /^(19|20)\d\d-\d\d-\d\d$/.test(day) && new Date(day + "T12:00:00Z").toISOString?.().slice(0, 10) === day;
   const open = async () => {
     if (busy) return; setBusy(true); setSay("");
-    try { const k = await ask("POST", "/open", token.current, { dob: day }); setKnown(k); setView("ask"); }
+    try { const k = await ask("POST", "/open", token.current, { dob: day }); setKnown(k); setForms(k.forms); only.current = k.forms_only; setView(k.forms_only ? (k.forms.length ? "forms" : "done") : "ask"); }
     catch (x: any) { if (x.status === 401) return again("code", "Please type the code again. If it does not work, ask at the front desk."); setSay(x.message); setBorn({ m: "", d: "", y: "" }); }
     setBusy(false);
   };
@@ -78,7 +81,7 @@ export default function Tablet() {
     onChange={(e) => { const v = e.target.value.replace(/\D/g, ""); setBorn({ ...born, [k]: v }); if (v.length === n && to) document.getElementById(to)?.focus(); }} onKeyDown={(e) => { if (e.key === "Enter" && real) void open(); }} /></label>;
 
   return <main className="tablet" data-testid={`tablet-${view || "wait"}`}>
-    <header><i className="logo" aria-hidden="true" />{known && view === "ask" ? <span>Hello, {known.first_name}</span> : <span>Check in</span>}{view === "ask" && <button type="button" className="word" disabled={busy} onClick={() => void stop()}>Stop</button>}</header>
+    <header><i className="logo" aria-hidden="true" />{known && (view === "ask" || view === "forms") ? <span>Hello, {known.first_name}</span> : <span>Check in</span>}{view === "ask" && <button type="button" className="word" disabled={busy} onClick={() => void stop()}>Stop</button>}{view === "forms" && <button type="button" className="word" onClick={() => again("code")}>Stop</button>}</header>
     {view === "lost" && <section><h1>No connection</h1><p>The clinic's server cannot be reached right now.</p><button className="primary" onClick={() => void look()}>Try again</button></section>}
     {view === "staff" && <section><h1>This device is signed in as staff</h1><p>Before a patient may use it, it must be signed out. Otherwise the patient could open other people's charts.</p>
       <button className="primary" onClick={async () => { await signOut(); }}>Sign out</button><p className="small">Then open this page again: {typeof location !== "undefined" && location.host + location.pathname}</p></section>}
@@ -87,17 +90,33 @@ export default function Tablet() {
       {say && <p className="wrong" role="alert">{say}</p>}<button className="primary" disabled={code.length !== 8 || busy} onClick={() => void start()}>Next</button></section>}
     {view === "born" && <section><h1>When were you born?</h1><p>So that we open the right record.</p>{DEMO && hint && <p className="small">In this demo: {hint}</p>}<div className="born">{box("m", "Month", 2, "b-d")}{box("d", "Day", 2, "b-y")}{box("y", "Year", 4)}</div>
       {say && <p className="wrong" role="alert">{say}</p>}<button className="primary" disabled={!real || busy} onClick={() => void open()}>Next</button><button type="button" className="word" onClick={() => again("code")}>This is not my tablet: type another code</button></section>}
-    {view === "ask" && known && <Questions known={known} last={last} idle={(kept) => again("born", kept ? "Are you still there? Please type your birthday to go on. Your answers are kept." : LOST)} over={() => again("code", "Please type the code again. If it does not work, ask at the front desk.")} urgent={urgent} setUrgent={setUrgent} done={() => { setKnown(null); keep(""); setView("done"); }} />}
-    {view === "done" && <section><h1>Thank you</h1>{urgent && <Now />}<p>That is all. Please give the tablet back at the front desk. Somebody will go through your answers with you.</p><button className="primary" onClick={() => again("code")}>Finish</button></section>}
+    {view === "ask" && known && <Questions known={known} last={last} idle={(kept) => again("born", kept ? "Are you still there? Please type your birthday to go on. Your answers are kept." : LOST)} over={() => again("code", "Please type the code again. If it does not work, ask at the front desk.")} urgent={urgent} setUrgent={setUrgent} toForms={(f, w) => { setKnown({ ...known, ...w }); setForms(f); setView("forms"); }} done={() => { setKnown(null); keep(""); setView("done"); }} />}
+    {view === "forms" && known && <Signing known={known} forms={forms} over={() => again("code", OVER)} idle={() => again("born", "Are you still there? Please type your birthday to go on.")} done={(u) => { setUrgent(u || urgent); setKnown(null); keep(""); setView("done"); }} more={(f, w) => { setKnown({ ...known, ...w }); setForms(f); }} />}
+    {view === "done" && <section><h1>Thank you</h1>{urgent && <Now />}<p>That is all. Please give the tablet back at the front desk.{!only.current && " Somebody will go through your answers with you."}</p><button className="primary" onClick={() => again("code")}>Finish</button></section>}
   </main>;
+}
+/** The consent forms: behind the questions, or alone. Three quiet minutes, and the birthday is asked again; a signature that was begun is gone then, one that was saved stays. */
+function Signing({ known, forms, idle, over, done, more }: { known: Known; forms: Form[]; idle: () => void; over: () => void; done: (urgent: boolean) => void; more: (f: Form[], who: Who) => void }) {
+  const touched = useRef(Date.now());
+  useEffect(() => {
+    const f = () => { touched.current = Date.now(); }, all = ["pointerdown", "pointermove", "keydown", "scroll"];
+    all.forEach((k) => addEventListener(k, f, true));
+    const t = setInterval(() => { if (Date.now() - touched.current >= IDLE_MS) idle(); }, 5000);
+    return () => { all.forEach((k) => removeEventListener(k, f, true)); clearInterval(t); };
+  }, []);
+  const [say, setSay] = useState("");
+  const next = async () => { setSay(""); try { const r = await ask("POST", "/done", known.key); if (r.forms.length) more(r.forms, { minor: r.minor, interpreter: r.interpreter }); else done(r.urgent); } catch (x: any) { if (x.status === 401) over(); else setSay(x.message); } };
+  return <>{say ? <section><p className="wrong" role="alert">{say}</p><p>Your signature is saved.</p><footer><button type="button" className="primary" onClick={() => void next()}>Try again</button></footer></section>
+    : <Forms forms={forms} who={known} send={(path, body) => ask("POST", path, known.key, body)} next={next} over={over} />}</>;
 }
 const Now = () => <p className="now" role="alert"><b>Please tell somebody at the front desk now what is wrong with your eye.</b> Do not wait until you are called.</p>;
 
 const STEPS = ["reason", "contact", "medicines", "allergies", "health", "eyes", "family", "habits"] as const;
 type Step = (typeof STEPS)[number] | "end";
+const OVER = "Please type the code again. If it does not work, ask at the front desk.";
 const NAME: Record<(typeof STEPS)[number], string> = { reason: "Why you are here", contact: "Your contact details", medicines: "Your medicines", allergies: "Your allergies", health: "Your health", eyes: "Your eyes", family: "Your family", habits: "Smoking, alcohol, driving" };
 
-function Questions({ known, idle, over, done, urgent, setUrgent, last }: { known: Known; last: { current: () => Promise<boolean> }; idle: (kept: boolean) => void; over: () => void; done: () => void; urgent: boolean; setUrgent: (x: boolean) => void }) {
+function Questions({ known, idle, over, done, toForms, urgent, setUrgent, last }: { known: Known; last: { current: () => Promise<boolean> }; idle: (kept: boolean) => void; over: () => void; done: () => void; toForms: (f: Form[], who: Who) => void; urgent: boolean; setUrgent: (x: boolean) => void }) {
   const was = known.answers;
   const [a, setA] = useState<Answers>(() => ({ contact: { ...known.contact, ...Object.fromEntries(Object.entries(was?.contact ?? {}).filter(([, v]) => v !== "" && v != null)) }, insurance: was?.insurance ?? null, reason: was?.reason ?? "",
     meds_added: was?.meds_added ?? [], meds_off: (was?.meds_off ?? []).filter((i) => known.medications.some((m) => m.id === i)), meds_right: was?.meds_right ?? false,
@@ -138,7 +157,7 @@ function Questions({ known, idle, over, done, urgent, setUrgent, last }: { known
   const finish = async () => {
     if (ending || Date.now() - moved.current < 500) return; setEnding(true);
     if (!saved.current) saved.current = "-";      // nothing was typed at all: that is saved, too
-    if (await save()) try { const r = await ask("POST", "/done", known.key); gone.current = true; setUrgent(r.urgent); return done(); } catch (x: any) { failed(x); }
+    if (await save()) try { const r = await ask("POST", "/done", known.key); setUrgent(r.urgent); gone.current = true; return r.forms.length ? toForms(r.forms, { minor: r.minor, interpreter: r.interpreter }) : done(); } catch (x: any) { failed(x); }
     setEnding(false);
   };
   const contact = (k: string, label: string, max: number, more: object = {}) => <label className={k}>{label}<input autoComplete="off" maxLength={max} value={a.contact[k] ?? ""} {...more} onChange={(e) => set({ contact: { ...a.contact, [k]: e.target.value } })} /></label>;
