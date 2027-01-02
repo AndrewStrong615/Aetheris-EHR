@@ -34,10 +34,12 @@ function OfPatient({ pid }: { pid: string }) {
   const { ask } = useUnsaved(), first = useRef(true), { print, paper } = usePaper(), doctor = role() === "provider";
   usePatientHere(d?.patient);
   const take = (x: Surgeries) => { setD(x); setLost(""); };
-  const load = () => api<Surgeries>(`/patients/${pid}/surgeries`).then((x) => { take(x); return x; }, (x) => { setLost(errText(x)); return null; });
-  useEffect(() => { void load().then((x) => { if (!x || !first.current) return; first.current = false;
-    const want = qs("op"); setOpen((x.operations.find((s) => s.surgery_id === want) ?? x.operations.find((s) => s.status === "planned") ?? x.operations[0])?.surgery_id ?? null);
-    setPlan(role() === "provider" && (qs("plan") === "1" && !x.operations.some((s) => s.encounter_id && s.encounter_id === qs("visit")) || !x.operations.length)); }); }, []);
+  // What stands open at first is decided by the first answer that comes, also when that is the one of "Try again".
+  const begin = (x: Surgeries) => { first.current = false; const want = qs("op");
+    setOpen((x.operations.find((s) => s.surgery_id === want) ?? x.operations.find((s) => s.status === "planned") ?? x.operations[0])?.surgery_id ?? null);
+    setPlan(role() === "provider" && (qs("plan") === "1" && !x.operations.some((s) => s.encounter_id && s.encounter_id === qs("visit")) || !x.operations.length)); };
+  const load = () => api<Surgeries>(`/patients/${pid}/surgeries`).then((x) => { take(x); if (first.current) begin(x); }, (x) => setLost(errText(x)));
+  useEffect(() => { void load(); }, []);
   const again = <TryAgain what={d ? "What stands below may be out of date." : "The operations could not be loaded."} err={lost} again={load} />;
   if (!d) return <Shell crumb={<b>Surgery</b>}>{!lost && <Loading />}{again}</Shell>;
   const p = d.patient, name = `${p.first_name} ${p.last_name}`;
@@ -104,11 +106,11 @@ function One({ s, d, done, load, print }: { s: Operation; d: Surgeries; done: (x
             <label>Where<input list="places" value={place} maxLength={120} onChange={(e) => setPlace(e.target.value)} disabled={busy} /></label><datalist id="places">{d.places.map((x) => <option key={x} value={x} />)}</datalist></div>
           <button className={s.planned_on ? "" : "primary"} disabled={busy || !typed}>{busy ? "Saving..." : "Save the day"}</button></form></Line>
       {s.before.length > 0 && <div className="part" data-testid="before"><b className="lead">Before the operation</b><dl className="before">{s.before.map((b, i) => <Fragment key={i}><dt>{b.what}</dt><dd className={b.level === "stop" ? "bad" : b.level === "look" ? "look" : ""}>{b.text}
-        {b.go === "lens" && <> <a href={link(`/lens?id=${d.patient.patient_id}${b.what === "Lens" && b.level === "" && s.planned_on === d.today ? "&check=1" : ""}`)}>{b.what === "Lens" && b.level === "" ? s.planned_on === d.today ? "Compare the lens box" : "Open" : doctor ? "Open the lens plan" : "Open"}</a></>}
+        {b.go === "lens" && <> <a className="word" href={link(`/lens?id=${d.patient.patient_id}${b.what === "Lens" && b.level === "" && s.planned_on === d.today ? "&check=1" : ""}`)}>{b.what === "Lens" && b.level === "" ? s.planned_on === d.today ? "Compare the lens box" : "Open" : doctor ? "Open the lens plan" : "Open"}</a></>}
         {b.go === "mine" && doctor && <> <Word act={{ label: "It is this patient’s", off: busy, run: () => send("change", { mine: true }, "Noted. Look at the day and the lens again.") }} /></>}</dd></Fragment>)}</dl>
         <p className="muted small">Taken from the chart. It does not say that anything else is fine.</p></div>}
       {s.consent && <Line name="Consent form" says={s.consent.state === "signed" ? <><a href={link(`/consent?id=${s.consent.id}`)}>signed {dateWords(s.consent.on!)}</a>{s.consent.note && ` ${s.consent.note}`}</>
-        : <><span className="look">not signed{s.consent.note ? "." : ""}</span>{s.consent.note && ` ${s.consent.note}`} <a href={link(`/patient?id=${d.patient.patient_id}`)}>Have it signed from the chart</a></>} />}
+        : <><span className="look">not signed{s.consent.note ? "." : ""}</span>{s.consent.note && ` ${s.consent.note}`} <a className="word" href={link(`/patient?id=${d.patient.patient_id}`)}>Have it signed from the chart</a></>} />}
       <Line name="Surgeon" says={<>{s.surgeon_name}{s.surgeon_gone && <span className="bad"> can no longer sign</span>}{s.anesthesia && `, ${ANESTHESIA.find(([k]) => k === s.anesthesia)![1].toLowerCase()} anesthesia`}</>} {...(doctor ? { word: "Change", open: form === "more", flip: () => show("more") } : {})}>
         <form onSubmit={(e) => { e.preventDefault(); void send("change", { ...(by !== s.surgeon ? { surgeon: by } : {}), ...(an !== s.anesthesia ? { anesthesia: an } : {}), ...(visits !== s.after_days.join(", ") ? { after_days: days } : {}) }, "Saved."); }}>
           <div className="fields"><label>Surgeon<select value={by} onChange={(e) => setBy(e.target.value)} disabled={busy}>{!(d.surgeons ?? []).some((x) => x.user_id === by) && <option value={by}>{s.surgeon_name}</option>}{(d.surgeons ?? []).map((x) => <option key={x.user_id} value={x.user_id}>{x.full_name}</option>)}</select></label>
