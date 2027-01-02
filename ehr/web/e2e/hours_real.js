@@ -123,7 +123,9 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     await ad.reload(); await form.waitFor(); check(await form.getByLabel('Monday from').inputValue() === '08:00' && !(await form.getByRole('checkbox', { name: 'Friday' }).isChecked()) && await form.getByLabel(`Minutes with ${baker}`).inputValue() === '45', 'all of it is still there after a reload');
 
     // the same page in a second tab, where nobody knows yet who is signed in; each line says its answer, and a part is opened by its address
-    const tab = await ad.context().newPage(); await tab.goto(WEB + '/settings'); const lines = tab.locator('.settings'); await lines.getByText('Mon 8:00 AM to 5:00 PM').waitFor(); const text = (await lines.innerText()).replace(/\s+/g, ' ');
+    const tab = await ad.context().newPage(); await tab.goto(WEB + '/settings'); const lines = tab.locator('.settings'); await lines.getByText('Mon 8:00 AM to 5:00 PM').waitFor();
+    for (const w of [/Lunch 12:00 PM to 1:00 PM/, /(Now|Next): /, /Demo Eye Clinic/, /A biller may write off up to \$/, /can sign in or wait/]) await lines.filter({ hasText: w }).waitFor();   // each line asks the server by itself: on a slow machine they do not come together
+    const text = (await lines.innerText()).replace(/\s+/g, ' ');
     check(/Lunch 12:00 PM to 1:00 PM/.test(text) && /Closed days and days away (Now|Next): /.test(text) && /Your clinic Demo Eye Clinic/.test(text) && /A biller may write off up to \$/.test(text) && /can sign in or wait/.test(text), `closed, the lines say how the clinic is set: ${text.slice(0, 160)}`);
     check(await lines.locator('input:visible').count() === 0, 'and no box stands open'); await shot(tab, 'settings-closed');
     await tab.evaluate(() => { location.hash = '#rules'; }); await lines.getByLabel('Discount for patients without insurance').waitFor(); check(await lines.locator('input:visible').count() === 2, 'its address opens one line'); await tab.close();
