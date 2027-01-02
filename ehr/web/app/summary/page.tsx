@@ -8,6 +8,7 @@ import { Loading, Msg, Shell } from "@/components/Shell";
 import "./summary.css";
 import { DropSchedule } from "@/components/DropSchedule";
 import { CheckOut } from "@/components/CheckOut";
+import { ContactSheet } from "@/components/encounter/ContactSheet";
 import { TryAgain } from "@/components/TryAgain";
 
 const STATUS: Record<string, string> = { "Ask us": "ASK US", "Read this": "READ THIS", Stop: "STOP" };
@@ -113,6 +114,7 @@ export default function SummaryPage() {
             <p>{c.patient}, born {c.dob}</p>
             <div className="lines"><span>Patient&apos;s signature</span><span>Date</span></div></div>
         </section>}
+        {c.contacts && !c.contacts.state && <ContactSheet x={c.contacts} clinic={{ name: c.clinic, address: c.address, phone: c.phone }} patient={c.patient} dob={c.dob} exam={c.visit} physician={c.physician} />}
       </article>
     </Shell>
   );

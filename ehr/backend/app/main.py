@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, call_words, cds, clearinghouse, coding, config, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, call_words, cds, clearinghouse, coding, config, contact_lenses, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -518,9 +518,14 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
 
 
 def _prescriptions(conn, rows):
-    """Every contact lens prescription, and of the glasses the one per visit that counts (a corrected one replaces the one before), with whether it stands."""
+    """The glasses and the contact lenses of each visit that count (a corrected prescription replaces the one before), with whether they stand."""
     seen, out, today = set(), [], db.today(conn)
+    lenses = {r["rx_id"]: r for r in contact_lens_routes.rows_of(conn, rows[0]["patient_id"])} if any(r["kind"] == "contacts" for r in rows) else {}
     for r in rows:
+        if r["kind"] == "contacts":
+            if r["rx_id"] not in lenses:
+                continue
+            r["standing"], r["words"] = lenses[r["rx_id"]]["standing"], {k: contact_lenses.line(r[k]) for k in ("od", "os")}
         if r["kind"] == "glasses":
             if r["encounter_id"] in seen:
                 continue
@@ -1373,7 +1378,8 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "glasses": _glasses(conn, encounter_id, body),
             "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft),
             "papers": papers.wanted(conn, e, body.plan_text, body.follow_up, body.orders, draft),
-            "consents": consents.at_signing(conn, e)}      # treatments of today without a signed form: one quiet line
+            "consents": consents.at_signing(conn, e),      # treatments of today without a signed form: one quiet line
+            "contact_lenses": contact_lens_routes.at_signing(conn, encounter_id)}
 
 
 class Telemetry(BaseModel):
@@ -1441,6 +1447,7 @@ class SignIn(BaseModel):
     papers: paper_words.Seen | None = None            # None: this client did not show them; what was asked for is written
     letters: LettersSeen | None = None           # None: this client did not show them; what was asked for is written, a letter nobody asked for waits for the next visit
     glasses: glasses_mod.Seen | None = None          # None: this client did not ask about a glasses prescription; none is written, and the front desk is told
+    contact_lenses: UUID | Literal["none"] | None = None     # the contact lenses the signing window showed (contact_lenses.py); None: this client did not show them
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     told: list[told_mod.Sentence] = Field([], max_length=told_mod.MOST)     # sentences pressed at the visit assistant (told.py)
     meds_left: list[Annotated[str, Field(max_length=20)]] = Field([], max_length=100)     # "Not needed" on a line of what he takes (told_meds.py)
@@ -1562,6 +1569,12 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     despite = {r["med_id"]: calls.gone_past(lists, r, e["dob"], e["date_of_service"], masked, stop_acked.values()) for r in refills}
     unanswered = [q for q in asked_meds if q["row"]["med_id"] not in answers]
     unclear = [] if body.medication_list and body.medication_list.unclear_settled else med_list.unclear(active, _plan_words(body.findings))
+
+    worn = contact_lens_routes.at_signing(conn, encounter_id)      # before anything is written
+    if worn and worn["final"] and not body.contact_lenses:
+        raise HTTPException(409, {"code": "medication_list_changed", "message": f"This visit has a contact lens prescription that was not shown before signing (right eye {worn['od']}; left eye {worn['os']}), so nothing was signed. Press Review & sign again on the new visit screen, or take it back there."})
+    if body.contact_lenses and str(body.contact_lenses) != (worn["rx"] if worn else "none"):
+        raise HTTPException(409, {"code": "medication_list_changed", "message": "The contact lenses of this visit changed while the signing window was open, so nothing was signed. Press Review & sign again."})
 
     # Only values that are documented are written; an empty field never erases a technician's measurement.
     data = {k: v for k, v in body.findings.model_dump().items() if v not in (None, "")}
@@ -2538,6 +2551,8 @@ def prescribe(encounter_id: UUID, body: RxIn, user=Depends(auth.require_role("pr
         if not (eye.bc and eye.dia):
             raise HTTPException(422, f"{side}: contact lenses need base curve and diameter")
     _open_encounter(conn, encounter_id)
+    if conn.execute("SELECT 1 FROM prescriptions WHERE encounter_id = %s AND kind = 'contacts' AND final IS NOT NULL LIMIT 1", (encounter_id,)).fetchone():
+        raise HTTPException(409, "This visit has contact lenses already: change them there (POST .../contact-lenses).")
     expires = db.today(conn) + dt.timedelta(days=365) 
     return conn.execute(
         "INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, pd_mm, notes, expires_on) "
@@ -2843,6 +2858,7 @@ from . import patients as patients_mod  # noqa: E402   # Finding a patient, near
 from . import join_charts  # noqa: E402   # Two charts of one person become one, and back (migration 048): /patients/{id}/join, /chart-doubles; and two again (separate_charts.py)
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import glasses_routes  # noqa: E402,F401   # A corrected or withdrawn glasses prescription (migration 047): POST /encounters/{id}/glasses
+from . import contact_lens_routes  # noqa: E402   # Contact lenses tried and prescribed (migration 076): /patients/{id}/contact-lenses, /encounters/{id}/contact-lenses
 from . import calls  # noqa: E402   # Patients' phone calls and the doctors' answers (migration 051): /patients/{id}/calls, /calls
 from . import machine_routes  # noqa: E402   # Eye pressure out of the machine's own file (migration 065): POST .../machine-file
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
