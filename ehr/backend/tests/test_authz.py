@@ -14,6 +14,7 @@ from app import config, main, worker
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase3 import FakeRedis
 from tests.test_imaging import PNG
+from tests import paper_maker
 
 ROLES = ("provider", "technician", "frontdesk", "biller", "admin")
 ALL = set(ROLES)
@@ -209,6 +210,9 @@ POLICY = {
     ("POST", "/arrivals/file"): {"technician", "provider"},
     ("POST", "/arrivals/put-aside"): {"technician", "provider"},
     ("GET", "/arrivals/news"): {"technician", "provider", "admin"},
+    ("GET", "/documents"): {"frontdesk", "admin"}, ("POST", "/documents"): {"frontdesk", "admin"}, ("GET", "/documents/aside"): {"frontdesk", "admin"},      # these seven: tested in test_documents
+    ("GET", "/documents/{document_id}/pages/{n}"): {"frontdesk", "admin"}, ("GET", "/documents/{document_id}/fit"): {"frontdesk", "admin"},
+    ("POST", "/documents/{document_id}/file"): {"frontdesk", "admin"}, ("POST", "/documents/{document_id}/aside"): {"frontdesk", "admin"},
     ("GET", "/ask-all"): {"provider"}, ("GET", "/get-ready"): {"provider"}, ("GET", "/missing-tests"): {"technician"},
     ("GET", "/encounters/{encounter_id}/missing-tests"): {"provider", "technician", "admin"},      # tested in test_missing_tests
     ("POST", "/assistant/read"): {"provider", "technician", "frontdesk", "biller", "admin"},   # tested in test_reader
@@ -279,7 +283,7 @@ PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify"), ("POST", 
 # Image bytes: no bearer token (an <img> cannot send one); the signed link itself is checked. Tested in test_imaging.
 LINK = {("GET", "/imaging/content/{token}")}
 # An eye machine's own key, no person's sign-in. Tested in test_machine_pictures.
-MACHINE = {("POST", "/machine/pictures"), ("GET", "/machine/worklist")}
+MACHINE = {("POST", "/machine/fax"), ("POST", "/machine/pictures"), ("GET", "/machine/worklist")}
 # The tablet in a patient's hand: a code and the birthday, nobody's sign-in. Tested in test_tablet and test_consents.
 TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question"), ("POST", "/tablet/here")}
 # The patient's own page from home: a code, the birthday and a cookie of its own, nobody's sign-in. Tested in test_portal, also that its key opens none of the staff's routes.
@@ -298,7 +302,7 @@ def routes():
 def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
-                          ("patient_id", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
+                          ("patient_id", "document_id", "n", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
                            "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id", "message_id")})
 
 
@@ -363,6 +367,7 @@ def other(env, heads):
     next_id = c.post(f"/encounters/{open_eid}/next-time", headers=h["provider"], json={"next_id": str(uuid.uuid4()), "words": "check the angle"}).json()["next_time"][0]["next_id"]
     lot = c.post("/stock/receive", headers=h["technician"], json={"product": "aflibercept (Eylea)", "lot": "THEIRS1", "expires_on": str(dt.date.today() + dt.timedelta(days=200)), "count": 3, "source": "bought"}).json()
     draw = c.post(f"/encounters/{open_eid}/draws", headers=h["technician"], json={"lot_id": lot["lot_id"], "eye": "OD"}).json()
+    paper = c.post("/documents", headers={**h["frontdesk"], "Content-Type": "application/pdf"}, content=paper_maker.pdf(f"Patient: Gia Samplewood\n{uuid.uuid4()}")).json()["document_id"]
     recall = c.get("/recalls", headers=h["frontdesk"]).json()[0]
     task = c.get("/tasks", headers=h["technician"]).json()[0]
     w.redis_client = w_redis
@@ -394,7 +399,7 @@ def other(env, heads):
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"message_id": message, "text_id": text, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"message_id": message, "text_id": text, "document_id": paper, "n": 1, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -460,6 +465,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},
         ("POST", "/patients/{patient_id}/record-copies"): {"form": "paper"},
         ("POST", "/bring-over/{bring_id}/take-back"): {"reason": "the wrong file"},
+        ("POST", "/documents/{document_id}/file"): {"patient_id": other["patient_id"], "kind": "referral", "pages": [0]},
         ("POST", "/record-copies/{copy_id}/given"): {"to": "Rosa Marchetti"},
         ("POST", "/patients/{patient_id}/statement"): {"statement_id": str(uuid.uuid4()), "version": "x", "last": None},
         ("POST", "/encounters/{encounter_id}/contact-lenses"): {"was": None, "final": True, "reason": "x x x", "od": {"brand": "MyDay", "bc": "8.4", "dia": "14.2", "sph": "-2.00"}},
@@ -583,12 +589,12 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"), ("frontdesk", "/surgeries/open"),
                        ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/payment-plans/late"), ("biller", "/approvals"),
-                       ("biller", "/stock"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled")):
+                       ("biller", "/stock"), ("frontdesk", "/documents"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path
         text = r.text
         assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "second_id", "appointment_id",
-                                                       "recall_id", "auth_id", "lot_id", "draw_id")), path
+                                                       "recall_id", "auth_id", "lot_id", "draw_id", "document_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
     theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",

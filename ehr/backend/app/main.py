@@ -2939,4 +2939,5 @@ from . import payments  # noqa: E402,F401   # What patients owe and paid (migrat
 from . import estimate_routes  # noqa: E402,F401   # What a visit will cost, and balances paid in parts (migration 079): /patients/{id}/estimate/look, /payment-plans
 from . import owner  # noqa: E402,F401   # The clinic's numbers for whoever runs it, and the patients behind each: /reports/owner, /reports/owner/rows
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
+from . import documents  # noqa: E402,F401   # Papers from outside, faxed or scanned (migration 079): /documents, /machine/fax
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

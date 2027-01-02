@@ -172,13 +172,14 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
          "recalls": ("recall_id", _OWN), "desk_actions": ("action_id", _OWN), "bill_actions": ("action_id", _OWN), "next_time_notes": ("next_id", _OWN), "tablet_checkins": ("checkin_id", _OWN), "portal_accounts": ("account_id", _OWN), "portal_forms": ("form_id", _OWN), "portal_messages": ("message_id", _OWN), "portal_releases": ("release_id", _STUDIES), "patient_histories": ("history_id", _OWN), "consents": ("consent_id", _OWN), "tasks": ("task_id", _OWN), "imaging_studies": ("study_id", _OWN),
          "chart_joins": ("join_id", "%(p)s IN (kept, other)"), "charts_apart": ("pair_id", "%(p)s IN (chart_a, chart_b)"),
          "imaging_series": ("series_id", _STUDIES), "imaging_instances": ("instance_id", _STUDIES), "imaging_reads": ("read_id", _STUDIES),
+         "incoming_documents": ("document_id", f"{_STUDIES}"),      # a paper from outside, before it was filed here
          "imaging_arrivals": ("arrival_id", f"arrival_id IN (SELECT instance_id FROM imaging_instances WHERE {_STUDIES})"),      # a machine's picture, before it was filed here
          # these three are logged under the recording's session id
          "ambient_sessions": ("session_id", _OWN), "ambient_finalizations": ("session_id", _VISITS), "ambient_identity_holds": ("session_id", _VISITS)}
 
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments", "/appointments/to-move", "/appointments/week", "/waiting",
-         "/recalls", "/surgeries/open", "/calls", "/texts", "/messages", "/approvals", "/stock/open", "/stock/given", "/imaging/unread", "/arrivals", "/arrivals/news", "/arrivals/likely", "/arrivals/aside", "/machine/worklist", "/claims", "/second-claims", "/balances", "/payment-plans/late", "/reports/owner/rows", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/billing/done", "/encounters/{encounter_id}/move-words")
+         "/recalls", "/surgeries/open", "/calls", "/texts", "/messages", "/approvals", "/stock/open", "/stock/given", "/imaging/unread", "/arrivals", "/arrivals/news", "/arrivals/likely", "/arrivals/aside", "/machine/worklist", "/documents", "/documents/aside", "/documents/{document_id}/fit", "/claims", "/second-claims", "/balances", "/payment-plans/late", "/reports/owner/rows", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/billing/done", "/encounters/{encounter_id}/move-words")
 REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words", "/encounters/{encounter_id}/missing-tests", "/patients/{patient_id}/history", "/patients/{patient_id}/consents", "/patients/{patient_id}/contact-lenses")   # the worklist's "up next" card fetches its visit with every refresh
 
 

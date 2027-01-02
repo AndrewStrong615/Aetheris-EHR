@@ -1,6 +1,7 @@
 """A key for the program that brings in pictures from eye machines (ehr/bridge). Run by a person on the server, in ehr/backend, with the owner's OWNER_DATABASE_URL:
 
   python -m app.connect_machines new "Eye Clinic" "Testing room" machine.key     writes the key into that file, once; only its hash is kept here
+  python -m app.connect_machines new "Eye Clinic" "Fax line" fax.key fax         the same for the made-up fax line: this key takes in papers and can do nothing else
   python -m app.connect_machines list                                            which keys there are, and when each was last used
   python -m app.connect_machines off 1f2e...                                      switches one off at once
 
@@ -30,7 +31,7 @@ def main(args: list[str], say=print, url=None) -> int:
             if row:
                 conn.execute("INSERT INTO audit_logs (clinic_id, action, table_name, record_id, detail) VALUES (%s, 'ADMIN', 'machine_keys', %s, '{\"switched_off\": true}')", row)
             return 0 if row else 1
-        if args[:1] == ["new"] and len(args) == 4:
+        if args[:1] == ["new"] and (len(args) == 4 or args[4:] == ["fax"]):
             clinics = conn.execute("SELECT clinic_id FROM clinics WHERE name = %s", (args[1],)).fetchall()
             if len(clinics) != 1:
                 say("No clinic (or more than one) has exactly this name. Nothing was changed.")
@@ -42,9 +43,9 @@ def main(args: list[str], say=print, url=None) -> int:
             except OSError as exc:
                 say(f"{args[3]} could not be written ({exc.strerror}). Nothing was changed.")
                 return 1
-            row = conn.execute("INSERT INTO machine_keys (clinic_id, label, key_hash) VALUES (%s, %s, %s) RETURNING clinic_id, key_id", (clinics[0][0], args[2], hashlib.sha256(key.encode()).digest())).fetchone()
+            row = conn.execute("INSERT INTO machine_keys (clinic_id, label, key_hash, opens) VALUES (%s, %s, %s, %s) RETURNING clinic_id, key_id", (clinics[0][0], args[2], hashlib.sha256(key.encode()).digest(), args[4] if args[4:] else "pictures")).fetchone()
             conn.execute("INSERT INTO audit_logs (clinic_id, action, table_name, record_id, detail) VALUES (%s, 'ADMIN', 'machine_keys', %s, '{\"made\": true}')", row)
-            say(f"The key is in {args[3]}. Put it beside ehr/bridge/bridge.json and delete every other copy.")
+            say(f"The key is in {args[3]}. {'Give it to the fax line' if args[4:] else 'Put it beside ehr/bridge/bridge.json'} and delete every other copy.")
             return 0
     say(__doc__)
     return 2

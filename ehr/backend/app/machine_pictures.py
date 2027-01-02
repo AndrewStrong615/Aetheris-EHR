@@ -85,8 +85,8 @@ class Problem(Exception):
         self.status = status
 
 
-def _machine(request: Request) -> dict:
-    """The clinic of the key, and which machine the program says it is."""
+def _machine(request: Request, kind: Literal["machine_key", "fax_key"] = "machine_key") -> dict:
+    """The clinic of the key, and which machine the program says it is. A key of the fax line opens nothing but the fax line (documents.py), and the other way round."""
     if config.mode() == "production":      # connecting a real machine needs andrew's yes
         raise HTTPException(404, "Not Found")
     key = re.fullmatch(r"Bearer (aem_[A-Za-z0-9_-]{43})", request.headers.get("authorization", ""))
@@ -94,7 +94,7 @@ def _machine(request: Request) -> dict:
     row = None
     if key:
         with imaging._db("machine key"), db.connect() as conn, conn.transaction():
-            row = conn.execute("SELECT * FROM machine_key(%s)", (hashlib.sha256(key[1].encode()).digest(),)).fetchone()
+            row = conn.execute(f"SELECT * FROM {kind}(%s)", (hashlib.sha256(key[1].encode()).digest(),)).fetchone()
     if not row:
         raise HTTPException(401, "this machine key is not known or was switched off")
     if not name:

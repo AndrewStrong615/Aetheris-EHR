@@ -1,6 +1,7 @@
 // The made-up pictures of the public demo (demo_scans/make.py draws them, demo_files.mjs puts them beside the page): whose they are, when they were taken and what was read.
 // Every picture is drawn by our own program: no photo of a real eye, no real patient. Their sizes in millimetres are the ones they were drawn with, so measuring on them is measuring for real.
 type Row = Record<string, any>;
+import { sheet } from "./demo_papers";
 import SIZES from "../demo_scans/scans.json" with { type: "json" };
 
 /** visit: which of the patient's earlier signed visits, oldest first; "today" = the visit of this clinic day; before = days before the oldest one, brought from another practice. */
@@ -53,16 +54,16 @@ export function seedScans(db: Row, today: string): boolean {
 
 /** One study as GET /imaging/{id} gives it (backend/app/imaging.py, studies). iso: a moment as the server's database gives it. */
 export function studyOf(db: Row, s: Row, iso: (t: string) => string): Row {
-  const { file, instance_id, ...row } = s, size = (SIZES as Record<string, any>)[file], e = db.encounters.find((x: Row) => x.encounter_id === s.encounter_id), t = (x: string | null | undefined) => (x ? iso(x) : null);
+  const { file, instance_id, ...row } = s, size = (SIZES as Record<string, any>)[file] ?? { width: 850, height: 1100 }, e = db.encounters.find((x: Row) => x.encounter_id === s.encounter_id), t = (x: string | null | undefined) => (x ? iso(x) : null);
   const by = s.read_revision ? "Dr. Demo Provider" : null, read = s.read_revision ? "current" : "none", modality = MODALITY[s.kind] ?? "OP";
   return { ...row, modality, study_at: t(s.study_at), study_local: null, created_at: t(s.created_at), reviewed_at: t(s.reviewed_at), image_revision: 1, read_outdated_at: null, no_images_reason: null, provenance: {}, accession_number: null, study_instance_uid: null,
-    date_of_service: e?.date_of_service ?? null, encounter_status: e?.status ?? null, read_after_signing: !!(s.reviewed_at && e?.signed_at && s.reviewed_at > e.signed_at), ordering_provider: null, created_by_name: "Tia Technician", reviewed_by_name: by, status: "available", read: read === "current", read_status: read,
+    date_of_service: e?.date_of_service ?? null, encounter_status: e?.status ?? null, read_after_signing: !!(s.reviewed_at && e?.signed_at && s.reviewed_at > e.signed_at), ordering_provider: null, created_by_name: s.sheets ? "Fran Frontdesk" : "Tia Technician", reviewed_by_name: by, status: "available", read: read === "current", read_status: read,
     has_images: true, no_images_left: false, reads: s.read_revision ? [{ read_id: s.study_id, study_id: s.study_id, image_revision: 1, kind: "read", interpretation: s.interpretation, reason: null, reviewed_by_name: by, recorded_at: t(s.reviewed_at) }] : [],
-    instances: [{ instance_id, study_id: s.study_id, status: "stored", format: "dicom", content_type: "application/dicom", laterality: s.eye, laterality_source: "file", acquired_local: null, created_at: t(s.created_at), created_by_name: "Tia Technician", replaces: null, removed_at: null, removed_reason: null,
+    instances: (s.sheets ?? [{ instance_id }]).map((one: Row, i: number) => ({ instance_id: one.instance_id, study_id: s.study_id, status: "stored", ...(s.sheets ? { format: "png", content_type: "image/png" } : { format: "dicom", content_type: "application/dicom" }), laterality: s.eye, laterality_source: "file", acquired_local: null, created_at: t(s.created_at), created_by_name: s.sheets ? "Fran Frontdesk" : "Tia Technician", replaces: null, removed_at: null, removed_reason: null,
       size_bytes: null, sha256: "", file_deletion: null, has_preview: true, preview_note: "made-up picture", identity_check: "match", identity_detail: {},
-      metadata: { Modality: modality, Rows: size.height, Columns: size.width, ...(size.mm && { PixelSpacingMm: size.mm }), ...(size.nominal && { PixelSpacingNominal: true }), ...(size.words && { VisualField: size.words }) } }] };
+      metadata: { Modality: modality, Rows: size.height, Columns: size.width, ...(size.mm && { PixelSpacingMm: size.mm }), ...(size.nominal && { PixelSpacingNominal: true }), ...(size.words && { VisualField: size.words }) } })) };
 }
 /** What the made-up field machine wrote into its files (backend/app/glance.py, field_files). */
 export const fieldFiles = (studies: Row[]): Row[] => studies.flatMap((s) => s.instances.filter((i: Row) => s.kind === "visual_field" && i.metadata.VisualField).map((i: Row) => ({ eye: i.laterality, on: localDay(s.study_at), line: i.metadata.VisualField })));
 const localDay = (at: string) => new Date(at).toLocaleDateString("sv");
-export const fileOf = (db: Row, instance: string): string | null => { const s = (db.scans ?? []).find((x: Row) => x.instance_id === instance); return s ? `/scans/${s.file}.webp` : null; };
+export const fileOf = (db: Row, instance: string): string | null => { const s = (db.scans ?? []).find((x: Row) => x.instance_id === instance || x.sheets?.some((y: Row) => y.instance_id === instance)), one = s?.sheets?.find((y: Row) => y.instance_id === instance); return one ? sheet(one.paper, one.page) : s ? `/scans/${s.file}.webp` : null; };
