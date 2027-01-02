@@ -477,6 +477,8 @@ def _make_safe(conn, made_at, lost_images):
     conn.execute("UPDATE clinics SET auto_submit_clean_claims = false")
     conn.execute("UPDATE clinics SET desk_agent = false")      # who came since the copy is not known here: nobody is marked as missed before an administrator switches it on again
     conn.execute("UPDATE clinics SET reminders = false")      # it would text patients about bookings that were moved or cancelled since the copy
+    conn.execute("UPDATE clinics SET surveys = false")      # and ask about visits that somebody was asked about already
+    conn.execute("UPDATE notices SET state = 'stopped', ended_at = now() WHERE state = 'going'")      # half of them have it, and nobody knows which
     conn.execute("UPDATE clinics SET bill_agent = false")      # it would send a refused claim again that may have gone out since the copy
     # interchange control numbers used since the copy must not be used again: clearinghouses refuse repeats
     conn.execute("SELECT setval('x12_control_seq', nextval('x12_control_seq') + 1000000)")
@@ -487,7 +489,7 @@ def _make_safe(conn, made_at, lost_images):
                  "Accounts closed or roles changed since then are back as they were, and so are images removed since then: repeat those changes. "
                  "Passwords and phones are the ones of that day: reset every sign-in again that was reset since then. "
                  "Visits, bookings and tasks since then have to be entered again. Until your biller is sure nothing is billed twice, every new claim "
-                 "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims). The front desk agent and the texts before visits are off: switch them on again under the patient list and in Settings "
+                 "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims). The front desk agent, the texts before visits and the question after them are off, and a notice that was going out is stopped: switch them on again under the patient list and in Settings "
                  "once the bookings are right. So is the billing agent: switch it on under the claims once your biller is sure."
                  + (" The eye machines' connection is switched off: make a new key for it (app/connect_machines.py), and send again what the machines took since then." if clinic in machines else "")
                  + (" The patient portal is off: end the access and hide the results again that were ended or hidden since then, then switch it on in Settings." if clinic in portals else "")
