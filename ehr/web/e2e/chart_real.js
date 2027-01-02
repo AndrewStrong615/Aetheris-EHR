@@ -159,6 +159,7 @@ async function confirmAll(p) {
   // ---- the physician's chart: the medical story first, nothing about claims, and nothing lost
   await doc.setViewportSize({ width: 1440, height: 900 });
   await doc.goto(`${WEB}/patient?id=${P}`); const chart = doc.locator('[data-testid=doctor-chart]'); await chart.waitFor();
+  await chart.locator('.glance.wait').waitFor({ state: 'detached' });   // the years hold their room until the server has answered; with so little on file the room closes again
   const bottom = async (sel) => { const b = await chart.locator(sel).first().boundingBox(); return b.y + b.height; };
   check(await bottom('.known3') < 900 && await bottom('[data-testid=measurements]') < 900 && await bottom('.last') < 900 && /Plan Return 1 year/.test(await chart.locator('.last').innerText()), "the first screen: allergies, medications, problems, the numbers per eye and the last visit's plan");
   const [od, os] = await chart.locator('.eyecard').allInnerTexts();
