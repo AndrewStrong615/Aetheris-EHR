@@ -75,13 +75,14 @@ def _page(conn, pid, user) -> dict:
     ops = audit.read(conn, "surgeries", conn.execute(SHOWN + "WHERE s.patient_id = %s ORDER BY s.created_at, s.eye, s.surgery_id", (pid,)).fetchall(), "surgery_id")
     notes = audit.read(conn, "operative_notes", conn.execute(NOTES + "WHERE n.patient_id = %s ORDER BY n.version DESC", (pid,)).fetchall(), "op_note_id") if ops and (medical or user["role"] == "biller") else []
     visits, today = _visits(conn, [s["surgery_id"] for s in ops]), db.today(conn)
+    center = surgery_day_routes.of_page(conn, ops) if medical else {}
     d = {**_holds(conn, pid), "surgeries": ops} if medical and any(s["status"] == "planned" for s in ops) else None
     forms = _consents(conn, pid, ops, today) if user["role"] in FRONT else {}
-    shown = [_shown(s, [n for n in notes if n["surgery_id"] == s["surgery_id"]], [v for v in visits if v["surgery_id"] == s["surgery_id"]], d) | {"consent": forms.get(s["surgery_id"])} for s in ops]
+    shown = [_shown(s, [n for n in notes if n["surgery_id"] == s["surgery_id"]], [v for v in visits if v["surgery_id"] == s["surgery_id"]], d) | {"consent": forms.get(s["surgery_id"]), "center": center.get(s["surgery_id"])} for s in ops]
     out = {"patient": who, "today": today, "operations": sorted(shown, key=lambda s: (s["status"] != "planned", -(s["day"] or dt.date.max).toordinal() if s["status"] != "planned" else (s["day"] or dt.date.min).toordinal(), s["eye"])),
            "places": [r["place"] for r in conn.execute("SELECT place FROM surgeries WHERE place IS NOT NULL GROUP BY place ORDER BY count(*) DESC, place LIMIT 20").fetchall()]}
     if doctor:
-        out |= {"kinds": [{"kind": k, "name": n} for k, (n, _, _) in surgery.KINDS.items()], "surgeons": conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider' AND disabled_at IS NULL ORDER BY full_name").fetchall(),
+        out |= {"kinds": [{"kind": k, "name": n} for k, (n, _, _) in surgery.KINDS.items()], "surgeons": conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider' AND disabled_at IS NULL ORDER BY full_name").fetchall(), "surgery_center": surgery_day_routes.on(conn),
                 "facts": d and {"lens": d["lens"], "problems": [{"description": p["description"], "eye": p["eye"]} for p in d["problems"]]}, "texts": [r["kind"] for r in conn.execute("SELECT DISTINCT s.kind " + MINE, (user["sub"],)).fetchall()]}
     return out
 
@@ -102,7 +103,7 @@ def my_text(kind: str, user=Depends(auth.require_role(*DOCTOR)), conn=conn_for):
 
 def _shown(s: dict, notes: list[dict], visits: list[dict], d: dict | None) -> dict:
     now = notes[0] if notes and not notes[0]["withdrawn"] else None
-    return {**{k: s[k] for k in ("surgery_id", "encounter_id", "eye", "kind", "name", "wanted_by", "planned_on", "place", "anesthesia", "surgeon", "surgeon_name", "surgeon_gone", "after_days", "status", "off_reason", "rev", "created_at", "changed_at", "changed_by_name")},
+    return {**{k: s[k] for k in ("surgery_id", "encounter_id", "eye", "kind", "name", "wanted_by", "planned_on", "place", "anesthesia", "anesthetist", "surgeon", "surgeon_name", "surgeon_gone", "after_days", "status", "off_reason", "rev", "created_at", "changed_at", "changed_by_name")},
             "called": surgery.called(s), "has_lens": surgery.has_lens(s), "day": dt.date.fromisoformat(now["content"]["day"]) if now else s["planned_on"], "before": surgery.before(s, d) if d and s["status"] == "planned" else [],
             "visits": [{**v, "name": surgery.visit_name(v["after_days"])} for v in visits if v["status"] != "closed"],
             "note": now and _told(now), "earlier": [_told(n) for n in notes if n is not now]}
@@ -128,7 +129,7 @@ def open_surgeries(user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     if user["role"] in ("provider", "technician"):
         for pid in {r["patient_id"] for r in rows if surgery.has_lens(r)}:
             lenses[pid] = _lens(conn, pid)["lens"]
-    return {"today": db.today(conn), "rows": [{**{k: r[k] for k in ("surgery_id", "patient_id", "first_name", "last_name", "dob", "phone", "language", "needs_interpreter", "eye", "kind", "name", "wanted_by", "planned_on", "place", "surgeon", "surgeon_name", "surgeon_gone", "rev", "created_at")},
+    return {"today": db.today(conn), "days": surgery_day_routes.on_the_list(conn) if user["role"] in ("provider", "technician") else [], "rows": [{**{k: r[k] for k in ("surgery_id", "patient_id", "first_name", "last_name", "dob", "phone", "language", "needs_interpreter", "eye", "kind", "name", "wanted_by", "planned_on", "place", "surgeon", "surgeon_name", "surgeon_gone", "rev", "created_at")},
             "called": surgery.called(r), "ordered_on": r["created_at"].astimezone(conn.info.timezone).date(), "lens": (lambda p: {"state": p["state"], "label": p.get("label")})(lenses[r["patient_id"]][r["eye"]]) if surgery.has_lens(r) and r["patient_id"] in lenses else None} for r in rows]}
 
 
@@ -273,6 +274,7 @@ class ChangeIn(BaseModel):
     place: required_text(2, 120) | None = None
     anesthesia: Literal["topical", "block", "sedation", "general"] | None = None
     surgeon: UUID | None = None
+    anesthetist: UUID | None = None                         # only in a clinic with a surgery center (surgery_day.py); None: the surgeon
     after_days: Annotated[list[Annotated[int, Field(strict=True, ge=1, le=365)]], Field(max_length=6)] | None = None
     mine: Literal[True] | None = None                       # charts were joined or separated: it is this patient's all the same
 
@@ -285,15 +287,18 @@ def change_surgery(surgery_id: UUID, body: ChangeIn, user=Depends(auth.require_r
         raise HTTPException(409, "This operation is not planned any more.")
     if not to and not body.mine:
         raise HTTPException(422, "nothing to change")
-    if user["role"] != "provider" and (body.mine or set(to) - {"planned_on", "place"}):
+    if user["role"] != "provider" and (body.mine or set(to) - {"planned_on", "place", "anesthetist"}):
         raise HTTPException(403, "only a physician can change that; the day and the place are yours")
     today = db.today(conn)
     if (day := to.get("planned_on")) and day < today and user["role"] != "provider":
         raise HTTPException(422, "That day is over.")
     if day and abs((day - today).days) > 730:
         raise HTTPException(422, "Look at the year again.")
-    if "surgeon" in to and not conn.execute("SELECT 1 FROM users WHERE user_id = %s AND role = 'provider' AND disabled_at IS NULL", (to["surgeon"],)).fetchone():
-        raise HTTPException(422, "choose a physician of this clinic")
+    for who in {"surgeon", "anesthetist"} & set(to):
+        if not (who == "anesthetist" and to[who] is None) and not conn.execute("SELECT 1 FROM users WHERE user_id = %s AND role = 'provider' AND disabled_at IS NULL", (to[who],)).fetchone():
+            raise HTTPException(422, "choose a physician of this clinic")
+    if "planned_on" in to and to["planned_on"] != s["planned_on"] and surgery_day_routes.still_here(conn, s):
+        raise HTTPException(409, "The patient has arrived for this operation and is not written down as gone home. Finish that day first (Day of surgery), then give it another day.")
     if "after_days" in to:
         to["after_days"] = sorted(set(to["after_days"] or []))
     if body.mine:
@@ -398,7 +403,7 @@ def sign_note(surgery_id: UUID, body: NoteIn, background: BackgroundTasks, user=
     c = {**body.model_dump(exclude={"rev", "reason", "corrects", "seen"}), "name": s["name"], "eye": s["eye"], "surgeon": who}
     d = _holds(conn, pid)
     born = conn.execute("SELECT dob FROM patients WHERE patient_id = %s", (pid,)).fetchone()["dob"]
-    if wrong := surgery.problems(s, c, db.today(conn)) + (["The day of the operation is before the patient was born."] if born and c["day"] < born else []):
+    if wrong := surgery.problems(s, c, db.today(conn)) + (["The day of the operation is before the patient was born."] if born and c["day"] < born else []) + (surgery_day_routes.wrong_day(conn, s, c["day"]) if first else []):
         raise HTTPException(422, {"problems": wrong})
     old = conn.execute("SELECT * FROM operative_notes WHERE surgery_id = %s ORDER BY version DESC LIMIT 1", (surgery_id,)).fetchone()
     if not first and body.corrects != old["version"]:
@@ -410,7 +415,7 @@ def sign_note(surgery_id: UUID, body: NoteIn, background: BackgroundTasks, user=
     over = surgery.steps(s, c["day"], [v for v in _visits(conn, [surgery_id])], today)["over"] if first else []
     if over and conn.execute("SELECT 1 FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') AND date_of_service > %s LIMIT 1", (pid, c["day"])).fetchone():
         over = []
-    lines = surgery.look_again(s, c, d, others, today, over)
+    lines = surgery.look_again(s, c, d, others, today, over) + surgery_day_routes.for_the_note(conn, s)
     if set(lines) - set(body.seen):
         raise HTTPException(409, {"code": "look", "message": "Please read this again before you sign.", "lines": lines})
     note = conn.execute("INSERT INTO operative_notes (patient_id, encounter_id, surgery_id, version, content, reason) VALUES (%s, %s, %s, %s, %s, %s) RETURNING op_note_id, version",
@@ -474,4 +479,8 @@ def told(conn, pid) -> list[dict]:
                         "lines": [("Operation", surgery.called(s)), ("Day", surgery.day_words(s["planned_on"]) if s["planned_on"] else "not booked yet"), ("Surgeon", s["surgeon_name"])] + ([("Place", s["place"])] if s["place"] else [])})
         else:
             out.append({"eye": s["eye"], "what": "Operation called off", "on": None, "written": s["changed_at"].astimezone(zone).date(), "by": s["changed_by_name"], "done": False, "lines": [("Operation", surgery.called(s)), ("Why it was called off", s["off_reason"])]})
+    out += surgery_day_routes.told(conn, pid, ops)
     return [{**x, "words": ". ".join(f"{k}: {v}" for k, v in x["lines"])} for x in out]
+
+
+from . import surgery_day_routes  # noqa: E402   # the day itself, in the clinic's own surgery center (migration 087): /surgeries/{id}/day. Each needs the other, this one is loaded first

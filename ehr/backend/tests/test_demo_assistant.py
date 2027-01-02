@@ -33,7 +33,7 @@ class Charts:
         self.env, (self.real, self.demo) = env, both
         with psycopg.connect(env["owner"]) as conn:
             self.clinic, self.doctor = conn.execute("SELECT clinic_id, user_id FROM users WHERE email = 'provider@demo.example'").fetchone()
-            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "imaging_studies", "imaging_instances", "billing_claims", "eligibility_checks", "patient_histories", "tablet_checkins", "surgeries", "operative_notes", "lens_plans", "lens_checks", "prescriptions")}
+            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "imaging_studies", "imaging_instances", "billing_claims", "eligibility_checks", "patient_histories", "tablet_checkins", "surgeries", "surgery_entries", "operative_notes", "lens_plans", "lens_checks", "prescriptions")}
 
     def put(self, conn, table, row, **more):
         row = {**row, **more, "clinic_id": self.clinic}
@@ -72,7 +72,7 @@ class Charts:
             for t in ("medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
                 for r in db[t]:
                     self.put(conn, t, r)
-            for t in ("surgeries", "operative_notes", "lens_plans", "lens_checks"):
+            for t in ("surgeries", "surgery_entries", "operative_notes", "lens_plans", "lens_checks"):
                 for r in db.get(t, ()):
                     self.put(conn, t, r)
             for x in db.get("scans", ()):      # the demo's made-up pictures
