@@ -1045,7 +1045,7 @@ def test_an_operation_from_its_order_to_the_visits_afterwards(both):
             return {k: v for k, v in r.items() if k != "models"}
 
         def look():      # every list it may stand on
-            lists = {role: [[t["title"], t["eye"], t["urgent"], t["detail"]] for t in mine(ok(a(role, "GET", "/tasks")))] for role in ("technician", "frontdesk", "biller", "provider")}
+            lists = {role: sorted(([t["title"], t["eye"], t["urgent"], t["detail"]] for t in mine(ok(a(role, "GET", "/tasks")))), key=str) for role in ("technician", "frontdesk", "biller", "provider")}
             return {"chart": chart(a, pid), "tasks": lists, "overlooked": [t["title"] for t in mine(ok(a("provider", "GET", "/tasks/overlooked")))], "open": {role: mine(ok(a(role, "GET", "/surgeries/open"))["rows"]) for role in ("frontdesk", "provider")},
                     "recalls": sorted(([r["due_on"][:10], r["reason"], r["late_after"]] for r in mine(ok(a("frontdesk", "GET", "/recalls")))), key=str)}
         op = lambda eye, status="planned": next(o for o in page()["operations"] if o["eye"] == eye and o["status"] == status)      # noqa: E731
