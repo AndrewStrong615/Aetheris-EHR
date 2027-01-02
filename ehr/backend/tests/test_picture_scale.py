@@ -11,8 +11,13 @@ from tests.test_phase1 import env, pytestmark      # noqa: F401
 from tests.test_imaging import ada, dcm, h, store, study, up      # noqa: F401
 
 
+OCT, SECONDARY_CAPTURE, PHOTO = "1.2.840.10008.5.1.4.1.1.77.1.5.4", "1.2.840.10008.5.1.4.1.1.7", "1.2.840.10008.5.1.4.1.1.77.1.5.1"
+
+
 def sized(modality="OPT", frames=1, change=None):
     ds = pydicom.dcmread(io.BytesIO(dcm(modality=modality, frames=frames)))
+    if modality == "OPT":
+        ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = OCT
     if change:
         change(ds)
     out = io.BytesIO()
@@ -71,8 +76,49 @@ def two_sets(ds):
     ds.SharedFunctionalGroupsSequence = [item(PixelMeasuresSequence=[item(PixelSpacing=[0.004, 0.01]), item(PixelSpacing=[0.004, 0.02])])]
 
 
+def other_class(uid):
+    def change(ds):
+        ds.PixelSpacing = [0.004, 0.01]
+        ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = uid
+    return change
+
+
+def with_size(**kw):
+    def change(ds):
+        ds.PixelSpacing = [0.004, 0.01]
+        for k, v in kw.items():
+            setattr(ds, k, v)
+    return change
+
+
+def two_differ_and_a_third(ds):
+    two_sets(ds)
+    ds.PixelSpacing = [0.004, 0.01]
+
+
+def two_groups(ds):
+    ds.SharedFunctionalGroupsSequence = [measures(0.004, 0.01), measures(0.004, 0.02)]
+
+
+@pytest.mark.parametrize("modality", ["OPT", "OP"])
+def test_a_report_a_screenshot_or_a_derived_picture_has_no_size(modality):
+    """It calls itself OCT or photo of the retina and states a size, but it is a picture of a page or a screen, or was worked out from others."""
+    for change in (other_class(SECONDARY_CAPTURE), other_class("1.2.840.10008.5.1.4.1.1.104.1"), other_class(PHOTO if modality == "OPT" else OCT), with_size(ImageType=["DERIVED", "SECONDARY"]), with_size(ImageType=["ORIGINAL", "SECONDARY"]),
+                   with_size(BurnedInAnnotation="YES"), with_size(ConversionType="WSD"), with_size(ImagerPixelSpacing=[0.004, 0.01]), with_size(NominalScannedPixelSpacing=[0.004, 0.01])):
+        assert "PixelSpacingMm" not in sized(modality, change=change)
+    assert sized(modality, change=with_size(ImageType=["ORIGINAL", "PRIMARY"], BurnedInAnnotation="NO"))["PixelSpacingMm"] == [0.004, 0.01]
+
+
+def test_pixels_that_are_longer_than_high_are_marked():
+    """Without a size two lines on a photo are compared with each other: not when a pixel is no square."""
+    odd = lambda modality="OP", **kw: sized(modality, change=lambda ds: [setattr(ds, k, v) for k, v in kw.items()]).get("PixelsNotSquare")      # noqa: E731
+    assert odd() is None and odd(PixelAspectRatio=["1", "1"]) is None and odd(PixelAspectRatio=["2", "2"]) is None and odd(PixelSpacing=[0.0116, 0.0116]) is None and odd("XC", ImagerPixelSpacing=[0.01, 0.01]) is None
+    for kw in ({"PixelAspectRatio": ["1", "2"]}, {"PixelAspectRatio": ["0", "1"]}, {"PixelSpacing": [0.01, 0.02]}, {"ImagerPixelSpacing": [0.01, 0.02]}, {"NominalScannedPixelSpacing": [0.3, 0.1]}, {"PixelSpacing": [0, 0]}):
+        assert odd(**kw) is True and odd("XC", **kw) is True, kw
+
+
 @pytest.mark.parametrize("change", [
-    None, both, halved, two_sets,
+    None, both, two_differ_and_a_third, two_groups, halved, two_sets,
     lambda ds: setattr(ds, "PixelSpacing", [0, 0.01]), lambda ds: setattr(ds, "PixelSpacing", [-0.01, 0.01]), lambda ds: setattr(ds, "PixelSpacing", [1, 1]),
     lambda ds: setattr(ds, "PixelSpacing", [3.9, 11.7]),                     # micrometres in the place of millimetres
     lambda ds: setattr(ds, "PixelSpacing", [0.01, 0.01, 0.01]), lambda ds: setattr(ds, "PixelSpacing", None),

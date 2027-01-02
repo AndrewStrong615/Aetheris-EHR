@@ -1,7 +1,7 @@
 // The arithmetic behind zooming and measuring on a picture (lib/encounter/measure.ts), without a browser: node --experimental-transform-types e2e/measure_unit.mjs
 // The rule that matters: no length in millimetres unless the file of the picture states its size. Random pictures are measured against a second count.
 import assert from "node:assert/strict";
-import { bar, comparable, drawn, dotOf, follow, hold, length, mmOf, MOST, placeAt, scaleOf, sentence, told, WHOLE, zoomAt } from "../lib/encounter/measure.ts";
+import { bar, comparable, drawn, dotOf, follow, hold, into, length, mmOf, MOST, placeAt, scaleOf, sentence, told, WHOLE, zoomAt } from "../lib/encounter/measure.ts";
 
 let seed = Number(process.env.SEED ?? Date.now() % 1e6), n = 0; const first = seed;
 const rnd = (a = 0, b = 1) => { seed = (seed * 1103515245 + 12345) % 2147483648; return a + (b - a) * seed / 2147483648; };
@@ -19,13 +19,20 @@ for (const [what, i, kind, size] of [["no size in the file", { ...oct, metadata:
 
 // ---- lengths: a thickness is counted with the pixels down, a width with the pixels across ----
 const line = (x1, y1, x2, y2) => ({ a: { x: x1, y: y1 }, b: { x: x2, y: y2 } });
-assert.deepEqual(told([line(0.5, 0.2, 0.5, 0.2 + 100 / 496)], oct, "oct_macula", seen), ["390 µm"]); assert.deepEqual(told([line(0.1, 0.5, 0.1 + 300 / 1024, 0.5)], oct, "oct_macula", seen), ["1.76 mm"]);
+assert.deepEqual(told([line(0.5, 0.2, 0.5, 0.2 + 100 / 496)], oct, "oct_macula", seen), ["390 µm"]); assert.deepEqual(told([line(0.1, 0.5, 0.1 + 300 / 1024, 0.5)], oct, "oct_macula", seen), ["about 1.8 mm"]);      // across: an average eye
+assert.deepEqual(told([line(0.5, 0.2, 0.51, 0.4)], oct, "oct_macula", seen), ["392 µm"]); assert.match(told([line(0.5, 0.2, 0.55, 0.4)], oct, "oct_macula", seen)[0], /^about 0\.5 mm$/);      // nearly straight down is a depth, a slanting line is not
+assert.equal(comparable({ format: "dicom", metadata: { Modality: "OP", PixelsNotSquare: true } }, "fundus_photo"), false);      // a pixel longer than high: nothing is compared
 assert.deepEqual(told([line(0.4, 0.3, 0.4, 0.45), line(0.4, 0.3, 0.4, 0.39)], photo, "fundus_photo", sq), ["about 1.7 mm", "about 1.0 mm (0.60 of line 1)"]);
 assert.deepEqual(told([line(0.4, 0.3, 0.4, 0.45)], bare, "fundus_photo", sq), [""]); assert.deepEqual(told([line(0.4, 0.3, 0.4, 0.45), line(0.4, 0.3, 0.4, 0.39)], bare, "fundus_photo", sq), ["counts as 1", "0.60 of line 1"]);
 for (const kind of ["oct_macula", "oct_nerve", "visual_field", "topography", "ultrasound", "outside_report"]) assert.deepEqual(told([line(0, 0, 1, 0), line(0, 0, 0, 1)], bare, kind, sq), ["", ""]);      // its pixels may be longer than high: no comparison either
 assert.equal(sentence([line(0.5, 0.2, 0.5, 0.2 + 100 / 496)], oct, "oct_macula", seen), "Measured by hand on the picture: 390 µm."); assert.equal(sentence([line(0, 0, 1, 1)], bare, "fundus_photo", sq), ""); assert.equal(sentence([], oct, "oct_macula", seen), "");
-assert.equal(sentence([line(0.4, 0.3, 0.4, 0.45), line(0.4, 0.3, 0.4, 0.39)], bare, "fundus_photo", sq), "Measured by hand on the picture, no size in the file: line 2 is 0.60 of line 1."); assert.equal(length(0.9996, false), "1.00 mm"); assert.ok(comparable(bare, "front_photo") && !comparable(oct, "fundus_photo"));
+assert.equal(sentence([line(0.4, 0.3, 0.4, 0.45), line(0.4, 0.3, 0.4, 0.39)], bare, "fundus_photo", sq), "Measured by hand on the picture, no size on file: line 2 is 0.60 of line 1."); assert.equal(length(0.9996, false), "1.00 mm"); assert.ok(comparable(bare, "front_photo") && !comparable(oct, "fundus_photo"));
 assert.deepEqual(told([line(0.5, 0.5, 0.5, 0.5), line(0, 0, 1, 0)], bare, "fundus_photo", sq), ["", ""]);      // a first line without a length is no measure
+
+// the eye stands in the words; written again they take the place of what this view wrote, and half a number is never written
+assert.equal(sentence([line(0.5, 0.2, 0.5, 0.2 + 100 / 496)], { ...oct, laterality: "OS" }, "oct_macula", seen), "Measured by hand on the picture, left eye: 390 µm.");
+assert.equal(into("CMT stable.", "M 1."), "CMT stable. M 1."); assert.equal(into("", "M 1."), "M 1."); assert.equal(into("A. M 1. B.", "M $& 2.", "M 1."), "A. M $& 2. B."); assert.equal(into("A. M 1, typed on.", "M 2.", "M 1."), "A. M 1, typed on. M 2.");
+assert.equal(into("x".repeat(1990), "Measured: 390 µm."), null); assert.equal(into("x".repeat(1993), "12345"), "x".repeat(1993) + ". 12345");
 
 // ---- random pictures, windows, zooms and previews: the same place, the same length ----
 for (let t = 0; t < 4000; t++) {

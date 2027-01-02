@@ -255,42 +255,45 @@ def _spacing(item) -> list[float] | None:
     return v
 
 
-def _first(ds, *names):
-    """The only item of a sequence in a sequence; None when it is missing or there are several."""
-    for name in names:
-        seq = ds.get(name) if ds is not None else None
-        if not seq or isinstance(seq, (str, bytes)) or len(seq) != 1:
-            return None
-        ds = seq[0]
-    return ds
+# The kinds of files (SOP classes) whose PixelSpacing is a size in the eye: photos of the eye with 8 or 16 bits, and the OCT. In every other kind it may be that of a screen, a printer or a detector.
+MEASURABLE = {"OP": {"1.2.840.10008.5.1.4.1.1.77.1.5.1", "1.2.840.10008.5.1.4.1.1.77.1.5.2"}, "OPT": {"1.2.840.10008.5.1.4.1.1.77.1.5.4"}}
+
+
+def _measures(group) -> list:
+    """The pixel measures of one functional group: [] when it has none; several are all given back, so that two that differ are noticed."""
+    return [m for m in (group.get("PixelMeasuresSequence") or [])] if group is not None else []
 
 
 def _scale(ds, modality) -> dict:
     """How large one pixel of the SHOWN frame is, only when the file states it for certain: {"PixelSpacingMm": [down, across]}, or nothing at all.
-    A MEASUREMENT IN MILLIMETRES RESTS ON THIS. Only OCT (true size in both directions) and photos of the retina count; for those the standard itself calls the size nominal: it is worked out for an
-    average eye, so it is marked and the viewer says "about". A photo of the front of the eye, a screenshot or a scan of a printout has no size, whatever number stands in it (a printer's, a detector's).
-    Two places that do not say the same, a number that cannot be one (0, negative, not a number, 1 mm for one pixel), or a file without rows and columns: no size."""
-    if modality not in ("OPT", "OP") or "PixelData" not in ds or not ds.get("Rows") or not ds.get("Columns"):
+    A MEASUREMENT IN MILLIMETRES RESTS ON THIS. Only the machine's own OCT and its own photo of the retina count (MEASURABLE). In an OCT the depth is measured, while the size across is worked out for an average
+    eye, as both sizes of a photo are ("PixelSpacingNominal"): the viewer then says "about". A photo of the front of the eye, a screenshot, a report, a scan of a printout or a picture worked out from others has
+    no size, whatever number stands in it. Two places that do not say the same, a number that cannot be one (0, negative, not a number, 1 mm for one pixel), or a file without rows and columns: no size.
+    "PixelsNotSquare": a pixel is (or may be) longer than it is high, so that not even two lines on it can be compared."""
+    if "PixelData" not in ds or not ds.get("Rows") or not ds.get("Columns"):
         return {}
     frames = int(ds.get("NumberOfFrames", 1) or 1)
-    each = ds.get("PerFrameFunctionalGroupsSequence")
+    each, shared = ds.get("PerFrameFunctionalGroupsSequence"), ds.get("SharedFunctionalGroupsSequence") or []
     shown = each[frames // 2] if each and len(each) == frames else None      # the frame of the preview
-    if each and shown is None:
-        return {}
-    places = [ds, _first(ds, "SharedFunctionalGroupsSequence", "PixelMeasuresSequence"), _first(shown, "PixelMeasuresSequence")]
-    if any(p is not None and "PixelSpacing" in p and _spacing(p) is None for p in places):
-        return {}
-    said = [v for p in places if (v := _spacing(p))]
-    if not said or any(abs(v[k] - said[0][k]) > 0.01 * said[0][k] for v in said for k in (0, 1)) or not all(0.0005 <= x <= 0.2 for x in said[0]):      # NaN fails the last test
-        return {}
-    ratio = ds.get("PixelAspectRatio")
-    if ratio is not None:      # says the same thing in another way: [down, across]
-        try:
-            if abs(float(ratio[0]) / float(ratio[1]) * said[0][1] / said[0][0] - 1) > 0.01:
-                return {}
-        except (TypeError, ValueError, ZeroDivisionError, IndexError):
-            return {}
-    return {"PixelSpacingMm": said[0], **({"PixelSpacingNominal": True} if modality == "OP" else {})}
+    places = [p for p in (ds, *(m for g in shared for m in _measures(g)), *_measures(shown)) if "PixelSpacing" in p]
+    said = [_spacing(p) for p in places]
+    wrong = None in said or any(abs(v[k] - said[0][k]) > 0.01 * abs(said[0][k]) for v in said for k in (0, 1)) or not all(0.0005 <= x <= 0.2 for v in said for x in v)      # NaN fails the last test
+    # the shape of a pixel, in every way in which a file can say it
+    shapes, square = [_spacing(p) for p in places], True
+    for name in ("ImagerPixelSpacing", "NominalScannedPixelSpacing", "PixelAspectRatio"):
+        if name in ds:
+            shapes.append(_spacing({"PixelSpacing": ds.get(name)}))
+    for v in shapes:
+        square = square and v is not None and v[0] > 0 and v[1] > 0 and abs(v[0] / v[1] - 1) <= 0.01
+    odd = {} if square else {"PixelsNotSquare": True}
+    ratio = _spacing({"PixelSpacing": ds.get("PixelAspectRatio")}) if "PixelAspectRatio" in ds else None
+    own = not ({"DERIVED", "SECONDARY"} & {str(x).strip().upper() for x in (ds.get("ImageType") or [])[:2]}) and str(ds.get("BurnedInAnnotation") or "NO").strip().upper() == "NO" and not any(
+        name in ds for name in ("ConversionType", "ImagerPixelSpacing", "NominalScannedPixelSpacing"))
+    if not said or wrong or not own or str(ds.get("SOPClassUID")) not in MEASURABLE.get(modality, ()) or each and shown is None:
+        return odd
+    if "PixelAspectRatio" in ds and (not ratio or not ratio[1] or not said[0][0] or not abs(ratio[0] / ratio[1] * said[0][1] / said[0][0] - 1) <= 0.01):      # the same thing in another way
+        return odd
+    return {"PixelSpacingMm": said[0], **({"PixelSpacingNominal": True} if modality == "OP" else {}), **(odd if modality == "OP" else {})}
 
 
 def _inspect_dicom(data):

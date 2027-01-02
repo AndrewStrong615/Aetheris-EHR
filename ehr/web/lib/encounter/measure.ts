@@ -5,7 +5,7 @@
 export type Pt = { x: number; y: number };
 export type Line = { a: Pt; b: Pt };
 export type Size = { w: number; h: number };
-/** mm of the whole picture, across and down. about: worked out for an average eye (a photo of the retina). */
+/** mm of the whole picture, across and down. about: both worked out for an average eye (a photo of the retina); in an OCT only the size across is, its depth is measured. */
 export type Scale = { across: number; down: number; about: boolean };
 
 const PHOTOS = ["fundus_photo", "autofluorescence", "angiography", "front_photo"];
@@ -25,9 +25,11 @@ export function scaleOf(i: any, kind: string, shown: Size): Scale | null {
 
 /** May lines on it be compared with each other without a size? Only a photo: its pixels are as high as they are wide. */
 export const comparable = (i: any, kind: string) => PHOTOS.includes(kind) && i?.metadata?.Modality !== "OPT" && !skewed(i);
-const skewed = (i: any) => { const mm = i?.metadata?.PixelSpacingMm; return Array.isArray(mm) && Math.abs(mm[0] / mm[1] - 1) > 0.01; };
+const skewed = (i: any) => { if (i?.metadata?.PixelsNotSquare) return true; const mm = i?.metadata?.PixelSpacingMm; return Array.isArray(mm) && Math.abs(mm[0] / mm[1] - 1) > 0.01; };
 
 export const mmOf = (l: Line, s: Scale) => Math.hypot((l.b.x - l.a.x) * s.across, (l.b.y - l.a.y) * s.down);
+/** Is this length measured, not worked out for an average eye? Only the depth of an OCT is: a line that goes (nearly) straight down. */
+export const sure = (l: Line, s: Scale) => !s.about && Math.abs(l.b.x - l.a.x) * s.across <= 0.2 * mmOf(l, s);
 const pixels = (l: Line, s: Size) => Math.hypot((l.b.x - l.a.x) * s.w, (l.b.y - l.a.y) * s.h);
 
 /** "291 µm", "1.42 mm", "about 1.7 mm" (an average eye: no more digits than that is worth). */
@@ -38,16 +40,26 @@ export function told(lines: Line[], i: any, kind: string, shown: Size): string[]
   const s = scaleOf(i, kind, shown), part = comparable(i, kind) && lines.length ? pixels(lines[0], shown) : 0;
   return lines.map((l, n) => {
     const ratio = part > 0 && n ? `${(pixels(l, shown) / part).toFixed(2)} of line 1` : "";
-    return s ? length(mmOf(l, s), s.about) + (ratio && ` (${ratio})`) : ratio || (part > 0 && lines.length > 1 ? "counts as 1" : "");
+    return s ? length(mmOf(l, s), !sure(l, s)) + (ratio && ` (${ratio})`) : ratio || (part > 0 && lines.length > 1 ? "counts as 1" : "");
   });
 }
 
-/** The same as one sentence for the read, in the physician's own box. "" = nothing that could be said. */
+const EYE: Record<string, string> = { OD: ", right eye", OS: ", left eye", OU: ", both eyes" };
+/** The same as one sentence for the read, in the physician's own box, with the eye of the picture: one scan may hold both. "" = nothing that could be said. */
 export function sentence(lines: Line[], i: any, kind: string, shown: Size): string {
-  const s = scaleOf(i, kind, shown), all = told(lines, i, kind, shown);
-  if (s && lines.length) return `Measured by hand on the picture: ${all.map((t, n) => (all.length > 1 ? `line ${n + 1} ${t}` : t)).join(", ")}.`;
+  const s = scaleOf(i, kind, shown), all = told(lines, i, kind, shown), on = `Measured by hand on the picture${EYE[i?.laterality] ?? ""}`;
+  if (s && lines.length) return `${on}: ${all.map((t, n) => (all.length > 1 ? `line ${n + 1} ${t}` : t)).join(", ")}.`;
   const rest = all.slice(1).filter(Boolean);
-  return rest.length ? `Measured by hand on the picture, no size in the file: ${rest.map((t, n) => `line ${n + 2} is ${t}`).join(", ")}.` : "";
+  return rest.length ? `${on}, no size on file: ${rest.map((t, n) => `line ${n + 2} is ${t}`).join(", ")}.` : "";
+}
+
+export const MOST_WORDS = 2000;      // of a read (backend ReadIn)
+/** One text behind another one, as a sentence of its own. */
+export const behind = (a = "", b = "") => !a.trim() || !b ? a.trim() || b : `${a.trim()}${/[.!?;:,]$/.test(a.trim()) ? " " : ". "}${b}`;
+/** Measured words into a text: in the place of what this view wrote before (old), if that still stands there, else behind it. null = no room: never a part of them, half a number is another number. */
+export function into(text: string, words: string, old = ""): string | null {
+  const all = old && text.includes(old) ? text.replace(old, () => words) : behind(text, words);
+  return all.length > MOST_WORDS ? null : all;
 }
 
 /** A bar of a round length, 50 to 170 dots long on the screen. perMm = dots of the screen for one millimetre. */
