@@ -563,9 +563,12 @@ def test_the_copy_of_the_record_says_what_went(env, h):
     a, b = desk(c, h, eid)
     assert give(c, h, a, page(c, h, a)["content"]["version"]).status_code == 200
     r = c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "file"})
-    raw = r.content
-    text = zipfile.ZipFile(io.BytesIO(raw)).read(zipfile.ZipFile(io.BytesIO(raw)).namelist()[0]).decode() if raw[:2] == b"PK" else raw.decode()
+    copy = zipfile.ZipFile(io.BytesIO(r.content))
+    text = copy.read("record.html").decode()
     assert ("Facts for the insurer about Eylea" in text) == (a["title"].startswith("Facts")) and ("was seen at this clinic" in text) == a["title"].startswith("Note")
+    for name in ("record-ccda.xml", "record-fhir.json"):      # what went to an employer or insurer is no business of the next practice (record_standard.LEFT)
+        text = copy.read("for-another-practice/" + name).decode()
+        assert "Facts for the insurer about" not in text and "was seen at this clinic" not in text, name
 
 
 def test_long_and_odd_input_is_quick():

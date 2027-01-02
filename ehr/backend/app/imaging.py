@@ -282,7 +282,7 @@ def unread(conn=conn_for):
         "t.resolution AS note, coalesce(t.urgent, false) AS urgent, e.date_of_service AS signed_visit, s.encounter_id "
         "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN tasks t ON t.report_study_id = s.study_id LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
-        "WHERE coalesce(s.paper, 'report') IN ('report', 'other') AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
+        "WHERE coalesce(s.paper, 'report') IN ('report', 'other', 'outside') AND (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
         "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
         "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY urgent DESC, s.created_at").fetchall()
     audit.read(conn, "patients", rows, "patient_id")

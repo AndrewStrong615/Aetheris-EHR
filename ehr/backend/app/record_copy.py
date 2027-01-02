@@ -55,7 +55,8 @@ def _loose(conn, pid) -> dict:
     the staff took it off: a correction ("PF" to "Pred Forte") is a new line, and the old one is stopped."""
     typed = tablet.words(conn, pid)      # at check-in, and nobody has looked at it yet
     out = {"allergies": typed["allergies"], "problems": typed["problems"], "stops": [],
-           "taken": [words for _, words in told_meds_routes.unchecked(conn, pid) + typed["taken"]]}
+           "taken": [words for _, words in told_meds_routes.unchecked(conn, pid) + [x for x in typed["taken"] if x not in typed["outside_taken"]]],
+           "elsewhere": [words.removeprefix("He takes ") for _, words in typed["outside_taken"]]}      # nobody said these here: another practice's list holds them
     kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
     asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, created_at FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",
                                                    (pid, [f"{x}{t}%" for x in ("", "Not done: ") for t in kinds])).fetchall(), "task_id")
@@ -129,7 +130,7 @@ def gather(conn, pid, since: dt.date | None) -> dict:
     slips = [m["med_id"] for m in meds if m["status"] != "active" and m["mistake"] and not any(a < m["stopped_at"] < b for a, b in shared)]      # never this patient's: whoever took it off pressed so
     taken_back = {x["call_id"] for x in conn.execute("SELECT call_id FROM tasks WHERE patient_id = %s AND kind = 'rx' AND call_id IS NOT NULL AND refill_off IS NOT NULL", (pid,)).fetchall()}      # nobody wrote down on which day: so it is said whatever the day is
     ended = conn.execute("SELECT encounter_id, title, detail FROM tasks WHERE patient_id = %s AND kind = 'rx' AND refill_off IS NOT NULL AND starts_with(title, 'Refill')", (pid,)).fetchall()      # it never went out, or was cancelled
-    return {"patient": p, "clinic": clinic, "today": db.today(conn), "since": since, "refills_ended": ended, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
+    return {"patient": p, "clinic": clinic, "today": db.today(conn), "now": conn.execute("SELECT now() AS n").fetchone()["n"], "since": since, "refills_ended": ended, "people": {u["user_id"]: u["full_name"] for u in staff}, "visits": visits, "notes": notes, "joins": join_charts_of(conn, pid),
             "former": conn.execute("SELECT DISTINCT f.first_name, f.last_name, f.dob FROM former_identities f JOIN patients p USING (patient_id) WHERE patient_id = %s AND (f.first_name, f.last_name, f.dob) IS DISTINCT FROM (p.first_name, p.last_name, p.dob)", (pid,)).fetchall(),
             "allergies": chart["allergies"](), "asked": chart["asked"](), "said": _loose(conn, pid), "wrong": wrong,
             "history": audit.read(conn, "patient_histories", conn.execute("SELECT * FROM patient_histories WHERE patient_id = %s ORDER BY recorded_at DESC, history_id LIMIT 1", (pid,)).fetchall(), "history_id"),
@@ -176,7 +177,7 @@ def _print(d) -> str:
     and a payment or a booking of this minute is no reason to begin a long copy again: the page says of which day its numbers are."""
     calls = [{k: c[k] for k in ("call_id", "said", "taken_at", "answers", "ordered")} for c in d["calls"]]
     notes = [n for v in d["visits"] for n in d["notes"][v["encounter_id"]]]
-    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("people", "bills", "payments", "statements", "estimates", "plans", "balance", "booked"))}, default=str, sort_keys=True)
+    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("now", "people", "bills", "payments", "statements", "estimates", "plans", "balance", "booked"))}, default=str, sort_keys=True)
 
 
 def _money(conn, pid, ids, new) -> dict:
@@ -423,18 +424,20 @@ def write(d: dict, paper: bool, keep):
         f"<p>Made on {e(day(d['today']))}. " + (f"It holds what happened or was written down on {e(day(d['since']))} or later, and the lists of allergies, medicines and problems as they are now." if d["since"] else "It holds the whole record.") + "</p>",
         "<p>Not in it: the notes of visits that the doctor has not signed yet or that were cancelled, drafts and dictations, things that were filed here by mistake and taken off, the staff's own tasks, past bookings, and the letters exchanged with insurers (only that a sheet of facts went to one, and when). "
         "If you think that something is missing or wrong, tell the clinic.</p>",
+        "" if paper else "<p>For another practice: the folder for-another-practice holds this record in the two forms that other computers read (C-CDA and FHIR).</p>",
         "<p class='by'>Short forms: OD right eye, OS left eye, OU both eyes; qd, bid, tid, qid once, twice, three times, four times a day; qhs at bedtime; prn as needed.</p>",
         _section("On file about you", "<table><tbody>" + "".join(f"<tr><th>{e(k)}</th><td>{e(v)}</td></tr>" for k, v in details) + "</tbody></table>" if details else ""),
         _section("Allergies", _lines(" ".join(x for x in (a["substance"], a["reaction"] and f"({a['reaction']})", a["severity"]) if x) for a in d["allergies"]) if d["allergies"]
                  else "" if d["said"]["allergies"] else f"<p>{'The patient said that there are none.' if none else 'None are written down.'}</p>",
-                 d["said"]["allergies"] and "<p><b>Spoken about at a visit, and not settled yet whether it belongs on this list. Tell the clinic if you know:</b></p>" + _lines(d["said"]["allergies"])),
+                 d["said"]["allergies"] and "<p><b>Spoken about at a visit or named in another practice's record, and not settled yet whether it belongs on this list. Tell the clinic if you know:</b></p>" + _lines(d["said"]["allergies"])),
         _section("Medicines", _table(("Medicine", "Eye", "How to use it", "On the list since"), [(m["name"], on_eye(m), ". ".join(x for x in ((m["sig"] or "").rstrip("."), told_meds.used(m)) if x), day(of_day(m["recorded_at"]))) for m in d["medications"]]) if d["medications"] else "<p>None are on the list.</p>",
                  d["said"]["stops"] and "<p><b>Not settled yet: a doctor's plan may have stopped or changed one of these. Ask the clinic before you go on with it:</b></p>" + _lines(d["said"]["stops"]),
                  d["said"]["taken"] and "<p><b>Said about the medicines at a visit, and the list was not checked with you since. Tell the clinic what is right:</b></p>" + _lines(f"\u201c{x}\u201d" for x in d["said"]["taken"]),
+                 d["said"]["elsewhere"] and "<p><b>Named in another practice's record, and nobody has compared it with this list yet. Tell the clinic which of these you use:</b></p>" + _lines(d["said"]["elsewhere"]),
                  "<h3>Earlier medicines</h3>" + _table(("Medicine", "Eye", "How it was used", "On the list from", "until", "Why it was taken off"), [(m["name"], on_eye(m), m["sig"], day(of_day(m["recorded_at"])), day(of_day(m["stopped_at"])), m["stopped_reason"]) for m in d["earlier"]]) if d["earlier"] else "",
                  d["slips"] and f"<p>{'One medicine' if d['slips'] == 1 else f'{d['slips']} medicines'} that had been put on this list by mistake {'is' if d['slips'] == 1 else 'are'} not shown.</p>"),
         _section("Problems", _table(("Problem", "Eye", "Code", "On the list since"), [(x["description"], on_eye(x), x["code"], day(of_day(x["recorded_at"]))) for x in d["problems"]]) if d["problems"] else "<p>None are on the list.</p>",
-                 d["said"]["problems"] and "<p><b>Spoken about at a visit, and not settled yet whether it belongs on this list. Tell the clinic if you know:</b></p>" + _lines(d["said"]["problems"]),
+                 d["said"]["problems"] and "<p><b>Spoken about at a visit or named in another practice's record, and not settled yet whether it belongs on this list. Tell the clinic if you know:</b></p>" + _lines(d["said"]["problems"]),
                  "<h3>Earlier problems</h3>" + _table(("Problem", "Eye", "Code", "Ended"), [(x["description"], on_eye(x), x["code"], day(of_day(x["ended_at"])) + (", replaced by a new line" if x["status"] == "replaced" else "")) for x in d["over"]]) if d["over"] else ""),
         _section("History", _lines(f"{label}: {text}" for label, text in checkin_answers.lines(d["history"][0]["said"])) + f"<p class='by'>Written down on {e(day(of_day(d['history'][0]['recorded_at'])))}</p>" if d["history"] else ""),
         _section("Measurements", _table(("Visit", *(f"{label}, {side}" for k, label in PAIRS[:3] for side in ("right", "left"))), rows) if (rows := _numbers(d)) else "",
@@ -508,7 +511,7 @@ def record_copies(patient_id: UUID, user=Depends(auth.require_role(*FRONT)), con
         tell.append("An allergy that was mentioned at a visit is not on the chart yet. The copy says so. Better: have a technician settle it first.")
     if loose["stops"]:
         tell.append("Nobody has settled yet whether the doctor's plan stopped one of the medicines. The copy says so. Better: have a technician settle it first.")
-    if loose["taken"]:
+    if loose["taken"] or loose["elsewhere"]:
         tell.append("Something was said about the medicines that is not on the list yet. The copy says so. Better: have a technician check the list with the patient first.")
     if join_charts.mixed_up(conn, patient_id, user["role"]):
         tell.insert(0, "This chart was joined with another person's by mistake, and nobody has gone through it since. Have that done first: the copy could hold something of the other person.")
@@ -588,6 +591,9 @@ def _leave(d, body, user, request):
         else:
             z = zipfile.ZipFile(out, "w", zipfile.ZIP_STORED)
             page, contents = yield from steps(write(d, False, lambda name, data: z.writestr(name, data)))
+            for name, make in (("record-ccda.xml", record_standard.ccda), ("record-fhir.json", record_standard.fhir)):      # the same words for the computer of another practice
+                z.writestr(record_standard.FOLDER + name, make(d, page), zipfile.ZIP_DEFLATED)
+            yield out.take()
             z.writestr("record.html", "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'><title>Copy of the medical record</title></head>"
                        f"<body>{page}</body></html>", zipfile.ZIP_DEFLATED)
             yield out.take()
@@ -636,3 +642,6 @@ def copy_given(copy_id: UUID, body: GivenIn, user=Depends(auth.require_role(*FRO
     if not row:
         raise HTTPException(*((409, "this copy has already been recorded as given") if conn.execute("SELECT 1 FROM record_copies WHERE copy_id = %s", (copy_id,)).fetchone() else (404, "copy not found")))
     return {"copy_id": copy_id, "given_to": body.to}
+
+
+from . import record_standard  # noqa: E402   # it reads the page that this module writes

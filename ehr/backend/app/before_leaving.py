@@ -104,7 +104,7 @@ def _unread(conn, pid, open_too=False) -> list[dict]:
     open_too: those of open visits as well, for a list that is not that visit's page (get_ready.py)."""
     rows = conn.execute(
         "SELECT s.study_id, s.kind, s.eye, s.description, coalesce(s.study_at::date, s.study_local::date, v.date_of_service, s.created_at::date) AS on, t.title, s.read_outdated_at IS NOT NULL AS outdated, s.image_revision FROM imaging_studies s LEFT JOIN encounters v ON v.encounter_id = s.encounter_id "
-        "LEFT JOIN tasks t ON t.report_study_id = s.study_id WHERE s.patient_id = %s AND coalesce(s.paper, 'report') IN ('referral', 'report', 'other') AND (s.encounter_id IS NULL OR v.status IN ('signed', 'billed') OR %s AND v.status IN ('queued', 'in-progress')) AND (s.read_outdated_at IS NOT NULL OR s.read_revision IS NULL) "
+        "LEFT JOIN tasks t ON t.report_study_id = s.study_id WHERE s.patient_id = %s AND coalesce(s.paper, 'report') IN ('referral', 'report', 'other', 'outside') AND (s.encounter_id IS NULL OR v.status IN ('signed', 'billed') OR %s AND v.status IN ('queued', 'in-progress')) AND (s.read_outdated_at IS NOT NULL OR s.read_revision IS NULL) "
         "AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status = 'stored') ORDER BY s.created_at DESC", (pid, open_too)).fetchall()
     return audit.read(conn, "imaging_studies", rows, "study_id")
 
