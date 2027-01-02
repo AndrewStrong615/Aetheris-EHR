@@ -10,6 +10,7 @@ import { Loading, day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists, saidNone } from "@/components/ChartLists";
 import { History } from "@/components/checkin/History";
+import { Consents } from "@/components/consent/Consents";
 import { OtherChart } from "@/components/JoinCharts";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
@@ -269,6 +270,7 @@ export default function Intake() {
         {input("chief_complaint", "Reason for visit", "Ask the patient: what brings you in today?", { maxLength: 1000 })}</label></div>
       <ChartLists calm pid={enc.patient_id} lists={ctx} onChange={() => load()} onTyping={setAdding} />
       <History calm top={top} pid={enc.patient_id} visit={locked ? undefined : id} read={locked} turn={turn} onChange={() => load()} />
+      {!locked && <Consents pid={enc.patient_id} visit={id} where="slip" turn={turn} />}
       <div className="part"><div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
         {!locked && role() !== "admin" && <MachineNumbers id={id} name={`${enc.first_name} ${enc.last_name}`} v={v} fill={fill} off={busy} onCard={setCard} />}</div>
       <div className="part" data-testid="three"><div className="line"><div className="what"><h3>Pupils, fields, motility</h3>

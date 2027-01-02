@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, checkin_answers, coding, config, db, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, tablet, told_meds, told_meds_routes
+from . import audit, auth, checkin_answers, coding, config, consent_forms, db, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, tablet, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -136,6 +136,8 @@ def gather(conn, pid, since: dt.date | None) -> dict:
             "earlier": [m for m in meds if m["status"] != "active" and new(of_day(m["stopped_at"])) and m["med_id"] not in slips], "slips": len(slips), "over_all": [{k: x[k] for k in ("code", "eye")} for x in problems if x["status"] in ("resolved", "replaced")],
             "problems": [x for x in problems if x["status"] == "active"], "over": [x for x in problems if x["status"] in ("resolved", "replaced") and new(of_day(x["ended_at"]))],
             "targets": audit.read(conn, "iop_targets", conn.execute("SELECT t.target_id, t.eye, t.mmhg, t.set_at, u.full_name AS by FROM iop_targets t JOIN users u ON u.user_id = t.set_by WHERE t.patient_id = %s ORDER BY t.eye, t.set_at DESC", (pid,)).fetchall(), "target_id"),
+            "consents": audit.read(conn, "consents", conn.execute("SELECT consent_id, title, eye, sheet, statement, example, doctor, signed_at, signed_how, signer, relation, interpreter, ink, patient_name, ended_at, ended_kind, patient_name <> ALL(SELECT first_name || ' ' || last_name FROM patients WHERE patient_id = %(p)s UNION SELECT first_name || ' ' || last_name FROM former_identities WHERE patient_id = %(p)s) AS others_name FROM consents WHERE patient_id = %(p)s AND signed_at IS NOT NULL "
+                                                                  "AND ended_kind IS DISTINCT FROM 'mistake' AND (%(s)s::date IS NULL OR signed_at::date >= %(s)s OR ended_at::date >= %(s)s) ORDER BY signed_at DESC, consent_id", {"p": pid, "s": since}).fetchall(), "consent_id"),
             "lens_plans": lens_plan.told(conn, pid),
             "lens_checks": audit.read(conn, "lens_checks", conn.execute("SELECT c.*, u.full_name AS by FROM lens_checks c JOIN users u ON u.user_id = c.checked_by WHERE c.patient_id = %s ORDER BY c.checked_at DESC", (pid,)).fetchall(), "check_id"),
             "treatments": [t for t in given if not t["removed_at"] and (ours(t) or any(map(new, (t["done_on"], of_day(t["recorded_at"]), of_day(t["filled_at"] or t["recorded_at"])))))], "taken_off": [t for t in given if t["removed_at"] and t["encounter_id"]],
@@ -203,6 +205,18 @@ def _table(head, rows) -> str:
 
 def _lines(lines) -> str:
     return "<ul>" + "".join(f"<li>{e(x)}</li>" for x in lines) + "</ul>"
+
+
+def _consent(x) -> str:
+    """A signed form with every word that was signed, and the signature. Signed under another person's name (two charts were joined): the form is named, that name and signature are not in this copy."""
+    if x["others_name"]:
+        return f"<article><h3>{e(x['title'])}</h3><p>{e('Signed on ' + day(of_day(x['signed_at'])))} under another person's name while two charts were kept as one. It does not count as signed by this patient; ask the clinic about it.</p></article>"
+    who = f"Signed on paper on {day(of_day(x['signed_at']))}. The clinic keeps the sheet." if x["signed_how"] == "paper" else \
+        f"Signed on {day(of_day(x['signed_at']))} by {x['signer']}" + (f", {x['relation']}, for {x['patient_name']}" if x["relation"] else "") + (f". Translated by {x['interpreter']}" if x["interpreter"] else "") + "."
+    return f"<article><h3>{e(x['title'])}{e(', ' + consent_forms.EYES[x['eye']] if x['eye'] != 'NA' else '')}</h3><p>{e(who)} {e('Doctor: ' + x['doctor'])}{e('. Withdrawn on ' + day(of_day(x['ended_at']))) if x['ended_at'] else ''}</p>" + \
+        ("<p>Example wording, not approved by a doctor or a lawyer.</p>" if x["example"] else "") + \
+        "".join(f"<h4>{e(t[3:])}</h4>" if t.startswith("## ") else f"<p class='words'>{e('• ' + t[2:] if t.startswith('- ') else t)}</p>" for t in (x["sheet"] + "\n" + x["statement"]).split("\n") if t.strip()) + \
+        (f"<svg viewBox='0 0 1000 400' width='300' role='img' aria-label='Signature'><path d='{e(consent_forms.drawn(x['ink']))}' fill='none' stroke='black' stroke-width='5'/></svg>" if x["ink"] else "") + "</article>"
 
 
 def _section(title, *parts) -> str:
@@ -417,6 +431,7 @@ def write(d: dict, paper: bool, keep):
                  "<h3>Target pressure</h3>" + _lines(f"{day(of_day(t['set_at']))}, {EYES[t['eye']]}: " + (f"{t['mmhg']} mmHg" if t["mmhg"] is not None else "no target any more") + f", set by {t['by']}" for t in d["targets"]) if d["targets"] else ""),
         _section("Lens planned for cataract surgery", _lines(f"{day(of_day(p['set_at']))}, {EYES[p['eye']]}: {p['words']}{'' if p['newest'] else ' (an earlier plan, not any more)'}, set by {p['by']}" for p in d["lens_plans"]) if d["lens_plans"] else "",
                  "<h3>Lens boxes compared with the plan</h3>" + _lines(f"{day(of_day(c['checked_at']))}, {EYES[c['eye']]}: {lens_plan.label(c)}, {'the same as the plan' if c['result'] == 'same' else ' '.join(c['why'])} ({c['by']})" for c in d["lens_checks"]) if d["lens_checks"] else ""),
+        _section("Signed forms", "".join(_consent(x) for x in d["consents"])),
         _section("Visits", "".join(_visit(d, v) for v in d["visits"]) or "<p>No signed visit in this time.</p>"),
         _section("Treatments", _table(("Day", "Treatment", "Eye", "Drug", "Remark"), [(day(t["done_on"]), t["name"], on_eye(t), _drug(t), "" if t["encounter_id"] else ". ".join(x for x in (f"Written on the chart on {day(of_day(t['recorded_at']))}, not with a signed visit", t["note"]) if x)) for t in d["treatments"]]) if d["treatments"] else ""),
         _section("Glasses and contact lens prescriptions", _table(("Written on", "For", "Right eye", "Left eye", "Remark", "Good"), [_rx(r) for r in d["prescriptions"]]) if d["prescriptions"] else ""),
