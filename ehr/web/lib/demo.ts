@@ -800,6 +800,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
 
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
   if (path === "/clinic/hours") return hoursOf();
+  if (path === "/clinic/offices") return { offices: [], plan: {} };      // one office: nothing of several ones stands anywhere
   if (path === "/appointments/to-move") return [];
 
   // patients + chart

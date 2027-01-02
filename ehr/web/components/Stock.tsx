@@ -19,8 +19,9 @@ const LIKELY = /\binject|intravitreal|\bshot\b|eylea|aflibercept|vabysmo|faricim
 export function DrugOut({ enc, off, load }: { enc: any; off: boolean; load: () => unknown }) {
   const [lots, setLots] = useState<Lot[] | null>(null), [lost, setLost] = useState(""), [open, setOpen] = useState(false), [eye, setEye] = useState(""), [all, setAll] = useState(false), [busy, setBusy] = useState(false), of = useId();
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null), pressed = useRef(0);
-  const read = () => api("/stock").then((x: { products: Product[] }) => { setLots(x.products.flatMap((p) => p.lots)); setLost(""); }).catch((x) => setLost(errText(x)));
-  useEffect(() => void read(), [enc.encounter_id]);
+  const read = () => api("/stock").then((x: { products: Product[] }) => { setLots(x.products.flatMap((p) => p.lots).filter((l) => !enc.office_id || !l.office_id || l.office_id === enc.office_id));      // only the refrigerator of the office this visit is in
+    setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void read(), [enc.encounter_id, enc.office_id]);
   const drawn: Drawn[] = enc.context.drawn ?? [], before = (enc.context.treatments ?? []).filter((t: any) => t.drug && !t.removed_at);
   const likely = before.length > 0 || !!enc.intake_done_at || LIKELY.test(enc.chief_complaint ?? "") || (enc.context.approvals ?? []).length > 0;
   if (!drawn.length && (off || !likely || lots !== null && !lots.length || !lots && !lost)) return null;
@@ -34,7 +35,7 @@ export function DrugOut({ enc, off, load }: { enc: any; off: boolean; load: () =
   };
   const take = (l: Lot) => send(() => api(`/encounters/${enc.encounter_id}/draws`, { body: { lot_id: l.lot_id, eye } }), "");
   const scan = (t: string) => { const l = findLot(t, lots ?? []); if (l === "several") setMsg({ text: "More than one box here has this number: choose it below.", cls: "warn" }); else if (l) void take(l);
-    else setMsg({ text: readCode(t) ? "This box is not in the stock yet, or its lot could not be read. Choose it below, or receive it under Drug stock first." : `No lot “${t.trim()}” in the stock. Choose it below, or receive it under Drug stock first.`, cls: "warn" }); };
+    else setMsg({ text: readCode(t) ? "This box is not in the stock yet, or its lot could not be read. Choose it below, or receive it under Drug stock first." : `No lot “${t.trim()}” in the stock here. Choose it below, or receive it under Drug stock first.`, cls: "warn" }); };
   const end = (d: Drawn, how: string, said: string) => () => void send(() => api(`/draws/${d.draw_id}/end`, { body: { how } }), said);
   return (
     <div className="part" data-testid="drug-out"><div className="line"><div className="what"><h3>Injection drug</h3>

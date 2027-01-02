@@ -10,7 +10,7 @@ import { api, DEMO, errText, go, qs, role, type Role } from "@/lib/api";
 import { awaits, HANDED } from "@/lib/assistant/handover";
 import { startVisit } from "@/lib/assistant/useCommands";
 import { shortcutBlocked } from "@/lib/keys";
-import { arrange, GROUPS, hold, shape, type Group, type Row } from "@/lib/patientList";
+import { elsewhere, arrange, GROUPS, hold, shape, type Group, type Row } from "@/lib/patientList";
 import { mayJoin } from "@/components/JoinCharts";
 import { AssistantHint, LEFT_OUT } from "@/components/Demo";
 import { DemoReset, Shell } from "@/components/Shell";
@@ -36,7 +36,7 @@ import { useSurveys } from "@/components/list/useSurveys";
 import { useToMove } from "@/components/list/useToMove";
 import { useVisits } from "@/components/list/useVisits";
 import { minsSince, span } from "@/lib/time";
-import { elsewhere, useOffices } from "@/lib/offices";
+import { useOffices } from "@/lib/offices";
 import { TryAgain } from "@/components/TryAgain";
 
 const AWAY: Partial<Record<Role, string>> = { biller: "To do" };
@@ -74,7 +74,8 @@ function List() {
   const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || !shownToo.has(x.key) && (book.isToday || x.group !== "done"));
   const sources = [visits, tasks, book, ups, toMove, sooner, doubles, approvals, plans, agent, pictures, stock, pairs, surgery, faxes, texts, written, surveys], every = [...seen, ...phone, ...book.items, ...toMove.items, ...sooner.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...plans.items, ...agent.items, ...pictures.items, ...stock.items, ...pairs.items, ...surgery.items, ...faxes.items, ...texts.items, ...written.items, ...surveys.items];
   // one office is chosen: whoever has nothing but a visit or a booking at another one is not shown. Nobody who must not wait, and never in silence (`far` below)
-  const off = elsewhere(every, place.mine), all = every.filter((x) => !off.has(x.pid ?? x.key)), away1 = (e: any) => off.has(e.patient_id);
+  const [wide, setWide] = useState(false);      // everybody for a moment: the page still knows where this desk is, or a patient at the wrong one would be checked in without a question
+  const far = elsewhere(every, place.mine), off = wide ? new Set<string>() : far, all = every.filter((x) => !off.has(x.pid ?? x.key)), away1 = (e: any) => off.has(e.patient_id);
   const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready && place.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
@@ -135,13 +136,14 @@ function List() {
   return <>
     <div className="ph"><div><h1>Patients</h1>
       <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && ["", ...(lost ? ["not everything could be loaded"] : sub)].join(" · ")}</div></div>
-      <div className="r row">{place.several && <select aria-label="Office" data-testid="office" value={place.mine} onChange={(e) => place.setMine(e.target.value)}><option value="">All offices</option>{place.all.map((o) => <option key={o.office_id} value={o.office_id}>{o.name}</option>)}</select>}{day && book.tools}{(doctor || tech) && !day && <button className="word" onClick={() => { setDay(true); book.openWeek(); }}>Schedule</button>}{doctor && <button onClick={() => setPick(pick === "walk-in" ? "" : "walk-in")} aria-expanded={pick === "walk-in"}>{pick === "walk-in" ? "Close" : "+ Walk-in"}</button>}{day && book.add}</div></div>
+      <div className="r row">{place.several && <select className="bare" aria-label="Office" data-testid="office" value={place.mine} onChange={(e) => { setWide(false); place.setMine(e.target.value); }}><option value="">All offices</option>{place.all.map((o) => <option key={o.office_id} value={o.office_id}>{o.name}</option>)}</select>}{day && book.tools}{(doctor || tech) && !day && <button className="word" onClick={() => { setDay(true); book.openWeek(); }}>Schedule</button>}{doctor && <button onClick={() => setPick(pick === "walk-in" ? "" : "walk-in")} aria-expanded={pick === "walk-in"}>{pick === "walk-in" ? "Close" : "+ Walk-in"}</button>}{day && book.add}</div></div>
     {pick === "walk-in" && <div className="card"><PatientPicker key="walk-in" action="Start visit" onPick={(p) => walkIn(p.patient_id)} /></div>}
     {pick === "find" && <div className="card"><PatientPicker key="find" action="Open chart" onPick={(p) => go(`/patient?id=${p.patient_id}`)} /><button className="mini" onClick={() => setPick("")}>Close</button></div>}
     {DEMO && doctor && <AssistantHint />}
     <div className="listhead">
       <TryAgain what="Which office each visit is at could not be loaded." err={place.lost} again={place.load} />
-      {come.current && off.size > 0 && <p className="muted sm" role="status" data-testid="far">{off.size} {off.size === 1 ? "patient is" : "patients are"} not shown: {off.size === 1 ? "a visit" : "visits"} at another office. <button type="button" className="word" onClick={() => place.setMine("")}>Show all offices</button></p>}
+      {come.current && wide && far.size > 0 && <p className="muted sm" role="status" data-testid="wide">Patients of all offices are shown. <button type="button" className="word" onClick={() => setWide(false)}>Only {place.name(place.mine)}</button></p>}
+      {come.current && off.size > 0 && <p className="muted sm" role="status" data-testid="far">{off.size} {off.size === 1 ? "patient is" : "patients are"} not shown: {off.size === 1 ? "a visit" : "visits"} at another office. <button type="button" className="word" onClick={() => setWide(true)}>Show all offices</button></p>}
       {err && <p className="bad" role="alert">{err}</p>}
       {over1 && <p className="warn" role="status" data-testid="at-gone">What you came for does not stand on this list now: it is finished, or it stands elsewhere, on the patient’s visit for example.</p>}
       {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{sooner.head}{doubles.head}{approvals.head}{plans.head}{pictures.head}{faxes.head}{surveys.head}{stock.head}{pairs.head}{surgery.head}{texts.head}{written.head}{agent.head}

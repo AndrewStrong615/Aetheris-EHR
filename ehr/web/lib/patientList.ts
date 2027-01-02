@@ -38,3 +38,11 @@ export const shape = (rows: Row<Entry>[]) => rows.map((r) => `${r.group} ${r.id}
 
 /** The number beside "Patients": people who need this role now (and tasks about nobody). The same person is one, whatever is open for them. */
 export const people = (...lists: any[][]) => new Set(lists.flat().map((x) => x.patient_id ?? x.task_id)).size;
+
+/** Who is not shown while one office is chosen: a patient of whom every entry is a visit or a booking at another office, and none of them urgent. Calls, tasks and messages belong to no office, so whoever has one stays.
+ *  Pure: e2e/patient_list_unit.mjs. */
+export function elsewhere<T extends { key: string; pid: string | null; group: string; office?: string | null }>(items: T[], mine: string): Set<string> {
+  const of = new Map<string, T[]>();
+  for (const x of items) of.set(x.pid ?? x.key, [...(of.get(x.pid ?? x.key) ?? []), x]);
+  return new Set(mine ? [...of].filter(([, some]) => some.every((x) => x.office && x.office !== mine && x.group !== "first")).map(([id]) => id) : []);
+}

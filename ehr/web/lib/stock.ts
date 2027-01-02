@@ -1,7 +1,7 @@
 // What a barcode on a drug box says (GS1: product number, last day, lot). A number that cannot be read for sure is left empty: a wrong lot or last day would be worse than typing it.
-export type Lot = { lot_id: string; product: string; lot: string; lot_key: string; expires_on: string; source: Source; gtin: string | null; left: number; expired?: boolean; used?: boolean };
+export type Lot = { lot_id: string; product: string; lot: string; lot_key: string; expires_on: string; source: Source; gtin: string | null; left: number; expired?: boolean; used?: boolean; office_id?: string | null; office?: string | null };
 export type Source = "bought" | "sample" | "pharmacy";
-export type Product = { product: string; left: number; lately: number; news: string[]; lots: Lot[] };
+export type Product = { product: string; office_id?: string | null; office?: string | null; left: number; lately: number; news: string[]; lots: Lot[] };
 export type Drawn = { draw_id: string; eye: string; drug: string; lot: string; expires_on: string; source: Source; by: string; warn: string[] };
 export const PAID: Record<Source, string> = { bought: "Bought", sample: "Free samples", pharmacy: "From a patient’s pharmacy" };
 

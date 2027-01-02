@@ -20,11 +20,3 @@ export function useOffices() {
   return { all: all ?? [], several: !!all?.length, mine, name, where: (id?: string | null) => (id && id !== mine ? name(id) : ""), setMine: (id: string) => { keep(id); set(id); }, ready: all !== null || !!lost, lost, load };
 }
 export type Where = ReturnType<typeof useOffices>;
-
-/** Who is not shown while one office is chosen: a patient of whom every entry is a visit or a booking at another office, and none of them urgent. Calls, tasks and messages belong to no office, so whoever has one stays.
- *  Pure: e2e/offices_unit.mjs. */
-export function elsewhere<T extends { key: string; pid: string | null; group: string; office?: string | null }>(items: T[], mine: string): Set<string> {
-  const of = new Map<string, T[]>();
-  for (const x of items) of.set(x.pid ?? x.key, [...(of.get(x.pid ?? x.key) ?? []), x]);
-  return new Set(mine ? [...of].filter(([, some]) => some.every((x) => x.office && x.office !== mine && x.group !== "first")).map(([id]) => id) : []);
-}
