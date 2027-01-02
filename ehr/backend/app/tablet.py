@@ -247,10 +247,12 @@ def set_tablet_switch(body: SwitchIn, conn=conn_for):
 
 
 def make(conn, user, e) -> None:
-    """A code for this visit, when the clinic uses the tablet. An older one of the visit is over; what was answered with it stays until somebody has looked at it."""
+    """A code for this visit, when the clinic uses the tablet. An older one of the visit is over; what was answered with it stays until somebody has looked at it. What was answered at home (portal.py) is not asked again."""
+    answered = e["status"] in OPEN and portal.brought(conn, e)
     if not conn.execute("SELECT tablet_checkin FROM clinics WHERE clinic_id = current_clinic()").fetchone()["tablet_checkin"] or e["status"] not in OPEN:
         return
-    _insert(conn, user, e)
+    if not answered:
+        _insert(conn, user, e)
     consents.general(conn, user, e)
 
 
@@ -371,7 +373,7 @@ def take_contact(checkin_id: UUID, body: ContactIn, user=Depends(auth.require_ro
 def words(conn, pid) -> dict:
     """What the patient typed and nobody has looked at yet, for the drug checks: {"words": all but the medicines, "allergies", "problems", "taken": [(day, words)]}."""
     out = {"words": [], "allergies": [], "problems": [], "taken": []}
-    for t in audit.read(conn, "tablet_checkins", _unread(conn, pid), "checkin_id"):
+    for t in audit.read(conn, "tablet_checkins", _unread(conn, pid), "checkin_id") + portal.waiting(conn, pid):      # and at home, before the visit
         said = ca.spoken(t["answers"])
         day = (t["saved_at"] or t["made_at"]).astimezone(conn.info.timezone).date()
         for k, new in (("allergies", said["allergies"]), ("problems", said["problems"]), ("words", [*said["allergies"], *said["problems"], *said["reason"]])):
@@ -497,6 +499,7 @@ def at_end(conn, e, gone=False) -> None:
     """The visit is signed, or (gone) about to be cancelled, or the patient has left: its tablet is shut, and what nobody has looked at is one task for the technician, and one for the front desk about a
     new phone number. Until then the drug checks go on reading the answers."""
     pid, visit = e["patient_id"], e["encounter_id"]
+    portal.brought(conn, e)                                                   # a visit that began without the front desk's check-in
     conn.execute("UPDATE tablet_checkins SET closed_at = now() WHERE encounter_id = %s AND done_at IS NULL AND closed_at IS NULL AND (%s OR NOT forms_only)", (visit, gone))      # a form is often signed after the note: "book the laser"
     opened = conn.execute("SELECT title, encounter_id FROM tasks WHERE patient_id = %s AND status = 'open' AND title = ANY(%s)", (pid, [TASK, CONTACT_TASK])).fetchall()
     if _unread(conn, pid) and not any(x["title"] == TASK for x in opened):
@@ -506,4 +509,5 @@ def at_end(conn, e, gone=False) -> None:
         _task(conn, pid, visit, "insurance", CONTACT_TASK, None, "frontdesk", detail="; ".join(f"{x['label']}: {x['new']}" if x["new"] else x["label"] for x in new) + ". Enter it on the patient's page.")
 
 
+from . import portal  # noqa: E402   # the same questions, answered at home
 from . import consents  # noqa: E402   # it needs this module's check-in, and this one shows its forms

@@ -116,7 +116,7 @@ def _no_text(_request, exc):
 @app.exception_handler(RequestValidationError)
 def _invalid(request, exc):
     """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code. Nor is a whole conversation sent back."""
-    hide = {"input", "ctx"} if request.url.path.startswith(("/auth/", "/assistant/", "/tablet/")) else set()
+    hide = {"input", "ctx"} if request.url.path.startswith(("/auth/", "/assistant/", "/tablet/", "/portal/")) else set()
     return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
 
 
@@ -2510,6 +2510,8 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if body.status == "left":
         next_time.visit_cancelled(conn, a["encounter_id"])
         tablet.at_end(conn, a, gone=True)
+    else:
+        portal.not_come(conn, a["patient_id"])                              # what was answered at home for it
     calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()
@@ -2906,6 +2908,7 @@ from . import assistant_kept  # noqa: E402   # The visit assistant: reminders an
 from . import told_meds_routes  # noqa: E402   # What the patient really takes, against the list (migration 062): POST .../said-meds, /medications/{id}/use
 from . import tablet  # noqa: E402   # The patient checks in on a tablet, and the health, family and social history (migration 071): /tablet/*, /patients/{id}/history
 from . import consents  # noqa: E402   # Consent forms the patient signs on the tablet (migration 074): /patients/{id}/consents, /consents/{id}, /tablet/sign, /consent-forms
+from . import portal  # noqa: E402,F401   # The patient's own page from home (migration 082): /portal/*, /patients/{id}/portal, /clinic/portal
 from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up

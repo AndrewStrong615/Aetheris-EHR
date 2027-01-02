@@ -191,6 +191,7 @@ jobs:
             demo_fax.js          # papers from outside: a referral becomes a chart and a visit to book
             demo_contact_lenses.js   # contact lenses: renewed, read once more, signed, printed
             demo_reminders.js    # texts before a visit: what the patients answered, moving, confirming, cancelling
+            demo_portal.js       # the patient's own page: signing in, a released scan, the questions at home, releasing one
             demo_special.js      # special exams: a child's crossed eyes, a drooping lid, before laser surgery, the technician's slip
             demo_sign_keys.js
             demo_shortcuts.js
@@ -244,7 +245,7 @@ jobs:
           - { group: front desk and money, scripts: patient_list_real.js fax_real.js refresh_recovery_real.js sessions_real.js second_insurer_real.js recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js machine_files_real.js machine_pictures_real.js glance_real.js owner_real.js surgery_real.js lens_plan_real.js arrivals_real.js claims_real.js billing_real.js payments_real.js estimates_real.js statements_real.js prices_real.js auth_real.js staff_real.js lost_answer_real.js join_charts_real.js letters_real.js papers_real.js summary_real.js record_real.js approvals_real.js }
           - { group: old visit screen, screen: old, scripts: words_saved_real.js visit_words_real.js encounter_real.js imaging_real.js speech_questions_real.js recalls_real.js lost_answer_real.js unsigned_real.js arrivals_real.js new_tab_real.js }
           - { group: workspace, screen: default, scripts: doctor_pages_real.js scans_real.js encounter_real.js add_words_real.js refraction_real.js trends_real.js test_results_real.js eye_drawing_real.js contact_lenses_real.js }
-          - { group: signing and weak wireless, scripts: weak_wireless_real.js encounter_combined.js lost_saves_real.js encounter_readiness_real.js prescribe_real.js usual_real.js codes_real.js missed_treatment_real.js unchanged_real.js same_again_real.js plan_tasks_real.js stock_real.js encounter_a11y.js nextcard_real.js reminders_real.js worklist_race_real.js }
+          - { group: signing and weak wireless, scripts: weak_wireless_real.js encounter_combined.js lost_saves_real.js encounter_readiness_real.js prescribe_real.js usual_real.js codes_real.js missed_treatment_real.js unchanged_real.js same_again_real.js plan_tasks_real.js stock_real.js encounter_a11y.js nextcard_real.js reminders_real.js portal_real.js worklist_race_real.js }
           # the only two groups with the real speech model and with the assistant built in (there from the beginning, off on a device when somebody turns it off)
           # speaks = a recording is understood by the real model in the page. That needs most of the processor and the answer has to come in time, so never two of these at once (they run one after the other, the rest beside them)
           # reader = the scripts whose API looks for a language model: reader_real.js plays that server; for the others named there nobody answers, and all must be as without it

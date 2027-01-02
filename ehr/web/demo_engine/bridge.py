@@ -180,6 +180,8 @@ class Db:
                 (r"SELECT (h\.)?\*.* FROM patient_histories ", lambda: v.get("histories") or []),
                 (r"SELECT patient_id, phone, email, .* FROM patients", lambda: [v["whole"]]),
                 (r"SELECT 1 FROM patients WHERE patient_id = %s$", lambda: [{"found": 1}]),
+                (r"SELECT 1 FROM portal_forms ", list),
+                (r"SELECT form_id, answers, saved_at, begun_at AS made_at FROM portal_forms ", list),      # answered at home and not checked in yet: lib/demo.ts makes it a check-in
                 (r"SELECT status, chief_complaint FROM encounters", lambda: [{"status": t["visit_status"], "chief_complaint": t["visit_reason"]} for t in v["tablets"] if t["encounter_id"] == args[0]]),
                 (r"UPDATE tablet_checkins SET closed_at", lambda: []),      # lib/demo.ts does it
                 (r"SELECT title, encounter_id FROM tasks .* title = ANY", lambda: [t for t in v["tasks"] if t["status"] == "open" and t["title"] in args[1]]),
@@ -968,6 +970,7 @@ CALLS = {
     "contact-lenses": (dict, _lenses),
     "tablet-known": (dict, _tablet_known),      # the patient's own check-in
     "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
+    "portal-answers": (checkin_answers.Answers, lambda conn, e, b, u: {**_contact(conn, e, a := b.model_dump(mode="json")), "strong": tablet.portal._strong(a), "told": tablet.portal._told(a)}),      # the same questions, answered at home (portal.py)
     "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),
     "tablet-end": (dict, _tablet_end),
     "tablet-waiting": (dict, lambda conn, e, b, u: tablet.history(b["patient_id"], None, u, conn)["checkin"]),

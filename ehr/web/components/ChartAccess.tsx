@@ -7,7 +7,7 @@ import { TryAgain } from "@/components/TryAgain";
 
 const WHAT: Record<string, string> = { patients: "details", encounters: "visit", clinical_findings: "exam", notes: "note", physician_drafts: "note draft",
   prescriptions: "prescription", billing_claims: "claim", second_claims: "claim to the second insurer", patient_payments: "payment", allergies: "allergies", medications: "medications", problems: "problems",
-  tablet_checkins: "answers on the tablet", patient_histories: "history", consents: "consent form", chart_reviews: "lists gone through", eligibility_checks: "insurance check", prior_auths: "prior authorization", appointments: "appointment", recalls: "recall",
+  tablet_checkins: "answers on the tablet", patient_histories: "history", consents: "consent form", portal_accounts: "access from home", portal_forms: "answers from home", portal_releases: "result released to the patient", chart_reviews: "lists gone through", eligibility_checks: "insurance check", prior_auths: "prior authorization", appointments: "appointment", recalls: "recall",
   tasks: "task", imaging_studies: "imaging", imaging_series: "imaging", imaging_instances: "images", imaging_reads: "image read",
   ambient_sessions: "recording", record_copies: "copy of the record", patient_statements: "statement", ambient_finalizations: "recording", ambient_identity_holds: "recording" };
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
@@ -34,9 +34,9 @@ export function ChartAccess({ pid }: { pid: string }) {
         {rows?.map((r) => {
           const opened = Number(r.opened), shown = Number(r.shown), listed = Number(r.listed), unknown = Number(r.unknown);
           const did = [...new Set((r.changed as string[]).map((t) => WHAT[t] ?? t))];
-          return <div key={r.day + (r.user_id ?? "")} className="kv2">
+          return <div key={r.day + (r.user_id ?? "") + !!r.at_home} className="kv2">
             <span style={{ whiteSpace: "nowrap" }}>{r.day}<span className="muted sm" style={{ display: "block" }}>{clock(r.first_at)}{clock(r.last_at) !== clock(r.first_at) && ` to ${clock(r.last_at)}`}</span></span>
-            <span><b>{r.full_name ?? (did.includes(WHAT.tablet_checkins) ? "The patient, on the clinic's tablet" : "The system itself")}</b>{r.role && <span className="muted"> · {r.role}</span>}
+            <span><b>{r.full_name ?? (r.at_home ? "The patient, on the own page at home" : did.includes(WHAT.tablet_checkins) ? "The patient, on the clinic's tablet" : "The system itself")}</b>{r.role && <span className="muted"> · {r.role}</span>}
               <span className="sm" style={{ display: "block" }}>{[opened > 0 && `opened ${times(opened)}`, did.length > 0 && `changed: ${did.join(", ")}`,
                 shown > 0 && `had it on a screen that loaded it by itself ${times(shown)}`, listed > 0 && `saw the name on a list ${times(listed)}`, unknown > 0 && `viewed ${times(unknown)} (older entry: opened or on a list is not known)`].filter(Boolean).join(" · ")}</span></span>
           </div>;

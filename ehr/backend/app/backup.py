@@ -161,10 +161,10 @@ SCHEMA = {
                  "AND p.prokind = 'f' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')",
     # what each role may do, "PUBLIC" (everyone) included; the owner's own rights are left out (another owner is fine)
     "table grants": "SELECT concat_ws(' ', grantee, privilege_type, table_name) FROM information_schema.role_table_grants "
-                    "WHERE table_schema = 'public' AND grantee IN ('ehr_app', 'ehr_worker', 'PUBLIC')",
+                    "WHERE table_schema = 'public' AND grantee IN ('ehr_app', 'ehr_worker', 'ehr_portal', 'PUBLIC')",
     "column grants": "SELECT concat_ws(' ', grantee, privilege_type, table_name, column_name) FROM "
-                     "information_schema.column_privileges WHERE table_schema = 'public' AND grantee IN ('ehr_app', 'ehr_worker', 'PUBLIC')",
-    "function grants": "SELECT r.name || ' ' || p.oid::regprocedure FROM pg_proc p, unnest(ARRAY['ehr_app', 'ehr_worker', 'public']) r(name) "
+                     "information_schema.column_privileges WHERE table_schema = 'public' AND grantee IN ('ehr_app', 'ehr_worker', 'ehr_portal', 'PUBLIC')",
+    "function grants": "SELECT r.name || ' ' || p.oid::regprocedure FROM pg_proc p, unnest(ARRAY['ehr_app', 'ehr_worker', 'ehr_portal', 'public']) r(name) "
                        "WHERE p.pronamespace = 'public'::regnamespace AND has_function_privilege(r.name, p.oid, 'EXECUTE')",
     "sequence grants": "SELECT r.name || ' ' || c.relname FROM pg_class c, unnest(ARRAY['ehr_app', 'ehr_worker']) r(name) "
                        "WHERE c.relkind = 'S' AND c.relnamespace = 'public'::regnamespace AND has_sequence_privilege(r.name, c.oid, 'USAGE')",
@@ -322,6 +322,9 @@ def _closed(conn, name):
         r = conn.execute("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = %s", (role,)).fetchone()
         if r[0]:
             raise BackupError(f"the database user {role} on this server can bypass the clinic separation: fix it first")
+    if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'ehr_portal'").fetchone():      # the narrow view of the patients' own page (migration 082): nobody signs in as it
+        conn.execute("CREATE ROLE ehr_portal NOLOGIN NOBYPASSRLS")
+    conn.execute("GRANT ehr_portal TO ehr_app WITH INHERIT FALSE, SET TRUE")
     conn.execute(sql.SQL("REVOKE CONNECT ON DATABASE {} FROM PUBLIC").format(sql.Identifier(name)))
     for role in ROLES:
         if conn.execute("SELECT has_database_privilege(%s, %s, 'CONNECT')", (role, name)).fetchone()[0]:
@@ -451,6 +454,10 @@ def _make_safe(conn, made_at, lost_images):
     conn.execute("SELECT session_end(session_id, 'logout_all') FROM auth_sessions WHERE revoked_at IS NULL")
     conn.execute("UPDATE saves SET answer = NULL")      # kept for minutes only
     machines = {r[0] for r in conn.execute("UPDATE machine_keys SET disabled_at = now() WHERE disabled_at IS NULL RETURNING clinic_id")}      # one switched off since the copy would work again
+    # the patients' own page: an account that was ended, or a result that was hidden since the copy, would be open again. Off until an administrator switches it on
+    conn.execute("DELETE FROM portal_codes")
+    conn.execute("DELETE FROM portal_sessions")
+    portals = {r[0] for r in conn.execute("UPDATE clinics SET portal = false WHERE portal RETURNING clinic_id")}
     conn.execute("DELETE FROM signin_codes")   # a one-time code used or withdrawn since the copy would work again
     held = conn.execute("UPDATE billing_claims b SET clearinghouse_status = 'error', lease_until = NULL, status_detail = %(why)s, "
                         "last_error = %(why)s, last_attempt_at = coalesce(last_attempt_at, now()) FROM encounters e "
@@ -483,6 +490,7 @@ def _make_safe(conn, made_at, lost_images):
                  "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims). The front desk agent and the texts before visits are off: switch them on again under the patient list and in Settings "
                  "once the bookings are right. So is the billing agent: switch it on under the claims once your biller is sure."
                  + (" The eye machines' connection is switched off: make a new key for it (app/connect_machines.py), and send again what the machines took since then." if clinic in machines else "")
+                 + (" The patient portal is off: end the access and hide the results again that were ended or hidden since then, then switch it on in Settings." if clinic in portals else "")
                  + (f" {lost_images} image file(s) could not be restored; the restore's output names them." if lost_images else "")),
                 ("biller", "Records restored: check before sending any claim",
                  "A claim shown here as waiting for review, rejected or in error may have been sent since then. A visit signed since then is open again, "

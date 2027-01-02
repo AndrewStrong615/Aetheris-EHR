@@ -145,6 +145,8 @@ def full(env, h):
     copy = c.post(f"/patients/{pid}/record-copies", headers=h["frontdesk"], json={"form": "paper"})
     assert c.post(f"/record-copies/{copy.text[-39:-3]}/given", headers=h["frontdesk"], json={"to": "the patient"}).status_code == 200      # locked from now on
     with psycopg.connect(env["owner"]) as o:                      # this patient has paid ahead, so no statement would be printed: test_statements.py
+        o.execute("INSERT INTO portal_accounts (clinic_id, patient_id, contact, invited_by) SELECT p.clinic_id, patient_id, '2145550199', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'frontdesk' LIMIT 1", (pid,))
+        o.execute("INSERT INTO portal_forms (clinic_id, patient_id, shown) SELECT clinic_id, patient_id, '{}' FROM patients WHERE patient_id = %s", (pid,))
         o.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'insurance', 'active' FROM appointments WHERE patient_id = %s LIMIT 1", (pid,))
         o.execute("INSERT INTO bill_actions (clinic_id, patient_id, claim_id, kind, result) SELECT clinic_id, patient_id, claim_id, 'answer', 'paid' FROM billing_claims JOIN encounters USING (encounter_id, clinic_id) WHERE patient_id = %s LIMIT 1", (pid,))
         o.execute("INSERT INTO cost_estimates (clinic_id, patient_id, total, content, given_by) SELECT p.clinic_id, patient_id, 12, '{}', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'biller' LIMIT 1", (pid,))
@@ -172,6 +174,11 @@ def test_the_whole_chart_moves_also_what_is_locked_and_comes_back(env, h, full):
     assert all(before.values()), [t for t, r in before.items() if not r]          # a table added later needs a row in `full`
     join_id = joined(env, h, kept, other)
     after = everything(env, kept)
+    # the one thing that does not come along: a patient's own access at home ends, for good, because it may be another person's now (portal_changed)
+    [(key, access)] = before["portal_accounts"].items()
+    ended = after["portal_accounts"][key]
+    assert access["ended_at"] is None and ended["ended_at"] and ended["ended_by"]
+    access.update(ended_at=ended["ended_at"], ended_by=ended["ended_by"])           # everything else of the row stays as it was, also after separating
     same = lambda r: {k: v for k, v in r.items() if k != "patient_id"}      # noqa: E731
     for t, rows in before.items():
         for key, row in rows.items():
