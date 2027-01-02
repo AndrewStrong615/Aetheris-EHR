@@ -15,7 +15,8 @@ const pct = (n: number, all: number) => (all ? `${Math.round((100 * n) / all)}%`
 
 /** What a number is made of, and the patients behind it. */
 function Behind({ o, kind, month }: { o: Owner; kind: Kind; month: string }) {
-  const gs = of(o, kind, month), cuts = CUTS[kind], [by, setBy] = useState<Cut>(cuts[0]), [pick, setPick] = useState(""), all = sum(gs), cut = parts(o, gs, by), chosen = cut.find((x) => x.key === pick && pick !== ""), plain = all.amount === 0 && kind !== "money";
+  const gs = of(o, kind, month), cuts = CUTS[kind], [by, setBy] = useState<Cut>(cuts[0]), [pick, setPick] = useState(""), all = sum(gs), cut = parts(o, gs, by), chosen = cut.find((x) => x.key === pick), plain = ["visits", "missed", "unbilled"].includes(kind);      // plain: counted in patients; what an unsigned visit is worth nobody knows
+ 
   const ask = new URLSearchParams({ kind, ...(MONTHLY.includes(kind) ? { month } : {}), ...(chosen?.ask ?? {}) }).toString(), now = useRef(ask);
   const [got, setGot] = useState<{ ask: string; rows: any[] } | null>(null), [err, setErr] = useState("");
   const load = () => { now.current = ask; setErr(""); return api(`/reports/owner/rows?${ask}`).then((rows) => { if (now.current === ask) setGot({ ask, rows }); }, (x) => { if (now.current === ask) setErr(errText(x)); }); };      // an answer that comes late never stands under another choice

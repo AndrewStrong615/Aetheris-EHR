@@ -14,39 +14,48 @@ from .main import PATIENT_LEFT, app, conn_for
 MONTHS = 13      # this month and the twelve before it
 LIMIT = 200      # so many rows of one number are shown; the page says when there are more
 
-# What an insurer's answers have brought for a visit, as the patient's account counts it (view visit_shares, migrations 027 and 053): the newest version that was paid, without what was taken back.
-# One row = by how much that changed with one answer, on the day of that answer: a corrected claim that is paid again adds only the difference, a take-back is negative.
-_STOOD = """(SELECT o.paid_amount FROM billing_claims o WHERE o.encounter_id = n.encounter_id AND o.clearinghouse_status = 'paid' AND o.frequency_code <> '8' AND o.posted_at <= n.posted_at
-    AND CASE WHEN EXISTS (SELECT 1 FROM billing_claims v WHERE v.encounter_id = n.encounter_id AND v.frequency_code = '8' AND v.clearinghouse_status = 'paid' AND v.posted_at <= n.posted_at)
-             THEN NOT claim_cancelled(o) ELSE true END ORDER BY o.created_at DESC LIMIT 1)"""
-_FIRST = f"""SELECT x.posted_at, x.encounter_id, x.payer_id, x.stood - coalesce(lag(x.stood) OVER (PARTITION BY x.encounter_id ORDER BY x.posted_at, x.created_at), 0) AS amount
-    FROM (SELECT n.*, coalesce({_STOOD}, 0) AS stood FROM billing_claims n WHERE n.clearinghouse_status = 'paid' AND n.posted_at IS NOT NULL) x"""
-_SECOND = """SELECT x.posted_at, x.encounter_id, x.payer_id, x.stood - coalesce(lag(x.stood) OVER (PARTITION BY x.encounter_id ORDER BY x.posted_at, x.created_at), 0) AS amount
-    FROM (SELECT n.*, coalesce((SELECT o.paid_amount FROM second_claims o WHERE o.encounter_id = n.encounter_id AND o.status = 'paid' AND o.posted_at <= n.posted_at ORDER BY o.created_at DESC LIMIT 1), 0) AS stood
-          FROM second_claims n WHERE n.status = 'paid') x"""
+# What insurers paid, as it came in. An original claim brings its whole amount, also when another insurer, or the same one, pays for that visit, too: both sent money. A claim that replaces another one (7) or
+# takes it back (8) changes what its own family of claims has brought, and only by the difference: of each family the newest version counts, also when an older one is answered late. A family is found by the
+# insurer's number the later claim names, else by the claim it replaced. What the patient owes follows other rules (view visit_shares): this is what arrived, not what counts for the visit.
+def _paid(table, later, parent, is_paid, amount):
+    return f"""SELECT x.posted_at, x.encounter_id, x.payer_id, x.claim, x.stood - coalesce(lag(x.stood) OVER (PARTITION BY x.root ORDER BY x.posted_at, x.created_at), 0) AS amount FROM (
+      WITH RECURSIVE up AS (SELECT n.*, n.{parent[0]} AS claim, CASE WHEN {later} THEN (SELECT o.{parent[0]} FROM {table} o WHERE o.encounter_id = n.encounter_id AND o.created_at < n.created_at AND ({parent[1]})
+                                 ORDER BY (o.payer_claim_number = n.original_ref) IS TRUE DESC, o.created_at DESC LIMIT 1) END AS before FROM {table} n),
+        family (claim, root) AS (SELECT claim, claim FROM up WHERE before IS NULL UNION ALL SELECT up.claim, f.root FROM up JOIN family f ON up.before = f.claim)
+      SELECT up.posted_at, up.encounter_id, up.payer_id, up.claim, up.created_at, family.root,
+             (max(ARRAY[extract(epoch FROM up.created_at), {amount}]::numeric[]) OVER (PARTITION BY family.root ORDER BY up.posted_at, up.created_at))[2] AS stood      -- the newest version so far
+        FROM up JOIN family USING (claim) WHERE {is_paid} AND up.posted_at IS NOT NULL) x"""
+
+
+_FIRST = _paid("billing_claims", "n.frequency_code <> '1'", ("claim_id", "o.payer_claim_number = n.original_ref OR o.claim_id = n.replaces_claim_id"), "up.clearinghouse_status = 'paid'", "CASE WHEN up.frequency_code = '8' THEN 0 ELSE coalesce(up.paid_amount, 0) END")
+_SECOND = _paid("second_claims", "n.original_ref IS NOT NULL", ("second_id", "o.payer_claim_number = n.original_ref"), "up.status = 'paid'", "coalesce(up.paid_amount, 0)")
 # An insurer has decided this visit and its answer stands: a correction on its way is no new money to wait for.
 _DECIDED = "EXISTS (SELECT 1 FROM visit_shares v WHERE v.encounter_id = b.encounter_id AND NOT v.self_pay)"
 # The second insurer's claim that counts now (as second_claims.STANDS)
 _STANDS = "s.superseded_at IS NULL AND EXISTS (SELECT 1 FROM visit_shares v WHERE v.encounter_id = s.encounter_id AND v.claim_id = s.claim_id AND NOT v.self_pay)"
 _INSURER = "coalesce({0}.payer_id, p.insurance_payer_id, 'No insurer named')"
-# What became of a refused claim since
-_SINCE = f"""CASE WHEN {_DECIDED} THEN 'Paid since'
-    ELSE (SELECT CASE WHEN l.self_pay_amount IS NOT NULL AND self_pay_stands(l) THEN 'Billed to the patient' WHEN l.closed_at IS NOT NULL THEN 'Given up'
-                      WHEN l.clearinghouse_status IN ('pending', 'queued', 'submitting', 'submitted', 'accepted') THEN 'Sent again' WHEN l.clearinghouse_status = 'review' THEN 'Being corrected'
-                      ELSE 'Still refused' END FROM billing_claims l WHERE l.encounter_id = b.encounter_id AND l.superseded_at IS NULL) END"""
+# What became of a refused claim since: a newer one was paid and counts, else how the newest one stands
+_SINCE = """CASE WHEN EXISTS (SELECT 1 FROM visit_shares v JOIN billing_claims w USING (claim_id) WHERE v.encounter_id = b.encounter_id AND NOT v.self_pay AND w.created_at > b.created_at) THEN 'Paid since'
+    ELSE (SELECT CASE WHEN l.closed_at IS NOT NULL THEN 'Given up' WHEN l.clearinghouse_status = 'paid' AND l.frequency_code = '8' THEN 'Taken back' WHEN l.clearinghouse_status = 'paid' THEN 'Paid since'
+                      WHEN l.clearinghouse_status = 'denied' THEN 'Still refused' WHEN l.clearinghouse_status IN ('review', 'rejected', 'error') THEN 'Being corrected' ELSE 'Sent again' END
+            FROM billing_claims l WHERE l.encounter_id = b.encounter_id AND l.superseded_at IS NULL) END"""
+_SINCE_2 = f"""coalesce((SELECT CASE s.status WHEN 'paid' THEN 'Paid since' WHEN 'denied' THEN 'Still refused' WHEN 'closed' THEN 'Settled by hand' WHEN 'review' THEN 'Being corrected' WHEN 'rejected' THEN 'Being corrected' WHEN 'error' THEN 'Being corrected'
+    ELSE 'Sent again' END FROM second_claims s WHERE s.encounter_id = r.encounter_id AND {_STANDS} ORDER BY s.created_at DESC LIMIT 1), 'Settled since')"""
+_STUCK = "CASE {0} WHEN 'review' THEN 'Claim not sent' WHEN 'rejected' THEN 'Claim not accepted' WHEN 'denied' THEN 'Claim refused' ELSE 'Not sure the claim arrived' END"
+_STOPPED = "b.superseded_at IS NULL AND b.closed_at IS NULL AND b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied')"
 _VISIT = "JOIN encounters e ON e.encounter_id = {0}.encounter_id JOIN patients p ON p.patient_id = e.patient_id"
 
 # Every query: day, amount, doctor, payer, why (a word of this row), since (a second one), patient_id
 FACTS = {
     "money": f"""SELECT m.posted_at::date AS day, m.amount, e.provider_id AS doctor, {_INSURER.format('m')} AS payer, NULL::text AS why, NULL::text AS since, e.patient_id FROM ({_FIRST}) m {_VISIT.format('m')} WHERE m.amount <> 0
-        UNION ALL SELECT m.posted_at::date, m.amount, e.provider_id, m.payer_id, 'as the second insurer', NULL, e.patient_id FROM ({_SECOND}) m {_VISIT.format('m')} WHERE m.amount <> 0
+        UNION ALL SELECT m.posted_at::date, m.amount, e.provider_id, m.payer_id, 'as the second insurer', CASE WHEN EXISTS (SELECT 1 FROM second_claims c JOIN second_claims p ON p.second_id = m.claim WHERE c.encounter_id = m.encounter_id AND c.payer_id = p.payer_id AND c.status = 'closed' AND c.created_at > p.created_at) THEN 'settled by hand since' END, e.patient_id FROM ({_SECOND}) m {_VISIT.format('m')} WHERE m.amount <> 0
         UNION ALL SELECT y.taken_at::date, y.amount, NULL, 'Patients', y.method, CASE y.kind WHEN 'refund' THEN 'given back' WHEN 'void' THEN 'entered by mistake' END, y.patient_id FROM patient_payments y WHERE y.method <> 'writeoff'""",
     "refused": f"""SELECT b.posted_at::date AS day, b.total_charges AS amount, e.provider_id AS doctor, {_INSURER.format('b')} AS payer, coalesce(b.denial_code, '') AS why, {_SINCE} AS since, e.patient_id
-        FROM billing_claims b {_VISIT.format('b')} WHERE b.clearinghouse_status = 'denied' AND b.posted_at IS NOT NULL
-        UNION ALL SELECT s.posted_at::date, b.patient_responsibility, e.provider_id, s.payer_id, coalesce(s.denial_code, ''), CASE WHEN {_STANDS} THEN 'Still refused' ELSE 'Settled since' END, e.patient_id
-        FROM second_claims s JOIN billing_claims b USING (claim_id) {_VISIT.format('s')} WHERE s.status = 'denied' AND s.posted_at IS NOT NULL""",
+        FROM billing_claims b {_VISIT.format('b')} WHERE b.clearinghouse_status = 'denied' AND b.frequency_code <> '8' AND b.posted_at IS NOT NULL
+        UNION ALL SELECT r.posted_at::date, b.patient_responsibility, e.provider_id, r.payer_id, coalesce(r.denial_code, ''), {_SINCE_2}, e.patient_id
+        FROM second_claims r JOIN billing_claims b USING (claim_id) {_VISIT.format('r')} WHERE r.posted_at IS NOT NULL AND (r.status = 'denied' OR r.status = 'closed' AND r.paid_amount IS NULL)""",
     "visits": f"""SELECT e.date_of_service AS day, NULL::numeric AS amount, e.provider_id AS doctor, NULL::text AS payer,
-            CASE WHEN EXISTS (SELECT 1 FROM encounters o WHERE o.patient_id = e.patient_id AND o.status <> 'cancelled' AND (o.date_of_service, o.created_at, o.encounter_id) < (e.date_of_service, e.created_at, e.encounter_id)) THEN 'Seen here before' ELSE 'First visit here' END AS why,
+            CASE WHEN EXISTS (SELECT 1 FROM encounters o WHERE o.patient_id = e.patient_id AND o.status <> 'cancelled' AND NOT {PATIENT_LEFT.replace('e.encounter_id', 'o.encounter_id').replace('e.intake', 'o.intake')} AND (o.date_of_service, o.created_at, o.encounter_id) < (e.date_of_service, e.created_at, e.encounter_id)) THEN 'Seen here before' ELSE 'First visit here' END AS why,
             NULL::text AS since, e.patient_id FROM encounters e WHERE e.status <> 'cancelled' AND e.date_of_service <= current_date AND NOT {PATIENT_LEFT}""",
     "missed": """SELECT a.starts_at::date AS day, NULL::numeric AS amount, a.provider_id AS doctor, NULL::text AS payer,
             CASE WHEN EXISTS (SELECT 1 FROM appointments o WHERE o.patient_id = a.patient_id AND o.starts_at > a.starts_at AND (o.status = 'checked-in' OR o.status = 'scheduled' AND o.starts_at::date >= current_date))
@@ -59,13 +68,16 @@ FACTS = {
     "owed": """SELECT coalesce(b.owed_since, current_date) AS day, b.balance AS amount, NULL::uuid AS doctor, NULL::text AS payer, NULL::text AS why, NULL::text AS since, b.patient_id FROM patient_balances b WHERE b.balance > 0""",
     "unbilled": f"""SELECT e.date_of_service AS day, NULL::numeric AS amount, e.provider_id AS doctor, NULL::text AS payer, 'Visit not signed' AS why, NULL::text AS since, e.patient_id
         FROM encounters e WHERE e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date AND NOT {PATIENT_LEFT}
-        UNION ALL SELECT e.date_of_service, b.total_charges, e.provider_id, {_INSURER.format('b')}, CASE b.clearinghouse_status WHEN 'review' THEN 'Claim not sent' WHEN 'rejected' THEN 'Claim not accepted' WHEN 'denied' THEN 'Claim refused' ELSE 'Not sure the claim arrived' END,
-            NULL, e.patient_id FROM billing_claims b {_VISIT.format('b')} WHERE b.superseded_at IS NULL AND b.closed_at IS NULL AND b.frequency_code <> '8' AND b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied') AND NOT {_DECIDED}""",
+        UNION ALL SELECT e.date_of_service, b.total_charges, e.provider_id, {_INSURER.format('b')}, {_STUCK.format('b.clearinghouse_status')},
+            NULL, e.patient_id FROM billing_claims b {_VISIT.format('b')} WHERE {_STOPPED} AND b.frequency_code <> '8' AND NOT {_DECIDED}
+        UNION ALL SELECT e.date_of_service, NULL, e.provider_id, {_INSURER.format('b')}, 'Correction not finished', NULL, e.patient_id FROM billing_claims b {_VISIT.format('b')} WHERE {_STOPPED} AND (b.frequency_code = '8' OR {_DECIDED})
+        UNION ALL SELECT e.date_of_service, b.patient_responsibility, e.provider_id, s.payer_id, {_STUCK.format('s.status')}, 'as the second insurer', e.patient_id
+        FROM second_claims s JOIN billing_claims b USING (claim_id) {_VISIT.format('s')} WHERE s.status IN ('review', 'rejected', 'error', 'denied') AND {_STANDS}""",
 }
 BY_MONTH = ("money", "refused", "visits", "missed")
 # What a share is taken of; these have no list of their own
 OF = {"answered": """SELECT posted_at::date AS day FROM billing_claims WHERE clearinghouse_status IN ('paid', 'denied') AND frequency_code <> '8' AND posted_at IS NOT NULL
-        UNION ALL SELECT posted_at::date FROM second_claims WHERE status IN ('paid', 'denied') AND posted_at IS NOT NULL""",
+        UNION ALL SELECT posted_at::date FROM second_claims WHERE posted_at IS NOT NULL""",
       "booked": "SELECT starts_at::date AS day FROM appointments WHERE status IN ('checked-in', 'no-show', 'left')"}
 _MONTH, _AGE = "to_char(f.day, 'YYYY-MM')", "(CASE WHEN current_date - f.day <= 30 THEN 0 WHEN current_date - f.day <= 60 THEN 1 WHEN current_date - f.day <= 90 THEN 2 ELSE 3 END)"
 ORDER = {"money": "f.day DESC, f.amount DESC", "refused": "(f.since = 'Still refused') DESC, f.amount DESC NULLS LAST", "missed": "(f.why = 'Not booked again') DESC, f.day DESC", "visits": "f.day DESC"}      # the rest: oldest first

@@ -43,15 +43,15 @@ def story(r, today, cid, me):
             if state != "signed":
                 continue
             # the claim's story: each step is a new version that replaces the one before
-            when, stood, numbers, refused, versions, free = d, Decimal(0), [], [], [], "1"
+            when, stood, numbers, refused, versions, free, cancelled = d, {}, [], [], [], "1", set()
             while True:
+                family = len(stood) if free == "1" else numbers[-1][1]      # an original claim brings money of its own; 7 and 8 change what their family has brought
+                stood.setdefault(family, Decimal(0))
                 later = when + dt.timedelta(days=r.choice([1, 20, 40]))
-                answer = r.choice(["paid", "paid", "denied"] + (["review"] if free != "8" else [])) if later <= today else "open"
-                if free == "8" and answer == "denied":
-                    answer = "paid"
+                answer = r.choice(["paid", "paid", "denied", "review"]) if later <= today else "open"
                 payer = r.choice(["ACME", "BLUE", None])
                 v = dict(claim_id=uuid.uuid4(), clinic_id=cid, encounter_id=eid, total_charges=Decimal(r.randrange(50, 900)), clearinghouse_status=answer, created_at=at(when, 13), payer_id=payer, member_id="1" if payer else None, frequency_code=free,
-                         original_ref=numbers[-1] if free != "1" else None, superseded_at=None, closed_at=None, closed_by=None, closed_reason=None, self_pay_amount=None, posted_at=None, paid_amount=None, patient_responsibility=None, denial_code=None,
+                         original_ref=numbers[-1][0] if free != "1" else None, superseded_at=None, closed_at=None, closed_by=None, closed_reason=None, self_pay_amount=None, posted_at=None, paid_amount=None, patient_responsibility=None, denial_code=None,
                          payer_claim_number=None, lease_until=None, review_reasons="[]", to_do="[]", approved_by=None,
                          **(dict(replaces_claim_id=versions[-1]["claim_id"], correction_reason="wrong code", corrected_by=me) if versions else dict(replaces_claim_id=None, correction_reason=None, corrected_by=None)))
                 if versions:
@@ -60,66 +60,86 @@ def story(r, today, cid, me):
                 name = payer or "CHART-PAYER"
                 if answer == "paid":
                     v.update(posted_at=at(later), paid_amount=Decimal(0) if free == "8" else Decimal(r.randrange(0, 500)), patient_responsibility=Decimal(0) if free == "8" else Decimal(r.choice([0, 40])), payer_claim_number=uuid.uuid4().hex)
-                    if v["paid_amount"] != stood:
-                        truth["money"].append((month(later), str(doc), name, None, None, v["paid_amount"] - stood))
-                    stood = v["paid_amount"]
-                    numbers.append(v["payer_claim_number"])
-                    if free != "8":
+                    if v["paid_amount"] != stood[family]:
+                        truth["money"].append((month(later), str(doc), name, None, None, v["paid_amount"] - stood[family]))
+                    stood[family] = v["paid_amount"]
+                    if free == "8":
+                        cancelled.add(family)
+                    else:
+                        numbers.append((v["payer_claim_number"], family))
                         answered[month(later)] += 1
                 elif answer == "denied":
                     v.update(posted_at=at(later), denial_code=r.choice(["CO-197", "CO-50", None]))
-                    refused.append((month(later), str(doc), name, v["denial_code"] or "", v["total_charges"]))
-                    answered[month(later)] += 1
-                if answer in ("paid", "denied") and len(versions) < 4 and r.random() < .5 and not (free == "8"):
-                    when, free = later, ("8" if r.random() < .3 else "7") if numbers else "1"      # once an insurer paid, every later version names its number
+                    if free != "8":
+                        refused.append((len(versions), month(later), str(doc), name, v["denial_code"] or "", v["total_charges"]))
+                        answered[month(later)] += 1
+                v["family"] = family
+                if answer in ("paid", "denied") and len(versions) < 6 and r.random() < .6:
+                    # the insurer's newest number that still stands is named, or the claim goes out as a new one (taken back before, or another insurer)
+                    open_ = [x for x in numbers if x[1] not in cancelled]
+                    when, free = later, ("8" if r.random() < .4 else "7") if open_ and r.random() < .8 else "1"
+                    numbers = [x for x in numbers if x not in open_] + open_
                     continue
                 break
-            live, paid = versions[-1], [v for v in versions if v["clearinghouse_status"] == "paid"]
-            taken_back, standing = live["frequency_code"] == "8" and live["clearinghouse_status"] == "paid", bool(paid)
-            decided = standing and not taken_back
-            since = "Paid since" if decided else None
+            live = versions[-1]
+            counts = [n for n, v in enumerate(versions, 1) if v["clearinghouse_status"] == "paid" and v["frequency_code"] != "8" and v["family"] not in cancelled]
+            decided, named = bool(counts), live["payer_id"] or "CHART-PAYER"
+            since = {"open": "Sent again", "denied": "Still refused", "review": "Being corrected", "paid": "Taken back" if live["frequency_code"] == "8" else "Paid since"}[live["clearinghouse_status"]]
             if live["clearinghouse_status"] == "open":
                 live["clearinghouse_status"] = r.choice(OUT)
-                since = since or "Sent again"
                 if not decided and live["frequency_code"] != "8":
-                    truth["waiting"].append((age(d), str(doc), live["payer_id"] or "CHART-PAYER", None, None, live["total_charges"]))
+                    truth["waiting"].append((age(d), str(doc), named, None, None, live["total_charges"]))
             elif live["clearinghouse_status"] in ("review", "denied"):
                 if live["clearinghouse_status"] == "review":
                     live["clearinghouse_status"] = r.choice(["review", "rejected", "error"])
                 if r.random() < .3:      # ended by a person
                     live.update(closed_at=at(today, 0), closed_by=me, closed_reason="not worth it")
-                    if r.random() < .5 and not answered_any(versions):
-                        live["self_pay_amount"] = Decimal(25)
-                    since = since or "Given up"
+                    since = "Given up"
+                elif decided or live["frequency_code"] == "8":
+                    truth["unbilled"].append((age(d), str(doc), named, "Correction not finished", None, 0))
                 else:
-                    since = since or ("Being corrected" if live["clearinghouse_status"] == "review" else "Still refused")
-                    if not decided and live["frequency_code"] != "8":
-                        truth["unbilled"].append((age(d), str(doc), live["payer_id"] or "CHART-PAYER", STUCK[live["clearinghouse_status"]], None, live["total_charges"]))
-            elif taken_back:
-                since = "Still refused"
-            truth["refused"] += [(m, a, b, c, since, x) for m, a, b, c, x in refused]
+                    truth["unbilled"].append((age(d), str(doc), named, STUCK[live["clearinghouse_status"]], None, live["total_charges"]))
+            for v in versions:
+                v.pop("family")
+            truth["refused"] += [(m, a, b, c, "Paid since" if counts and counts[-1] > n else since, x) for n, m, a, b, c, x in refused]
             rows["billing_claims"] += versions
             # the second insurer, behind a claim that was paid and never touched again
             if decided and len(versions) == 1 and live["patient_responsibility"] and r.random() < .5:
-                first, tries = live["posted_at"].date(), r.choice([1, 1, 2])
-                had = Decimal(0)
+                first, tries, had, number, mine, brought = live["posted_at"].date(), r.choice([1, 1, 2]), Decimal(0), None, [], []
                 for t in range(tries):
-                    then = first + dt.timedelta(days=3 * (t + 1))
-                    s = r.choice(["paid", "denied", "submitted", "forwarded"]) if t == tries - 1 else r.choice(["paid", "denied"])
+                    then, names = first + dt.timedelta(days=3 * (t + 1)), number if r.random() < .5 else None      # named: the first answer is changed by the difference; else both payments came in
+                    s = r.choice(["paid", "denied", "submitted", "forwarded", "review", "error"]) if t == tries - 1 else r.choice(["paid", "denied"])
                     if then > today:
                         s = "submitted"
-                    rows["second_claims"].append(dict(second_id=uuid.uuid4(), clinic_id=cid, encounter_id=eid, claim_id=live["claim_id"], payer_id="SECOND", status=s, sent_at=at(first), created_at=at(first + dt.timedelta(days=3 * t), 14), superseded_at=at(then, 15) if t < tries - 1 and then <= today else None,
-                                                      posted_at=at(then) if s in ("paid", "denied") else None, paid_amount=Decimal(t * 5 + 10) if s == "paid" else None, patient_responsibility=Decimal(0) if s == "paid" else None, denial_code="CO-97" if s == "denied" else None))
+                    row = dict(second_id=uuid.uuid4(), clinic_id=cid, encounter_id=eid, claim_id=live["claim_id"], payer_id="SECOND", status=s, sent_at=at(first), created_at=at(first + dt.timedelta(days=3 * t), 14), superseded_at=at(then, 15) if t < tries - 1 and then <= today else None,
+                               posted_at=at(then) if s in ("paid", "denied") else None, paid_amount=Decimal(t * 5 + 10) if s == "paid" else None, patient_responsibility=Decimal(0) if s == "paid" else None, denial_code="CO-97" if s == "denied" else None, closed_at=None,
+                               original_ref=names, payer_claim_number=uuid.uuid4().hex if s == "paid" else None)
+                    mine.append(row)
                     if s == "paid":
-                        truth["money"].append((month(then), str(doc), "SECOND", "as the second insurer", None, t * 5 + 10 - had))
-                        had = Decimal(t * 5 + 10)
-                        answered[month(then)] += 1
-                    elif s == "denied":
-                        truth["refused"].append((month(then), str(doc), "SECOND", "CO-97", "Still refused" if t == tries - 1 else "Settled since", 40))
-                        answered[month(then)] += 1
-                    else:
-                        truth["waiting"].append((age(d), str(doc), "SECOND", "as the second insurer", None, 40))
+                        brought.append((month(then), str(doc), "SECOND", "as the second insurer", row["paid_amount"] - (had if names else 0)))
+                        had, number = row["paid_amount"], row["payer_claim_number"]
+                    if s not in ("paid", "denied"):
                         break
+                last, by_hand = mine[-1], False
+                if last["status"] in ("paid", "denied") and r.random() < .4:      # settled by a person, as second_claims.close
+                    by_hand = True
+                    if last["status"] == "paid":
+                        last["superseded_at"] = at(today, 0)
+                        mine.append({**last, "second_id": uuid.uuid4(), "status": "closed", "created_at": at(today, 23), "superseded_at": None, "closed_at": at(today, 23), "posted_at": None, "paid_amount": None, "payer_claim_number": None, "patient_responsibility": Decimal(40)})
+                    else:
+                        last.update(status="closed", closed_at=at(today, 23), patient_responsibility=Decimal(40))
+                end = {"paid": "Paid since", "denied": "Still refused", "closed": "Settled by hand", "review": "Being corrected", "error": "Being corrected"}.get(mine[-1]["status"], "Sent again")
+                truth["money"] += [(m, a, b, c, "settled by hand since" if by_hand else None, x) for m, a, b, c, x in brought]
+                for row in mine:
+                    if row["posted_at"]:
+                        answered[month(row["posted_at"])] += 1
+                        if row["denial_code"]:
+                            truth["refused"].append((month(row["posted_at"]), str(doc), "SECOND", "CO-97", end, 40))
+                if mine[-1]["status"] in STUCK:
+                    truth["unbilled"].append((age(d), str(doc), "SECOND", STUCK[mine[-1]["status"]], "as the second insurer", 40))
+                elif mine[-1]["status"] in ("submitted", "forwarded"):
+                    truth["waiting"].append((age(d), str(doc), "SECOND", "as the second insurer", None, 40))
+                rows["second_claims"] += mine
         for _ in range(r.randrange(3)):
             d, m = day(r.choice([0, 1, 31, 100, 500])), r.choice(["cash", "card", "check"])
             one, x = uuid.uuid4(), Decimal(r.randrange(5, 80))
@@ -141,10 +161,6 @@ def story(r, today, cid, me):
             if s in ("no-show", "left", "checked-in"):
                 came[month(d)] += 1
     return rows, truth, answered, came
-
-
-def answered_any(versions):
-    return any(v["posted_at"] for v in versions)
 
 
 def insert(env, rows):

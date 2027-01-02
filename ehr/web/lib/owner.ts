@@ -30,8 +30,8 @@ export type Part = Sum & { key: string; label: string; ask: Record<string, strin
 export function parts(o: Owner, gs: Group[], cut: Cut): Part[] {
   const by = new Map<string, Group[]>();
   for (const g of gs) { const k = String(g[cut] ?? ""); by.set(k, [...(by.get(k) ?? []), g]); }
-  return [...by].map(([k, xs]) => ({ key: k, ...sum(xs), label: label(o, cut, k, xs[0].kind), ask: !k && cut === "doctor" ? { payer: "Patients" } : { [cut]: k } }))   // no doctor: what patients paid, which names none
-    .sort((a, b) => (cut === "age" ? Number(a.key) - Number(b.key) : b.amount - a.amount || b.n - a.n || a.label.localeCompare(b.label)));
+  return [...by].map(([k, xs]) => ({ key: "=" + k /* never empty: "" is everything */, ...sum(xs), label: label(o, cut, k, xs[0].kind), ask: !k && cut === "doctor" ? { payer: "Patients" } : { [cut]: k } }))   // no doctor: what patients paid, which names none
+    .sort((a, b) => (cut === "age" ? a.key.localeCompare(b.key) : b.amount - a.amount || b.n - a.n || a.label.localeCompare(b.label)));
 }
 function label(o: Owner, cut: Cut, k: string, kind: Kind) {
   if (cut === "age") return AGES[Number(k)];
@@ -41,14 +41,15 @@ function label(o: Owner, cut: Cut, k: string, kind: Kind) {
 }
 /** What stands beside a patient's name in the list. */
 export const rowWords = (kind: Kind, r: { payer?: string | null; why?: string | null; since?: string | null; doctor_name?: string | null }) =>
-  (kind === "money" ? [r.payer === "Patients" ? "Paid by the patient" : r.payer, r.why, r.since] : kind === "refused" ? [whyDenied(r.why), r.payer, r.since] : kind === "owed" ? [] : kind === "missed" ? [r.since, r.why] : [r.why, r.payer])
+  (kind === "money" ? [r.payer === "Patients" ? "Paid by the patient" : r.payer, r.why, r.since] : kind === "refused" ? [whyDenied(r.why), r.payer, r.since] : kind === "owed" ? [] : kind === "missed" ? [r.since, r.why] : [r.why, r.payer, r.since])
     .concat(kind === "owed" || kind === "refused" ? [] : [r.doctor_name]).filter(Boolean).map((x, k) => (k ? x! : x![0].toUpperCase() + x!.slice(1))).join(" · ");
 /** What the day in front of a name is. */
 export const DAY: Record<Kind, string> = { money: "day of the payment", refused: "day of the answer", visits: "day of the visit", missed: "day of the booking", waiting: "day of the visit", owed: "day since when it is owed", unbilled: "day of the visit" };
 
 /** One line of the page: its number, and what an owner asks next about it. */
 export function line(o: Owner, kind: Exclude<Kind, "money">, month: string): { title: string; big: string; sub: string; none: boolean } {
-  const gs = of(o, kind, month), t = sum(gs), count = (f: (g: Group) => boolean) => sum(gs.filter(f)).n, old = count((g) => (g.age ?? 0) >= 2), late = old ? ` · ${old.toLocaleString("en-US")} for longer than 60 days` : "", none = !t.n;
+  const gs = of(o, kind, month), t = sum(gs), count = (f: (g: Group) => boolean) => sum(gs.filter(f)).n, old = count((g) => (g.age ?? 0) >= 2), none = !t.n;
+  const late = old ? ` · ${old.toLocaleString("en-US")} ${kind === "owed" ? "for longer than 60 days" : "from more than 60 days ago"}` : "";      // the age of a claim is that of its visit: nobody says how long the insurer has had it
   const say = (title: string, big: string, sub: string) => ({ title, big, sub, none });
   if (kind === "refused") {
     const all = o.of.answered[month] ?? 0, still = count((g) => g.since === "Still refused" || g.since === "Being corrected");
@@ -56,8 +57,8 @@ export function line(o: Owner, kind: Exclude<Kind, "money">, month: string): { t
   }
   if (kind === "visits") { const first = count((g) => g.why === "First visit here"); return say("Visits", t.n.toLocaleString("en-US"), none ? "Nobody was seen in this month." : first ? `${some(first, "patient")} here for the first time` : "Nobody was here for the first time"); }
   if (kind === "missed") { const all = o.of.booked[month] ?? 0, lost = count((g) => g.why === "Not booked again"); return say("Did not come", t.n.toLocaleString("en-US"), all ? `of ${all.toLocaleString("en-US")} booked${none ? "" : lost ? ` · ${lost.toLocaleString("en-US")} not booked again` : " · all booked or seen again"}` : "Nobody was booked in this month."); }
-  if (kind === "waiting") return say("Waiting for insurers", money(t.amount), none ? "Every claim that was sent has its answer." : some(t.n, "claim") + late);
+  if (kind === "waiting") return say("Waiting for insurers", money(t.amount), none ? "No claim is waiting for its answer." : some(t.n, "claim") + late);
   if (kind === "owed") return say("Owed by patients", money(t.amount), none ? "Nobody owes anything." : some(t.n, "patient") + late);
   const open = count((g) => g.why === "Visit not signed"), claims = t.n - open;
-  return say("Not billed yet", none ? "None" : some(t.n, "visit"), none ? "Every visit is signed and its claim has gone out." : [open && `${open.toLocaleString("en-US")} not signed`, claims && `${some(claims, "claim")} not with the insurer`].filter(Boolean).join(" · ") + late);
+  return say("Billing not finished", t.n.toLocaleString("en-US"), none ? "Every visit is signed, and no claim is stuck." : [open && `${some(open, "visit")} not signed`, claims && `${some(claims, "claim")} not sent, refused or being corrected`].filter(Boolean).join(" · ") + late);
 }

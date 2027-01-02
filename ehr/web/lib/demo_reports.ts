@@ -32,7 +32,7 @@ function madeUp(today: string): Story {
       if (r() >= .06) { put("money", answer, { amount: allowed - left, payer }); if (left && !pays && answer > add(today, -100)) put("owed", answer, { amount: left, doctor: null }); continue; }
       const again = add(answer, 14 + Math.floor(25 * r())), paid = r() < .72, old = again <= today;
       if (paid && old) { put("money", again, { amount: allowed - left, payer }); answered.push(again); }
-      const since = paid ? (old ? "Paid since" : "Sent again") : old ? of(["Given up", "Billed to the patient", "Still refused"]) : "Still refused", now = since === "Still refused" && answer < add(today, -75) ? "Given up" : since;
+      const since = paid ? (old ? "Paid since" : "Sent again") : old ? of(["Given up", "Still refused"]) : "Still refused", now = since === "Still refused" && answer < add(today, -75) ? "Given up" : since;
       put("refused", answer, { amount: charge, payer, why: of(CODES), since: now });
       if (now === "Sent again") put("waiting", day, { amount: charge, payer });
       if (now === "Still refused") put("unbilled", day, { amount: charge, payer, why: "Claim refused" });
@@ -48,16 +48,18 @@ function own(db: Row, today: string, left: (e: Row) => boolean, balance: (pid: s
   const put = (kind: string, day: string, pid: string, x: Partial<Fact>) => { const p = pt(pid); if (p) facts.push({ kind, day, amount: null, doctor: null, payer: null, why: null, since: null, ...x, patient_id: pid, first_name: p.first_name, last_name: p.last_name }); };
   const here = db.encounters.filter((e: Row) => e.status !== "cancelled" && !left(e));
   for (const e of here) {
-    const before = db.encounters.some((o: Row) => o.patient_id === e.patient_id && o.status !== "cancelled" && (o.date_of_service + o.created_at + o.encounter_id) < (e.date_of_service + e.created_at + e.encounter_id));
+    const before = db.encounters.some((o: Row) => o.patient_id === e.patient_id && o.status !== "cancelled" && !left(o) && (o.date_of_service + o.created_at + o.encounter_id) < (e.date_of_service + e.created_at + e.encounter_id));
     put("visits", e.date_of_service, e.patient_id, { doctor: e.provider_id, why: before ? "Seen here before" : "First visit here" });
     if (["queued", "in-progress"].includes(e.status) && e.date_of_service < today) put("unbilled", e.date_of_service, e.patient_id, { doctor: e.provider_id, why: "Visit not signed" });
   }
   for (const e of db.encounters) {
     const all = db.claims.filter((c: Row) => c.encounter_id === e.encounter_id), paid = all.filter((c: Row) => c.clearinghouse_status === "paid" && c.posted_at).sort((a: Row, b: Row) => a.posted_at.localeCompare(b.posted_at)), payer = (c: Row) => c.payer_id ?? pt(e.patient_id)?.insurance_payer_id ?? "No insurer named";
     let stood = 0;
-    for (const c of paid) { const now = c.frequency_code === "8" ? 0 : Number(c.paid_amount); if (c.frequency_code !== "8") answered.push(on(c.posted_at)); if (now !== stood) put("money", on(c.posted_at), e.patient_id, { amount: Math.round((now - stood) * 100) / 100, doctor: e.provider_id, payer: payer(c) }); stood = now; }
-    const live = all.find((c: Row) => !c.superseded_at && !c.closed_at && c.frequency_code !== "8"), s = live?.clearinghouse_status, x = live && { amount: Number(live.total_charges), doctor: e.provider_id, payer: payer(live) };
-    if (!live || (paid.length && paid.at(-1)!.frequency_code !== "8")) continue;
+    for (const c of paid) { const now = c.frequency_code === "8" ? 0 : Number(c.paid_amount); if (c.frequency_code === "1") stood = 0;      // an original claim brings money of its own
+      if (c.frequency_code !== "8") answered.push(on(c.posted_at)); if (now !== stood) put("money", on(c.posted_at), e.patient_id, { amount: Math.round((now - stood) * 100) / 100, doctor: e.provider_id, payer: payer(c) }); stood = now; }
+    const live = all.find((c: Row) => !c.superseded_at && !c.closed_at), s = live?.clearinghouse_status, x = live && { amount: Number(live.total_charges), doctor: e.provider_id, payer: payer(live) };
+    if (!live) continue;
+    if (live.frequency_code === "8" || (paid.length && paid.at(-1)!.frequency_code !== "8")) { if (["review", "rejected", "error"].includes(s)) put("unbilled", e.date_of_service, e.patient_id, { ...x, amount: null, why: "Correction not finished" }); continue; }
     if (["pending", "queued", "submitting", "submitted", "accepted"].includes(s)) put("waiting", e.date_of_service, e.patient_id, x);
     if (["review", "rejected", "error"].includes(s)) put("unbilled", e.date_of_service, e.patient_id, { ...x, why: s === "review" ? "Claim not sent" : s === "rejected" ? "Claim not accepted" : "Not sure the claim arrived" });
   }
