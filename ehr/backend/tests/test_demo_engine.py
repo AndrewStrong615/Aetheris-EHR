@@ -879,7 +879,7 @@ def test_a_patient_checks_in_on_the_tablet(both):
                 "history": {"health": ["pressure", "lung"], "eyes_none": True, "operations": [{"what": "cataract", "eye": "OS"}], "family": [{"what": "glaucoma", "who": ["mother"]}], "social": {"smoking": "never"}, "other": "gout"}}
         out += [tab("PUT", "/answers", {"reason": 5}, key)[0], ok(tab("PUT", "/answers", said, key)), look()[1:], ok(tab("POST", "/done", None, key)), tab("PUT", "/answers", said, key), {k: row()[k] for k in PICK}]
         drugs = lambda: ok(a("provider", "POST", f"/encounters/{eid}/check-meds", {"medications": [{"name": "Acetazolamide 250 mg", "sig": "twice a day", "eye": "NA"}, {"name": "Timolol 0.5%", "sig": "twice a day", "eye": "OU"}]}))      # noqa: E731
-        out += [drugs(), a("frontdesk", "POST", f"/encounters/{eid}/tablet")]
+        out += [drugs(), tab("POST", "/done", None, key)]      # asked again: the first answer got lost
         now = look()[0]["checkin"]
         out.append(a("technician", "POST", f"/tablet-checkins/{now['checkin_id']}/review", {"keep": [], "state": "x"}))
         keep = [x["id"] for x in now["rows"] if x["text"] != "gout"]
@@ -899,7 +899,33 @@ def test_a_patient_checks_in_on_the_tablet(both):
         ok(tab("POST", "/done", None, known["key"]))
         ok(a("technician", "PUT", f"/encounters/{eid}/findings", BASE))
         _, body = draft(a, eid, "Lens OS clear. Assessment: dry eye. Plan: artificial tears. Return in 3 months.", [MILD])
-        return [out, sign(a, eid, body)[-1][0], chart(a, pid)]
+        out += [sign(a, eid, body)[-1][0], chart(a, pid)]
+        # the next visit: what nobody has looked at stands in the boxes, a tablet is put down in the middle, the front desk ends it, the visit is cancelled
+        def come():
+            b = ok(a("frontdesk", "POST", "/appointments?confirm_second=true", {"patient_id": pid, "provider_id": doctor, "starts_at": soon, "reason": "floaters"}))["appointment_id"]
+            return b, ok(a("frontdesk", "POST", f"/appointments/{b}/check-in"))["encounter"]["encounter_id"]
+        def opened(eid):
+            k = ok(tab("POST", "/open", {"dob": "1957-03-14"}, ok(tab("POST", "/start", {"code": ok(a("frontdesk", "POST", f"/encounters/{eid}/tablet"))["code"]}))["token"]))
+            return k.pop("key"), {x: k[x] for x in ("history", "answers", "mine", "contact")}
+        booked, eid = come()
+        key, known = opened(eid)
+        meds = {m["name"]: m["med_id"] for m in ok(a("provider", "GET", f"/patients/{pid}"))["medications"]}
+        out += [known, ok(tab("PUT", "/answers", {**known["answers"], "meds_added": [{"name": "warfarin"}]}, key)), look()[1:], {k: row()[k] for k in PICK}]
+        key, known = opened(eid)
+        out += [known, {k: row()[k] for k in PICK}]
+        assert meds
+        ok(tab("PUT", "/answers", {**known["answers"], "contact": {"phone": "214-555-0133"}}, key))
+        now = look()[0]["checkin"]
+        ok(a("technician", "POST", f"/tablet-checkins/{now['checkin_id']}/review", {"keep": [x["id"] for x in now["rows"]], "state": now["state"]}))
+        out += [look()[1:], tab("PUT", "/answers", {}, key), {k: row()[k] for k in PICK}]
+        ok(a("provider", "POST", f"/encounters/{eid}/cancel", {"reason": "left early"}))
+        out.append(chart(a, pid))
+        booked, eid = come()
+        key, known = opened(eid)
+        ok(tab("PUT", "/answers", {"allergies_added": [{"substance": "NKDA"}, {"substance": "iodine"}]}, key))
+        ok(a("frontdesk", "POST", f"/appointments/{booked}/status", {"status": "left"}))
+        out += [known, tab("PUT", "/answers", {}, key), look()[1:], {k: row()[k] for k in PICK}, chart(a, pid)]
+        return out
     same(both, "tablet", story)
 
 

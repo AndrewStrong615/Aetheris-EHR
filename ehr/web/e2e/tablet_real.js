@@ -3,6 +3,7 @@
 //  T2 a tablet signed in as staff does not go to a patient; wrong codes and birthdays open nothing
 //  T3 the patient answers, a lost connection is said and made up for, three quiet minutes hide everything, and the birthday brings the answers back
 //  T4 finished: nothing of it is left on the tablet, and its key opens nothing else
+//  T6 another code: what was answered stands there, can be finished as it is, and "Stop" saves first
 //  T5 front desk: the new phone number, one press; technician: the lines beside the chart, one unticked; the doctor: one History line and the drug checks
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -81,6 +82,7 @@ async function api(p, { method, body, token } = {}) {
   await t.getByText('You left these out').waitFor(); check(/Smoking/.test(await t.locator('.lefts').innerText()), 'what was left out is named, and may stay so'); await shot(t, 'tablet_12_end');
   // while the patient writes, the technician sees it come and cannot take it over yet
   const w = await open('technician'); await w.goto(`${WEB}/intake?id=${visit}`); const typed = w.getByTestId('from-patient'); await typed.getByText('The patient is answering on the tablet').waitFor(); check(await typed.getByTestId('take-over').count() === 0, 'nothing is taken over while the patient still writes');
+  check(await typed.getByRole('button', { name: 'Do not wait for the tablet' }).count() === 1 && flat(await w.getByTestId('tablet-code').innerText()).replace(/\D/g, '') === code, 'unless somebody says so; and the code is still there, should the tablet ask for it again'); await shot(w, 'tablet_technician_filling');
   const key = await t.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }));
   const sent = []; t.on('request', (r) => { if (/tablet\/done/.test(r.url())) sent.push(r.headers().authorization); });
   await go('Finish'); await t.getByText('Thank you', { exact: true }).waitFor(); await shot(t, 'tablet_13_done');
@@ -104,6 +106,14 @@ async function api(p, { method, body, token } = {}) {
   check(/burn/.test(sql(`SELECT chief_complaint FROM encounters WHERE encounter_id = ${lit(visit)}`)), 'the reason in the patient’s own words');
   await d.reload(); const hx = d.getByTestId('history'); await hx.getByText('glaucoma (mother)').waitFor(); check(await d.getByTestId('from-patient').count() === 0 && /cataract surgery, left eye/i.test(flat(await hx.innerText())), `the doctor: "${flat(await hx.innerText())}"`); await shot(d, 'tablet_doctor');
   await d.goto(`${WEB}/patient?id=${pid}`); await d.getByTestId('history').getByText('glaucoma (mother)').waitFor(); await shot(d, 'tablet_chart');
+  // ---- T6 the next check-in: nobody types anything twice, and what is put down in the middle is kept
+  const again = (await api(`/encounters/${visit}/tablet`, { token: T.frontdesk, method: 'POST' })).code; await box.fill(again); await next.click(); await born('04', '09', '1951'); await t.getByText('Hello, Tilda').waitFor();
+  await go('Skip this'); await t.getByLabel('City').fill('Frisco'); await t.getByRole('button', { name: 'Stop', exact: true }).click(); await box.waitFor(); check(stored().contact?.city === 'Frisco', '"Stop" saves the last word first');
+  await box.fill(again); await next.click(); await born('04', '09', '1951'); await t.getByText('Hello, Tilda').waitFor(); await t.route('**/tablet/answers', (r) => r.abort()); await go('Skip this'); await t.getByLabel('City').fill('Dallas'); await t.getByRole('button', { name: 'Stop', exact: true }).click();
+  await t.getByText('Your last answers may be missing').waitFor(); await t.unroute('**/tablet/answers'); check(stored().contact.city === 'Frisco', 'and when it cannot, it says so');
+  const third = (await api(`/encounters/${visit}/tablet`, { token: T.frontdesk, method: 'POST' })).code; await box.fill(third); await next.click(); await born('04', '09', '1951'); await t.getByText('Hello, Tilda').waitFor();
+  for (let i = 0; i < 9 && !(await t.getByRole('button', { name: 'Finish' }).count()); i++) { await t.clock.runFor(600); await t.locator('footer .primary').click(); }
+  await go('Finish'); await t.getByText('Thank you', { exact: true }).waitFor(); check(stored().contact.city === 'Frisco', 'answers given before and left as they are can be finished without typing');
   for (const p of [w, d]) { await p.setViewportSize({ width: 390, height: 800 }); check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'a phone is not pushed sideways'); }
   await t.setViewportSize({ width: 390, height: 800 }); check(await t.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the patient may use a phone, too');
   check(!errs.length, `no error on any page ${errs.join('; ')}`);

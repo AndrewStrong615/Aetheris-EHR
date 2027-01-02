@@ -9,7 +9,9 @@ Checking somebody in at the front desk makes an 8 digit code. The tablet is NOT 
 WHAT A TABLET IN A PATIENT'S HAND CAN DO: read and answer its own check-in, nothing else. No route here takes a number of a patient, a visit or a check-in: whose it is follows from the key alone.
 Nothing of the patient is sent before code and birthday are both right, not even that the code belongs to somebody; five wrong birthdays end the code. The answers never change the chart by
 themselves. A technician or doctor looks at the lines that differ from it and puts them there with one press (POST /tablet-checkins/{id}/review); until then every drug check reads them as said,
-not checked (`words`), because "allergic to sulfa" must not wait for that press.
+not checked (`words`), because "allergic to sulfa" must not wait for that press. EVERY check-in nobody has looked at counts, not only the newest: a visit can have two codes, a patient two visits or
+two charts. One is settled by the press on another only if its answers really stood in the boxes of that other one (`shown["from"]`).
+A check-in ends when the patient is done or the visit is over: signed, cancelled, or the patient has left (`at_end`). What nobody has looked at by then is a task.
 
 Staff: POST /encounters/{id}/tablet (a new code), GET /patients/{id}/history, POST /patients/{id}/history, POST /tablet-checkins/{id}/review, .../contact; GET and PUT /clinic/tablet."""
 import hashlib
@@ -101,10 +103,14 @@ def tablet_start(body: StartIn, request: Request):
     return {"token": token}
 
 
-def _row(conn, found, lock="FOR UPDATE OF t") -> dict:
-    """The check-in as long as it can still be filled in."""
+def _row(conn, found, who=None) -> dict:
+    """The check-in as long as it can still be filled in. The visit is locked first, as in every route: what arrives while it is being signed is stored before the signature looks at it, or refused.
+    who: the key of a tablet that asks once more whether it is done, because it never heard the answer."""
+    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM tablet_checkins WHERE checkin_id = %s) FOR SHARE", (found["checkin_id"],))
     t = conn.execute("SELECT t.*, e.status AS visit, p.dob, p.first_name, p.sex, c.tablet_checkin, t.code_until > clock_timestamp() AS fresh FROM tablet_checkins t JOIN encounters e USING (encounter_id, clinic_id) "
-                     f"JOIN patients p ON p.patient_id = t.patient_id JOIN clinics c ON c.clinic_id = t.clinic_id WHERE t.checkin_id = %s {lock}", (found["checkin_id"],)).fetchone()
+                     "JOIN patients p ON p.patient_id = t.patient_id JOIN clinics c ON c.clinic_id = t.clinic_id WHERE t.checkin_id = %s FOR UPDATE OF t", (found["checkin_id"],)).fetchone()
+    if t and who and t["done_at"] and t["key_hash"] == who:
+        return t
     if not t or t["done_at"] or t["closed_at"] or t["reviewed_at"] or t["visit"] not in OPEN or not t["tablet_checkin"]:
         raise HTTPException(401, "please start again")
     return t
@@ -121,21 +127,41 @@ def tablet_open(body: OpenIn, who: bytes = Depends(_bearer)):
         if right:
             key = secrets.token_urlsafe(32)
             answer = {"key": key, **_known(conn, t)}
+            shown = answer.pop("shown")
             conn.execute("UPDATE tablet_checkins SET key_hash = %s, key_until = clock_timestamp() + make_interval(mins => %s), opened_at = coalesce(opened_at, now()), wrong = 0, shown = %s WHERE checkin_id = %s",
-                         (_hash(key), KEY_MINUTES, Jsonb({k: [x["id"] for x in answer[k]] for k in ("medications", "allergies")} if not answer["quiet"] else {}), t["checkin_id"]))
+                         (_hash(key), KEY_MINUTES, Jsonb(shown), t["checkin_id"]))
             return answer
         left = TRIES - t["wrong"] - 1
         conn.execute("UPDATE tablet_checkins SET wrong = wrong + 1, closed_at = CASE WHEN %s THEN now() END WHERE checkin_id = %s", (left <= 0, t["checkin_id"]))
     raise HTTPException(403, "That is not the birthday we have. Please try again." if left > 0 else "That is not the birthday we have. Please ask at the front desk.")      # after the transaction, or the wrong one would not be counted
 
 
-def _unread(conn, pid) -> dict | None:
-    """The newest answers nobody has looked at."""
-    return conn.execute("SELECT * FROM tablet_checkins WHERE patient_id = %s AND answers IS NOT NULL AND reviewed_at IS NULL ORDER BY made_at DESC LIMIT 1", (pid,)).fetchone()
+def _unread(conn, pid) -> list[dict]:
+    """The answers nobody has looked at, the newest first. Somebody is at it now (`filling`) only while the tablet's key is good: a tablet that was put down never holds anything up."""
+    return conn.execute("SELECT t.*, t.done_at IS NULL AND t.closed_at IS NULL AND t.key_until > clock_timestamp() AND e.status IN ('queued', 'in-progress') AS filling FROM tablet_checkins t JOIN encounters e USING (encounter_id, clinic_id) "
+                        "WHERE t.patient_id = %s AND t.answers IS NOT NULL AND t.reviewed_at IS NULL ORDER BY t.made_at DESC, t.checkin_id", (pid,)).fetchall()
+
+
+def _from(t) -> list[str]:
+    """The earlier check-ins whose answers stood in the boxes of this one."""
+    return (t["shown"] or {}).get("from") or []
+
+
+def _of_last_time(said, problems) -> dict:
+    """The history as it may stand in the boxes. A disease that is not on the problem list any more (ended, or entered by mistake) is asked anew, and so is a pregnancy, always."""
+    s = ca.Said(**said).model_dump()
+    for part in ("health", "eyes"):
+        still = [k for k in s[part] if k != "pregnant" and ca._has(k, problems)]
+        s[part + "_none"] = s[part + "_none"] and set(s[part]) <= {*still, "pregnant"}
+        s[part] = still
+    if not any(ca._plain(s["other"]) == ca._plain(p["description"]) for p in problems):
+        s["other"] = ""
+    return s
 
 
 def _known(conn, t) -> dict:
-    """What the patient sees of the own record: the contact details, the two lists by name, the answers of last time. Never a note, a diagnosis of a doctor, a reading or why a line stands there."""
+    """What the patient sees of the own record: the contact details, the two lists by name, the answers of last time. Never a note, a diagnosis of a doctor, a reading or why a line stands there.
+    mine: the answers were given at this very check-in; else the page saves them once, or nobody would have given them. shown: what stood in the boxes, for the row."""
     pid = t["patient_id"]
     p = audit.read(conn, "patients", conn.execute(f"SELECT patient_id, {', '.join(ca.CONTACT)}, needs_interpreter, insurance_payer_id FROM patients WHERE patient_id = %s", (pid,)).fetchall(), "patient_id")[0]
     # a chart that may hold two people, or a person who may have two charts: nothing of it is shown, everything is asked
@@ -146,14 +172,21 @@ def _known(conn, t) -> dict:
             "SELECT * FROM medications WHERE patient_id = %s AND status = 'active' AND use_kind IS DISTINCT FROM 'not using' ORDER BY recorded_at, med_id", (pid,)).fetchall(), "med_id")]
         lists["allergies"] = [{"id": str(a["allergy_id"]), "substance": a["substance"]} for a in audit.read(conn, "allergies", conn.execute(
             "SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NULL ORDER BY recorded_at, allergy_id", (pid,)).fetchall(), "allergy_id")]
-    before, last = t["answers"], None
+    contact = {**{k: "" if quiet else p[k] or "" for k in ca.CONTACT}, "needs_interpreter": None if quiet else p["needs_interpreter"]}
+    before, last, shown, mine = t["answers"], None, t["shown"] or {}, t["answers"] is not None
+    if not mine:
+        shown = {"from": [], "contact": contact}
     if not quiet:
         last = _newest(conn, pid)
-        if before is None and (x := _unread(conn, pid)):      # answered last time, and nobody has looked at it yet: nobody types it twice
-            before = {**x["answers"], "reason": "", "contact": {}, "insurance": None}
+        if before is None and (x := next(iter(_unread(conn, pid)), None)):      # answered before, and nobody has looked at it yet: nobody types it twice
+            new = {"contact": x["answers"]["contact"], "insurance": x["answers"]["insurance"]} if x["contact_at"] is None else {"contact": {}, "insurance": None}
+            before = {**x["answers"], **new, "reason": x["answers"]["reason"] if x["encounter_id"] == t["encounter_id"] else "", "history": {**x["answers"]["history"], "health": [k for k in x["answers"]["history"]["health"] if k != "pregnant"]}}
+            shown["from"] = [str(x["checkin_id"]), *_from(x)]
+    problems = conn.execute("SELECT * FROM problems WHERE patient_id = %s AND status = 'active' ORDER BY recorded_at, problem_id", (pid,)).fetchall() if last else []
     age = (db.today(conn) - t["dob"]).days / 365.25
-    return {"first_name": t["first_name"], "quiet": quiet, "ask_pregnant": t["sex"] == "F" and 12 <= age < 56, "contact": {**{k: "" if quiet else p[k] or "" for k in ca.CONTACT}, "needs_interpreter": None if quiet else p["needs_interpreter"]},
-            "insured": None if quiet else bool((p["insurance_payer_id"] or "").strip()), **lists, "history": last["said"] if last else None, "answers": before}
+    return {"first_name": t["first_name"], "quiet": quiet, "ask_pregnant": t["sex"] == "F" and 12 <= age < 56, "contact": contact, "mine": mine,
+            "insured": None if quiet else bool((p["insurance_payer_id"] or "").strip()), **lists, "history": _of_last_time(last["said"], problems) if last else None, "answers": before,
+            "shown": {"from": shown["from"], "contact": shown["contact"], **({} if quiet else {k: [x["id"] for x in lists[k]] for k in lists})}}
 
 
 def _mine(who: bytes, route):
@@ -178,10 +211,11 @@ def tablet_answers(body: ca.Answers, who: bytes = Depends(_bearer)):
 def tablet_done(who: bytes = Depends(_bearer)):
     found, scope = _mine(who, "/tablet/done")
     with auth.db_required("tablet"), scope as conn:
-        t = _row(conn, found)
+        t = _row(conn, found, who)
         if t["answers"] is None:
             raise HTTPException(409, "nothing has been answered yet")
-        conn.execute("UPDATE tablet_checkins SET done_at = now() WHERE checkin_id = %s", (t["checkin_id"],))
+        if not t["done_at"]:
+            conn.execute("UPDATE tablet_checkins SET done_at = now() WHERE checkin_id = %s", (t["checkin_id"],))
         return {"urgent": bool(urgent.strong_words(conn, t["encounter_id"], t["answers"].get("reason")))}
 
 
@@ -226,24 +260,34 @@ def new_code(encounter_id: UUID, user=Depends(auth.require_role(*FRONT)), conn=c
         raise HTTPException(404, "encounter not found")
     if e["status"] not in OPEN:
         raise HTTPException(409, "this visit is closed")
-    if (old := of_visits(conn, [encounter_id]).get(encounter_id)) and old["contact"]:
-        raise HTTPException(409, "First say what happens with the new contact details: with a new code they would be out of sight.")
     make(conn, user, e)
-    if not (t := of_visits(conn, [encounter_id]).get(encounter_id)):
+    if not (t := of_visits(conn, [encounter_id]).get(encounter_id)) or not t["code"]:
         raise HTTPException(409, "Checking in on a tablet is switched off in Settings.")
     return t
 
 
 def of_visits(conn, ids) -> dict:
-    """{encounter_id: {"state", "code", "contact", "insurance", "checkin_id", "seen"}} for the patient list. state: waiting (nobody has typed the code yet), filling in, done, over (the code ran out or was ended)."""
+    """{encounter_id: {"state", "code", "contact", "contact_id", "contact_state", "checkin_id", "seen"}} for the patient list. state: waiting (nobody has typed the code yet), filling in, done, over (the code ran out, was
+    ended, or the clinic does not use the tablet any more). The code stands there as long as it opens something: the patient may have to type it again.
+    contact: what the front desk takes over, of the newest check-in that has ended and was not looked at; an unfinished one counts once it is over for good, or the rest of it would be lost."""
     out = {}
-    for t in conn.execute("SELECT DISTINCT ON (t.encounter_id) t.*, t.code_until > now() AS fresh, p.phone, p.email, p.address_line, p.city, p.state, p.zip, p.emergency_contact, p.language, p.needs_interpreter FROM tablet_checkins t "
-                          "JOIN patients p ON p.patient_id = t.patient_id WHERE t.encounter_id = ANY(%s) ORDER BY t.encounter_id, t.made_at DESC", (list(ids),)).fetchall():
-        state = "done" if t["done_at"] else "over" if t["closed_at"] or t["reviewed_at"] or not t["fresh"] else "filling in" if t["opened_at"] else "waiting"
-        new = _contact(t) if t["done_at"] and not t["contact_at"] else []
-        out[t["encounter_id"]] = {"checkin_id": t["checkin_id"], "state": state, "code": code_of(t["checkin_id"]) if state in ("waiting", "filling in") else None, "done_at": t["done_at"], "seen": bool(t["reviewed_at"]),
-                                  "contact": new, "contact_state": ca.state(new) if new else None}
+    for t in conn.execute("SELECT t.*, e.status IN ('queued', 'in-progress') AS visit_open, t.code_until > now() AS fresh, c.tablet_checkin, p.phone, p.email, p.address_line, p.city, p.state, p.zip, p.emergency_contact, p.language, p.needs_interpreter FROM tablet_checkins t "
+                          "JOIN encounters e USING (encounter_id, clinic_id) JOIN clinics c ON c.clinic_id = t.clinic_id JOIN patients p ON p.patient_id = t.patient_id WHERE t.encounter_id = ANY(%s) ORDER BY t.encounter_id, t.made_at DESC", (list(ids),)).fetchall():
+        over = _over(t)
+        state = "done" if t["done_at"] else "over" if over or not t["tablet_checkin"] else "filling in" if t["opened_at"] else "waiting"
+        v = out.setdefault(t["encounter_id"], {"checkin_id": t["checkin_id"], "state": state, "code": code_of(t["checkin_id"]) if state in ("waiting", "filling in") else None, "done_at": t["done_at"], "seen": bool(t["reviewed_at"]),
+                                               "contact": [], "contact_id": None, "contact_state": None, "carried": set()})
+        if over and t["answers"] and not t["contact_at"] and not v["contact"] and str(t["checkin_id"]) not in v["carried"] and (new := _contact(t)):
+            v.update(contact=new, contact_id=t["checkin_id"], contact_state=ca.state(new))
+        if t["answers"]:
+            v["carried"] |= set(_from(t))
+    for v in out.values():
+        del v["carried"]
     return out
+
+
+def _over(t) -> bool:
+    return bool(t["done_at"] or t["closed_at"] or t["reviewed_at"]) or not t["fresh"] or not t["visit_open"]
 
 
 def shown(conn, ids) -> dict:
@@ -257,7 +301,7 @@ def shown(conn, ids) -> dict:
 
 def _contact(t) -> list[dict]:
     """What the front desk takes over or asks about; t holds the answers and the patient's contact fields."""
-    new = ca.contact_changes(t["answers"], t)
+    new = ca.contact_changes(t["answers"], t, (t["shown"] or {}).get("contact"))
     says = {"changed": "Says the insurance has changed", "none": "Says there is no insurance now"}.get((t["answers"] or {}).get("insurance"))
     return new + ([{"key": "insurance", "label": says, "was": None, "new": None}] if says else [])
 
@@ -270,33 +314,37 @@ class ContactIn(_In):
 @app.post("/tablet-checkins/{checkin_id}/contact")
 def take_contact(checkin_id: UUID, body: ContactIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """The front desk takes the new phone number or address over; what is not ticked stays as it was. Insurance is never changed here: somebody has to see the card."""
-    pid = conn.execute("SELECT patient_id FROM tablet_checkins WHERE checkin_id = %s", (checkin_id,)).fetchone()
-    if not pid:
+    if not (at := conn.execute("SELECT patient_id, encounter_id FROM tablet_checkins WHERE checkin_id = %s", (checkin_id,)).fetchone()):
         raise HTTPException(404, "check-in not found")
-    p = audit.read(conn, "patients", conn.execute("SELECT * FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid["patient_id"],)).fetchall(), "patient_id")[0]
-    t = conn.execute("SELECT * FROM tablet_checkins WHERE checkin_id = %s FOR UPDATE", (checkin_id,)).fetchone()
-    found = _contact({**p, **t})
-    if t["contact_at"] or not t["done_at"] or ca.state(found) != body.state:
+    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = %s FOR SHARE", (at["encounter_id"],))      # the order of every route: visit, patient, check-in
+    p = audit.read(conn, "patients", conn.execute("SELECT * FROM patients WHERE patient_id = (SELECT patient_id FROM encounters WHERE encounter_id = %s) FOR NO KEY UPDATE", (at["encounter_id"],)).fetchall(), "patient_id")      # its chart may have been joined to another a moment ago
+    t = conn.execute("SELECT t.*, e.status IN ('queued', 'in-progress') AS visit_open, t.code_until > now() AS fresh FROM tablet_checkins t JOIN encounters e USING (encounter_id, clinic_id) WHERE t.checkin_id = %s FOR UPDATE OF t", (checkin_id,)).fetchone()
+    if not p or t["patient_id"] != p[0]["patient_id"] or t["contact_at"] or not _over(t) or ca.state(found := _contact({**p[0], **t})) != body.state:
         raise HTTPException(409, "This has changed meanwhile. Look at it again.")
+    pid = p[0]["patient_id"]
     new = {x["key"]: {"yes": True, "no": False}[x["new"]] if x["key"] == "needs_interpreter" else x["new"] for x in found if x["key"] in body.keep and x["key"] != "insurance"}
     if new:
-        conn.execute("UPDATE patients SET " + ", ".join(f"{k} = %({k})s" for k in new) + " WHERE patient_id = %(pid)s", {**new, "pid": p["patient_id"]})      # the keys are ours (ca.CONTACT)
-    conn.execute("UPDATE tablet_checkins SET contact_at = now(), contact_by = %s WHERE patient_id = %s AND contact_at IS NULL AND done_at IS NOT NULL AND made_at <= %s", (user["sub"], p["patient_id"], t["made_at"]))
-    _close(conn, user, p["patient_id"], CONTACT_TASK, "looked at")
+        conn.execute("UPDATE patients SET " + ", ".join(f"{k} = %({k})s" for k in new) + " WHERE patient_id = %(pid)s", {**new, "pid": pid})      # the keys are ours (ca.CONTACT)
+    visits = {x["encounter_id"] for x in conn.execute("UPDATE tablet_checkins SET contact_at = now(), contact_by = %s, closed_at = CASE WHEN done_at IS NULL THEN coalesce(closed_at, now()) ELSE closed_at END "
+                                                      "WHERE patient_id = %s AND contact_at IS NULL AND checkin_id = ANY(%s::uuid[]) RETURNING encounter_id", (user["sub"], pid, [str(checkin_id), *_from(t)])).fetchall()}
+    for e in visits:
+        if not of_visits(conn, [e])[e]["contact"]:
+            _close(conn, user, pid, CONTACT_TASK, "looked at", e)
     return {"changed": sorted(new)}
 
 
 # ---------- technician and doctor ----------
 
 def words(conn, pid) -> dict:
-    """What the patient typed and nobody has looked at yet, for the drug checks: {"words", "taken"}."""
-    t = _unread(conn, pid)
-    if not t:
-        return {"words": [], "taken": []}
-    audit.read(conn, "tablet_checkins", [t], "checkin_id")
-    said = ca.spoken(t["answers"])
-    day = (t["saved_at"] or t["made_at"]).astimezone(conn.info.timezone).date()
-    return {"words": said["words"], "taken": [(day, w) for w in said["taken"]]}
+    """What the patient typed and nobody has looked at yet, for the drug checks: {"words": all but the medicines, "allergies", "problems", "taken": [(day, words)]}."""
+    out = {"words": [], "allergies": [], "problems": [], "taken": []}
+    for t in audit.read(conn, "tablet_checkins", _unread(conn, pid), "checkin_id"):
+        said = ca.spoken(t["answers"])
+        day = (t["saved_at"] or t["made_at"]).astimezone(conn.info.timezone).date()
+        for k, new in (("allergies", said["allergies"]), ("problems", said["problems"]), ("words", [*said["allergies"], *said["problems"], *said["reason"]])):
+            out[k] += [w for w in new if w not in out[k]]
+        out["taken"] += [(day, w) for w in said["taken"] if w not in {x for _, x in out["taken"]}]
+    return out
 
 
 def _newest(conn, pid) -> dict | None:
@@ -311,7 +359,7 @@ def _chart(conn, t) -> dict:
     return {"allergies": conn.execute("SELECT * FROM allergies WHERE patient_id = %s AND removed_at IS NULL ORDER BY recorded_at, allergy_id", (pid,)).fetchall(),
             "medications": conn.execute("SELECT * FROM medications WHERE patient_id = %s AND status = 'active' ORDER BY recorded_at, med_id", (pid,)).fetchall(),
             "problems": conn.execute("SELECT * FROM problems WHERE patient_id = %s AND status = 'active' ORDER BY recorded_at, problem_id", (pid,)).fetchall(),
-            "said": last["said"] if last else None, "open": e["status"] in OPEN, "reason": e["chief_complaint"], "shown": t["shown"]}
+            "said": last["said"] if last else None, "said_at": last["recorded_at"] if last else None, "open": e["status"] in OPEN, "reason": e["chief_complaint"], "shown": t["shown"]}
 
 
 def _as_shown(h) -> dict:
@@ -323,11 +371,11 @@ def history(patient_id: UUID, visit: UUID | None = None, user=Depends(auth.requi
     """The health, family and social history, and what the patient has just answered on the tablet, compared with the chart. `visit`: and how far the tablet of this open visit is."""
     _patient_exists(conn, patient_id)
     rows = audit.read(conn, "patient_histories", conn.execute("SELECT h.*, u.full_name AS by FROM patient_histories h JOIN users u ON u.user_id = h.recorded_by WHERE h.patient_id = %s ORDER BY h.recorded_at DESC, h.history_id LIMIT 20", (patient_id,)).fetchall(), "history_id")
-    waiting, t = None, _unread(conn, patient_id)
-    if t:
+    waiting = None
+    if t := next(iter(_unread(conn, patient_id)), None):      # one after the other, the newest first
         audit.read(conn, "tablet_checkins", [t], "checkin_id")
         found = ca.rows(t["answers"], _chart(conn, t))
-        waiting = {"checkin_id": t["checkin_id"], "encounter_id": t["encounter_id"], "rows": found, "state": ca.state(found), "done_at": t["done_at"], "saved_at": t["saved_at"], "filling": not t["done_at"] and not t["closed_at"]}
+        waiting = {"checkin_id": t["checkin_id"], "encounter_id": t["encounter_id"], "rows": found, "state": ca.state(found), "done_at": t["done_at"], "saved_at": t["saved_at"], "filling": t["filling"]}
     return {"history": _as_shown(rows[0]) if rows else None, "earlier": [_as_shown(r) for r in rows[1:]], "checkin": waiting, "tablet": {k: t[k] for k in ("state", "code")} if visit and (t := shown(conn, [visit]).get(visit)) else None}
 
 
@@ -339,14 +387,13 @@ class ReviewIn(_In):
 @app.post("/tablet-checkins/{checkin_id}/review")
 def review(checkin_id: UUID, body: ReviewIn, background: BackgroundTasks, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
     """One press: the ticked lines go onto the chart, as said by the patient. What was unticked does not, and stays readable in the check-in's own row."""
-    pid = conn.execute("SELECT patient_id, encounter_id FROM tablet_checkins WHERE checkin_id = %s", (checkin_id,)).fetchone()
-    if not pid:
+    if not (at := conn.execute("SELECT encounter_id FROM tablet_checkins WHERE checkin_id = %s", (checkin_id,)).fetchone()):
         raise HTTPException(404, "check-in not found")
-    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = %s FOR UPDATE", (pid["encounter_id"],))      # the order of every route: visit, patient; and not while it is being signed
-    conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid["patient_id"],))
+    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = %s FOR UPDATE", (at["encounter_id"],))      # the order of every route: visit, patient; and not while it is being signed
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM encounters WHERE encounter_id = %s) FOR NO KEY UPDATE", (at["encounter_id"],))
     t = conn.execute("SELECT * FROM tablet_checkins WHERE checkin_id = %s FOR UPDATE", (checkin_id,)).fetchone()
-    newest, pid = _unread(conn, t["patient_id"]), t["patient_id"]
-    chart = _chart(conn, t)
+    pid = t["patient_id"]
+    newest, chart = next(iter(_unread(conn, pid)), None), _chart(conn, t)
     found = ca.rows(t["answers"], chart) if t["answers"] else []
     if t["reviewed_at"] or not newest or newest["checkin_id"] != checkin_id or ca.state(found) != body.state:
         raise HTTPException(409, "The answers or the chart have changed meanwhile. Look at the lines again.")
@@ -360,15 +407,18 @@ def review(checkin_id: UUID, body: ReviewIn, background: BackgroundTasks, user=D
         conn.execute("INSERT INTO medications (clinic_id, patient_id, name, eye, sig, erx_status, source) VALUES (current_clinic(), %(pid)s, %(name)s, %(eye)s, %(sig)s, 'n/a', 'patient')", {**x, "pid": pid})
     for i in do["off"]:               # the line stays on the list with his words, as told_meds_routes.medication_use does; the pharmacy is told nothing
         conn.execute("UPDATE medications SET use_kind = 'not using', use_words = %s, use_on = %s, use_by = %s, use_encounter = %s WHERE med_id = %s AND patient_id = %s AND status = 'active'", (ca.OFF, today, by, visit, i, pid))
+    if do["again"]:
+        conn.execute("UPDATE medications SET use_kind = NULL, use_words = NULL, use_on = NULL, use_by = NULL, use_encounter = NULL WHERE med_id = ANY(%s::uuid[]) AND patient_id = %s AND status = 'active'", (do["again"], pid))
     for x in do["problems"]:
         conn.execute("INSERT INTO problems (clinic_id, patient_id, description, eye, source) VALUES (current_clinic(), %s, %s, 'NA', 'patient')", (pid, x))
     for x in do["reviews"]:
         conn.execute("INSERT INTO chart_reviews (clinic_id, patient_id, list, none, reviewed_by) VALUES (current_clinic(), %s, %s, %s, %s)", (pid, x["list"], x["none"], by))
     if do["said"]:
         conn.execute("INSERT INTO patient_histories (patient_id, encounter_id, checkin_id, said, recorded_by) VALUES (%s, %s, %s, %s, %s)", (pid, t["encounter_id"], checkin_id, Jsonb(do["said"]), by))
-    conn.execute("UPDATE tablet_checkins SET reviewed_at = now(), reviewed_by = %s, kept = CASE WHEN checkin_id = %s THEN %s ELSE '[]'::jsonb END, closed_at = CASE WHEN done_at IS NULL THEN coalesce(closed_at, now()) END "
-                 "WHERE patient_id = %s AND answers IS NOT NULL AND reviewed_at IS NULL AND made_at <= %s", (by, checkin_id, Jsonb(do["kept"]), pid, t["made_at"]))      # earlier ones stood in the boxes of this one (_known)
-    _close(conn, user, pid, TASK, "looked at")
+    conn.execute("UPDATE tablet_checkins SET reviewed_at = now(), reviewed_by = %s, kept = CASE WHEN checkin_id = %s THEN %s ELSE '[]'::jsonb END, closed_at = CASE WHEN done_at IS NULL THEN coalesce(closed_at, now()) ELSE closed_at END "
+                 "WHERE patient_id = %s AND answers IS NOT NULL AND reviewed_at IS NULL AND checkin_id = ANY(%s::uuid[])", (by, checkin_id, Jsonb(do["kept"]), pid, [str(checkin_id), *_from(t)]))
+    if not _unread(conn, pid):
+        _close(conn, user, pid, TASK, "looked at")
     _reminders_met(conn, user, pid)
     told_meds_routes.checked(conn, user, pid)
     background.add_task(summary.look, user["clinic"], by, pid)
@@ -380,9 +430,10 @@ def of_patient(conn, pid) -> list[dict]:
     zone, out = conn.info.timezone, []
     for n, h in enumerate(audit.read(conn, "patient_histories", conn.execute("SELECT * FROM patient_histories WHERE patient_id = %s ORDER BY recorded_at DESC, history_id", (pid,)).fetchall(), "history_id")):
         out += [{"title": "History" if not n else "History, as it was written before", "text": f"{label}: {text}", "day": h["recorded_at"].astimezone(zone).date()} for label, text in ca.lines(h["said"])]
-    typed = words(conn, pid)
-    t = _unread(conn, pid)
-    return out + [{"title": "Typed by the patient at check-in, not checked yet", "text": w.removeprefix("He ").capitalize() if w.startswith("He ") else w, "day": (t["saved_at"] or t["made_at"]).astimezone(zone).date()} for w in [*typed["words"], *(w for _, w in typed["taken"])]]
+    for t in audit.read(conn, "tablet_checkins", _unread(conn, pid), "checkin_id"):
+        said = ca.spoken(t["answers"])
+        out += [{"title": "Typed by the patient at check-in, not checked yet", "text": w.removeprefix("He ").capitalize() if w.startswith("He ") else w, "day": (t["saved_at"] or t["made_at"]).astimezone(zone).date()} for k in ("allergies", "problems", "reason", "taken") for w in said[k]]
+    return out
 
 
 class HistoryIn(_In):
@@ -403,18 +454,20 @@ def write_history(patient_id: UUID, body: HistoryIn, user=Depends(auth.require_r
     return history(patient_id, None, user, conn)
 
 
-# ---------- signing ----------
+# ---------- the visit is over ----------
 
-def _close(conn, user, pid, title, how):
-    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE patient_id = %s AND title = %s AND status = 'open'", (user["sub"], how, pid, title))
+def _close(conn, user, pid, title, how, visit=None):
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE patient_id = %s AND title = %s AND status = 'open' AND coalesce(encounter_id = %s::uuid, true)", (user["sub"], how, pid, title, visit))
 
 
-def at_signing(conn, e) -> None:
-    """Nobody has looked at the answers and the visit is over: one task for the technician, and one for the front desk about a new phone number. Until then the drug checks go on reading them."""
-    pid = e["patient_id"]
-    opened = {x["title"] for x in conn.execute("SELECT title FROM tasks WHERE patient_id = %s AND status = 'open' AND title = ANY(%s)", (pid, [TASK, CONTACT_TASK])).fetchall()}
-    if _unread(conn, pid) and TASK not in opened:
-        _task(conn, pid, e["encounter_id"], "clinical", TASK, None, "technician", detail="The visit was signed before anybody put the patient's own answers onto the chart. They stand on the patient's page under History.")
-    new = (of_visits(conn, [e["encounter_id"]]).get(e["encounter_id"]) or {}).get("contact")
-    if new and CONTACT_TASK not in opened:
-        _task(conn, pid, e["encounter_id"], "insurance", CONTACT_TASK, None, "frontdesk", detail="; ".join(f"{x['label']}: {x['new']}" if x["new"] else x["label"] for x in new) + ". Enter it on the patient's page.")
+def at_end(conn, e) -> None:
+    """The visit is signed, or about to be cancelled, or the patient has left: its tablet is shut, and what nobody has looked at is one task for the technician, and one for the front desk about a
+    new phone number. Until then the drug checks go on reading the answers."""
+    pid, visit = e["patient_id"], e["encounter_id"]
+    conn.execute("UPDATE tablet_checkins SET closed_at = now() WHERE encounter_id = %s AND done_at IS NULL AND closed_at IS NULL", (visit,))
+    opened = conn.execute("SELECT title, encounter_id FROM tasks WHERE patient_id = %s AND status = 'open' AND title = ANY(%s)", (pid, [TASK, CONTACT_TASK])).fetchall()
+    if _unread(conn, pid) and not any(x["title"] == TASK for x in opened):
+        _task(conn, pid, visit, "clinical", TASK, None, "technician", detail="The visit was over before anybody put the patient's own answers onto the chart. They stand on the patient's page under History.")
+    new = (of_visits(conn, [visit]).get(visit) or {}).get("contact")
+    if new and not any(x["title"] == CONTACT_TASK and x["encounter_id"] == visit for x in opened):
+        _task(conn, pid, visit, "insurance", CONTACT_TASK, None, "frontdesk", detail="; ".join(f"{x['label']}: {x['new']}" if x["new"] else x["label"] for x in new) + ". Enter it on the patient's page.")

@@ -17,6 +17,8 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from . import diseases, told_meds
+
 Q = json.loads((pathlib.Path(__file__).parent / "coding_data" / "checkin_questions.json").read_text(encoding="utf-8"))
 HEALTH, EYES = dict(Q["health"]) | {Q["pregnant"][0]: Q["pregnant"][1]}, dict(Q["eyes"])
 NAMES = HEALTH | EYES
@@ -25,14 +27,26 @@ SOCIAL = {k: dict(v[1]) for k, v in Q["social"].items()}
 SIDE = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 MOST = 25
 
-# Does the problem list say it already? By code or by words; "ocular hypertension" is no high blood pressure.
-ON_LIST = {"diabetes": (r"E0[89]|E1[013]", r"diabet"), "pressure": (r"I1[0-6]", r"(?<!ocular )(?<!intraocular )hypertension|high blood pressure|\bhtn\b"), "slow": (r"I44|I45|R00\.1|I49\.5", r"bradycard|slow heart|heart block|sick sinus"),
-           "failure": (r"I50", r"heart failure|\bchf\b"), "heart": (r"I2[0-5]|I4[2-9]", r"coronary|heart (?:disease|attack)|atrial fib|\bcad\b|\bafib\b"), "stroke": (r"I6[0-9]|Z86\.73|G45", r"stroke|\btia\b|\bcva\b"),
-           "lung": (r"J4[3-7]", r"asthma|\bcopd\b|emphysema"), "kidney": (r"N1[7-9]", r"kidney|renal|dialysis"), "liver": (r"K7[0-7]|B18", r"liver|cirrhosis|hepatitis"), "thyroid": (r"E0[0-7]", r"thyroid|graves"),
-           "joints": (r"M0[5-9]|M3[245]|M45", r"rheumatoid|lupus|sjogren|sjögren|ankylosing|sarcoid"), "apnea": (r"G47\.3", r"sleep apn"), "cancer": (r"C\d\d|Z85", r"cancer|carcinoma|melanoma|lymphoma|leukemia"),
-           "pregnant": (r"O\d\d|Z3[34]", r"pregnan"), "glaucoma": (r"H40\.[1-6]|H42", r"glaucoma(?! suspect)"), "macula": (r"H35\.3[0-2]", r"macular degeneration|\bamd\b|\barmd\b"), "retina": (r"H33", r"retinal (?:tear|detachment|break|hole)"),
-           "cataract": (r"H2[56]", r"cataract"), "dry": (r"H04\.12|M35\.01|H16\.22", r"dry eye|keratoconjunctivitis sicca|meibomian"), "iritis": (r"H20|H44\.1", r"iritis|uveitis|iridocyclitis"), "herpes": (r"B00\.5|B02\.3", r"herpe|\bhsv\b|\bhzo\b|shingles"),
-           "lazy": (r"H53\.0|H50", r"amblyop|lazy eye|strabism")}
+# Does the problem list say it already? Then the ticked disease needs no line of its own. Only by its code, or when the line says nothing but this disease: "No asthma", "Mother had asthma", "Kidney
+# stones" and "Prediabetes" hold the word and are something else, and a disease taken for one of them would vanish from the drug checks with the press. To know more, add a whole wording.
+ON_LIST = {"diabetes": (r"E0[89]|E1[013]", "diabetes|dm|t1dm|t2dm|iddm|niddm|diabetic retinopathy|diabetic macular edema"), "pressure": (r"I1[0-6]", "high blood pressure|hypertension|htn|arterial hypertension|systemic hypertension|elevated blood pressure"),
+           "slow": (r"I44|I45|R00\.1|I49\.5", "slow heartbeat or heart block|slow heartbeat|bradycardia|sinus bradycardia|heart block|complete heart block|av block|sick sinus syndrome|sick sinus"),
+           "failure": (r"I50", "heart failure|chf|congestive heart failure"), "heart": (r"I2[0-5]|I4[2-9]", "other heart|heart|coronary artery|coronary heart|cad|atrial fibrillation|afib|a fib|heart attack|myocardial infarction|irregular heartbeat|arrhythmia"),
+           "stroke": (r"I6[0-9]|Z86\.73|G45", "stroke|cva|tia|ischemic stroke"), "lung": (r"J4[3-7]", "asthma or copd|asthma|copd|emphysema|obstructive pulmonary"), "kidney": (r"N1[7-9]", "kidney|ckd|kidney failure|renal failure|renal|renal insufficiency|end renal|esrd"),
+           "liver": (r"K7[0-7]|B18", "liver|cirrhosis|liver cirrhosis|hepatitis|hepatitis b|hepatitis c|fatty liver"), "thyroid": (r"E0[0-7]", "thyroid|hypothyroidism|hyperthyroidism|hypothyroid|hyperthyroid|graves|thyroid eye"),
+           "joints": (r"M0[5-9]|M3[245]|M45", "rheumatoid arthritis lupus or similar|rheumatoid arthritis|ra|lupus|sle|systemic lupus erythematosus|ankylosing spondylitis|sarcoidosis|sjogren syndrome|sjogrens syndrome|sj\u00f6gren syndrome"), "apnea": (r"G47\.3", "sleep apnea|obstructive sleep apnea|osa"),
+           "cancer": (r"C\d\d|Z85", "cancer|breast cancer|prostate cancer|lung cancer|colon cancer|skin cancer|thyroid cancer|melanoma|lymphoma|leukemia"), "pregnant": (r"O\d\d|Z3[34]", "pregnant|pregnancy"),
+           "glaucoma": (r"H40\.[1-6]|H42", "glaucoma|open angle glaucoma|poag|normal tension glaucoma|ntg|angle closure glaucoma|pseudoexfoliation glaucoma|pigmentary glaucoma"), "macula": (r"H35\.3[0-2]", "macular degeneration|age related macular degeneration|amd|armd|dry amd|wet amd|nonexudative amd|exudative amd|dry macular degeneration|wet macular degeneration"),
+           "retina": (r"H33", "retinal tear or detachment|retinal tear|retinal detachment|retinal break|retinal hole"), "cataract": (r"H2[56]", "cataract|cataracts|nuclear sclerosis|nuclear cataract|nuclear sclerotic cataract"),
+           "dry": (r"H04\.12|M35\.01|H16\.22", "dry|dry syndrome|keratoconjunctivitis sicca|meibomian gland dysfunction"), "iritis": (r"H20|H44\.1", "iritis or uveitis|iritis|uveitis|anterior uveitis|iridocyclitis"),
+           "herpes": (r"B00\.5|B02\.3", "herpes infection|herpes keratitis|herpes simplex keratitis|hsv keratitis|herpes zoster ophthalmicus|hzo"), "lazy": (r"H53\.0", "lazy|amblyopia|refractive amblyopia|strabismic amblyopia")}
+SMALL = frozenset("type 1 2 3 4 5 i ii mellitus essential primary chronic mild moderate severe stage advanced early disease of the in eye eyes right left both od os ou bilateral".split())      # said beside a disease, and it is the same one
+_SAID_ON = re.compile(r"\s*\(said [^)]*\)$")
+# "none", "NKDA" in a box for a name: nothing is there, and nobody is allergic to it (main._a_real_entry says the same to the staff)
+_NOTHING = frozenset("no none nil na nka nkda nkfa nkma denies nothing not dont never zero".split())
+_ABOUT_NOTHING = _NOTHING | frozenset("i have do any known current currently reported food drug drugs environmental other and or to med meds medication medications medicine medicines allergy allergies allergic that of am im take taking patient pt else aware know thing things problem problems disease diseases".split())
+# beside a disease in the patient's own words: it may not be there, or not be theirs, so somebody asks. It only ever takes the tick away
+_NOT_SURE = re.compile(r"\b(?:no|not|none|never|don'?t|doesn'?t|didn'?t|without|used to|had|was|were|maybe|perhaps|think|unsure|possibl[ey]|might|may|could|border\w*|pre\w*|mother|mom|father|dad|brother|sister|son|daughter|wife|husband|parents?|aunt|uncle|grand\w+|cousin|family|ago|cured|gone|over|just|only)\b|\?", re.I)
 
 
 def _line(lo: int, hi: int):
@@ -54,7 +68,7 @@ class _In(BaseModel):
 class Med(_In):
     name: _line(1, 120)
     how: _line(0, 200) = ""
-    eye: Literal["OD", "OS", "OU", "NA"] = "NA"
+    eye: Literal["OD", "OS", "OU", "NA"] | None = None        # None: nobody said
 
 
 class Allergy(_In):
@@ -121,9 +135,13 @@ class Answers(_In):
     history: Said = Said()
 
 
-def _has(key: str, problems: list[dict]) -> bool:
+def _has(key: str, problems: list[dict]) -> list[dict]:
+    """The lines of the problem list that say this disease already, and say it to the drug checks as loudly as the patient did."""
     code, words = ON_LIST[key]
-    return any(re.match(code, p.get("code") or "") or re.search(words, p.get("description") or "", re.I) for p in problems)
+    alone = lambda p: " ".join(w for w in _plain(_SAID_ON.sub("", p.get("description") or "")).split() if w not in SMALL)      # noqa: E731
+    risks = lambda p: {g.split(",")[0] for g in diseases.groups(p)}      # noqa: E731
+    mine = risks({"description": NAMES[key]})
+    return [p for p in problems if (re.match(code, (p.get("code") or "").upper()) or alone(p) in words.split("|")) and mine <= risks(p)]
 
 
 def _eye(e) -> str:
@@ -131,60 +149,131 @@ def _eye(e) -> str:
 
 
 def _plain(x: str) -> str:
-    return " ".join(re.sub(r"[^\w%.]+", " ", (x or "").casefold()).split())
+    return " ".join(re.sub(r"[^\w%.]+|\.(?!\d)", " ", (x or "").casefold()).split())
+
+
+def _nothing(x: str) -> bool:
+    w = set(_plain(x.replace("'", "").replace("\u2019", "").replace("/", "").replace(".", "")).split())
+    return not w or bool(w & _NOTHING) and w <= _ABOUT_NOTHING
+
+
+def _denies(x: str) -> bool:
+    """"no blood thinners", "not allergic to sulfa": the words begin with a no. Nobody can put that onto a list."""
+    return _nothing(x) or _plain(x.replace("'", "").replace("\u2019", "")).split()[0] in _NOTHING | {"without"}
+
+
+def eye_missing(m: dict) -> bool:
+    """A drop without its eye."""
+    return m.get("eye") is None and any(r.get("ask_eye") for r in told_meds.compare(told_meds.read(f"He takes {m['name']}."), []))
 
 
 def med_words(m: dict) -> str:
-    return f"{m['name']}{_eye(m.get('eye'))}{': ' + m['how'] if m.get('how') else ''}"
+    return f"{m['name']}{' (eye not said)' if eye_missing(m) else _eye(m.get('eye'))}{': ' + m['how'] if m.get('how') else ''}"
 
 
-def spoken(answers: dict | None, name=lambda med_id: None) -> dict:
-    """{"words": [...], "taken": [...]}: what the drug checks read beside the chart. Everything that was typed is in it, a disease in the box for operations too."""
+def _once(a: Answers) -> tuple[list[Allergy], list[Med]]:
+    """What was typed twice is one line ("sulfa", "Sulfa"); two reactions of it stand in it both, and the same medicine with other directions stays a line of its own."""
+    al, me = {}, {}
+    for x in a.allergies_added:
+        if was := al.get(_plain(x.substance)):
+            x = Allergy(substance=was.substance, reaction="; ".join(dict.fromkeys(y for y in (was.reaction, x.reaction) if y))[:200])
+        al[_plain(x.substance)] = x
+    for m in a.meds_added:
+        me.setdefault((_plain(m.name), m.eye, _plain(m.how)), m)
+    return list(al.values()), list(me.values())
+
+
+def _stop(x: str) -> str:
+    return x if x.endswith((".", "!", "?")) else x + "."
+
+
+def spoken(answers: dict | None) -> dict:
+    """What the drug checks read beside the chart, in sentences: {"allergies", "problems", "reason": [...], "taken": [...]}. Everything that was typed is in it, a disease in the box for operations too."""
     a = Answers(**(answers or {}))
-    s = a.history
-    words = [f"Allergic to {x.substance}{f' ({x.reaction})' if x.reaction else ''}." for x in a.allergies_added]
-    words += [f"Patient is {NAMES[k].lower()}." if k == "pregnant" else f"Patient has {NAMES[k]}." for k in (*s.health, *s.eyes)]
-    words += [x if x.endswith((".", "!", "?")) else x + "." for x in (a.reason, s.other, s.operations_other) if x]
-    return {"words": words, "taken": [f"He takes {m.name}{', ' + m.how if m.how else ''}." for m in a.meds_added]}
+    s, (al, me) = a.history, _once(a)
+    return {"allergies": [_stop(x.substance) if _denies(x.substance) else f"Allergic to {x.substance}{f' ({x.reaction})' if x.reaction else ''}." for x in al if not _nothing(x.substance)],
+            "problems": [f"Patient is {NAMES[k].lower()}." if k == "pregnant" else f"Patient has {NAMES[k]}." for k in (*s.health, *s.eyes)] + [_stop(x) for x in (s.other, s.operations_other) if x and not _nothing(x)],
+            "reason": [_stop(a.reason)] if a.reason else [], "taken": [f"He takes {m.name}{', ' + m.how if m.how else ''}." for m in me if not _denies(m.name)]}
+
+
+def reason_known(typed: str, on_visit: str | None) -> bool:
+    """Is it what the visit says already? "eye pain" is not in "no eye pain"."""
+    return _plain(typed) in {_plain(on_visit), _plain((on_visit or "").split("; booked for: ")[0])}
 
 
 def rows(answers: dict | None, chart: dict) -> list[dict]:
-    """[{id, kind, text, warn}]. kind: "reason" | "allergy" | "med" | "off" | "has" | "history" can be put onto the chart; "ask" cannot: somebody has to ask, and change the chart by hand.
-    chart: allergies, medications, problems (the active ones), said (the newest history or None), reason (of the visit, or None when the visit is closed)."""
+    """[{id, kind, text}]. kind: "reason" | "allergy" | "med" | "again" | "off" | "has" | "history" can be put onto the chart; "ask" cannot: somebody has to ask, and change the chart by hand.
+    The id says what the line is about, so that an unticked line stays the same one while the patient goes on typing.
+    chart: allergies, medications, problems (the active ones), said (the newest history or None) and said_at, reason (of the visit), open (the visit), shown (what stood on the tablet)."""
     a, out = Answers(**(answers or {})), []
-    s, was = a.history, Said(**(chart.get("said") or {}))
-    add = lambda i, kind, text: out.append({"id": i, "kind": kind, "text": text})      # noqa: E731
-    if a.reason and chart.get("open") and _plain(a.reason) not in _plain(chart.get("reason") or ""):
+    s, was, (al, me) = a.history, Said(**(chart.get("said") or {})), _once(a)
+
+    def add(i, kind, text, **what):
+        n = sum(r["id"].split("#")[0] == i for r in out)
+        out.append({"id": f"{i}#{n + 1}" if n else i, "kind": kind, "text": text, **what})
+    if a.reason and chart.get("open") and not reason_known(a.reason, chart.get("reason")):
         add("reason", "reason", f"Comes for: \u201c{a.reason}\u201d")
-    have = {str(x["allergy_id"]): x["substance"] for x in chart["allergies"]}
-    for i, x in enumerate(a.allergies_added):
-        if _plain(x.substance) not in {_plain(y) for y in have.values()}:
-            add(f"allergy:{i}", "allergy", f"Allergic to {x.substance}{f' ({x.reaction})' if x.reaction else ''}")
+    have = {str(x["allergy_id"]): x for x in chart["allergies"]}
+    for x in al:
+        if _nothing(x.substance):
+            if not a.allergies_right:
+                add("nothing:allergies", "ask", f"Wrote \u201c{x.substance}\u201d under allergies")
+        elif _denies(x.substance):
+            add(f"allergy:{_plain(x.substance)}", "ask", f"Wrote under allergies: \u201c{x.substance}\u201d")
+        elif same := [y for y in have.values() if _plain(y["substance"]) == _plain(x.substance)]:
+            if x.reaction and _plain(x.reaction) not in {_plain(y.get("reaction")) for y in same}:
+                add(f"reaction:{_plain(x.substance)}", "ask", f"Allergy to {x.substance}: writes \u201c{x.reaction}\u201d, the list says {same[0].get('reaction') or 'nothing about what happened'}")
+        else:
+            add(f"allergy:{_plain(x.substance)}", "allergy", f"Allergic to {x.substance}{f' ({x.reaction})' if x.reaction else ''}", put={"substance": x.substance, "reaction": x.reaction or None})
     for i in a.allergies_wrong:
         if str(i) in have:
-            add(f"not:{i}", "ask", f"Says this is not right: allergy to {have[str(i)]}")
-    if a.allergies_right and not a.allergies_added and have and not (chart.get("shown") or {}).get("allergies"):      # the list was not on the tablet (two charts that may be one person)
-        add("no-allergies", "ask", f"Says there are no allergies. The list has: {', '.join(have.values())}")
+            add(f"not:{i}", "ask", f"Says this is not right: allergy to {have[str(i)]['substance']}")
+    seen = chart.get("shown") or {}
+    if a.allergies_right and not al and have and not seen.get("allergies"):      # the list was not on the tablet (two charts that may be one person)
+        add("no-allergies", "ask", f"Says there are no allergies. The list has: {', '.join(x['substance'] for x in have.values())}")
     meds = {str(m["med_id"]): m for m in chart["medications"]}
-    if a.meds_right and not a.meds_added and meds and not (chart.get("shown") or {}).get("medications"):
-        add("no-meds", "ask", f"Says he takes no medicines. The list has: {', '.join(m['name'] for m in meds.values())}".replace("he takes", "the patient takes"))
-    for i, m in enumerate(a.meds_added):
-        if not any(_plain(m.name) == _plain(y["name"]) and (m.eye == "NA" or m.eye == y.get("eye")) for y in meds.values()):
-            add(f"med:{i}", "med", f"Takes {med_words(m.model_dump())}")
+    if a.meds_right and not me and meds and not seen.get("medications"):
+        add("no-meds", "ask", f"Says the patient takes no medicines. The list has: {', '.join(m['name'] for m in meds.values())}")
+    for m in me:
+        i = f"{_plain(m.name)}:{m.eye or ''}"
+        if _nothing(m.name):
+            if not a.meds_right:
+                add("nothing:medicines", "ask", f"Wrote \u201c{m.name}\u201d under medicines")
+        elif _denies(m.name):
+            add(f"med:{i}", "ask", f"Wrote under medicines: \u201c{m.name}\u201d")
+        elif same := [y for y in meds.values() if _plain(m.name) == _plain(y["name"]) and (m.eye in (None, "NA") or m.eye == y.get("eye"))]:
+            if stopped := [y for y in same if y.get("use_kind") == "not using"]:
+                if len(stopped) == len(same):
+                    add(f"again:{stopped[0]['med_id']}", "again", f"Takes again: {stopped[0]['name']}{_eye(stopped[0].get('eye'))}{': ' + m.how if m.how else ''}", put=str(stopped[0]["med_id"]))
+            if m.how and _plain(m.how) not in {_plain(y.get("sig")) for y in same}:
+                add(f"how:{i}", "ask", f"{m.name}{_eye(m.eye)}: writes \u201c{m.how}\u201d, the list says {same[0].get('sig') or 'nothing about how'}")
+        else:
+            add(f"med:{i}", "med", f"Takes {med_words(m.model_dump())}", put={"name": m.name, "eye": m.eye or "NA", "sig": ("; ".join(x for x in (m.how, "eye not said") if x) if eye_missing(m.model_dump()) else m.how) or None})
     for i in a.meds_off:
         if str(i) in meds and meds[str(i)].get("use_kind") != "not using":
             m = meds[str(i)]
-            add(f"off:{i}", "off", f"Does not take any more: {m['name']}{_eye(m.get('eye'))}")
+            add(f"off:{i}", "off", f"Does not take any more: {m['name']}{_eye(m.get('eye'))}", put=str(i))
     for k in (*s.health, *s.eyes):
         if not _has(k, chart["problems"]):
-            add(f"has:{k}", "has", NAMES[k])
-    if s.other and not any(_plain(s.other) == _plain(p.get("description")) for p in chart["problems"]):
-        add("other", "has", s.other)
+            add(f"has:{k}", "has", NAMES[k], put=NAMES[k])
+    if s.other and not _nothing(s.other) and not any(_plain(s.other) == _plain(p.get("description")) for p in chart["problems"]):
+        sure = not _NOT_SURE.search(s.other.replace("\u2019", "'"))
+        add(f"other:{_plain(s.other)}", "has" if sure else "ask", s.other if sure else f"Wrote under other diseases: \u201c{s.other}\u201d", **({"put": s.other} if sure else {}))
+    for none, group, had, had_none, had_had in ((s.health_none, HEALTH, s.health, was.health_none, was.health), (s.eyes_none, EYES, s.eyes, was.eyes_none, was.eyes)):
+        for k in group if none else ():
+            # said no to it before, and somebody has looked at that since the disease came onto the list: not again at every visit
+            for p in [] if k in had or k == "pregnant" else _has(k, chart["problems"]):
+                if not (had_none and k not in had_had and chart.get("said_at") and p["recorded_at"] <= chart["said_at"]):
+                    add(f"no:{k}", "ask", f"Says no to {_low(NAMES[k])}. The list has: {p['description']}")
     old, new = dict(lines(was.model_dump())), dict(lines(s.model_dump()))
     for label, text in new.items():
-        if label != "Denied" and old.get(label) != text:
+        if old.get(label) != text:
             add(f"history:{label}", "history", f"{label}: {text}")
     return out
+
+
+def _low(x: str) -> str:
+    return x[0].lower() + x[1:] if x[1:2].islower() else x
 
 
 OFF = "Said at check-in: does not take it any more"
@@ -193,25 +282,23 @@ OFF = "Said at check-in: does not take it any more"
 def press(answers: dict, chart: dict, keep: set[str], today) -> dict:
     """One press: what the ticked lines put onto the chart, as said by the patient (tablet.review stores it, and the public demo). Nothing is ever taken off a list."""
     a, found = Answers(**answers), rows(answers, chart)
-    offered = {r["id"] for r in found if r["kind"] != "ask"}
-    kept = [r for r in found if r["id"] in offered & keep]
-    at = lambda kind: [r["id"].split(":", 1)[-1] for r in kept if r["kind"] == kind]      # noqa: E731
-    booked = chart.get("reason")
-    said = merged(chart["said"], answers, {r["id"] for r in kept}, offered)
-    return {"kept": sorted(r["id"] for r in kept), "reason": (a.reason + (f"; booked for: {booked}" if booked else ""))[:1000] if at("reason") else None,
-            "allergies": [{"substance": x.substance, "reaction": x.reaction or None} for x in (a.allergies_added[int(i)] for i in at("allergy"))],
-            "medications": [{"name": x.name, "eye": x.eye, "sig": x.how or None} for x in (a.meds_added[int(i)] for i in at("med"))], "off": at("off"),
-            "problems": [f"Pregnant (said {today:%b} {today.day}, {today.year})" if r["id"] == "has:pregnant" else r["text"] for r in kept if r["kind"] == "has"],
-            "reviews": _gone_through(a, chart, found, {r["id"] for r in kept}), "said": said if said != Said(**(chart["said"] or {})).model_dump() else None}
+    kept = [r for r in found if r["kind"] != "ask" and r["id"] in keep]
+    at = lambda kind: [r["put"] for r in kept if r["kind"] == kind]      # noqa: E731
+    booked, asked_no = chart.get("reason"), any(r["id"].startswith("no:") for r in found)
+    said = merged(chart["said"], answers, {r["id"] for r in kept}, {r["id"] for r in found if r["kind"] != "ask"})
+    return {"kept": sorted(r["id"] for r in kept), "reason": (a.reason + (f"; booked for: {booked}" if booked else ""))[:1000] if any(r["kind"] == "reason" for r in kept) else None,
+            "allergies": at("allergy"), "medications": at("med"), "off": at("off"), "again": at("again"), "problems": [f"Pregnant (said {today:%b} {today.day}, {today.year})" if x == NAMES["pregnant"] else x for x in at("has")],
+            "reviews": _gone_through(a, chart, found, {r["id"] for r in kept}), "said": said if asked_no or said != Said(**(chart["said"] or {})).model_dump() else None}
 
 
 def _gone_through(a: Answers, chart: dict, found: list[dict], kept: set[str]) -> list[dict]:
-    """"This is right" on the tablet, and somebody of ours has looked at it: the list was gone through with the patient today (main.asked). Only for the very list that stood on the tablet, and
+    """"That is everything" on the tablet, and somebody of ours has looked at it: the list was gone through with the patient today (main.asked). Only for the very list that stood on the tablet, and
     only when nothing about it was unticked or has to be asked. An empty list then means "none"."""
     out, shown = [], chart.get("shown") or {}
-    for name, key, right, kinds, asks in (("allergies", "allergy_id", a.allergies_right or a.allergies_added, ("allergy",), ("not:", "no-allergies")), ("medications", "med_id", a.meds_right or a.meds_added or a.meds_off, ("med", "off"), ("no-meds",))):
+    for name, key, right, kinds, asks in (("allergies", "allergy_id", a.allergies_right, ("allergy",), ("not:", "no-allergies", "nothing:allergies", "allergy:", "reaction:")),
+                                          ("medications", "med_id", a.meds_right, ("med", "off", "again"), ("no-meds", "nothing:medicines", "med:", "how:"))):
         mine = {str(x[key]) for x in chart[name] if x.get("use_kind") != "not using"}
-        if right and name in shown and mine == set(shown[name]) and not any(r["kind"] in kinds and r["id"] not in kept or r["id"].startswith(asks) for r in found):
+        if right and name in shown and mine == set(shown[name]) and not any(r["kind"] in kinds and r["id"] not in kept or r["kind"] == "ask" and r["id"].startswith(asks) for r in found):
             out.append({"list": name, "none": not (chart[name] or any(r["kind"] in kinds and r["kind"] != "off" for r in found))})
     return out
 
@@ -232,7 +319,7 @@ def lines(said: dict | None) -> list[tuple[str, str]]:
     for k in SOCIAL:
         if v := getattr(s.social, k):
             out.append(({"smoking": "Smoking", "alcohol": "Alcohol", "driving": "Driving"}[k], SOCIAL[k][v].lower()))
-    denied = [NAMES[k].lower() if NAMES[k][1:2].islower() else NAMES[k] for none, group, had in ((s.health_none, HEALTH, s.health), (s.eyes_none, EYES, s.eyes)) if none for k in group if k not in had and k != "pregnant"]
+    denied = [_low(NAMES[k]) for none, group, had in ((s.health_none, HEALTH, s.health), (s.eyes_none, EYES, s.eyes)) if none for k in group if k not in had and k != "pregnant"]
     if denied:
         out.append(("Denied", ", ".join(denied)))
     return out
@@ -240,14 +327,14 @@ def lines(said: dict | None) -> list[tuple[str, str]]:
 
 def merged(was: dict | None, answers: dict, kept: set[str], offered: set[str]) -> dict:
     """The newest history with what was ticked in it. A part that was unticked, or not asked this time, stays as it was.
-    offered: the lines that stood there; a disease without a line is on the problem list already."""
+    offered: the lines that stood there. health, eyes: what the patient ticked; what of it is so stands on the problem list."""
     new, out = Answers(**answers).history, Said(**(was or {})).model_dump()
     for part in ("health", "eyes"):
         said, none = getattr(new, part), getattr(new, part + "_none")
         if said or none:
-            out[part] = [k for k in said if f"has:{k}" in kept or f"has:{k}" not in offered]
-            out[part + "_none"] = none and len(out[part]) == len(said)      # one was unticked: then "none of the others" is not sure either
-    if "other" in kept:
+            out[part] = said      # also one that was unticked: it is not on the problem list, and nobody denied it either
+            out[part + "_none"] = none and ("history:Denied" in kept or "history:Denied" not in offered)
+    if any(k.startswith("other:") for k in kept):
         out["other"] = new.other
     for label, parts in PARTS.items():
         if f"history:{label}" in kept:
@@ -259,13 +346,16 @@ def merged(was: dict | None, answers: dict, kept: set[str], offered: set[str]) -
     return out
 
 
-def contact_changes(answers: dict | None, patient: dict) -> list[dict]:
-    """[{key, label, was, new}] of what the patient wrote differently. A box left empty changes nothing."""
-    c = Answers(**(answers or {})).contact
+def contact_changes(answers: dict | None, patient: dict, shown: dict | None = None) -> list[dict]:
+    """[{key, label, was, new}] of what the patient wrote differently. A box left empty changes nothing. shown: what stood in the boxes; what the patient left as it was is not news, even when the
+    front desk has changed it on the chart meanwhile."""
+    c, shown = Answers(**(answers or {})).contact, shown or {}
     bare = lambda k, v: re.sub(r"\D", "", v or "")[-10:] if k == "phone" else _plain(v)      # noqa: E731
-    out = [{"key": k, "label": label, "was": patient.get(k), "new": getattr(c, k)} for k, label in CONTACT.items() if getattr(c, k) and bare(k, getattr(c, k)) != bare(k, patient.get(k))]
-    if c.needs_interpreter is not None and c.needs_interpreter != patient.get("needs_interpreter") and (c.needs_interpreter or patient.get("needs_interpreter") is not None or "language" in {x["key"] for x in out}):
-        out.append({"key": "needs_interpreter", "label": "Needs an interpreter", "was": {True: "yes", False: "no"}.get(patient.get("needs_interpreter")), "new": "yes" if c.needs_interpreter else "no"})
+    new = lambda k: getattr(c, k) and bare(k, getattr(c, k)) not in (bare(k, patient.get(k)), bare(k, shown.get(k)))      # noqa: E731
+    out = [{"key": k, "label": label, "was": patient.get(k), "new": getattr(c, k)} for k, label in CONTACT.items() if new(k)]
+    want, was = c.needs_interpreter, patient.get("needs_interpreter")
+    if want is not None and want != was and want != shown.get("needs_interpreter") and (want or was is not None or "language" in {x["key"] for x in out}):
+        out.append({"key": "needs_interpreter", "label": "Needs an interpreter", "was": {True: "yes", False: "no"}.get(was), "new": "yes" if want else "no"})
     return out
 
 

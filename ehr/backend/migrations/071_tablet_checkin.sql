@@ -20,7 +20,7 @@ CREATE TABLE tablet_checkins (
   key_until    timestamptz,
   wrong        int NOT NULL DEFAULT 0 CHECK (wrong BETWEEN 0 AND 5),
   opened_at    timestamptz,
-  shown        jsonb,                                   -- which lines of the two lists stood on the tablet: "this is right" speaks of these
+  shown        jsonb,                                   -- what stood on the tablet: the lines of the two lists ("that is everything" speaks of these), the contact details, and "from" = the earlier check-ins whose answers were in its boxes
   answers      jsonb,
   saved_at     timestamptz,
   done_at      timestamptz,
@@ -50,8 +50,10 @@ BEGIN
   IF (OLD.done_at IS NOT NULL OR OLD.closed_at IS NOT NULL OR OLD.reviewed_at IS NOT NULL) AND (NEW.answers, NEW.shown, NEW.done_at) IS DISTINCT FROM (OLD.answers, OLD.shown, OLD.done_at) THEN
     RAISE EXCEPTION 'this check-in is finished: what the patient answered cannot change any more' USING ERRCODE = 'check_violation';
   END IF;
-  IF NEW.done_at IS NOT NULL OR NEW.closed_at IS NOT NULL OR NEW.reviewed_at IS NOT NULL THEN      -- nothing can be read or written with it any more
+  IF NEW.closed_at IS NOT NULL OR NEW.reviewed_at IS NOT NULL THEN      -- nothing can be read or written with it any more
     NEW.token_hash := NULL; NEW.key_hash := NULL; NEW.key_until := NULL;
+  ELSIF NEW.done_at IS NOT NULL THEN      -- the key still answers "yes, you are done", for a tablet that did not hear it, and nothing else (tablet._row)
+    NEW.token_hash := NULL; NEW.key_until := least(NEW.key_until, clock_timestamp() + interval '5 minutes');
   END IF;
   IF OLD.reviewed_at IS NOT NULL AND (NEW.reviewed_at, NEW.reviewed_by, NEW.kept) IS DISTINCT FROM (OLD.reviewed_at, OLD.reviewed_by, OLD.kept)
      OR (NEW.checkin_id, NEW.clinic_id, NEW.patient_id, NEW.encounter_id, NEW.code_hash, NEW.made_at) IS DISTINCT FROM (OLD.checkin_id, OLD.clinic_id, OLD.patient_id, OLD.encounter_id, OLD.code_hash, OLD.made_at) THEN

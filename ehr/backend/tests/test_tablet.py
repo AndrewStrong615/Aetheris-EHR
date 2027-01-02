@@ -105,7 +105,7 @@ def active(x, name):
     return [r for r in x[name] if r.get("status", "active") == "active" and not r.get("removed_at")]
 
 
-ALL = {"reason": "left eye itches", "meds_added": [{"name": "Metformin", "how": "500 mg twice a day"}, {"name": "Latanoprost", "how": "at bedtime", "eye": "OU"}], "allergies_added": [{"substance": "sulfa", "reaction": "hives"}],
+ALL = {"reason": "left eye itches", "meds_added": [{"name": "Metformin", "how": "500 mg twice a day"}, {"name": "Latanoprost", "how": "at bedtime", "eye": "OU"}], "allergies_added": [{"substance": "sulfa", "reaction": "hives"}], "allergies_right": True, "meds_right": True,
        "history": {"health": ["diabetes", "lung"], "health_none": True, "eyes": ["glaucoma"], "operations": [{"what": "cataract", "eye": "OD"}], "family": [{"what": "glaucoma", "who": ["mother"]}], "social": {"smoking": "former", "driving": "yes"}}}
 
 
@@ -230,7 +230,8 @@ def test_one_press_puts_the_answers_on_the_chart(env, h):
     answer(env, v, **ALL)
     w = history(env, h, v)
     assert texts(w) == ["Comes for: “left eye itches”", "Allergic to sulfa (hives)", "Takes Metformin: 500 mg twice a day", "Takes Latanoprost, both eyes: at bedtime", "Diabetes", "Asthma or COPD", "Glaucoma",
-                        "Eye operations: cataract surgery, right eye", "Family: glaucoma (mother)", "Smoking: not any more", "Driving: yes"]
+                        "Eye operations: cataract surgery, right eye", "Family: glaucoma (mother)", "Smoking: not any more", "Driving: yes",
+                        "Denied: high blood pressure, slow heartbeat or heart block, heart failure, other heart disease, stroke, kidney disease, liver disease, thyroid disease, rheumatoid arthritis, lupus or similar, sleep apnea, cancer"]
     r = review(env, h, v)
     assert r.status_code == 200, r.text
     c = chart(env, h, v)
@@ -252,9 +253,9 @@ def test_what_is_unticked_does_not_reach_the_chart(env, h):
     c, w = chart(env, h, v), history(env, h, v)
     assert c["allergies"] == [] and "allergies" not in c["asked"] and "Diabetes" not in {p["description"] for p in c["problems"]}
     lines = dict(map(tuple, w["history"]["lines"]))
-    assert "Smoking" not in lines and lines["Driving"] == "yes" and "Denied" not in lines, "one was wrong, so nobody knows about the others either"
+    assert "Smoking" not in lines and lines["Driving"] == "yes" and "diabetes" not in lines["Denied"] and "stroke" in lines["Denied"], "the one that was wrong is neither had nor denied"
     [t] = owner_rows(env, "SELECT answers, kept FROM tablet_checkins WHERE encounter_id = %s", v["encounter_id"])
-    assert t["answers"]["allergies_added"][0]["substance"] == "sulfa" and "allergy:0" not in t["kept"], "what the patient typed stays on file"
+    assert t["answers"]["allergies_added"][0]["substance"] == "sulfa" and "allergy:sulfa" not in t["kept"] and "med:metformin:" in t["kept"], "what the patient typed stays on file"
 
 
 def test_a_stale_press_is_refused(env, h):
@@ -365,7 +366,7 @@ def test_every_disease_that_can_be_ticked_is_read_the_same_before_and_after(env,
     from app import cds, said_risks
     drugs = [{"name": n, "eye": "OU"} for n in ("timolol", "betaxolol", "brimonidine", "acetazolamide", "methazolamide", "atropine", "cyclopentolate", "prednisolone", "latanoprost", "pilocarpine", "phenylephrine", "ibuprofen", "doxycycline")]
     for key, name in ca.NAMES.items():
-        words = ca.spoken({"history": {"health" if key in ca.HEALTH else "eyes": [key]}})["words"]
+        words = ca.spoken({"history": {"health" if key in ca.HEALTH else "eyes": [key]}})["problems"]
         before = {a["message"].split(":")[0].split(" with ")[0] for a in cds.alerts(*said_risks.not_on_chart({"allergies": [], "problems": [], "tablet": words}, ""), drugs) if a["severity"] == "stop"}
         text = "Pregnant (said Jan 2, 2027)" if key == "pregnant" else name
         after = {a["message"].split(":")[0].split(" with ")[0] for a in cds.alerts([], [{"problem_id": "x", "code": None, "description": text, "eye": "NA", "status": "active"}], drugs) if a["severity"] == "stop"}
@@ -407,14 +408,14 @@ def test_new_contact_details_wait_for_the_front_desk(env, h):
     assert t["state"] == "done" and t["code"] is None and [(x["label"], x["was"], x["new"]) for x in t["contact"]] == [("Street address", None, "1 Main St"), ("City", None, "Springfield"), ("Says the insurance has changed", None, None)]
     assert chart(env, h, v)["address_line"] is None
     again = lambda: env["client"].post(f"/encounters/{v['encounter_id']}/tablet", headers=h["frontdesk"])      # noqa: E731
-    assert again().status_code == 409      # a new code would put the new address out of sight
+    assert again().status_code == 201 and row(env, h, v)["tablet"]["contact"] == t["contact"] and t["contact_id"] == t["checkin_id"], "a new code does not put the new address out of sight"
     post = lambda keep, state=t["contact_state"]: env["client"].post(f"/tablet-checkins/{t['checkin_id']}/contact", headers=h["frontdesk"], json={"keep": keep, "state": state})      # noqa: E731
     assert post(["address_line"], "x").status_code == 409
     assert post(["address_line", "insurance"]).json() == {"changed": ["address_line"]}
     c = chart(env, h, v)
     assert c["address_line"] == "1 Main St" and c["city"] is None and c["insurance_payer_id"] == "DEMO1" and row(env, h, v)["tablet"]["contact"] == []
     assert post(["city"]).status_code == 409
-    assert again().status_code in (200, 201)
+    assert row(env, h, v)["tablet"]["contact"] == []
     w = env["client"].get(f"/patients/{v['patient_id']}/history?visit={v['encounter_id']}", headers=h["technician"]).json()      # the technician follows the new one, and the answers nobody looked at still stand there
     assert w["tablet"]["state"] == "waiting" and w["tablet"]["code"] and w["checkin"]["encounter_id"] == v["encounter_id"]
 
@@ -455,6 +456,262 @@ def test_history_follows_its_patient_when_charts_are_joined_and_separated(env, h
     assert mine["history"]["lines"] == [["Eye operations", "none"]] and mine["checkin"] is None and not mine["earlier"]
     assert theirs["history"]["lines"] == [["Family", "none of the eye diseases asked about"]] and texts(theirs) == ["Allergic to sulfa"]
     assert owner_rows(env, "SELECT 1 FROM tasks WHERE patient_id = %s AND status = 'open' AND detail LIKE '%%History written on%%Eye operations: none%%'", a)
+
+
+# ---------- what the safety review found ----------
+
+def put(env, k, **said):
+    return env["client"].put("/tablet/answers", headers=bearer(k["key"]), json=said)
+
+
+def add(env, h, pid, what, **x):
+    r = env["client"].post(f"/patients/{pid}/{what}", headers=h["provider"], json=x)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def stops(env, h, v, *names):
+    return " ".join(a["message"] for a in check(env, h, v, *names) if a["severity"] == "stop").lower()
+
+
+def titles(env, v, title):
+    return owner_rows(env, "SELECT role, encounter_id FROM tasks WHERE patient_id = %s AND title = %s AND status = 'open'", v["patient_id"], title)
+
+
+def test_every_check_in_nobody_has_looked_at_counts(env, h):
+    """Two codes of one visit, the second one begun without what stood in the first: an allergy of the older one is still in the drug checks, and a press on the newer one does not settle it."""
+    v = come(env, h)
+    answer(env, v, allergies_added=[{"substance": "sulfa"}])
+    new = env["client"].post(f"/encounters/{v['encounter_id']}/tablet", headers=h["frontdesk"]).json()
+    k = opened(env, {**v, **new})
+    owner_rows_do(env, "UPDATE tablet_checkins SET shown = '{\"from\": [], \"contact\": {}}' WHERE checkin_id = %s", new["checkin_id"])      # as after joining two charts: they never stood in its boxes
+    assert put(env, k, allergies_added=[{"substance": "latex"}]).status_code == 200
+    assert "sulfa" in stops(env, h, v, "dorzolamide")
+    assert texts(history(env, h, v)) == ["Allergic to latex"] and review(env, h, v).status_code == 200
+    assert texts(history(env, h, v)) == ["Allergic to sulfa"] and "sulfa" in stops(env, h, v, "dorzolamide")
+    assert review(env, h, v).status_code == 200 and history(env, h, v)["checkin"] is None
+    assert {a["substance"] for a in chart(env, h, v)["allergies"]} == {"latex", "sulfa"}
+
+
+def test_what_stood_in_the_boxes_is_settled_with_the_newer_answers(env, h):
+    v = come(env, h)
+    answer(env, v, reason="sudden loss of vision", allergies_added=[{"substance": "sulfa"}])
+    new = env["client"].post(f"/encounters/{v['encounter_id']}/tablet", headers=h["frontdesk"]).json()
+    k = opened(env, {**v, **new})
+    assert not k["mine"] and k["answers"]["reason"] == "sudden loss of vision", "the same visit: the reason stays"
+    first = lambda: next(x for x in env["client"].get("/encounters", headers=h["provider"]).json() if x["encounter_id"] == v["encounter_id"])["urgent"]      # noqa: E731
+    assert put(env, k, **{**k["answers"], "reason": "itching", "allergies_added": []}).status_code == 200
+    assert first()["first"], "what was typed first is still waiting for somebody to look at it"
+    assert env["client"].post("/tablet/done", headers=bearer(k["key"])).status_code == 200
+    assert review(env, h, v).status_code == 200 and history(env, h, v)["checkin"] is None and chart(env, h, v)["allergies"] == []
+
+
+def test_a_tablet_that_was_put_down_holds_nothing_up(env, h):
+    v = come(env, h)
+    k = answer(env, v, done=False, allergies_added=[{"substance": "latex"}])
+    assert history(env, h, v)["checkin"]["filling"] and row(env, h, v)["tablet"]["code"] == v["code"], "the code is still needed when the page was closed"
+    owner_rows_do(env, "UPDATE tablet_checkins SET key_until = now() - interval '1 second' WHERE encounter_id = %s", v["encounter_id"])
+    assert not history(env, h, v)["checkin"]["filling"] and review(env, h, v).status_code == 200
+    assert put(env, k, reason="x").status_code == 401 and [a["substance"] for a in chart(env, h, v)["allergies"]] == ["latex"]
+    v2 = come(env, h)
+    answer(env, v2, done=False, allergies_added=[{"substance": "latex"}])
+    assert review(env, h, v2).status_code == 200, "nobody has to wait for the patient"
+
+
+def test_taking_a_medicine_again(env, h):
+    pid = patient(env, h)
+    m = add(env, h, pid, "medications", name="timolol", eye="OU", sig="twice a day")
+    v = come(env, h, pid)
+    answer(env, v, meds_off=[m["med_id"]])
+    assert review(env, h, v).status_code == 200
+    v2 = come(env, h, pid)
+    answer(env, v2, meds_added=[{"name": "Timolol", "eye": "OU"}])
+    assert texts(history(env, h, v2)) == ["Takes again: timolol, both eyes"]
+    assert review(env, h, v2).status_code == 200
+    [x] = active(chart(env, h, v2), "medications")
+    assert x["use_kind"] is None and x["use_words"] is None and x["med_id"] == m["med_id"]
+
+
+@pytest.mark.parametrize("line, key", [("No asthma", "lung"), ("Mother had asthma", "lung"), ("Asthma ruled out", "lung"), ("Kidney stones", "kidney"), ("Shingles on the back", "herpes"), ("Genital herpes", "herpes"), ("Prediabetes", "diabetes"), ("Pulmonary hypertension", "pressure"),
+                                       ("No stroke", "stroke"), ("Glaucoma suspect", "glaucoma"), ("Narrow angles", "glaucoma"), ("History of heart murmur", "slow"), ("Retinal vein occlusion", "retina"), ("Breast cancer screening", "cancer"), ("Family history of glaucoma", "glaucoma")])
+def test_a_ticked_disease_is_never_swallowed_by_another_line(line, key):
+    part = "health" if key in ca.HEALTH else "eyes"
+    found = ca.rows({"history": {part: [key]}}, {"allergies": [], "medications": [], "problems": [{"description": line, "code": None}], "said": None, "open": True, "reason": None, "shown": {}})
+    assert [r["id"] for r in found] == [f"has:{key}"]
+
+
+def test_every_line_that_stands_for_a_disease_warns_as_loudly():
+    """Every wording and code that takes the ticked disease's own line away: no stop of the drug check goes with it."""
+    from app import cds, said_risks
+    drugs = [{"name": n, "eye": "OU"} for n in ("timolol", "betaxolol", "brimonidine", "acetazolamide", "methazolamide", "atropine", "cyclopentolate", "prednisolone", "latanoprost", "pilocarpine", "phenylephrine", "ibuprofen", "doxycycline")]
+    about = lambda al: {(a["message"].split(" ")[0], a["severity"]) for a in al if a["severity"] == "stop"}      # noqa: E731
+    known = 0
+    for key, (code, words) in ca.ON_LIST.items():
+        said = about(cds.alerts(*said_risks.not_on_chart({"allergies": [], "problems": [], "tablet": ca.spoken({"history": {"health" if key in ca.HEALTH else "eyes": [key]}})["problems"]}, ""), drugs))
+        for line in [{"code": None, "description": w} for w in words.split("|")] + [{"code": c, "description": "x"} for c in ("J45.909", "J44.9", "N18.30", "N18.6", "N17.9", "I44.2", "I44.7", "I45.10", "R00.1", "I50.9", "I48.91", "H20.9", "B00.52", "B02.33", "H40.1131", "H40.20X0", "Z33.1", "O09.90")]:
+            line = {"problem_id": "x", "eye": "NA", "status": "active", **line}
+            if ca._has(key, [line]):
+                known += 1
+                if key == "kidney" and line["code"] == "N18.30":      # the physician knows the stage, the patient only ticked "kidney disease"
+                    continue
+                assert said <= about(cds.alerts([], [line], drugs)), (key, line)
+    assert known > 90
+
+
+def test_none_typed_into_a_box_is_no_entry(env, h):
+    v = come(env, h)
+    answer(env, v, allergies_added=[{"substance": "NKDA"}], meds_added=[{"name": "none"}], history={"other": "I do not have asthma, just a cough"})
+    assert [(r["kind"], r["text"]) for r in history(env, h, v)["checkin"]["rows"]] == [("ask", "Wrote “NKDA” under allergies"), ("ask", "Wrote “none” under medicines"), ("ask", "Wrote under other diseases: “I do not have asthma, just a cough”")]
+    assert "asthma" not in stops(env, h, v, "timolol")
+    assert review(env, h, v).status_code == 200
+    c = chart(env, h, v)
+    assert not c["allergies"] and not c["medications"] and not c["problems"] and "allergies" not in c["asked"]
+    v = come(env, h)
+    answer(env, v, allergies_added=[{"substance": "none"}], allergies_right=True, meds_added=[{"name": "nothing"}], meds_right=True)
+    assert texts(history(env, h, v)) == [] and review(env, h, v).status_code == 200 and chart(env, h, v)["asked"]["allergies"]["known_none"], "the button says so, too"
+
+
+def test_contact_details_are_what_the_patient_changed(env, h):
+    """The front desk corrects the phone while the tablet still shows the old one: the old one is not offered as new. What was changed on a tablet nobody finished is not lost."""
+    v = come(env, h)
+    k = opened(env, v)
+    env["client"].patch(f"/patients/{v['patient_id']}", headers=h["frontdesk"], json={"phone": "555-0222"})
+    owner_rows_do(env, "UPDATE patients SET phone = '555-0222' WHERE patient_id = %s", v["patient_id"])
+    assert put(env, k, contact={**k["contact"], "city": "Springfield"}).status_code == 200
+    assert row(env, h, v)["tablet"]["contact"] == [], "not while the patient is at it"
+    env["client"].post(f"/encounters/{v['encounter_id']}/tablet", headers=h["frontdesk"])
+    t = row(env, h, v)["tablet"]
+    assert [(x["key"], x["new"]) for x in t["contact"]] == [("city", "Springfield")] and t["contact_id"] != t["checkin_id"]
+    assert env["client"].post(f"/encounters/{v['encounter_id']}/cancel", headers=h["provider"], json={"reason": "left early"}).status_code == 200
+    assert [x["role"] for x in titles(env, v, tablet.CONTACT_TASK)] == ["frontdesk"] and [x["role"] for x in titles(env, v, tablet.TASK)] == ["technician"]
+    v2 = come(env, h, v["patient_id"])
+    answer(env, v2, contact={"phone": "555-0333"})
+    t2 = row(env, h, v2)["tablet"]
+    assert env["client"].post(f"/tablet-checkins/{t2['contact_id']}/contact", headers=h["frontdesk"], json={"keep": ["phone"], "state": t2["contact_state"]}).json() == {"changed": ["phone"]}
+    assert titles(env, v, tablet.CONTACT_TASK) == [], "the earlier details stood in the boxes of this one"
+
+
+def test_a_contact_task_ends_only_with_its_own_answers(env, h):
+    v = come(env, h)
+    answer(env, v, contact={"city": "Springfield"})
+    assert env["client"].post(f"/encounters/{v['encounter_id']}/cancel", headers=h["provider"], json={"reason": "left early"}).status_code == 200
+    v2 = come(env, h, v["patient_id"])
+    answer(env, v2, contact={"phone": "555-0333"})
+    owner_rows_do(env, "ALTER TABLE tablet_checkins DISABLE TRIGGER tablet_checkin_rules; UPDATE tablet_checkins SET shown = jsonb_set(shown, '{from}', '[]'); ALTER TABLE tablet_checkins ENABLE TRIGGER tablet_checkin_rules")
+    t2 = row(env, h, v2)["tablet"]
+    assert env["client"].post(f"/tablet-checkins/{t2['contact_id']}/contact", headers=h["frontdesk"], json={"keep": ["phone"], "state": t2["contact_state"]}).status_code == 200
+    assert len(titles(env, v, tablet.CONTACT_TASK)) == 1
+
+
+def test_what_is_denied_is_seen_before_it_is_written_down(env, h):
+    pid = patient(env, h)
+    add(env, h, pid, "problems", description="Primary open-angle glaucoma", code="H40.1131", eye="OU")
+    v = come(env, h, pid)
+    answer(env, v, history={"eyes_none": True})
+    w = history(env, h, v)["checkin"]["rows"]
+    assert [(r["kind"], r["text"][:60]) for r in w] == [("ask", "Says no to glaucoma. The list has: Primary open-angle glauco"), ("history", "Denied: glaucoma, macular degeneration, retinal tear or deta")]
+    assert review(env, h, v, leave=(w[1]["text"],)).status_code == 200
+    assert "Denied" not in dict(map(tuple, (history(env, h, v)["history"] or {"lines": []})["lines"]))
+    v2 = come(env, h, pid)
+    answer(env, v2, history={"eyes_none": True})
+    assert review(env, h, v2).status_code == 200 and "Denied" in dict(map(tuple, history(env, h, v2)["history"]["lines"]))
+    v3 = come(env, h, pid)
+    answer(env, v3, history={"eyes_none": True})
+    assert texts(history(env, h, v3)) == [], "said and looked at before: not again at every visit"
+
+
+def test_who_has_left_leaves_no_open_tablet(env, h):
+    v = come(env, h)
+    k = answer(env, v, done=False, allergies_added=[{"substance": "sulfa"}])
+    assert env["client"].post(f"/appointments/{v['appointment_id']}/status", headers=h["frontdesk"], json={"status": "left"}).status_code == 200
+    assert put(env, k, reason="x").status_code == 401 and start(env, v["code"]).status_code == 404
+    assert [x["role"] for x in titles(env, v, tablet.TASK)] == ["technician"] and texts(history(env, h, v)) == ["Allergic to sulfa"]
+
+
+def test_a_disease_that_was_a_mistake_does_not_come_back(env, h):
+    v = come(env, h)
+    answer(env, v, history={"health": ["lung", "diabetes"], "health_none": True})
+    review(env, h, v)
+    p = next(x for x in active(chart(env, h, v), "problems") if "Asthma" in x["description"])
+    assert env["client"].post(f"/problems/{p['problem_id']}/end", headers=h["provider"], json={"outcome": "mistake", "reason": "not asthma, tested"}).status_code == 200
+    k = opened(env, come(env, h, v["patient_id"]))
+    assert k["history"]["health"] == ["diabetes"] and not k["history"]["health_none"], "asked anew"
+
+
+def test_a_pregnancy_is_asked_every_time(env, h):
+    v = come(env, h)
+    answer(env, v, history={"health": ["pregnant"], "health_none": True})
+    review(env, h, v)
+    assert opened(env, come(env, h, v["patient_id"]))["history"]["health"] == []
+
+
+def test_another_reaction_or_other_directions_are_asked_about(env, h):
+    pid = patient(env, h)
+    add(env, h, pid, "allergies", substance="sulfa", reaction="rash")
+    add(env, h, pid, "medications", name="Metformin", eye="NA", sig="once a day")
+    v = come(env, h, pid)
+    answer(env, v, allergies_added=[{"substance": "Sulfa", "reaction": "could not breathe"}], meds_added=[{"name": "metformin", "how": "twice a day"}], allergies_right=True, meds_right=True)
+    assert [(r["kind"], r["text"]) for r in history(env, h, v)["checkin"]["rows"]] == [("ask", "Allergy to Sulfa: writes “could not breathe”, the list says rash"), ("ask", "metformin: writes “twice a day”, the list says once a day")]
+    assert review(env, h, v).status_code == 200 and chart(env, h, v)["asked"] == {}
+
+
+def test_what_arrives_during_the_signature_is_not_lost(env, h):
+    import threading
+    import time
+    for n in range(8):
+        eid, pid, _, body = new_visit(env["client"], h)
+        BORN[pid] = str(owner_rows(env, "SELECT dob FROM patients WHERE patient_id = %s", pid)[0]["dob"])
+        v = {"patient_id": pid, "encounter_id": eid, **env["client"].post(f"/encounters/{eid}/tablet", headers=h["technician"]).json()}
+        k, got = opened(env, v), {}
+        t = threading.Thread(target=lambda: got.update(sign=sign(env["client"], h, eid, body).status_code))
+        t.start()
+        time.sleep(0.01 * n)
+        stored = put(env, k, allergies_added=[{"substance": "latex"}]).status_code == 200
+        t.join()
+        assert got["sign"] == 200 and len(titles(env, v, tablet.TASK)) == stored, n
+
+
+def test_the_same_key_hears_again_that_it_is_done(env, h):
+    v = come(env, h)
+    k = answer(env, v, reason="sudden loss of vision")
+    again = env["client"].post("/tablet/done", headers=bearer(k["key"]))
+    assert again.status_code == 200 and again.json() == {"urgent": True} and put(env, k, reason="x").status_code == 401
+    assert review(env, h, v).status_code == 200 and env["client"].post("/tablet/done", headers=bearer(k["key"])).status_code == 401
+
+
+def test_switched_off_shows_no_code(env, h):
+    v = come(env, h)
+    env["client"].put("/clinic/tablet", headers=h["admin"], json={"on": False})
+    assert row(env, h, v)["tablet"]["code"] is None and start(env, v["code"]).status_code == 404
+
+
+def test_small_things_of_the_review():
+    base = {"allergies": [], "medications": [], "problems": [], "said": None, "open": True, "reason": "no eye pain; booked for: check", "shown": {}}
+    t = lambda a, **c: [r["text"] for r in ca.rows(a, {**base, **c})]      # noqa: E731
+    assert t({"reason": "eye pain"}) == ["Comes for: “eye pain”"] and t({"reason": "No eye pain."}) == []
+    assert t({"allergies_added": [{"substance": "sulfa", "reaction": "rash"}, {"substance": "Sulfa", "reaction": "hives"}]}) == ["Allergic to sulfa (rash; hives)"]
+    assert t({"meds_added": [{"name": "Latanoprost", "how": "at bedtime"}, {"name": "Metformin"}]}) == ["Takes Latanoprost (eye not said): at bedtime", "Takes Metformin"]
+    ids = lambda a: [r["id"] for r in ca.rows(a, base)]      # noqa: E731
+    assert ids({"allergies_added": [{"substance": "latex"}, {"substance": "sulfa"}]})[1:] == ids({"allergies_added": [{"substance": "sulfa"}]}), "an unticked line stays the same one"
+    assert len(set(ids({"meds_added": [{"name": "timolol", "how": x, "eye": "OD"} for x in ("daily", "twice a day")]}))) == 2
+
+
+def test_the_code_is_stored_nowhere(env, h):
+    v = come(env, h)
+    path = f"/encounters/{v['encounter_id']}/tablet"
+    assert env["client"].post(path, headers={**h["frontdesk"], "X-Aetheris-Save": "a" * 32}).status_code == 400, "saves.py would keep the answer"
+    r = env["client"].post(path, headers=h["frontdesk"])
+    assert r.status_code == 201 and not owner_rows(env, "SELECT 1 FROM saves WHERE answer::text LIKE %s", f"%{r.json()['code']}%")
+
+
+def test_the_copy_of_the_record_names_what_waits(env, h):
+    from app import record_copy, db
+    v = come(env, h)
+    answer(env, v, allergies_added=[{"substance": "sulfa"}], history={"other": "gout"})
+    clinic = owner_rows(env, "SELECT clinic_id FROM patients WHERE patient_id = %s", v["patient_id"])[0]["clinic_id"]
+    with db.scoped(str(clinic), "") as conn:
+        x = record_copy._loose(conn, v["patient_id"])
+    assert x["allergies"] == ["Allergic to sulfa."] and x["problems"] == ["gout."]
 
 
 # ---------- the questions, and random answers ----------

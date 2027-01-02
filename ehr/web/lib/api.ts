@@ -197,7 +197,7 @@ const hex = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(
 // be true (a check-in that was taken back meanwhile): then the server is asked whether the first one arrived, and nothing is called saved that was not.
 // Saves of the same thing (`about`) go strictly one after the other, each until its answer or until it is given up: an older one can never land on a newer one.
 // Not for the paths below (one-time codes, recorded conversations, files, transactions of their own: the server's list is the same) nor for `own` saves.
-const NO_NUMBER = /^\/(auth|users|ambient|saves|machine|tablet|imaging\/(instances|storage))\/|^\/users$|\/(instances|report|record-copies|assistant\/chat)$/;
+const NO_NUMBER = /^\/(auth|users|ambient|saves|machine|tablet|imaging\/(instances|storage))\/|^\/users$|^\/encounters\/[^/]+\/tablet$|\/(instances|report|record-copies|assistant\/chat)$/;
 const SAVE_AGAIN_MS = [800, 2500, 5000], SAVE_START_MS = 20000;   // the waits before the next try; no new one after about 20 s (but always a second)
 const STILL_MS = 120000, STILL_WAIT_MS = 2500;                    // the server says that it is still at work on it (a note made by the AI): waited for
 const SAME_MS = 60000;                                            // for so long an answer nobody heard is taken for how things stand

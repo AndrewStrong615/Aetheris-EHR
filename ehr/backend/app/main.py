@@ -1664,7 +1664,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                    lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
     med_list.refill(conn, user, e, conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()["full_name"], refills, same_again.words_for_refills(masked, body.findings),
                     despite, lambda line: _send_rx(user, line), lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
-    tablet.at_signing(conn, e)                                                # what the patient typed and nobody has looked at: one task for all of it
+    tablet.at_end(conn, e)                                                # what the patient typed and nobody has looked at: one task for all of it
     told_meds_routes.at_signing(conn, e, active, told_mod.said(masked, pressed), _plan_words(body.findings), [m.name for m in body.medications],
                                 gone_at_signing(stopped, med_plan), asked_at_signing(unanswered), body.meds_left, {str(m["med_id"]) for m, eye in stopped if eye})
     # prescribed or refilled now: what he said about the old line is over
@@ -1810,6 +1810,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
     if set(has) - set(body.seen):
         raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (e["patient_id"],))      # a doctor may be answering this patient's call at this moment
+    tablet.at_end(conn, e)
     conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
                  "WHERE encounter_id = %s", (user["sub"], body.reason, encounter_id))
     next_time.visit_cancelled(conn, encounter_id)
@@ -2457,6 +2458,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
                                  "checked-in one 'left without being seen'")
     if body.status == "left":
         next_time.visit_cancelled(conn, a["encounter_id"])
+        tablet.at_end(conn, a)
     calls.booking_over(conn, user, a, {"no-show": "The patient did not come to the appointment of ", "cancelled": "Cancelled: the appointment of ", "left": "The patient left without being seen: the appointment of "}[body.status] + calls._day(conn, a["starts_at"]) + ".")
     r = a["recall_id"] and conn.execute("SELECT status FROM recalls WHERE recall_id = %s FOR UPDATE",
                                         (a["recall_id"],)).fetchone()

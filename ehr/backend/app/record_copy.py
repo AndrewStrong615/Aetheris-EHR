@@ -54,7 +54,7 @@ def _loose(conn, pid) -> dict:
     as "keep taking it". An allergy is said for as long as its task is open: "nausea" on the chart does not answer "hives". A stop is over when no line of that medicine is left, nor one typed when
     the staff took it off: a correction ("PF" to "Pred Forte") is a new line, and the old one is stopped."""
     typed = tablet.words(conn, pid)      # at check-in, and nobody has looked at it yet
-    out = {"allergies": [w for w in typed["words"] if w.startswith("Allergic to ")], "problems": [w for w in typed["words"] if w.startswith("Patient ")], "stops": [],
+    out = {"allergies": typed["allergies"], "problems": typed["problems"], "stops": [],
            "taken": [words for _, words in told_meds_routes.unchecked(conn, pid) + typed["taken"]]}
     kinds = {said_risks.ALLERGY_TASK: "allergies", said_risks.DISEASE_TASK: "problems", OPEN_STOP: "stops"}
     asked = audit.read(conn, "tasks", conn.execute("SELECT task_id, title, created_at FROM tasks WHERE patient_id = %s AND status = 'open' AND title LIKE ANY(%s) ORDER BY created_at",

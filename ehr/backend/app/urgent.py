@@ -18,6 +18,7 @@ import re
 
 from . import audit
 from .call_words import AFTER_TREATMENT, strongest, worrying
+from .checkin_answers import reason_known
 from .scribe_review import sides
 
 IOP_ABOVE = 35
@@ -143,7 +144,7 @@ COME_TODAY = 3            # days in which a doctor's "come today" (or a talk on 
 # The words this patient came with, as long as the physician has not begun (no note yet; from then on they stand in it). A call belongs to the visit when its own booking is this visit, or when it came in the
 # two weeks before (the check-in, or the booking they came for) and nobody has seen them in between: a visit that same day with another doctor (a field test) does not count as seen.
 # Found through the patient, for whom there is an index.
-_WORDS = ("SELECT e.encounter_id, e.chief_complaint, (SELECT k.answers ->> 'reason' FROM tablet_checkins k WHERE k.encounter_id = e.encounter_id AND k.answers IS NOT NULL AND k.reviewed_at IS NULL ORDER BY k.made_at DESC LIMIT 1) AS typed, EXISTS (SELECT 1 FROM treatments t WHERE t.patient_id = e.patient_id AND t.removed_at IS NULL AND t.done_on BETWEEN e.date_of_service - %(lately)s AND e.date_of_service) AS treated, "
+_WORDS = ("SELECT e.encounter_id, e.chief_complaint, ARRAY(SELECT k.answers ->> 'reason' FROM tablet_checkins k WHERE k.encounter_id = e.encounter_id AND k.answers ->> 'reason' <> '' AND k.reviewed_at IS NULL ORDER BY k.made_at DESC) AS typed, EXISTS (SELECT 1 FROM treatments t WHERE t.patient_id = e.patient_id AND t.removed_at IS NULL AND t.done_on BETWEEN e.date_of_service - %(lately)s AND e.date_of_service) AS treated, "
           "c.call_id, c.said, c.urgent, c.appointment_id, w.answer, d.full_name AS doctor, d.answered_at::date >= e.created_at::date - %(fresh)s AS fresh, w.answered_at::date >= e.created_at::date - %(fresh)s AS talked, "
           "to_char(nullif(d.answered_at::date, e.created_at::date), ' on FMMon FMDD') AS day, to_char(nullif(c.taken_at::date, e.created_at::date), ' on FMMon FMDD') AS said_day, "
           "EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id = e.patient_id AND a.encounter_id = e.encounter_id AND a.appointment_id = c.appointment_id) AS own "
@@ -177,11 +178,12 @@ def _words(conn, ids) -> dict:
         if r["encounter_id"] not in out:
             out[r["encounter_id"]] = ([{"field": "said", "value": ", ".join(own), "text": ", ".join(own)}] if own else [],
                                       [reason] if not own and worrying(reason, booked=True, treated=r["treated"]) else [])
-            typed, at_tablet = r["typed"] or "", _strong(r["typed"], r["treated"])      # by the patient, on the tablet (tablet.py): from the moment it is saved, not when somebody has looked at it
-            if at_tablet and not set(at_tablet) <= set(own):
-                out[r["encounter_id"]][0].append({"field": "tablet", "value": ", ".join(at_tablet), "text": f'typed at check-in: "{typed}"'})
-            elif typed and not at_tablet and worrying(typed, booked=True, treated=r["treated"]) and typed.lower() not in reason.lower():
-                out[r["encounter_id"]][1].append(f'typed at check-in: "{typed}"')
+            for typed in dict.fromkeys(r["typed"]):      # by the patient, on the tablet (tablet.py): from the moment it is saved, not when somebody has looked at it
+                at_tablet = _strong(typed, r["treated"])
+                if at_tablet and not set(at_tablet) <= set(own):
+                    out[r["encounter_id"]][0].append({"field": "tablet", "value": ", ".join(at_tablet), "text": f'typed at check-in: "{typed}"'})
+                elif not at_tablet and worrying(typed, booked=True, treated=r["treated"]) and not reason_known(typed, reason):
+                    out[r["encounter_id"]][1].append(f'typed at check-in: "{typed}"')
         first, worry = out[r["encounter_id"]]
         if not r["call_id"] or r["answer"] == "mistake":
             continue

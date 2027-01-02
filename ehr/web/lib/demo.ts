@@ -205,7 +205,7 @@ function seedTablets(db: Db, newDay: boolean) {
     add("p10", 290, { operations: [{ what: "cataract", eye: "OS" }], family: [{ what: "glaucoma", who: ["father"] }, { what: "blind", who: ["father"] }], social: { smoking: "former", alcohol: "no", driving: "day" } }, [["Eye operations", "cataract surgery, left eye"], ["Family", "glaucoma (father); blindness (father)"], ["Smoking", "not any more"], ["Alcohol", "no"], ["Driving", "only in daylight"]]);
   }
   const t = newDay && db.tablets?.find((x) => x.patient_id === "p3" && !x.answers);
-  if (t) Object.assign(t, { opened_at: now(), saved_at: now(), done_at: now(), shown: { medications: [], allergies: [] }, contact: [], answers: { contact: { phone: "", email: "", address_line: "", city: "", state: "", zip: "", emergency_contact: "", language: "", needs_interpreter: null }, insurance: "same", reason: "Many small black dots in the right eye since Tuesday",
+  if (t) Object.assign(t, { opened_at: now(), saved_at: now(), done_at: now(), shown: { from: [], contact: {}, medications: [], allergies: [] }, contact: [], answers: { contact: { phone: "", email: "", address_line: "", city: "", state: "", zip: "", emergency_contact: "", language: "", needs_interpreter: null }, insurance: "same", reason: "Many small black dots in the right eye since Tuesday",
     meds_added: [{ name: "Metformin 500 mg", how: "twice a day", eye: "NA" }, { name: "Lisinopril 10 mg", how: "once a day", eye: "NA" }], meds_off: [], meds_right: true, allergies_added: [{ substance: "Sulfa", reaction: "rash" }], allergies_wrong: [], allergies_right: true,
     history: { ...SAID, health: ["diabetes", "pressure"], eyes_none: true, operations: [{ what: "lasik", eye: "OU" }], family: [{ what: "retina", who: ["sibling"] }], social: { smoking: "never", alcohol: "some", driving: "yes" } } } });
 }
@@ -267,7 +267,7 @@ function nextShown(db: Db, e: Row): Row[] {      // next_time.shown
 // ---- the patient's own check-in on the clinic's tablet (backend/app/tablet.py) ----
 /** The chart's times as the server's database gives them. */
 const timed = (x: Row): Row => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k.endsWith("_at") && typeof v === "string" ? localIso(v) : v]));
-const tabletsOf = (db: Db, pid: string) => (db.tablets ?? []).filter((t) => t.patient_id === pid).map((t) => { const e = db.encounters.find((x) => x.encounter_id === t.encounter_id)!; return timed({ ...t, visit_status: e.status, visit_reason: e.chief_complaint ?? null }); });
+const tabletsOf = (db: Db, pid: string) => (db.tablets ?? []).filter((t) => t.patient_id === pid).map((t) => { const e = db.encounters.find((x) => x.encounter_id === t.encounter_id)!; return timed({ ...t, visit_status: e.status, visit_reason: e.chief_complaint ?? null, filling: !t.done_at && !t.closed_at && Date.parse(t.key_until ?? 0) > Date.now() && openVisit(e), waits: contactOf(db, t.encounter_id, true)?.contact ?? [] }); });
 const historiesOf = (db: Db, pid: string) => (db.histories ?? []).filter((h) => h.patient_id === pid).reverse().map(timed);
 const openVisit = (e?: Row) => !!e && ["queued", "in-progress"].includes(e.status);
 /** A code for this visit; an older one is over, what was answered with it stays until somebody has looked at it. */
@@ -277,12 +277,22 @@ function tabletCode(db: Db, e: Row) {
   (db.tablets ??= []).push({ checkin_id: uid(), patient_id: e.patient_id, encounter_id: e.encounter_id, code: String(1e7 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9e7)), key: null, wrong: 0, answers: null, shown: null, contact: [], contact_state: null,
     made_at: now(), opened_at: null, saved_at: null, done_at: null, closed_at: null, reviewed_at: null, contact_at: null });
 }
+const tabletOver = (db: Db, t: Row) => !!(t.done_at || t.closed_at || t.reviewed_at) || !openVisit(db.encounters.find((x) => x.encounter_id === t.encounter_id));
+/** The new contact details of a visit that wait for the front desk, of its newest check-in that is over (tablet.of_visits). ended: as if the visit were over now. */
+function contactOf(db: Db, eid: string | null, ended = false): Row | null {
+  const carried = new Set<string>();
+  for (const t of (db.tablets ?? []).filter((x) => x.encounter_id === eid).reverse()) {
+    if (t.answers && !t.contact_at && t.contact.length && !carried.has(t.checkin_id) && (ended || tabletOver(db, t))) return t;
+    if (t.answers) for (const i of t.shown?.from ?? []) carried.add(i);
+  }
+  return null;
+}
 /** What the patient list says about it (tablet.shown). */
 function tabletAt(db: Db, eid: string | null): Row | null {
   const e = db.encounters.find((x) => x.encounter_id === eid), t = (db.tablets ?? []).filter((x) => x.encounter_id === eid).at(-1);
   if (!t) return e && openVisit(e) && !db.tablet_off ? { state: "none", code: null, contact: [] } : null;
-  const state = t.done_at ? "done" : t.closed_at || t.reviewed_at || !openVisit(e) ? "over" : t.opened_at ? "filling in" : "waiting", contact = t.done_at && !t.contact_at ? t.contact : [];
-  return { checkin_id: t.checkin_id, state, code: ["waiting", "filling in"].includes(state) ? t.code : null, done_at: t.done_at, seen: !!t.reviewed_at, contact, contact_state: contact.length ? t.contact_state : null };
+  const state = t.done_at ? "done" : tabletOver(db, t) || db.tablet_off ? "over" : t.opened_at ? "filling in" : "waiting", c = contactOf(db, eid);
+  return { checkin_id: t.checkin_id, state, code: ["waiting", "filling in"].includes(state) ? t.code : null, done_at: t.done_at, seen: !!t.reviewed_at, contact: c?.contact ?? [], contact_id: c?.checkin_id ?? null, contact_state: c?.contact_state ?? null };
 }
 
 // ---- what backend/app is told about one visit (demo_engine/bridge.py: Db) ----
@@ -488,32 +498,32 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   };
   if (tablet) {
     const say = (why: string, status: number) => fail(why, status), old = () => say("please start again", 401), able = (t?: Row) => !!t && !t.done_at && !t.closed_at && !t.reviewed_at && !db.tablet_off && openVisit(db.encounters.find((e) => e.encounter_id === t.encounter_id));
-    if (p[1] === "start") { const t = (db.tablets ?? []).find((x) => x.code === String(body.code).replace(/\D/g, "")); if (!able(t)) say("That code is not in use. Please ask at the front desk.", 404); return { token: "code " + t!.checkin_id, hint: pat(t!.patient_id).dob }; }
-    const open = p[1] === "open", find = () => (db.tablets ?? []).find((x) => (open ? `code ${x.checkin_id}` === auth : !!x.key && x.key === auth)), t = find()!;
+    if (p[1] === "start") { const t = (db.tablets ?? []).find((x) => x.code === String(body.code).replace(/\D/g, "")); if (!able(t)) say("That code is not in use. Please ask at the front desk.", 404); t!.key = null; save(db); return { token: "code " + t!.checkin_id, hint: pat(t!.patient_id).dob }; }
+    const open = p[1] === "open", find = () => (db.tablets ?? []).find((x) => (open ? `code ${x.checkin_id}` === auth : !!x.key && x.key === auth && Date.parse(x.key_until) > Date.now())), t = find()!;
+    if (p[1] === "done" && t?.done_at && !t.reviewed_at) return { urgent: t.urgent };      // asked again, because the first answer got lost
     if (!able(t)) old();
-    const more = { whole: { phone: null, email: null, address_line: null, city: null, state: null, zip: null, emergency_contact: null, language: null, needs_interpreter: null, insurance_payer_id: null, ...pat(t.patient_id) } }, sent = (x: Row) => ({ t: timed(x) });
+    const more = { whole: { phone: null, email: null, address_line: null, city: null, state: null, zip: null, emergency_contact: null, language: null, needs_interpreter: null, insurance_payer_id: null, ...pat(t.patient_id) }, tablet: timed(t) }, until = (m: number) => new Date(Date.now() + m * 6e4).toISOString(), sent = (x: Row) => ({ t: timed(x) });
     const stored = (x: Row) => { const at = find() ?? old(); if (!able(at)) old(); Object.assign(at!, x); save(db); };      // the note maker took its time: looked up anew
     if (open) {
       if (pat(t.patient_id).dob !== body.dob) { t.wrong++; if (t.wrong >= 5) t.closed_at = now(); save(db); say(`That is not the birthday we have. Please ${t.wrong < 5 ? "try again" : "ask at the front desk"}.`, 403); }
-      const key = "key " + uid(), known = await ask("tablet-known", sent(t), t.encounter_id, more);
-      stored({ key, wrong: 0, opened_at: t.opened_at ?? now(), shown: Object.fromEntries(["medications", "allergies"].map((k) => [k, known[k].map((x: Row) => x.id)])) });
+      const key = "key " + uid(), { shown, ...known } = await ask("tablet-known", sent(t), t.encounter_id, more);
+      stored({ key, key_until: until(15), wrong: 0, opened_at: t.opened_at ?? now(), shown });
       return { key, ...known };
     }
-    if (p[1] === "answers") { const r = await ask("tablet-answers", body, t.encounter_id, more); stored({ answers: r.answers, saved_at: now() }); return { urgent: r.urgent }; }
+    if (p[1] === "answers") { const r = await ask("tablet-answers", body, t.encounter_id, more); stored({ answers: r.answers, contact: r.contact, contact_state: r.contact_state, saved_at: now(), key_until: until(15) }); return { urgent: r.urgent }; }
     if (!t.answers) say("nothing has been answered yet", 409);
     const r = await ask("tablet-done", sent(t), t.encounter_id, more);
-    stored({ done_at: now(), contact: r.contact, contact_state: r.contact_state }); return { urgent: r.urgent };
+    stored({ done_at: now(), contact: r.contact, contact_state: r.contact_state, urgent: r.urgent, key_until: until(5) }); return { urgent: r.urgent };
   }
   if (path === "/clinic/tablet") { need(role, "frontdesk", "technician", "admin"); if (method === "PUT") { need(role, "admin"); db.tablet_off = !body.on; } return done({ on: !db.tablet_off }); }
   if (p[0] === "encounters" && p[2] === "tablet") {
     need(role, "frontdesk", "technician", "admin"); const e = enc(p[1]);
     if (!openVisit(e)) fail("this visit is closed", 409);
-    if (tabletAt(db, p[1])?.contact.length) fail("First say what happens with the new contact details: with a new code they would be out of sight.", 409);
     if (db.tablet_off) fail("Checking in on a tablet is switched off in Settings.", 409);
     tabletCode(db, e); return done(tabletAt(db, p[1]));
   }
   const chartNow = (pid: string) => ({ ...lists(pid, true), tasks: tasksOf(db, pid), tablets: tabletsOf(db, pid), histories: historiesOf(db, pid) });
-  const closed = (pid: string, title: string) => db.tasks.filter((x) => x.patient_id === pid && x.title === title && x.status === "open").forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: "looked at" }));
+  const closed = (pid: string, title: string, visit?: string) => db.tasks.filter((x) => x.patient_id === pid && x.title === title && x.status === "open" && (!visit || x.encounter_id === visit)).forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: "looked at" }));
   const historyOf = async (pid: string, visit?: string | null): Promise<Row> => {      // only answers that wait need the server's code: every other page of the chart is there at once
     const rows = historiesOf(db, pid).map((h) => ({ history_id: h.history_id, said: h.said, lines: h.lines, by: h.by, recorded_at: h.recorded_at, from_patient: !!h.checkin_id })), waits = (db.tablets ?? []).some((x) => x.patient_id === pid && x.answers && !x.reviewed_at);
     const at = visit ? tabletAt(db, visit) : null;
@@ -527,14 +537,24 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (JSON.stringify(last()?.said) !== JSON.stringify(r.said)) (db.histories ??= []).push({ history_id: uid(), patient_id: p[1], checkin_id: null, ...r, by: USERS.find((u) => u.role === role)!.full_name, recorded_at: now() });
     save(db); return historyOf(p[1]);
   }
+  /** The patient has left, or the visit is cancelled: tablet.at_end. Every row has to be looked up anew behind it (ask). */
+  const tabletEnd = async (e: Row) => {
+    if (!(db.tablets ?? []).some((t) => t.patient_id === e.patient_id)) return;
+    const tasks = await ask("tablet-end", {}, e.encounter_id);
+    for (const [kind, title, eye, to, detail] of tasks) task(db, e.patient_id, e.encounter_id, kind, title, eye, to, null, detail);
+    for (const t of db.tablets!) if (t.encounter_id === e.encounter_id && !t.done_at) t.closed_at ??= now();
+  };
   if (p[0] === "tablet-checkins") {
     const t = (db.tablets ?? []).find((x) => x.checkin_id === p[1]) ?? fail("check-in not found", 404), pid = t.patient_id, by = USERS.find((u) => u.role === role)!.full_name;
     if (p[2] === "contact") {
       need(role, "frontdesk", "technician", "admin");
-      if (!t.done_at || t.contact_at || t.contact_state !== body.state) fail("This has changed meanwhile. Look at it again.", 409);
+      if (!tabletOver(db, t) || t.contact_at || t.contact_state !== body.state) fail("This has changed meanwhile. Look at it again.", 409);
       const take = t.contact.filter((c: Row) => c.key !== "insurance" && body.keep.includes(c.key));
       for (const c of take) pat(pid)[c.key] = c.key === "needs_interpreter" ? c.new === "yes" : c.new;
-      t.contact_at = now(); closed(pid, "The patient wrote new contact details on the tablet"); return done({ changed: take.map((c: Row) => c.key).sort() });
+      const settled = db.tablets!.filter((y) => y.patient_id === pid && !y.contact_at && [t.checkin_id, ...(t.shown?.from ?? [])].includes(y.checkin_id));
+      for (const y of settled) { y.contact_at = now(); if (!y.done_at) y.closed_at ??= now(); }
+      for (const y of settled) if (!contactOf(db, y.encounter_id)) closed(pid, "The patient wrote new contact details on the tablet", y.encounter_id);
+      return done({ changed: take.map((c: Row) => c.key).sort() });
     }
     need(role, "provider", "technician", "admin");
     const x = await ask("tablet-press", { checkin_id: p[1], ...body }, undefined, chartNow(pid)), at = (db.tablets ?? []).find((y) => y.checkin_id === p[1])!, e = db.encounters.find((y) => y.encounter_id === at.encounter_id)!, recorded_at = now();
@@ -543,11 +563,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     for (const a of x.allergies) db.allergies.push({ allergy_id: uid(), patient_id: pid, ...a, severity: null, source: "patient", recorded_at });
     for (const m of x.medications) db.medications.push({ med_id: uid(), patient_id: pid, ...m, status: "active", erx_status: "n/a", source: "patient", recorded_at });
     for (const m of db.medications.filter((y) => x.off.includes(y.med_id))) Object.assign(m, { use_kind: "not using", use_words: "Said at check-in: does not take it any more", use_on: today(), use_by: me.sub, use_encounter: openVisit(e) ? e.encounter_id : null });
+    for (const m of db.medications.filter((y) => x.again.includes(y.med_id))) Object.assign(m, noUse());
     for (const d of x.problems) db.problems.push({ problem_id: uid(), patient_id: pid, code: null, description: d, eye: "NA", status: "active", source: "patient", recorded_at });
     for (const l of x.reviews) (db.asked ??= []).push({ patient_id: pid, ...l, by, asked_on: today(), reviewed_at: now() });
     if (x.said) (db.histories ??= []).push({ history_id: uid(), patient_id: pid, checkin_id: p[1], said: x.said, lines: x.lines, by, recorded_at });
-    for (const y of db.tablets!) if (y.patient_id === pid && y.answers && !y.reviewed_at && y.made_at <= at.made_at) { y.reviewed_at = now(); if (!y.done_at) y.closed_at ??= now(); }
-    closed(pid, "Look at what the patient answered at check-in");
+    for (const y of db.tablets!) if (y.patient_id === pid && y.answers && !y.reviewed_at && x.settled.includes(y.checkin_id)) { y.reviewed_at = now(); if (!y.done_at) y.closed_at ??= now(); }
+    if (!db.tablets!.some((y) => y.patient_id === pid && y.answers && !y.reviewed_at)) closed(pid, "Look at what the patient answered at check-in");
     save(db); met(await ask("met", {}, undefined, chartNow(pid)));
     save(db); return historyOf(pid, e.encounter_id);
   }
@@ -786,9 +807,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (!a || !r) fail("this cannot be taken back any more: book the patient again and check them in", 409);
       r!.status = "scheduled"; return done(Object.assign(a!, { status: "checked-in" }));
     }
-    const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === (body.status === "left" ? "checked-in" : "scheduled")) ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409);
+    const booked = () => db.appointments.find((x) => x.appointment_id === p[1] && x.status === (body.status === "left" ? "checked-in" : "scheduled")) ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409); let a = booked();
     if (body.status === "left" && db.notes.some((n) => n.encounter_id === a.encounter_id)) fail("the doctor has started this visit's note: it has to be finished and signed", 409);
-    if (body.status === "left" && a.encounter_id) nobodySeen(db, a.encounter_id);
+    if (body.status === "left" && a.encounter_id) { await tabletEnd(enc(a.encounter_id)); a = booked(); nobodySeen(db, a.encounter_id); }
     // As the API: a missed or cancelled appointment goes on the follow-up list.
     const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
     if (r) { r.status = "due"; lateOver(r); }
@@ -869,10 +890,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[2] === "cancel") {
     openEnc(p[1]);
-    const e = db.encounters.find((x) => x.encounter_id === p[1])!, seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
+    const seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
     if (reason.length < 3) fail("a reason is needed", 422);
     const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
     if (has.some((h) => !seen.includes(h))) { const message = `This visit already has ${has.join(", ")}.`; fail(message, 409, { code: "has_content", message, has }); }
+    await tabletEnd(openEnc(p[1]));
+    const e = db.encounters.find((x) => x.encounter_id === p[1])!;
     keep(p[1], ""); delete db.kept?.[p[1]];
     nobodySeen(db, p[1]);
     Object.assign(e, { status: "cancelled", cancelled_at: now(), cancel_reason: reason, cancelled_by_name: "Dr. Demo Provider" });

@@ -17,7 +17,7 @@ from fastapi.routing import APIRoute
 HEADER = "x-aetheris-save"
 # These saves carry no number (the page has the same list; tests/test_saves.py compares them): answers with one-time codes or keys, and recorded
 # conversations, must not be kept a second time; files are too big; and the routes under /imaging/ have transactions of their own.
-NO_NUMBER = r"^/(auth|users|ambient|saves|machine|tablet|imaging/(instances|storage))/|^/users$|/(instances|report|record-copies|assistant/chat)$"
+NO_NUMBER = r"^/(auth|users|ambient|saves|machine|tablet|imaging/(instances|storage))/|^/users$|^/encounters/[^/]+/tablet$|/(instances|report|record-copies|assistant/chat)$"
 WAIT = "1s"       # for the first request with this number, when it is still at work; the page asks again, a waiting one would only hold a connection
 GIVEN_UP = "This was given up before it arrived, so it was not saved. Press again."
 ALREADY = "This was saved already. Reload the page to see it."

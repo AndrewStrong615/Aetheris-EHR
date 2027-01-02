@@ -15,9 +15,9 @@ import { Diseases, EYES, Family, NOTHING_SAID, Operations, Pick, Social, Tray, t
 type Med = { name: string; how: string; eye: Eye | null };
 type AllergyIn = { substance: string; reaction: string };
 type Answers = { contact: Record<string, any>; insurance: string | null; reason: string; meds_added: Med[]; meds_off: string[]; meds_right: boolean; allergies_added: AllergyIn[]; allergies_wrong: string[]; allergies_right: boolean; history: Said };
-type Known = { key: string; first_name: string; quiet: boolean; ask_pregnant: boolean; contact: Record<string, any>; insured: boolean | null; medications: { id: string; name: string; eye: string; how: string }[]; allergies: { id: string; substance: string }[]; history: Said | null; answers: Answers | null };
+type Known = { key: string; first_name: string; quiet: boolean; ask_pregnant: boolean; /** the answers were given here, not at an earlier check-in */ mine: boolean; contact: Record<string, any>; insured: boolean | null; medications: { id: string; name: string; eye: string; how: string }[]; allergies: { id: string; substance: string }[]; history: Said | null; answers: Answers | null };
 
-const IDLE_MS = 180000, BYE_MS = 20000, NO_ANSWER = "No connection right now.";
+const IDLE_MS = 180000, BYE_MS = 20000, NO_ANSWER = "No connection right now.", LOST = "There was no connection. Your last answers may be missing: please tell the front desk.";
 const TOKEN = "aetheris.tablet";      // the code was right: says nothing about anybody, and asks for the birthday again
 /** One request, without the signed-in part of lib/api.ts: this page has no session. */
 async function ask(method: string, path: string, bearer: string, body?: unknown): Promise<any> {
@@ -68,11 +68,17 @@ export default function Tablet() {
     catch (x: any) { if (x.status === 401) return again("code", "Please type the code again. If it does not work, ask at the front desk."); setSay(x.message); setBorn({ m: "", d: "", y: "" }); }
     setBusy(false);
   };
+  const last = useRef<() => Promise<boolean>>(async () => true);      // saves what stands on the screen (Questions)
+  /** Put down in the middle: what was answered is saved first, and the patient hears it when it could not be. */
+  const stop = async () => {
+    setBusy(true); const kept = await Promise.race([last.current(), new Promise<boolean>((f) => setTimeout(f, 4000, false))]);
+    again("code", kept ? "" : LOST);
+  };
   const box = (k: "m" | "d" | "y", label: string, n: number, to?: string) => <label>{label}<input id={`b-${k}`} inputMode="numeric" autoComplete="off" maxLength={n} value={born[k]} placeholder={{ m: "MM", d: "DD", y: "YYYY" }[k]} autoFocus={k === "m"}
     onChange={(e) => { const v = e.target.value.replace(/\D/g, ""); setBorn({ ...born, [k]: v }); if (v.length === n && to) document.getElementById(to)?.focus(); }} onKeyDown={(e) => { if (e.key === "Enter" && real) void open(); }} /></label>;
 
   return <main className="tablet" data-testid={`tablet-${view || "wait"}`}>
-    <header><i className="logo" aria-hidden="true" />{known && view === "ask" ? <span>Hello, {known.first_name}</span> : <span>Check in</span>}{view === "ask" && <button type="button" className="word" onClick={() => again("code")}>Stop</button>}</header>
+    <header><i className="logo" aria-hidden="true" />{known && view === "ask" ? <span>Hello, {known.first_name}</span> : <span>Check in</span>}{view === "ask" && <button type="button" className="word" disabled={busy} onClick={() => void stop()}>Stop</button>}</header>
     {view === "lost" && <section><h1>No connection</h1><p>The clinic's server cannot be reached right now.</p><button className="primary" onClick={() => void look()}>Try again</button></section>}
     {view === "staff" && <section><h1>This device is signed in as staff</h1><p>Before a patient may use it, it must be signed out. Otherwise the patient could open other people's charts.</p>
       <button className="primary" onClick={async () => { await signOut(); }}>Sign out</button><p className="small">Then open this page again: {typeof location !== "undefined" && location.host + location.pathname}</p></section>}
@@ -81,7 +87,7 @@ export default function Tablet() {
       {say && <p className="wrong" role="alert">{say}</p>}<button className="primary" disabled={code.length !== 8 || busy} onClick={() => void start()}>Next</button></section>}
     {view === "born" && <section><h1>When were you born?</h1><p>So that we open the right record.</p>{DEMO && hint && <p className="small">In this demo: {hint}</p>}<div className="born">{box("m", "Month", 2, "b-d")}{box("d", "Day", 2, "b-y")}{box("y", "Year", 4)}</div>
       {say && <p className="wrong" role="alert">{say}</p>}<button className="primary" disabled={!real || busy} onClick={() => void open()}>Next</button><button type="button" className="word" onClick={() => again("code")}>This is not my tablet: type another code</button></section>}
-    {view === "ask" && known && <Questions known={known} idle={() => again("born", "Are you still there? Please type your birthday to go on. Your answers are kept.")} over={() => again("code", "Please type the code again. If it does not work, ask at the front desk.")} urgent={urgent} setUrgent={setUrgent} done={() => { setKnown(null); keep(""); setView("done"); }} />}
+    {view === "ask" && known && <Questions known={known} last={last} idle={(kept) => again("born", kept ? "Are you still there? Please type your birthday to go on. Your answers are kept." : LOST)} over={() => again("code", "Please type the code again. If it does not work, ask at the front desk.")} urgent={urgent} setUrgent={setUrgent} done={() => { setKnown(null); keep(""); setView("done"); }} />}
     {view === "done" && <section><h1>Thank you</h1>{urgent && <Now />}<p>That is all. Please give the tablet back at the front desk. Somebody will go through your answers with you.</p><button className="primary" onClick={() => again("code")}>Finish</button></section>}
   </main>;
 }
@@ -91,18 +97,18 @@ const STEPS = ["reason", "contact", "medicines", "allergies", "health", "eyes", 
 type Step = (typeof STEPS)[number] | "end";
 const NAME: Record<(typeof STEPS)[number], string> = { reason: "Why you are here", contact: "Your contact details", medicines: "Your medicines", allergies: "Your allergies", health: "Your health", eyes: "Your eyes", family: "Your family", habits: "Smoking, alcohol, driving" };
 
-function Questions({ known, idle, over, done, urgent, setUrgent }: { known: Known; idle: () => void; over: () => void; done: () => void; urgent: boolean; setUrgent: (x: boolean) => void }) {
+function Questions({ known, idle, over, done, urgent, setUrgent, last }: { known: Known; last: { current: () => Promise<boolean> }; idle: (kept: boolean) => void; over: () => void; done: () => void; urgent: boolean; setUrgent: (x: boolean) => void }) {
   const was = known.answers;
   const [a, setA] = useState<Answers>(() => ({ contact: { ...known.contact, ...Object.fromEntries(Object.entries(was?.contact ?? {}).filter(([, v]) => v !== "" && v != null)) }, insurance: was?.insurance ?? null, reason: was?.reason ?? "",
     meds_added: was?.meds_added ?? [], meds_off: (was?.meds_off ?? []).filter((i) => known.medications.some((m) => m.id === i)), meds_right: was?.meds_right ?? false,
     allergies_added: was?.allergies_added ?? [], allergies_wrong: (was?.allergies_wrong ?? []).filter((i) => known.allergies.some((m) => m.id === i)), allergies_right: was?.allergies_right ?? false, history: was?.history ?? known.history ?? NOTHING_SAID }));
   const [step, setStep] = useState<Step>("reason"), [trouble, setTrouble] = useState(""), [ending, setEnding] = useState(false), [seen, setSeen] = useState(!!was?.contact?.phone);
-  const now = useRef(a), saved = useRef(""), run = useRef<Promise<boolean> | null>(null), moved = useRef(0), touched = useRef(0), gone = useRef(false);
+  const begun = useRef(a), now = useRef(a), saved = useRef(""), run = useRef<Promise<boolean> | null>(null), moved = useRef(0), touched = useRef(0), gone = useRef(false);
   now.current = a;
   const set = (x: Partial<Answers>) => setA((o) => ({ ...o, ...x }));
   const said = (x: Partial<Said>) => setA((o) => ({ ...o, history: { ...o.history, ...x } }));
   /** What goes to the server: only the lines that hold something. */
-  const filled = (x: Answers) => ({ ...x, meds_added: x.meds_added.filter((m) => m.name.trim()).map((m) => ({ ...m, eye: m.eye ?? "NA" })), allergies_added: x.allergies_added.filter((m) => m.substance.trim()) });
+  const filled = (x: Answers) => ({ ...x, meds_added: x.meds_added.filter((m) => m.name.trim()), allergies_added: x.allergies_added.filter((m) => m.substance.trim()) });
   const failed = (x: any) => { if (x.status === 401) { gone.current = true; over(); } else setTrouble(x.status ? `This could not be saved: ${x.message}` : "No connection right now. Your answers are not saved yet; trying again..."); return false; };
   /** Saves until what is saved is what stands on the screen; one request at a time, so that an older one never lands on a newer one. */
   const save = (): Promise<boolean> => (run.current ??= (async () => {
@@ -112,14 +118,15 @@ function Questions({ known, idle, over, done, urgent, setUrgent }: { known: Know
       try { const r = await ask("PUT", "/answers", known.key, body); if (gone.current) return false; saved.current = text; setTrouble(""); setUrgent(r.urgent); } catch (x: any) { return gone.current ? false : failed(x); }
     }
   })().finally(() => { run.current = null; }));
+  last.current = () => (was || JSON.stringify(a) !== JSON.stringify(begun.current) ? save() : Promise.resolve(true));
   const first = useRef(true);
-  useEffect(() => { if (first.current) { first.current = false; if (!was) return; saved.current = JSON.stringify(filled(a)); return; } const t = setTimeout(() => void save(), 700); return () => clearTimeout(t); }, [a]);
+  useEffect(() => { if (first.current) { first.current = false; if (known.mine) saved.current = JSON.stringify(filled(a)); else if (was) void save(); return; } const t = setTimeout(() => void save(), 700); return () => clearTimeout(t); }, [a]);
   useEffect(() => { if (!trouble.startsWith("No connection")) return; const t = setInterval(() => void save(), 4000); return () => clearInterval(t); }, [trouble]);
   useEffect(() => {      // nobody has touched it for three minutes: what is on the screen is saved and goes away
     touched.current = Date.now();
     const f = () => { touched.current = Date.now(); }, all = ["pointerdown", "keydown", "scroll"];
     all.forEach((k) => addEventListener(k, f, true));
-    const t = setInterval(async () => { if (Date.now() - touched.current < IDLE_MS || gone.current) return; if (await save() && Date.now() - touched.current >= IDLE_MS || Date.now() - touched.current > IDLE_MS * 2) { gone.current = true; idle(); } }, 5000);
+    const t = setInterval(async () => { if (Date.now() - touched.current < IDLE_MS || gone.current) return; const kept = await last.current(); if (!gone.current && (kept ? Date.now() - touched.current >= IDLE_MS : Date.now() - touched.current > IDLE_MS * 2)) { gone.current = true; idle(kept); } }, 5000);
     return () => { gone.current = true; all.forEach((k) => removeEventListener(k, f, true)); clearInterval(t); };
   }, []);
   useEffect(() => { const t = setInterval(() => { if (Date.now() - touched.current < 60000 && saved.current) { saved.current = ""; void save(); } }, 240000); return () => clearInterval(t); }, []);      // somebody reads slowly: the key stays good while the page is used
