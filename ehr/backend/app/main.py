@@ -1799,6 +1799,7 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, background: BackgroundT
         "SELECT 'measurements' AS what WHERE EXISTS (SELECT 1 FROM clinical_findings WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'a draft note' WHERE EXISTS (SELECT 1 FROM notes WHERE encounter_id = %(e)s AND kind <> 'moved') "
         "UNION ALL SELECT 'a glasses or contact lens prescription' WHERE EXISTS (SELECT 1 FROM prescriptions WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'a signed consent form' WHERE EXISTS (SELECT 1 FROM consents WHERE encounter_id = %(e)s AND signed_at IS NOT NULL AND ended_at IS NULL) "
         "UNION ALL SELECT 'an imaging order' WHERE EXISTS (SELECT 1 FROM imaging_studies WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'images' WHERE EXISTS (SELECT 1 FROM imaging_instances JOIN imaging_studies USING (study_id) "
         "  WHERE encounter_id = %(e)s AND status IN ('uploading', 'stored')) "

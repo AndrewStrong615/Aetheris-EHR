@@ -36,7 +36,7 @@ export function Forms({ forms, who, send, next, over }: { forms: Form[]; who: Wh
   const go = async (path: "/sign" | "/question", body: unknown) => {
     if (busy || soon()) return; setBusy(true); setSay("");
     try { const r = await send(path, body); setInk([]); setPage("read"); setList(r.forms); if (!r.forms.length) return await next(); }
-    catch (x: any) { if (x.status === 401) return over(); setSay(x.status ? x.message : "No connection right now. This is not signed yet: please try again."); if (x.status === 409) setStale(true); }
+    catch (x: any) { if (x.status === 401) return over(); setSay(x.status ? x.message : path === "/sign" ? "No connection right now. We do not know yet whether your signature was saved: please press Sign again." : "No connection right now. Please try again, or tell the staff."); if (x.status === 409) setStale(true); }
     setBusy(false);
   };
   const sent: Sent = { mark: f.mark, signer_is: signs ?? "patient", signer: name.trim(), relation: relation.trim(), interpreter: interpreter.trim(), ink };
@@ -44,7 +44,7 @@ export function Forms({ forms, who, send, next, over }: { forms: Form[]; who: Wh
   return <section className="cform" data-testid="consent" data-page={page}>
     {page === "read" ? <><p className="small">{count.current > 1 ? `Page ${count.current - list.length + 1} of ${count.current} to read and sign` : "Please read this page, then sign it"}</p><h1>{f.title}</h1><Eye eye={f.eye} /><p className="small">Your doctor: {f.doctor}</p>
       {who.interpreter && <p className="small">This page is in English only. Somebody has to translate all of it for you before you sign.</p>}<Sheet text={f.sheet} />{f.example && <p className="small" data-testid="example">Example wording. A doctor and a lawyer have not approved it yet.</p>}</>
-      : <><h1>Your signature</h1><p><b>{f.title}</b></p><Eye eye={f.eye} /><p className="cstate">{f.statement}</p>
+      : <><h1>Your signature</h1><p><b>{f.title}</b></p><Eye eye={f.eye} /><p>For <b>{f.name}</b></p><p className="cstate">{f.statement}</p>
         {who.minor ? <p>A parent or guardian signs for somebody under 18.</p> : <Tray label="Who signs?" of={[["patient", "I am the patient"], ["representative", "I sign for the patient"]]} is={is} set={setIs} />}
         {signs === "representative" && <>{box("Your own name", name, setName)}{box("Who are you to the patient? (mother, guardian, power of attorney)", relation, setRelation)}</>}
         {who.interpreter && box("Name of the person who translated this for you", interpreter, setInterpreter)}

@@ -19,7 +19,7 @@ type AllergyIn = { substance: string; reaction: string };
 type Answers = { contact: Record<string, any>; insurance: string | null; reason: string; meds_added: Med[]; meds_off: string[]; meds_right: boolean; allergies_added: AllergyIn[]; allergies_wrong: string[]; allergies_right: boolean; history: Said };
 type Known = Who & { key: string; first_name: string; /** consent forms to read and sign */ forms: Form[]; /** the questions are answered: this code opens the forms alone */ forms_only: boolean; quiet: boolean; ask_pregnant: boolean; /** the answers were given here, not at an earlier check-in */ mine: boolean; contact: Record<string, any>; insured: boolean | null; medications: { id: string; name: string; eye: string; how: string }[]; allergies: { id: string; substance: string }[]; history: Said | null; answers: Answers | null };
 
-const IDLE_MS = 180000, BYE_MS = 20000, NO_ANSWER = "No connection right now.", LOST = "There was no connection. Your last answers may be missing: please tell the front desk.";
+const IDLE_MS = 180000, READ_MS = 360000 /* a form is read slowly, or read out by an interpreter */, BYE_MS = 20000, NO_ANSWER = "No connection right now.", LOST = "There was no connection. Your last answers may be missing: please tell the front desk.";
 const TOKEN = "aetheris.tablet";      // the code was right: says nothing about anybody, and asks for the birthday again
 /** One request, without the signed-in part of lib/api.ts: this page has no session. */
 async function ask(method: string, path: string, bearer: string, body?: unknown): Promise<any> {
@@ -95,19 +95,20 @@ export default function Tablet() {
     {view === "done" && <section><h1>Thank you</h1>{urgent && <Now />}<p>That is all. Please give the tablet back at the front desk.{!only.current && " Somebody will go through your answers with you."}</p><button className="primary" onClick={() => again("code")}>Finish</button></section>}
   </main>;
 }
-/** The consent forms: behind the questions, or alone. Three quiet minutes, and the birthday is asked again; a signature that was begun is gone then, one that was saved stays. */
+/** The consent forms: behind the questions, or alone. Six quiet minutes, and the birthday is asked again; a signature that was begun is gone then, one that was saved stays. */
 function Signing({ known, forms, idle, over, done, more }: { known: Known; forms: Form[]; idle: () => void; over: () => void; done: (urgent: boolean) => void; more: (f: Form[], who: Who) => void }) {
   const touched = useRef(Date.now());
   useEffect(() => {
     const f = () => { touched.current = Date.now(); }, all = ["pointerdown", "pointermove", "keydown", "scroll"];
     all.forEach((k) => addEventListener(k, f, true));
-    const t = setInterval(() => { if (Date.now() - touched.current >= IDLE_MS) idle(); }, 5000);
-    return () => { all.forEach((k) => removeEventListener(k, f, true)); clearInterval(t); };
+    const t = setInterval(() => { if (Date.now() - touched.current >= READ_MS) idle(); }, 5000);
+    const on = setInterval(() => { void ask("POST", "/here", known.key).catch((x) => { if (x.status === 401) over(); }); }, 240000);      // the key stays good as long as the page is open
+    return () => { all.forEach((k) => removeEventListener(k, f, true)); clearInterval(t); clearInterval(on); };
   }, []);
-  const [say, setSay] = useState("");
+  const [say, setSay] = useState(""), signed = useRef(false);
   const next = async () => { setSay(""); try { const r = await ask("POST", "/done", known.key); if (r.forms.length) more(r.forms, { minor: r.minor, interpreter: r.interpreter }); else done(r.urgent); } catch (x: any) { if (x.status === 401) over(); else setSay(x.message); } };
-  return <>{say ? <section><p className="wrong" role="alert">{say}</p><p>Your signature is saved.</p><footer><button type="button" className="primary" onClick={() => void next()}>Try again</button></footer></section>
-    : <Forms forms={forms} who={known} send={(path, body) => ask("POST", path, known.key, body)} next={next} over={over} />}</>;
+  return <>{say ? <section><p className="wrong" role="alert">{say}</p>{signed.current && <p>Your signature is saved.</p>}<footer><button type="button" className="primary" onClick={() => void next()}>Try again</button></footer></section>
+    : <Forms forms={forms} who={known} send={async (path, body) => { const r = await ask("POST", path, known.key, body); signed.current = path === "/sign"; return r; }} next={next} over={over} />}</>;
 }
 const Now = () => <p className="now" role="alert"><b>Please tell somebody at the front desk now what is wrong with your eye.</b> Do not wait until you are called.</p>;
 

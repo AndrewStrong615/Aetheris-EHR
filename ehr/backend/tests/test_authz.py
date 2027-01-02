@@ -250,7 +250,7 @@ LINK = {("GET", "/imaging/content/{token}")}
 # An eye machine's own key, no person's sign-in. Tested in test_machine_pictures.
 MACHINE = {("POST", "/machine/pictures"), ("GET", "/machine/worklist")}
 # The tablet in a patient's hand: a code and the birthday, nobody's sign-in. Tested in test_tablet and test_consents.
-TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question")}
+TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question"), ("POST", "/tablet/here")}
 
 
 def routes():

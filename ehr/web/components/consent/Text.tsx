@@ -1,6 +1,6 @@
 "use client";
 // The words of a consent form: on the tablet (Forms.tsx), on paper (app/consent) and in Settings. Plain text with two signs: "## " begins a heading, "- " a point of a list.
-export type Form = { mark: string; title: string; eye: "OD" | "OS" | "OU" | "NA"; sheet: string; statement: string; example: boolean; doctor: string };
+export type Form = { mark: string; /** the patient's own name, to see that it is the right page */ name: string; title: string; eye: "OD" | "OS" | "OU" | "NA"; sheet: string; statement: string; example: boolean; doctor: string };
 export const WHICH: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes", NA: "" };
 export const named = (x: { title: string; eye: string | null }) => x.title + (x.eye && WHICH[x.eye] ? `, ${WHICH[x.eye]}` : "");
 

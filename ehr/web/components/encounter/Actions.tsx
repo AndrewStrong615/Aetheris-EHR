@@ -117,6 +117,9 @@ export function ActionBar({ w, live, facts, reminders, medsLeft, onWrite }: { w:
     list.then((x) => at(() => { setLettersOn((x.letters ?? []).filter((l) => !l.off).map((l) => l.key)); setPapersOn(Object.fromEntries((x.papers ?? []).filter((p) => !p.off).map((p) => [p.key, { key: p.key }]))); setMl(x); }), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // A drug answered here may need another consent form than the last one did: only that line is asked for anew, once the answer is saved.
+  const listed = !!ml, savedOnce = useRef(w.savedAt);
+  useEffect(() => { if (savedOnce.current === w.savedAt) return; savedOnce.current = w.savedAt; if (!dlg || !listed || !w.note || !w.enc) return; let on = true; void medList(w.enc.encounter_id, w.note, w.enc.provider_id).then((x) => { if (on) setMl((m) => m && { ...m, consents: x.consents }); }, () => {}); return () => { on = false; }; }, [w.savedAt]);   // eslint-disable-line react-hooks/exhaustive-deps
   const unasked = (l: MedList) => (l.check ?? []).filter((x) => !medsLeft.includes(x.id));      // what he takes, said and pressed nowhere (Takes.tsx)
   const signNow = () => {
     if (sent.current) return;   // one signature per dialog

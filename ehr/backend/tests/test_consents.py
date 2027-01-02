@@ -133,7 +133,9 @@ def test_a_question_first_and_the_form_can_be_asked_for_again(env, h):
     assert line(env, h, v, "slt")["state"] == "question"
     assert put(env, k["key"], f).status_code == 409                                         # somebody of ours first
     assert env["client"].post("/tablet/done", headers=bearer(k["key"])).status_code == 200
-    ask(env, h, v, "slt", "OD")
+    ask(env, h, v, "slt", "OD", "frontdesk", status=409)                                    # a page that still says "not signed" never wipes the wish to ask
+    assert line(env, h, v, "slt")["state"] == "question"
+    assert env["client"].post(f"/patients/{v['patient_id']}/consents", headers=h["technician"], json={"form": "slt", "eye": "OD", "visit": v["encounter_id"], "talked": True}).status_code == 201
     k = opened(env, {**v, "code": look(env, h, v)["code"]})
     assert put(env, k["key"], k["forms"][0]).status_code == 200 and line(env, h, v, "slt")["state"] == "signed"
 
@@ -255,7 +257,9 @@ def test_two_people_on_one_chart(env, h):
     kept = {**a, "patient_id": b["patient_id"]}
     assert line(env, h, kept, "injection")["state"] == "signed"                              # it went along with its visit
     separate(env, h, j)
-    assert line(env, h, a, "injection") and not look(env, h, b)["signed"]                    # and back to its own patient
+    now = look(env, h, a)
+    assert [x["eye"] for x in now["signed"]] == ["OD"] and not look(env, h, b)["signed"]      # and back to its own patient
+    assert all(x["state"] != "signed" for x in now["lines"])                                 # but until somebody has looked at both charts, no signature is called good
     assert env["client"].post(f"/patients/{a['patient_id']}/consents", headers=h["technician"], json={"form": "slt", "eye": "OD", "visit": a["encounter_id"]}).status_code == 409
 
 
@@ -278,6 +282,128 @@ def test_in_the_copy_of_the_record(env, h):
     page = zipfile.ZipFile(io.BytesIO(r.content))
     text = page.read(next(n for n in page.namelist() if n.endswith(".html"))).decode()
     assert "Signed forms" in text and "iridotomy" in text and "<path d='M100 200" in text
+
+
+# ---------- what the separate reviewer found (2027-01-02) ----------
+
+def test_the_eye_is_never_guessed():
+    for text, want in (("Eylea, right eye. Left eye pressure check", [("injection", None)]), ("Eylea injection; right eye pain, left eye fine", [("injection", None)]), ("Eylea right eye (left eye next week)", [("injection", None)]),
+                       ("Yag PI, right eye, left eye ok", [("lpi", None)]), ("YAG right eye, SLT", [("yag", "OD"), ("slt", None)]), ("Eylea, cataract surgery left eye", [("injection", None), ("cataract", "OS")]),
+                       ("Eylea right eye. Wife has Eylea left eye", [("injection", "OD")]), ("Eylea, left eye", [("injection", "OS")]), ("Eylea OD and OS", [("injection", "OU")]), ("SLT, both eyes", [("slt", "OU")]), ("Vabysmo OU", [("injection", "OU")]),
+                       ("Eylea injection; both eyes itch", [("injection", None)]), ("Eylea right and left eye", [("injection", "OU")]), ("Eylea right eye and left eye pain", [("injection", "OD")])):
+        assert [(n["form"], n["eye"]) for n in cf.named(text)] == want, text
+    assert cf.named("SLT right eye (left eye done)", "OD") == [{"form": "slt", "eye": "OD"}] and cf.named("SLT left eye", "OD") == [{"form": "slt", "eye": None}]
+    assert cf.of_visit("Eylea injection left eye", ["Eylea injection right eye"]) == [{"form": "injection", "eye": "OS"}] and cf.of_visit("No Eylea today", ["Eylea right eye"]) == []
+    assert cf.of_visit("Blurry", ["Eylea right eye"]) == [{"form": "injection", "eye": "OD"}]
+    two = cf.lines([{"form": "slt", "eye": "OD"}, {"form": "slt", "eye": "OS"}], [], [], dt.date(2026, 6, 1), "x")
+    assert [x["eye"] for x in two] == ["OD", "OS"]                                           # two sources, two eyes: never one form for both
+
+
+def test_no_medicine_written_down_is_never_simply_signed():
+    day = dt.date(2026, 6, 1)
+    row = {"consent_id": 1, "encounter_id": "a", "form": "injection_steroid", "eye": "OS", "title": "Steroid", "signed_on": day, "ended_at": None, "ended_kind": None, "question_at": None}
+    [x] = cf.lines([{"form": "injection?", "eye": "OS"}], [row], [], day, "b")
+    assert x["state"] == "signed" and "this kind of medicine only" in x["note"] and cf.unsigned([x])
+    assert cf.lines([{"form": "injection?", "eye": "OS"}], [], [], day, "b")[0]["note"].startswith("Nobody has written down which medicine")
+
+
+def test_an_operation_with_any_name_uses_the_form_up():
+    day = dt.date(2026, 6, 1)
+    row = {"consent_id": 1, "encounter_id": "a", "form": "cataract", "eye": "OD", "title": "Cataract", "signed_on": day, "ended_at": None, "ended_kind": None, "question_at": None}
+    at = lambda name, eye="OD": cf.stands(row, "cataract", "OD", day, [{"code": None, "name": name, "drug": None, "eye": eye, "done_on": day, "encounter_id": "z"}], "b")      # noqa: E731
+    for name in ("CEIOL", "PCIOL", "cataract sx", "cat sx", "FLACS", "femtosecond laser assisted cataract", "IOL implantation", "lens implant", "cataract removed"):
+        assert "was for the treatment done" in at(name), name
+    assert "Please check" in at("grey star operation") and at("SLT") is None and at("intravitreal injection") is None and at("CEIOL", "OS") is None
+    assert cf.stands({**row, "cancelled": True}, "cataract", "OD", day, [], "b") and cf.stands({**row, "others_name": True}, "cataract", "OD", day, [], "b")
+
+
+def test_the_signing_window_looks_at_the_day_of_the_visit(env, h):
+    c, v = env["client"], come(env, h)
+    c.post(f"/encounters/{v['encounter_id']}/process", headers=h["provider"], json={"transcript": "SLT done in the right eye today."})
+    owner_rows_do(env, f"""UPDATE notes SET content = jsonb_set(content, '{{billing,procedures}}', '[{{"code": "65855", "description": "x", "modifiers": ["RT"]}}]') WHERE encounter_id = '{v['encounter_id']}'""")
+    owner_rows_do(env, f"UPDATE encounters SET date_of_service = current_date - 5 WHERE encounter_id = '{v['encounter_id']}'")
+    w = come(env, h, v["patient_id"])
+    sign_all(env, h, w, "slt", "OD")
+    at = lambda: c.post(f"/encounters/{v['encounter_id']}/medication-list", headers=h["provider"], json={"medications": [], "orders": []}).json()["consents"]      # noqa: E731
+    assert at() == ["Laser to lower eye pressure (SLT), right eye: no signed form on file."]   # signed five days after the laser
+    owner_rows_do(env, f"UPDATE consents SET signed_at = now() - interval '95 days' WHERE patient_id = '{v['patient_id']}' AND form = 'slt'")
+    assert at() == []                                                                       # 90 days old on the day of the laser, whenever the note is signed
+
+
+def test_an_interpreter_is_not_forgotten_by_the_second_code(env, h):
+    v = come(env, h)
+    k = opened(env, v)
+    assert env["client"].put("/tablet/answers", headers=bearer(k["key"]), json={"reason": "x", "contact": {"needs_interpreter": True}}).json()["interpreter"]
+    put(env, k["key"], k["forms"][0], interpreter="Ana Beispiel")
+    env["client"].post("/tablet/done", headers=bearer(k["key"]))
+    ask(env, h, v, "cataract", "OD")
+    now = look(env, h, v)
+    k = opened(env, {**v, "code": now["code"]})
+    assert now["interpreter"] and k["forms_only"] and k["interpreter"] and put(env, k["key"], k["forms"][0]).status_code == 422
+
+
+def test_a_form_of_a_cancelled_or_an_old_visit(env, h):
+    c, v = env["client"], come(env, h)
+    ask(env, h, v, "yag", "OS")
+    i = line(env, h, v, "yag")["id"]
+    k = opened(env, v)
+    put(env, k["key"], next(f for f in k["forms"] if f["eye"] == "OS"))
+    ask(env, h, v, "injection", "OD")
+    j = line(env, h, v, "injection")["id"]
+    r = c.post(f"/encounters/{v['encounter_id']}/cancel", headers=h["provider"], json={"reason": "wrong patient", "seen": []})
+    assert r.status_code == 409 and "a signed consent form" in r.json()["detail"]["has"]
+    assert c.post(f"/encounters/{v['encounter_id']}/cancel", headers=h["provider"], json={"reason": "wrong patient", "seen": r.json()["detail"]["has"]}).status_code == 200
+    assert c.post(f"/consents/{j}/paper", headers=h["frontdesk"]).status_code == 409
+    x = line(env, h, come(env, h, v["patient_id"], "YAG left eye"), "yag")
+    assert x["state"] == "missing" and "cancelled" in x["note"] and i
+
+
+def test_joined_and_separated_while_the_tablet_is_in_the_hand(env, h):
+    a, b = come(env, h), come(env, h)
+    ask(env, h, b, "yag", "OD")
+    kb = opened(env, b)
+    f = next(f for f in kb["forms"] if f["eye"] == "OD")
+    assert f["name"]
+    j = joined(env, h, a["patient_id"], b["patient_id"])
+    assert put(env, kb["key"], f).status_code == 409                                        # the name that stood on the page is not the chart's any more
+    again = env["client"].post("/tablet/done", headers=bearer(kb["key"]))
+    f2 = next(x for x in (again.json().get("forms") or opened(env, b)["forms"]) if x["eye"] == "OD") if again.status_code == 200 else None
+    if f2:
+        put(env, kb["key"], f2)
+    separate(env, h, j)
+    assert put(env, kb["key"], f).status_code in (401, 409)                                 # two people may share the chart: nobody signs
+    owner_rows_do(env, "UPDATE tasks SET status = 'done', done_at = now(), resolution = 'asked' WHERE status = 'open'")
+    lines = [x for x in look(env, h, b)["lines"] if x["form"] == "yag"]
+    assert all(x["state"] != "signed" for x in lines)                                       # signed under the other person's name: it never counts for this one
+    r = env["client"].post(f"/patients/{b['patient_id']}/record-copies", headers=h["frontdesk"], json={"form": "file"})
+    import io
+    import zipfile
+    page = zipfile.ZipFile(io.BytesIO(r.content))
+    text = page.read(next(n for n in page.namelist() if n.endswith(".html"))).decode()
+    other = owner_rows(env, "SELECT first_name || ' ' || last_name AS n FROM patients WHERE patient_id = %s", a["patient_id"])[0]["n"]
+    assert other not in text and (not f2 or "another person" in text)
+
+
+def test_lost_answer_then_a_question_and_reading_slowly(env, h):
+    v = come(env, h)
+    k = opened(env, v)
+    f = k["forms"][0]
+    owner_rows_do(env, f"UPDATE tablet_checkins SET key_until = now() + interval '1 minute' WHERE encounter_id = '{v['encounter_id']}'")
+    assert env["client"].post("/tablet/here", headers=bearer(k["key"])).json() == {"ok": True}
+    assert owner_rows(env, "SELECT key_until > now() + interval '10 minutes' AS ok FROM tablet_checkins WHERE encounter_id = %s", v["encounter_id"])[0]["ok"]
+    assert env["client"].post("/tablet/here", headers=bearer("nonsense")).status_code == 401
+    put(env, k["key"], f)
+    r = env["client"].post("/tablet/question", headers=bearer(k["key"]), json={"mark": f["mark"]})
+    assert r.status_code == 409 and "signed already" in r.text
+
+
+def test_todays_visit_comes_before_an_old_one(env, h):
+    v = come(env, h, reason="YAG right eye")
+    owner_rows_do(env, f"UPDATE encounters SET date_of_service = current_date - 6 WHERE encounter_id = '{v['encounter_id']}'")
+    w = come(env, h, v["patient_id"], "SLT left eye")
+    owner_rows_do(env, f"UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = '{w['encounter_id']}'")
+    now = look(env, h, v, visit=False)
+    assert now["visit"] == w["encounter_id"] and [x["form"] for x in now["lines"]][-1] == "slt"
 
 
 # ---------- random histories against a second count ----------

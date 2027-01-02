@@ -514,6 +514,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const more = { whole: { phone: null, email: null, address_line: null, city: null, state: null, zip: null, emergency_contact: null, language: null, needs_interpreter: null, insurance_payer_id: null, ...pat(t.patient_id) }, tablet: timed(t) }, until = (m: number) => new Date(Date.now() + m * 6e4).toISOString(), sent = (x: Row) => ({ t: timed(x) });
     const stored = (x: Row) => { const at = find() ?? old(); if (!able(at)) old(); Object.assign(at!, x); save(db); };      // the note maker took its time: looked up anew
     const waiting = (x: Row) => consent("waiting", {}, x.patient_id, { encounter_id: x.encounter_id }, x);
+    if (p[1] === "here") { stored({ key_until: until(15) }); return { ok: true }; }
     if (p[1] === "sign" || p[1] === "question") { const r = await consent(p[1], { body }, t.patient_id, { encounter_id: t.encounter_id }, t); stored({ key_until: until(15) }); return r; }
     if (open) {
       if (pat(t.patient_id).dob !== body.dob) { t.wrong++; if (t.wrong >= 5) t.closed_at = now(); save(db); say(`That is not the birthday we have. Please ${t.wrong < 5 ? "try again" : "ask at the front desk"}.`, 403); }
@@ -932,7 +933,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     openEnc(p[1]);
     const seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
     if (reason.length < 3) fail("a reason is needed", 422);
-    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
+    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : []), ...(db.consents!.rows.some((r) => r.encounter_id === p[1] && r.signed_at && !r.ended_at) ? ["a signed consent form"] : []), ...(kept(p[1]).words ? ["dictated words"] : []), ...((n) => (n ? [n === 1 ? "a reminder" : `${n} reminders`] : []))(held(p[1], "reminder").length)];
     if (has.some((h) => !seen.includes(h))) { const message = `This visit already has ${has.join(", ")}.`; fail(message, 409, { code: "has_content", message, has }); }
     await tabletEnd(openEnc(p[1]));
     const e = db.encounters.find((x) => x.encounter_id === p[1])!;

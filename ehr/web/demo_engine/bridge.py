@@ -300,7 +300,7 @@ class Db:
 
         def full(r):
             who = lambda k: c["names"].get(r[k])      # noqa: E731
-            return {**r, "signed_on": r["signed_at"].date() if r["signed_at"] else None, "asked_name": who("asked_by"), "recorded_name": who("recorded_by"), "ended_name": who("ended_by"), "name_now": name, "first_name": p["first_name"], "last_name": p["last_name"], "dob": p["dob"], "clinic": "Demo Eye Clinic"}
+            return {**r, "others_name": False, "signed_on": r["signed_at"].date() if r["signed_at"] else None, "asked_name": who("asked_by"), "recorded_name": who("recorded_by"), "ended_name": who("ended_by"), "name_now": name, "first_name": p["first_name"], "last_name": p["last_name"], "dob": p["dob"], "clinic": "Demo Eye Clinic"}
 
         def put(row):
             c["rows"] = [*(r for r in c["rows"] if str(r["consent_id"]) != str(row["consent_id"])), row]
@@ -334,6 +334,8 @@ class Db:
                 (r"SELECT \* FROM encounters WHERE ", lambda: [self.v["encounter"]] if self.v.get("encounter") else []),
                 (r"SELECT 1 FROM encounters WHERE encounter_id = %s FOR SHARE", lambda: [{}]),
                 (r"SELECT needs_interpreter FROM patients", lambda: [{"needs_interpreter": c["interpreter"]}]),
+                (r"SELECT answers -> 'contact' ->> 'needs_interpreter'", lambda: [] if c["interpreter_said"] is None else [{"said": "true" if c["interpreter_said"] else "false"}]),
+                (r"SELECT first_name \|\| ' ' \|\| last_name AS name FROM patients", lambda: [{"name": name}]),
                 (r"UPDATE tablet_checkins SET key_until", list),      # lib/demo.ts does it
                 (r"SELECT \* FROM consents WHERE encounter_id = %s AND form = ", lambda: [r for r in rows if waits(r) and (r["encounter_id"], r["form"], r["eye"]) == tuple(args)]),
                 (r"SELECT \* FROM consents WHERE encounter_id = %s AND patient_id = %s AND signed_at IS NULL", lambda: [r for r in rows if waits(r) and r["encounter_id"] == args[0]]),

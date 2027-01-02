@@ -37,7 +37,8 @@ def _texts(conn) -> dict:
 
 
 def rows(conn, pid) -> list[dict]:
-    return conn.execute("SELECT c.*, c.signed_at::date AS signed_on, u.full_name AS asked_name, r.full_name AS recorded_name, x.full_name AS ended_name FROM consents c JOIN users u ON u.user_id = c.asked_by LEFT JOIN users r ON r.user_id = c.recorded_by "
+    return conn.execute("SELECT c.*, c.signed_at::date AS signed_on, v.status = 'cancelled' AS cancelled, c.patient_name IS NOT NULL AND c.patient_name <> p.first_name || ' ' || p.last_name "
+                        "AND NOT EXISTS (SELECT 1 FROM former_identities f WHERE f.patient_id = c.patient_id AND f.first_name || ' ' || f.last_name = c.patient_name) AS others_name, u.full_name AS asked_name, r.full_name AS recorded_name, x.full_name AS ended_name FROM consents c JOIN patients p ON p.patient_id = c.patient_id JOIN encounters v ON v.encounter_id = c.encounter_id JOIN users u ON u.user_id = c.asked_by LEFT JOIN users r ON r.user_id = c.recorded_by "
                         "LEFT JOIN users x ON x.user_id = c.ended_by WHERE c.patient_id = %s ORDER BY c.asked_at DESC, c.consent_id", (pid,)).fetchall()
 
 
@@ -75,8 +76,7 @@ def _needs(conn, e, given) -> list[dict]:
     out = _of_note(conn, e, given)
     for t in conn.execute("SELECT title, eye FROM tasks WHERE patient_id = %s AND kind = 'order' AND status = 'open' ORDER BY created_at, task_id", (e["patient_id"],)).fetchall():
         out += cf.named(t["title"], t["eye"])
-    said = [e["chief_complaint"], *(a["reason"] for a in conn.execute("SELECT reason FROM appointments WHERE encounter_id = %s", (e["encounter_id"],)).fetchall())]
-    return out + [n for words in dict.fromkeys(w for w in said if w) for n in cf.named(words)]
+    return out + cf.of_visit(e["chief_complaint"], [a["reason"] for a in conn.execute("SELECT reason FROM appointments WHERE encounter_id = %s", (e["encounter_id"],)).fetchall()])
 
 
 def _can(e, today) -> bool:
@@ -91,7 +91,7 @@ def _visit(conn, pid, visit, lock="") -> dict | None:
             raise HTTPException(404, "encounter not found")
         return e
     return conn.execute("SELECT * FROM encounters WHERE patient_id = %s AND (status IN ('queued', 'in-progress') OR status IN ('signed', 'billed') AND date_of_service = current_date) "
-                        "ORDER BY status IN ('signed', 'billed'), date_of_service DESC, created_at DESC, encounter_id LIMIT 1" + lock, (pid,)).fetchone()
+                        "ORDER BY date_of_service = current_date DESC, status IN ('signed', 'billed'), date_of_service DESC, created_at DESC, encounter_id LIMIT 1" + lock, (pid,)).fetchone()
 
 
 @app.get("/patients/{patient_id}/consents")
@@ -104,8 +104,16 @@ def of_patient(patient_id: UUID, visit: UUID | None = None, user=Depends(auth.re
     lines = cf.lines(_needs(conn, e, given), found, given, today, e["encounter_id"], bool(join_charts.mixed_up(conn, patient_id, "provider"))) if here else []
     return {"on": on, "visit": e["encounter_id"] if here else None, "lines": lines, "code": tablet.live_code(conn, e["encounter_id"]) if any(x["state"] == "waiting" for x in lines) else None,
             "forms": [{k: f[k] for k in ("form", "title", "sides")} for f in cf.FORMS.values()] if here else [],
-            "interpreter": bool(conn.execute("SELECT needs_interpreter FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()["needs_interpreter"]),
+            "interpreter": _interpreter(conn, patient_id),
             "signed": [as_line(r) for r in found if r["signed_at"]]}
+
+
+def _interpreter(conn, pid) -> bool:
+    """On the chart, or the patient's newest answer on the tablet that the front desk has not taken over yet (also when the form comes with a code of its own, later)."""
+    if conn.execute("SELECT needs_interpreter FROM patients WHERE patient_id = %s", (pid,)).fetchone()["needs_interpreter"]:
+        return True
+    r = conn.execute("SELECT answers -> 'contact' ->> 'needs_interpreter' AS said FROM tablet_checkins WHERE patient_id = %s AND contact_at IS NULL AND answers -> 'contact' ->> 'needs_interpreter' IS NOT NULL ORDER BY made_at DESC, checkin_id LIMIT 1", (pid,)).fetchone()
+    return bool(r) and r["said"] == "true"
 
 
 def as_line(r) -> dict:
@@ -117,6 +125,7 @@ class AskIn(BaseModel):
     form: str = Field(max_length=40)
     eye: Literal["OD", "OS", "OU", "NA"]
     visit: UUID | None = None
+    talked: bool = False                                     # the patient wanted to ask something, and somebody of ours has answered
 
 
 def _insert(conn, user, e, form, eye, text):
@@ -150,7 +159,9 @@ def ask(patient_id: UUID, body: AskIn, user=Depends(auth.require_role(*FRONT)), 
         old = None
     if not old:
         _insert(conn, user, e, body.form, body.eye, text)
-    elif old["question_at"]:                                 # answered: it may be signed now
+    elif old["question_at"]:
+        if not body.talked:                                  # an older page that still says "not signed": the wish to ask must not vanish with that press
+            raise HTTPException(409, "The patient wants to ask something before signing. Talk with them first.")
         conn.execute("UPDATE consents SET question_at = NULL WHERE consent_id = %s", (old["consent_id"],))
     tablet.for_forms(conn, user, e)
     return {"ok": True}
@@ -168,8 +179,8 @@ def _one(conn, consent_id) -> dict:
     """The form, locked in the order of every route: visit first."""
     if not (at := conn.execute("SELECT encounter_id FROM consents WHERE consent_id = %s", (consent_id,)).fetchone()):
         raise HTTPException(404, "form not found")
-    conn.execute("SELECT 1 FROM encounters WHERE encounter_id = %s FOR SHARE", (at["encounter_id"],))
-    return conn.execute("SELECT * FROM consents WHERE consent_id = %s FOR UPDATE", (consent_id,)).fetchone()
+    e = conn.execute("SELECT * FROM encounters WHERE encounter_id = %s FOR SHARE", (at["encounter_id"],)).fetchone()
+    return {**conn.execute("SELECT * FROM consents WHERE consent_id = %s FOR UPDATE", (consent_id,)).fetchone(), "can": _can(e, db.today(conn))}
 
 
 _NAME = "(SELECT first_name || ' ' || last_name FROM patients p WHERE p.patient_id = consents.patient_id)"
@@ -181,6 +192,8 @@ def on_paper(consent_id: UUID, user=Depends(auth.require_role(*FRONT)), conn=con
     r = _one(conn, consent_id)
     if r["signed_at"] or r["ended_at"]:
         raise HTTPException(409, "This form has been signed or taken back meanwhile.")
+    if not r["can"]:
+        raise HTTPException(409, "Forms are signed while the patient is here. Check the patient in first.")      # it is written down with today's day
     if join_charts.mixed_up(conn, r["patient_id"], "provider"):
         raise HTTPException(409, "Two people may share this chart. Sort that out before anybody signs.")
     conn.execute(f"UPDATE consents SET signed_at = now(), signed_how = 'paper', question_at = NULL, recorded_by = %s, patient_name = {_NAME} WHERE consent_id = %s", (user["sub"], consent_id))
@@ -224,21 +237,25 @@ def one(consent_id: UUID, user=Depends(auth.require_role(*FRONT)), conn=conn_for
 # ---------- the tablet ----------
 
 def waiting(conn, t) -> list[dict]:
-    """What the patient of this check-in still has to read and sign."""
-    if not t["consent_forms"]:
+    """What the patient of this check-in still has to read and sign. Nothing while two people may share the chart."""
+    if not t["consent_forms"] or join_charts.mixed_up(conn, t["patient_id"], "provider"):
         return []
-    return cf.on_tablet(conn.execute("SELECT * FROM consents WHERE encounter_id = %s AND patient_id = %s AND signed_at IS NULL AND ended_at IS NULL", (t["encounter_id"], t["patient_id"])).fetchall())
+    return cf.on_tablet(conn.execute("SELECT * FROM consents WHERE encounter_id = %s AND patient_id = %s AND signed_at IS NULL AND ended_at IS NULL", (t["encounter_id"], t["patient_id"])).fetchall(), _called(conn, t))
+
+
+def _called(conn, t) -> str:
+    return conn.execute("SELECT first_name || ' ' || last_name AS name FROM patients WHERE patient_id = %s", (t["patient_id"],)).fetchone()["name"]
 
 
 def who_signs(conn, t) -> dict:
     """minor: somebody else signs. interpreter: the page is in English only, so the person who translated is named."""
-    need = conn.execute("SELECT needs_interpreter FROM patients WHERE patient_id = %s", (t["patient_id"],)).fetchone()["needs_interpreter"]
     b, now = t["dob"], db.today(conn)
-    return {"minor": now.year - b.year - ((now.month, now.day) < (b.month, b.day)) < 18, "interpreter": bool(need) or ((t["answers"] or {}).get("contact") or {}).get("needs_interpreter") is True}
+    return {"minor": now.year - b.year - ((now.month, now.day) < (b.month, b.day)) < 18, "interpreter": _interpreter(conn, t["patient_id"])}
 
 
 def _named(conn, t, mark):
-    return next((r for r in conn.execute("SELECT * FROM consents WHERE encounter_id = %s AND patient_id = %s FOR UPDATE", (t["encounter_id"], t["patient_id"])).fetchall() if cf.mark(r) == mark), None)
+    name = _called(conn, t)                                  # the name stood on the page: a chart that was joined, separated or corrected meanwhile is another form
+    return next((r for r in conn.execute("SELECT * FROM consents WHERE encounter_id = %s AND patient_id = %s FOR UPDATE", (t["encounter_id"], t["patient_id"])).fetchall() if cf.mark(r, r["patient_name"] or name) == mark), None)
 
 
 def _key_on(conn, t):
@@ -253,7 +270,7 @@ def sign(body: cf.SignIn, who: bytes = Depends(tablet._bearer)):
         r = _named(conn, t, body.mark)
         if r and r["signed_how"] == "tablet" and not r["ended_at"] and r["ink"] == body.ink:      # the answer was lost: it is signed
             return {"forms": waiting(conn, t)}
-        if not r or not t["consent_forms"] or r["signed_at"] or r["ended_at"] or r["question_at"]:
+        if not r or not t["consent_forms"] or join_charts.mixed_up(conn, t["patient_id"], "provider") or r["signed_at"] or r["ended_at"] or r["question_at"]:
             raise HTTPException(409, GONE)
         if no := cf.refused(body, **who_signs(conn, t)):
             raise HTTPException(422, no)
@@ -275,22 +292,34 @@ def question(body: QuestionIn, who: bytes = Depends(tablet._bearer)):
     with auth.db_required("tablet"), scope as conn:
         t = tablet._row(conn, found)
         r = _named(conn, t, body.mark)
-        if not r or r["signed_at"] or r["ended_at"]:
+        if r and r["signed_at"] and not r["ended_at"]:       # the answer to "Sign" was lost, and now the patient is not sure any more
+            raise HTTPException(409, "This form is signed already. If you have a question or changed your mind, please tell the staff now: they can take it back.")
+        if not r or r["ended_at"]:
             raise HTTPException(409, GONE)
         conn.execute("UPDATE consents SET question_at = coalesce(question_at, now()) WHERE consent_id = %s", (r["consent_id"],))
         _key_on(conn, t)
         return {"forms": waiting(conn, t)}
 
 
+@app.post("/tablet/here")
+def here(who: bytes = Depends(tablet._bearer)):
+    """Somebody reads slowly, or an interpreter reads the page out: the key stays good while the page is used."""
+    found, scope = tablet._mine(who, "/tablet/here")
+    with auth.db_required("tablet"), scope as conn:
+        _key_on(conn, tablet._row(conn, found))
+        return {"ok": True}
+
+
 # ---------- signing the note ----------
 
 def at_signing(conn, e) -> list[str]:
-    """One quiet line per treatment of today's note without a signed form. It asks nothing and holds nothing up."""
+    """One quiet line per treatment of this note without a signed form. It asks nothing and holds nothing up. Everything is as of the day of the visit: a form signed later was not signed for it."""
     if not _clinic(conn)["consent_forms"]:
         return []
-    given = _treatments(conn, e["patient_id"])
+    day = e["date_of_service"]
+    given = [t for t in _treatments(conn, e["patient_id"]) if t["done_on"] <= day]
     need = _of_note(conn, e, given, orders=False)
-    found = cf.lines(need, audit.read(conn, "consents", rows(conn, e["patient_id"]), "consent_id"), given, db.today(conn), e["encounter_id"], bool(join_charts.mixed_up(conn, e["patient_id"], "provider"))) if need else []
+    found = cf.lines(need, [r for r in audit.read(conn, "consents", rows(conn, e["patient_id"]), "consent_id") if not r["signed_on"] or r["signed_on"] <= day], given, day, e["encounter_id"], bool(join_charts.mixed_up(conn, e["patient_id"], "provider"))) if need else []
     return cf.unsigned(found)
 
 

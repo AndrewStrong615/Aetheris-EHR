@@ -28,7 +28,7 @@ export function askGeneral(db: Db, e: Row, h: Omit<Help, "at"> & { now: string; 
 
 /** The visit a form is signed at: the open one, else the one of today that is signed already (consents._visit). */
 export const visitHere = (db: Db, pid: string, today: string) => [...db.encounters].reverse().filter((e) => e.patient_id === pid && (["queued", "in-progress"].includes(e.status) || (["signed", "billed"].includes(e.status) && e.date_of_service === today)))
-  .sort((a, b) => Number(["signed", "billed"].includes(a.status)) - Number(["signed", "billed"].includes(b.status)) || b.date_of_service.localeCompare(a.date_of_service))[0];
+  .sort((a, b) => Number(b.date_of_service === today) - Number(a.date_of_service === today) || Number(["signed", "billed"].includes(a.status)) - Number(["signed", "billed"].includes(b.status)) || b.date_of_service.localeCompare(a.date_of_service))[0];
 export const openForms = (t: Row, e?: Row) => !!e && (t.forms_only ? ["queued", "in-progress", "signed", "billed"] : ["queued", "in-progress"]).includes(e.status);
 /** The code of this visit that opens something now (tablet._live). */
 export const liveCode = (db: Db & { tablet_off?: boolean }, e: Row) => (db.tablets ?? []).filter((t) => t.encounter_id === e.encounter_id && !t.done_at && !t.closed_at && !t.reviewed_at && openForms(t, e) && !(t.forms_only ? db.consents!.off : db.tablet_off)).at(-1) ?? null;
@@ -36,8 +36,9 @@ export const liveCode = (db: Db & { tablet_off?: boolean }, e: Row) => (db.table
 /** What bridge.py's database knows about one patient's forms. */
 export function consentData(db: Db & { tablet_off?: boolean }, pid: string, e: Row | null, iso: (s: string) => string, users: { user_id: string; full_name: string }[]) {
   const c = db.consents!, times = (x: Row) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k.endsWith("_at") && typeof v === "string" ? iso(v) : v]));
-  return { on: !c.off, rows: c.rows.filter((r) => r.patient_id === pid).map(times), texts: c.texts.map(times), names: Object.fromEntries(users.map((u) => [u.user_id, u.full_name])), code: e ? liveCode(db, e)?.code ?? null : null,
+  return { on: !c.off, rows: c.rows.filter((r) => r.patient_id === pid).map((r) => ({ ...times(r), cancelled: db.encounters.find((x) => x.encounter_id === r.encounter_id)?.status === "cancelled" })), texts: c.texts.map(times), names: Object.fromEntries(users.map((u) => [u.user_id, u.full_name])), code: e ? liveCode(db, e)?.code ?? null : null,
     treatments: (db.treatments ?? []).filter((t) => t.patient_id === pid && !t.removed_at).map((t) => ({ code: t.code ?? null, name: t.name, drug: t.drug ?? null, eye: t.eye, done_on: t.done_on, encounter_id: t.encounter_id ?? null })),
     booked: e ? db.appointments.filter((a) => a.encounter_id === e.encounter_id).map((a) => a.reason) : [], interpreter: !!db.patients.find((p) => p.patient_id === pid)?.needs_interpreter,
+    interpreter_said: (db.tablets ?? []).filter((t) => t.patient_id === pid && !t.contact_at && t.answers?.contact?.needs_interpreter != null).at(-1)?.answers.contact.needs_interpreter ?? null,
     note: e ? [...db.notes].filter((n) => n.encounter_id === e.encounter_id && ["ai_draft", "signed"].includes(n.kind)).sort((a, b) => b.version - a.version)[0] ?? null : null };
 }

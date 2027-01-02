@@ -992,11 +992,12 @@ def test_a_patient_signs_consent_forms_on_the_tablet(both):
         out += [bare(ok(tab("/sign", {**WHO, "mark": forms[0]["mark"]}, key))), bare(ok(tab("/sign", {**WHO, "mark": forms[0]["mark"]}, key))), bare(ok(tab("/question", {"mark": forms[1]["mark"]}, key))), tab("/sign", {**WHO, "mark": forms[1]["mark"]}, key)]
         out += [ok(tab("/done", None, key)), look()]
         # talked about: the questions are over, so a code of its own opens this form alone
-        ok(a("technician", "POST", f"/patients/{pid}/consents", {"form": "injection", "eye": "OD", "visit": eid}))
+        out.append(a("technician", "POST", f"/patients/{pid}/consents", {"form": "injection", "eye": "OD", "visit": eid}))      # not talked about yet
+        ok(a("technician", "POST", f"/patients/{pid}/consents", {"form": "injection", "eye": "OD", "visit": eid, "talked": True}))
         out.append(look())
         known = opened()
         key = known.pop("key")
-        out += [bare(known), tab("/answers", {"reason": "x"}, key)]
+        out += [bare(known), tab("/answers", {"reason": "x"}, key), ok(tab("/here", None, key))]
         ok(tab("/sign", {**WHO, "mark": known["forms"][0]["mark"], "signer_is": "representative", "signer": "Ann Sample", "relation": "daughter"}, key))
         out += [ok(tab("/done", None, key)), look()]
         paper = lambda i: {k: v for k, v in ok(a("frontdesk", "GET", f"/consents/{i}")).items() if k not in ("recorded_name", "ended_name", "clinic")}      # noqa: E731

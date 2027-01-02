@@ -19,7 +19,7 @@ FORMS = {f["form"]: f for f in json.loads((Path(__file__).parent / "coding_data"
 INJECTIONS = ("injection", "injection_ga", "injection_steroid")
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes", "NA": ""}
 
-_CODES = {"66821": "yag", "66761": "lpi", "65855": "slt", "67210": "retina_laser", "67228": "retina_laser", "67145": "retina_laser", "66984": "cataract", "66982": "cataract", "66991": "cataract", "66989": "cataract", "66987": "cataract", "66988": "cataract"}
+_CODES = {"66821": "yag", "66761": "lpi", "65855": "slt", "67210": "retina_laser", "67228": "retina_laser", "67145": "retina_laser", "67105": "retina_laser", "66984": "cataract", "66982": "cataract", "66991": "cataract", "66989": "cataract", "66987": "cataract", "66988": "cataract"}
 _STEROID = re.compile(r"dexamethasone|fluocinolone|triamcinolone|ozurdex|iluvien|yutiq|triesence|kenalog|xipere", re.I)
 _ATROPHY = re.compile(r"pegcetacoplan|avacincaptad|syfovre|izervay", re.I)
 _VEGF = re.compile(r"aflibercept|faricimab|bevacizumab|ranibizumab|brolucizumab|eylea|vabysmo|avastin|lucentis|beovu|byooviz|cimerli|pavblu|yesafili|opuviz|ahzantive|enzeevu|anti-?\s?vegf", re.I)
@@ -27,10 +27,16 @@ _NAMES = [("lpi", r"lpi|(?:yag|laser|peripheral)[\s-]+(?:pi\b|iridotom\w+)|irido
           ("slt", r"slt|(?:laser )?trabeculoplast\w+"), ("retina_laser", r"prp|pan-?\s?retinal(?: laser| photocoagulation)?|(?:focal|grid|barrier|retinal?)[\s-]+laser|laser (?:retinopexy|barricade|demarcation|(?:to|of) (?:the )?retina)|photocoagulation"),
           ("cataract", r"cataract (?:surg\w+|extract\w+|operation|removal)|phaco\w*|ce\s?/\s?(?:pc)?iol|ce (?:with|and) iol|lens (?:replacement|exchange)")]
 _NAMES = [(form, re.compile(rf"\b(?:{words})", re.I)) for form, words in _NAMES]
+# What somebody types for a cataract operation that is over. Only for treatments that were done: in the reason of a visit "PCIOL" is the lens the patient has.
+_DONE = re.compile(r"\b(?:ce\s?iol|pc\s?iol|cat(?:aract)?s? (?:sx|surg\w*|removed|out)|flacs|femto\w*[\w\s-]*cataract|(?:iol|lens) (?:implant\w*|insert\w*))", re.I)
 _NEEDLE = re.compile(r"\b(?:intra-?vitreal|ivi|eye injection|injection (?:into|in) the eye)\b", re.I)
 # What is only talked about, over, or not wanted is not offered. A missed one costs one press under "Another form"; the line is never a question and holds nothing up.
 _NOT_NOW = re.compile(r"\b(?:no|not|never|without|hold|held|on hold|declin\w*|refus\w*|stop\w*|cancel\w*|post[\s-]?op\w*|s\s?/\s?p|status post|after|since|following|follow[\s-]?up|f\s?/\s?u|last|previous\w*|prior|history|hx|had|"
-                      r"discuss\w*|consider\w*|consult\w*|eval\w*|if|maybe|possibl\w*|instead|fail\w*|check)\b", re.I)
+                      r"discuss\w*|consider\w*|consult\w*|eval\w*|if|maybe|possibl\w*|instead|fail\w*|check|wife|husband|spouse|mother|father|mom|dad|sister|brother|son|daughter|friend)\b", re.I)
+_PAIR = re.compile(r"\b(?:od|right(?: eye)?)\s*(?:and|&|\+|/)\s*(?:os|left(?: eyes?)?)\s*(?=$|[,.;])|\b(?:os|left(?: eye)?)\s*(?:and|&|\+|/)\s*(?:od|right(?: eyes?)?)\s*(?=$|[,.;])", re.I)
+_ONLY_BOTH = re.compile(r"\s*(?:in |to )?(?:both(?: eyes)?|ou|bilateral(?:ly)?)\s*", re.I)
+_ONE = r"\b(?:od|os|right|left)\b"
+_BOTH = re.compile(r"\b(?:both|ou|bilateral\w*)\b|\bo\.u\.", re.I)
 
 
 def of_drug(drug: str | None) -> str | None:
@@ -46,22 +52,50 @@ def of_treatment(code: str | None, name: str | None, drug: str | None) -> str | 
         return of_drug(drug) or ("injection?" if not drug else None)
     if code:
         return None
-    return of_drug(drug) or next(iter(found["form"] for found in named(name or "", strict=False)), None)
+    return of_drug(drug) or next(iter(found["form"] for found in named(name or "", strict=False)), None) or ("cataract" if _DONE.search(name or "") else None)
 
 
 def named(text: str, eye: str | None = None, strict: bool = True) -> list[dict]:
-    """The treatments with a form of their own that an order, a booking or the reason of the visit names: [{"form", "eye"}], eye None when nobody said which."""
-    out = []
-    for a, b in sr.clauses(text or ""):
-        part = text[a:b]
-        if strict and _NOT_NOW.search(part):
+    """The treatments with a form of their own that an order, a booking or the reason of the visit names: [{"form", "eye"}], eye None when it is not sure which: then the staff pick it.
+    THE WRONG EYE IS THE FAULT THAT HARMS, so the eye has to stand with the treatment. "Both" only where somebody wrote both ("right eye, the left one next week" is one eye); an eye from elsewhere in the text counts only
+    if the text names one eye and one treatment. eye: the one an order is stored with; words that name another one make it unsure."""
+    text, out = _joined(text or ""), []
+    parts = [(text[a:b], bool(_NOT_NOW.search(text[a:b]))) for a, b in sr.clauses(text)]
+    kinds = {f for part, _ in parts for f in _kinds(part)}
+    for part, off in parts:
+        if strict and off:
             continue
-        said = sr.sides(part) or sr.sides(text)
-        side = "OU" if len(said) == 2 else next(iter(said), eye if eye in ("OD", "OS", "OU") else None)
-        found = [f for f, rx in _NAMES if rx.search(part)]
-        found += [f for drug in tr.heard(part) if (f := of_drug(drug))] or (["injection" if _VEGF.search(part) else "injection?"] if _VEGF.search(part) or _NEEDLE.search(part) else [])
-        out += [{"form": f, "eye": side} for f in dict.fromkeys(found)]
+        said = sr.sides(part)
+        if not said and len(kinds) == 1 and not any(no and sr.sides(x) for x, no in parts):
+            elsewhere = [x for x, _ in parts if sr.sides(x)]
+            part_of = elsewhere[0] if len(elsewhere) == 1 else ""
+            said = sr.sides(part_of) if len(sr.sides(part_of)) == 1 or _ONLY_BOTH.fullmatch(part_of) else set()
+            both = len(said) == 2
+        else:
+            both = len(said) == 2 and bool(_BOTH.search(part)) and not re.search(_ONE, part, re.I)
+        side = "OU" if both else next(iter(said)) if len(said) == 1 else None
+        if eye in ("OD", "OS", "OU"):
+            side = eye if side in (None, eye) else None
+        out += [{"form": f, "eye": side} for f in _kinds(part)]
     return out
+
+
+def _kinds(part: str) -> list[str]:
+    found = [f for f, rx in _NAMES if rx.search(part)]
+    found += [f for drug in tr.heard(part) if (f := of_drug(drug))] or (["injection" if _VEGF.search(part) else "injection?"] if _VEGF.search(part) or _NEEDLE.search(part) else [])
+    return list(dict.fromkeys(found))
+
+
+def _joined(text: str) -> str:
+    """"OD and OS" at the end of a part is both eyes; otherwise it would be cut in two."""
+    return _PAIR.sub("both eyes", text)
+
+
+def of_visit(reason: str | None, booked) -> list[dict]:
+    """What the reason of the visit names. The booking's own words count only until somebody has written a reason that names a treatment (also one that is not wanted): a corrected eye must not stand beside the old one."""
+    if (reason or "").strip() and any(_kinds(reason[a:b]) for a, b in sr.clauses(reason)):
+        return named(reason)
+    return [n for words in dict.fromkeys(w for w in booked if w) for n in named(words)]
 
 
 def of_note(procedures, details, last_drugs=None) -> list[dict]:
@@ -84,20 +118,29 @@ def _is(form, want) -> bool:
 
 def stands(row, form, eye, today: dt.date, treatments, visit) -> str | None:
     """None: this signed form covers this treatment of this eye today. Else why not, in words for the staff.
-    row: consent row with signed_on (the clinic's day). treatments: {code, name, drug, eye, done_on, encounter_id} of this chart."""
+    row: consent row with signed_on (the clinic's day), cancelled (the visit it was signed at), others_name (the name on it was never this patient's: two charts were joined). treatments: {code, name, drug, eye, done_on, encounter_id} of this chart."""
     f, on = FORMS.get(row["form"]), row["signed_on"]
     day = f"{on:%b} {on.day}, {on.year}" if on else ""
     if row["ended_at"]:
         return f"The one of {day} was withdrawn." if row["ended_kind"] == "withdrawn" else ""
     if not on or not f or not _is(row["form"], form):
         return ""
+    if row.get("others_name"):
+        return f"The one of {day} was signed under another person's name."
+    if row.get("cancelled"):
+        return f"The one of {day} was signed at a visit that was cancelled."
     if eye != row["eye"] and row["eye"] not in ("OU", "NA"):
         return f"Signed for the {EYES[row['eye']]} only ({day})."
     if (today - on).days > f["good_days"]:
         return f"The last one is from {day}."
     if f["once"]:
         for t in treatments:
-            if t["eye"] in (eye, "OU") and str(t["encounter_id"]) != str(visit) and t["done_on"] >= on and of_treatment(t["code"], t["name"], t["drug"]) == row["form"]:
+            if t["eye"] not in (eye, "OU") or str(t["encounter_id"]) == str(visit) or t["done_on"] < on:
+                continue
+            kind = of_treatment(t["code"], t["name"], t["drug"])
+            if kind is None and not t["code"] and not t["drug"]:
+                return f"Since the one of {day} a treatment was written down that could be this one: {t['name']}, {t['done_on']:%b} {t['done_on'].day}. Please check."
+            if kind == row["form"]:
                 return f"The one of {day} was for the treatment done on {t['done_on']:%b} {t['done_on'].day}."
     return None
 
@@ -109,6 +152,7 @@ def lines(needs, rows, treatments, today: dt.date, visit, mixed: bool = False) -
     line = lambda form, eye, state, row=None, note="": {"form": form.rstrip("?"), "eye": eye, "title": row["title"] if row else FORMS[form.rstrip("?")]["title"], "state": state,      # noqa: E731
                                                         "id": row["consent_id"] if row else None, "on": row["signed_on"] if row else None, "note": note}
     here = [r for r in rows if str(r["encounter_id"]) == str(visit)]
+    both = {n["form"] for n in needs if n["eye"] == "OU"}
     for r in here:
         if not r["signed_on"] and not r["ended_at"]:
             out.append(line(r["form"], r["eye"], "question" if r["question_at"] else "waiting", r))
@@ -127,15 +171,16 @@ def lines(needs, rows, treatments, today: dt.date, visit, mixed: bool = False) -
         good = next((r for r in rows if r["consent_id"] in why and why[r["consent_id"]] is None), None)
         if good and not mixed:
             if (good["form"], good["eye"]) not in used:
-                out.append(line(good["form"], good["eye"], "signed", good))
+                out.append(line(good["form"], good["eye"], "signed", good, "Signed for this kind of medicine only: nobody has written down yet which one is given." if form == "injection?" else "Nobody has written down which eye is treated today." if eye is None and FORMS[form]["sides"] else ""))
                 used.add((good["form"], good["eye"]))
             continue
-        out.append(line(form, eye, "missing", None, "Two people may share this chart: a signed form on it may be the other one's." if mixed and good else next((w for w in why.values() if w), "")))
+        kind = "Nobody has written down which medicine: this form is for Eylea, Vabysmo, Lucentis, Avastin and the like." if form == "injection?" else ""
+        out.append(line(form, eye, "missing", None, "Two people may share this chart: a signed form on it may be the other one's." if mixed and good else next((w for w in why.values() if w), kind)))
     for r in here:                                       # signed today, whatever was named
-        if r["signed_on"] and not r["ended_at"] and (r["form"], r["eye"]) not in used and r["form"] != "general":
+        if not mixed and not r.get("others_name") and r["signed_on"] and not r["ended_at"] and (r["form"], r["eye"]) not in used and r["form"] != "general":
             out.append(line(r["form"], r["eye"], "signed", r))
             used.add((r["form"], r["eye"]))
-    two = [(a, b) for a in out for b in out if a["state"] == b["state"] == "missing" and a["form"] == b["form"] and a["note"] == b["note"] == "" and (a["eye"], b["eye"]) == ("OD", "OS") and FORMS[a["form"]]["sides"] == "any"]
+    two = [(a, b) for a in out for b in out if a["state"] == b["state"] == "missing" and a["form"] == b["form"] and a["form"] in both and a["note"] == b["note"] == "" and (a["eye"], b["eye"]) == ("OD", "OS") and FORMS[a["form"]]["sides"] == "any"]
     for a, b in two:                                     # both eyes: one line, one form
         a["eye"] = "OU"
         out.remove(b)
@@ -144,21 +189,21 @@ def lines(needs, rows, treatments, today: dt.date, visit, mixed: bool = False) -
 
 def unsigned(found) -> list[str]:
     """The quiet line of the signing window, for what was done today."""
-    return [(f"{x['title']}{', ' + EYES[x['eye']] if x['eye'] in ('OD', 'OS', 'OU') else ''}: " + {"missing": "no signed form on file.", "waiting": "asked for, not signed yet.", "question": "the patient wanted to ask something first."}[x["state"]]
-             + (f" {x['note']}" if x["note"] else "")) for x in found if x["state"] != "signed" and x["form"] != "general"]
+    return [(f"{x['title']}{', ' + EYES[x['eye']] if x['eye'] in ('OD', 'OS', 'OU') else ''}: " + {"missing": "no signed form on file.", "waiting": "asked for, not signed yet.", "question": "the patient wanted to ask something first.", "signed": "signed."}[x["state"]]
+             + (f" {x['note']}" if x["note"] else "")) for x in found if (x["state"] != "signed" or x["note"]) and x["form"] != "general"]
 
 
 # ---------- on the tablet ----------
 
-def mark(row) -> str:
-    """How the tablet names a form: every word that stood on the screen, this row and this eye. It tells nothing and finds nothing but a form of this very check-in."""
-    return hashlib.sha256("\n".join(("consent", str(row["consent_id"]), row["eye"], row["title"], row["sheet"], row["statement"], row["doctor"])).encode()).hexdigest()[:32]
+def mark(row, name: str) -> str:
+    """How the tablet names a form: every word that stood on the screen, the patient's name, this row and this eye. It tells nothing and finds nothing but a form of this very check-in."""
+    return hashlib.sha256("\n".join(("consent", str(row["consent_id"]), row["eye"], row["title"], row["sheet"], row["statement"], row["doctor"], name)).encode()).hexdigest()[:32]
 
 
-def on_tablet(rows) -> list[dict]:
+def on_tablet(rows, name: str) -> list[dict]:
     """What is still to be read and signed, in the order it was asked for; the general form first."""
     todo = sorted((r for r in rows if not r["signed_at"] and not r["ended_at"] and not r["question_at"]), key=lambda r: (r["form"] != "general", r["asked_at"], str(r["consent_id"])))
-    return [{"mark": mark(r), **{k: r[k] for k in ("title", "eye", "sheet", "statement", "example", "doctor")}} for r in todo]
+    return [{"mark": mark(r, name), "name": name, **{k: r[k] for k in ("title", "eye", "sheet", "statement", "example", "doctor")}} for r in todo]
 
 
 def _words(lo, hi):
