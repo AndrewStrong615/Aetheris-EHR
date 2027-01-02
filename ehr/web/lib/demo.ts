@@ -28,6 +28,7 @@ import { remind, texts as textsOf } from "@/lib/demo_reminders";
 import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } from "@/lib/demo_booking";
 import type { Hours } from "@/lib/hours";
 import { ownerNumbers } from "@/lib/demo_reports";
+import { qualityScores } from "@/lib/demo_quality";
 import { brought, notCome, portalRoutes, seedPortal } from "@/lib/demo_portal";
 import { usualRows } from "@/lib/demo_usual";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
@@ -1554,6 +1555,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     }
     return done(c);
   }
+  if (path.startsWith("/reports/quality")) { need(role, "admin"); return qualityScores(today(), q, path.startsWith("/reports/quality/rows")); }
   if (path.startsWith("/reports/owner")) { need(role, "admin"); return ownerNumbers(db, today(), gone, (pid) => account(db, pid), path.startsWith("/reports/owner/rows") ? q : null); }
   if (path.startsWith("/reports/metrics")) {
     const from = Date.now() - 30 * 864e5, s = db.encounters.filter((e) => e.signed_at && Date.parse(e.signed_at) > from), t = s.filter((e) => e.physician_seconds != null).map((e) => e.physician_seconds).sort((a, b) => a - b);
