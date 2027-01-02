@@ -45,7 +45,7 @@ export type Own = { words: string; eye: string; also?: string };
 /** The dictated drug as the medication list would hold it. oral: a tablet has no eye. */
 export type Rx = Own & { name: string; sig: string; oral?: boolean };
 /** The words about a drug nobody could make a sure line of, laid out for the physician to correct. said: the sentences around them, which may speak against it. */
-export type Write = Rx & { said: string };
+export type Write = Rx & { said: string; open?: boolean };      // open: surely nothing was said about how to use it, so the form may show how this doctor usually writes it
 /** "Write the prescription" while it is open: for which review item (none: from the signing window). pick: the eye still has to be chosen. */
 export type Writing = { item?: string; rows: (Write & { pick?: boolean })[] };
 /** Is this a whole visit, not a pause in the middle of one? Its assessment was said, as a heading, and behind it what happens next. "My impression of the cup"
