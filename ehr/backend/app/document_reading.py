@@ -248,7 +248,7 @@ def _urgent(text: str) -> bool:
     """A word that says it is urgent, unless it surely does not: "not urgent", an empty box beside it, the name of a practice."""
     for m in _URGENT.finditer(text):
         start, end = text.rfind("\n", 0, m.start()) + 1, text.find("\n", m.end())
-        line, before, after = text[start:end if end > 0 else len(text)], text[start:m.start()], text[m.end():end if end > 0 else len(text)]
+        line, before, after = text[start:end if end > 0 else len(text)], text[max(start, m.start() - 80):m.start()], text[m.end():end if end > 0 else len(text)]      # only what stands right before the word counts: a page of boxes is one long line
         if _NO_ALARM.match(text, m.start()) or re.search(r"\b(?:not|non|isn['’]t|no)[- ](?:an? )?$", before, re.I):
             continue
         box, word = re.search(r"\[[ xX✓]?\]|\([ xX✓]?\)|[☐☒☑□]", line), _SPEED.search(line)
