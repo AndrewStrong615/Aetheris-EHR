@@ -127,7 +127,7 @@ function List() {
     <div className="listhead">
       {err && <p className="bad" role="alert">{err}</p>}
       {over1 && <p className="warn" role="status" data-testid="at-gone">What you came for does not stand on this list now: it is finished, or it stands elsewhere, on the patient’s visit for example.</p>}
-      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{doubles.head}{approvals.head}{pictures.head}{stock.head}{agent.head}
+      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{doubles.head}{approvals.head}{pictures.head}{stock.head}{surgery.head}{agent.head}
     </div>
     {book.head}
     {calls.anything && <section ref={calls.all} tabIndex={-1} aria-label="Answered calls" data-testid="calls-above">{calls.above}</section>}

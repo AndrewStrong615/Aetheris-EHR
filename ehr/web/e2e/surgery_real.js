@@ -78,9 +78,9 @@ async function api(p, { method, body, token } = {}) {
 
   // ---- S4
   const ben = await someone('Ben'), B = await visit(ben); await doc.goto(`${WEB}/visit?id=${B}`); await doc.getByTestId('visit-menu').click(); await doc.locator('[data-menu]').getByText('Plan an operation').click(); const plan = doc.getByTestId('plan-form'); await plan.waitFor();
-  await plan.getByLabel('Operation', { exact: true }).selectOption('strabismus'); check(await plan.getByRole('button', { name: 'Plan it' }).isDisabled(), 'S4 no eye, no plan'); await plan.getByRole('button', { name: /^Both/ }).click(); await shot(doc, 'plan'); await plan.getByRole('button', { name: 'Plan it' }).click();
+  await plan.locator('select').selectOption('strabismus'); check(await plan.getByRole('button', { name: 'Plan it' }).isDisabled(), 'S4 no eye, no plan'); await plan.getByRole('button', { name: /^Both/ }).click(); await shot(doc, 'plan'); await plan.getByRole('button', { name: 'Plan it' }).click();
   await op(doc, 'OS').waitFor(); check(await doc.getByTestId('operation').count() === 2, 'S4 both eyes are two operations');
-  await desk.goto(`${WEB}/surgery?id=${ben}`); await op(desk, 'OD').getByRole('button', { name: /strabismus/ }).first().waitFor(); if (!await desk.getByRole('button', { name: 'Call it off' }).count()) await op(desk, 'OD').getByRole('button', { name: /strabismus/ }).first().click();
+  await desk.goto(`${WEB}/surgery?id=${ben}`); await op(desk, 'OD').waitFor(); if (!await desk.getByRole('button', { name: 'Call it off' }).count()) await op(desk, 'OD').locator('.ophead').click();
   check(!await desk.getByTestId('before').count() && !await desk.getByRole('button', { name: /note/ }).count(), 'S4 the front desk sees day and place, nothing medical'); await desk.getByRole('button', { name: 'Call it off' }).click(); await desk.getByLabel('Why is it called off?').fill('wants to wait'); await desk.locator('button:has-text("Call it off")').click();
   await desk.locator('[data-testid=operation][data-status=off]').waitFor(); await shot(desk, 'desk_off'); await doc.goto(WEB + '/surgery'); await doc.getByTestId('surgery-day').first().waitFor(); check(new RegExp('Bsurg' + tag).test(await doc.locator('.surg').innerText()), 'S4 the list of all operations'); await shot(doc, 'all');
   check(!errs.length, 'no error on any page ' + errs.join(' | '));

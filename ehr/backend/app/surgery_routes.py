@@ -65,7 +65,7 @@ def _page(conn, pid, user) -> dict:
         raise HTTPException(404, "patient not found")
     audit.read(conn, "patients", [who], "patient_id")
     medical, doctor = user["role"] in ("provider", "technician"), user["role"] == "provider"
-    ops = audit.read(conn, "surgeries", conn.execute(SHOWN + "WHERE s.patient_id = %s ORDER BY s.created_at, s.surgery_id", (pid,)).fetchall(), "surgery_id")
+    ops = audit.read(conn, "surgeries", conn.execute(SHOWN + "WHERE s.patient_id = %s ORDER BY s.created_at, s.eye, s.surgery_id", (pid,)).fetchall(), "surgery_id")
     notes = audit.read(conn, "operative_notes", conn.execute(NOTES + "WHERE n.patient_id = %s ORDER BY n.version DESC", (pid,)).fetchall(), "op_note_id") if ops and (medical or user["role"] == "biller") else []
     visits, today = _visits(conn, [s["surgery_id"] for s in ops]), db.today(conn)
     d = {**_holds(conn, pid), "surgeries": ops} if medical and any(s["status"] == "planned" for s in ops) else None
@@ -113,7 +113,7 @@ def get_surgeries(patient_id: UUID, user=Depends(auth.require_role(*READ)), conn
 def open_surgeries(user=Depends(auth.require_role(*FRONT)), conn=conn_for):
     """Every planned operation, by day: the patient list takes out of it what this person has to do, the page "Operations" shows all. For a physician and a technician with whether a lens is planned."""
     rows = conn.execute(SHOWN.replace("SELECT s.*,", "SELECT s.*, p.first_name, p.last_name, p.dob, p.phone, p.language, p.needs_interpreter,") + "JOIN patients p ON p.patient_id = s.patient_id WHERE s.status = 'planned' "
-                        "ORDER BY s.planned_on NULLS FIRST, s.created_at, s.surgery_id").fetchall()
+                        "ORDER BY s.planned_on NULLS FIRST, s.created_at, s.eye, s.surgery_id").fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     audit.read(conn, "surgeries", rows, "surgery_id")
     lenses = {}
@@ -402,7 +402,7 @@ def take_back(surgery_id: UUID, body: OffIn, user=Depends(auth.require_role(*DOC
 
 def told(conn, pid) -> list[dict]:
     """Every operation in words (look_up.py, since.py, record_copy.py, chart_sources.py): {"eye", "what", "on" (the day of the operation, of its plan or of calling it off), "written", "words", "by"}, newest first."""
-    ops = audit.read(conn, "surgeries", conn.execute(SHOWN + "WHERE s.patient_id = %s ORDER BY s.created_at DESC, s.surgery_id", (pid,)).fetchall(), "surgery_id")
+    ops = audit.read(conn, "surgeries", conn.execute(SHOWN + "WHERE s.patient_id = %s ORDER BY s.created_at DESC, s.eye, s.surgery_id", (pid,)).fetchall(), "surgery_id")
     if not ops:
         return []
     notes, zone, out = audit.read(conn, "operative_notes", conn.execute(NOTES + "WHERE n.patient_id = %s ORDER BY n.version DESC", (pid,)).fetchall(), "op_note_id"), conn.info.timezone, []

@@ -31,14 +31,14 @@ class Charts:
         self.env, (self.real, self.demo) = env, both
         with psycopg.connect(env["owner"]) as conn:
             self.clinic, self.doctor = conn.execute("SELECT clinic_id, user_id FROM users WHERE email = 'provider@demo.example'").fetchone()
-            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "billing_claims", "eligibility_checks", "patient_histories", "tablet_checkins")}
+            self.columns = {t: {c for c, in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = %s", (t,))} for t in ("patients", "encounters", "clinical_findings", "notes", "medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments", "billing_claims", "eligibility_checks", "patient_histories", "tablet_checkins", "surgeries", "operative_notes", "lens_plans", "lens_checks")}
 
     def put(self, conn, table, row, **more):
         row = {**row, **more, "clinic_id": self.clinic}
-        for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by", "use_by"):
+        for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by", "use_by", "surgeon", "changed_by", "signed_by", "set_by", "checked_by"):
             if row.get(k) or k in self.columns[table] and k in ("provider_id", "created_by", "recorded_by"):
                 row[k] = self.doctor
-        row = {k: Jsonb(v) if isinstance(v, dict | list) else v for k, v in row.items() if k in self.columns[table]}
+        row = {k: Jsonb(v) if isinstance(v, dict | list) and k != "after_days" else v for k, v in row.items() if k in self.columns[table]}
         conn.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})", list(row.values()))
 
     def load(self, db):
@@ -69,6 +69,9 @@ class Charts:
                 self.put(conn, "eligibility_checks", c)
             for t in ("medications", "problems", "allergies", "treatments", "tasks", "recalls", "appointments"):
                 for r in db[t]:
+                    self.put(conn, t, r)
+            for t in ("surgeries", "operative_notes", "lens_plans", "lens_checks"):
+                for r in db.get(t, ()):
                     self.put(conn, t, r)
             for h in db.get("histories", ()):
                 self.put(conn, "patient_histories", h)

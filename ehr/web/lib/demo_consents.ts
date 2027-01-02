@@ -15,6 +15,7 @@ export function seedConsents(db: Db, h: Help) {
   };
   for (const [pid, ago] of [["p0", 91], ["p2", 200], ["p4", 196], ["p5", 120], ["p6", 15], ["p7", 90], ["p9", 56], ["p10", 104], ["p3", 0]] as const) signed(pid, "general", "Treatment, privacy and payment", "NA", ago);
   signed("p6", "cataract", "Cataract operation with a new lens", "OD", 15);
+  signed("p12", "cataract", "Cataract operation with a new lens", "OD", 20);   // operated on today (demo_surgery.ts)
   db.consents = c;
 }
 

@@ -13,3 +13,4 @@
 .surg .old + .old { border-top: 1px solid var(--line2); } .surg .oprow { display: grid; grid-template-columns: 200px 260px minmax(0, 1fr); gap: 4px 16px; padding: 11px 0; border-top: 1px solid var(--line2); } .surg .day h2 { margin-bottom: 10px; }
 @media (max-width: 700px) { .surg .op { padding: 14px 16px; } .surg .ophead { flex-wrap: wrap; } .surg .ophead h2 { flex: 1 1 calc(100% - 60px); } .surg .ophead .state { order: 3; flex: 1 1 100%; text-align: left; }
   .surg :is(.fields, .fields.three, .oprow) { grid-template-columns: minmax(0, 1fr); } .surg .fields.five { grid-template-columns: repeat(2, minmax(0, 1fr)); } .surg .fields.five > :only-child { grid-column: 1 / -1; } .surg :is(dl, .after li) { grid-template-columns: 105px minmax(0, 1fr); } .surg .what > b, .surg .lead { min-width: 100%; } }
+.surg .ph > .acts2 { margin-left: auto; }

@@ -1027,6 +1027,88 @@ def test_a_patient_signs_consent_forms_on_the_tablet(both):
     same(both, "consents", story)
 
 
+def test_an_operation_from_its_order_to_the_visits_afterwards(both):
+    """The demo's operations, operative notes and lens plans are the server's (app/surgery_routes.py, lens_plan_routes.py): ordered at a visit, given a day, moved, written up, corrected, taken back, called off."""
+    day = lambda n: str(dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=n))      # noqa: E731
+
+    def story(a):
+        names = {ok(a(r, "GET", "/auth/me"))["full_name"]: r.upper() for r in ("provider", "technician", "frontdesk")}
+        pid, eid = new_visit(a, {"medications": [("apixaban 5 mg", "NA", "twice daily"), ("tamsulosin 0.4 mg", "NA", "daily")], "problems": [("H25.13", "Age-related nuclear cataract", "OU")], "allergies": ["latex"]})
+        mine = lambda rows, *drop: [{k: v for k, v in r.items() if k not in drop} for r in rows if r.get("patient_id") == pid]      # noqa: E731
+
+        def page(role="provider", r=None):
+            r = r or ok(a(role, "GET", f"/patients/{pid}/surgeries"))
+            return {k: [x for x in v if x == "Lakeside"] if k == "places" else v for k, v in r.items() if k not in ("surgeons", "texts")}
+
+        def lens(r=None, role="provider"):
+            r = r or ok(a(role, "GET", f"/patients/{pid}/lens-plan"))
+            return {k: v for k, v in r.items() if k != "models"}
+
+        def look():      # every list it may stand on
+            lists = {role: [[t["title"], t["eye"], t["urgent"], t["detail"]] for t in mine(ok(a(role, "GET", "/tasks")))] for role in ("technician", "frontdesk", "biller", "provider")}
+            return {"chart": chart(a, pid), "tasks": lists, "overlooked": [t["title"] for t in mine(ok(a("provider", "GET", "/tasks/overlooked")))], "open": {role: mine(ok(a(role, "GET", "/surgeries/open"))["rows"]) for role in ("frontdesk", "provider")},
+                    "recalls": sorted(([r["due_on"][:10], r["reason"], r["late_after"]] for r in mine(ok(a("frontdesk", "GET", "/recalls")))), key=str)}
+        op = lambda eye, status="planned": next(o for o in page()["operations"] if o["eye"] == eye and o["status"] == status)      # noqa: E731
+        act = lambda o, what, body, role="provider": a(role, "POST", f"/surgeries/{o['surgery_id']}/{what}", {"rev": o["rev"], **body})      # noqa: E731
+        out = [page(), lens()]
+        _, body = draft(a, eid, "Nuclear cataract both eyes, visually significant. Assessment: age-related nuclear cataract, both eyes. Plan: cataract surgery right eye. OCT macula both eyes.", [{"code": "H25.13", "description": "Age-related nuclear cataract", "eye": "OU"}])
+        body = {**body, "orders": [{"title": "Cataract surgery, both eyes", "eye": "OU", "kind": "procedure"}, {"title": "OCT macula", "eye": "OU", "kind": "imaging"}], "follow_up": ""}
+        out += [sign(a, eid, body)[-1][0], page(), page("frontdesk"), page("biller"), look()]
+        # a lens plan, and the box
+        new = {"eye": "OD", "was": None, "charts": lens()["charts"], "model": "sn60wf", "power": 21.5, "target": -0.25, "backup_model": "MA60AC", "backup_power": 21}
+        said = a("provider", "POST", f"/patients/{pid}/lens-plan", {**new, "power": 34})
+        out += [said[0], a("provider", "POST", f"/patients/{pid}/lens-plan", {**new, "power": 21.3}), a("frontdesk", "POST", f"/patients/{pid}/lens-plan", new)[0]]
+        r = a("provider", "POST", f"/patients/{pid}/lens-plan", new)
+        if r[0] == 409:
+            seen = r[1]["detail"]["lines"]
+            seen = [x for x in seen if "first time" not in x and "never" not in x] and seen
+            r = a("provider", "POST", f"/patients/{pid}/lens-plan", {**new, "seen": seen})
+        out += [lens(ok(r)), lens(role="technician"), a("provider", "POST", f"/patients/{pid}/lens-plan", {**new, "power": 20})]
+        for box in ({"model": "SN60WF", "power": 21.5}, {"model": "SN60WF", "power": 12.5}, {"model": "SN60WF", "power": 21.5, "birthday": "1957-03-15"}, {"model": "SN60WF", "power": 21.5, "eye": "OS"}):
+            out.append(ok(a("technician", "POST", f"/patients/{pid}/lens-check", {"birthday": "1957-03-14", "eye": "OD", **box})))
+        ok(a("technician", "POST", f"/patients/{pid}/lens-check", {"birthday": "1957-03-14", "eye": "OD", "model": "SN60WF", "power": 21.5}))
+        out.append(lens())
+        # the day: refused, set, changed by somebody else meanwhile, moved after a visit was booked
+        right = op("OD")
+        out += [act(right, "change", {"planned_on": day(-3)}, "frontdesk"), act(right, "change", {"anesthesia": "topical"}, "frontdesk"), act(right, "change", {"surgeon": str(uuid.uuid4())}), act(right, "change", {})]
+        out += [page(r=ok(act(right, "change", {"planned_on": day(5), "place": "Lakeside"}, "frontdesk"))), act(right, "change", {"place": "Elsewhere"}), look()]
+        doctor, week = ok(a("frontdesk", "GET", "/providers"))[0]["user_id"], next(r for r in mine(ok(a("frontdesk", "GET", "/recalls"))) if r["reason"].startswith("Week 1"))
+        booked = ok(a("frontdesk", "POST", f"/recalls/{week['recall_id']}/schedule", {"provider_id": doctor, "starts_at": day(12) + "T15:00:00+00:00"}))
+        out.append([booked["late"], booked["status"]])
+        out += [page(r=ok(act(op("OD"), "change", {"planned_on": day(40), "anesthesia": "block", "after_days": [1, 7]}))), look()]
+        out += [page(r=ok(act(op("OD"), "change", {"planned_on": day(0)}))), look()]
+        # the note: what keeps it from being signed, what is read again, signed
+        note = {"day": day(0), "place": "Lakeside", "diagnosis": "Nuclear cataract, right eye", "anesthesia": "block", "implant": {"model": "SN60WF", "power": 22}, "description": "Phacoemulsification and lens in the bag, left eye. The capsule was ruptured.", "no_complications": True}
+        o = op("OD")
+        out += [act(o, "note", {**note, "implant": None, "no_complications": False}), act(o, "note", {**note, "day": day(1)}), act(o, "note", {**note, "description": "short"})[0], act(o, "note", note), act(o, "note", note, "technician")[0]]
+        out += [page(r=ok(act(o, "note", {**note, "seen": act(o, "note", note)[1]["detail"]["lines"]}))), page("technician"), page("biller"), look(), lens()]
+        o = op("OD", "done")
+        out += [act(o, "off", {"reason": "wrong"}, "frontdesk"), act(o, "note", {**note, "reason": "the lens"})[0]]
+        better = {**note, "description": "Phacoemulsification and lens in the bag, without trouble.", "implant": {"model": "SN60WF", "power": 21.5, "serial": "77"}, "reason": "the lens was 21.5"}
+        r = act(o, "note", better)
+        out += [r if r[0] != 200 else page(r=r[1]), look()]
+        treated = next(t for t in ok(a("provider", "GET", f"/patients/{pid}"))["treatments"] if t["name"] == "Cataract surgery")
+        out.append(a("provider", "POST", f"/treatments/{treated['treatment_id']}/remove", {"reason": "not done"}))
+        text = a("provider", "GET", "/surgeries/my-text/cataract")
+        out += [text, a("provider", "GET", "/surgeries/my-text/tube")]
+        # the next visit: found by a question, and "return in 1 week" is the visit after the operation
+        out.append([[e["what"], e["words"]] for e in ok(a("provider", "POST", f"/patients/{pid}/look-up", {"question": "capsule"})).get("entries", [])])
+        second = ok(a("provider", "POST", "/encounters", {"patient_id": pid}))["encounter_id"]
+        ok(a("technician", "PUT", f"/encounters/{second}/findings", BASE))
+        _, body = draft(a, second, "Doing well. Assessment: pseudophakia, right eye. Plan: return in 1 week.", [{"code": "Z96.1", "description": "Presence of intraocular lens", "eye": "OD"}])
+        out += [sign(a, second, body)[-1][0], look(), page()]
+        # taken back, the other eye called off by the desk, one planned by hand
+        out += [page(r=ok(act(op("OD", "done"), "take-back", {"reason": "written for the wrong patient"}))), look()]
+        out += [page(r=ok(act(op("OS"), "off", {"reason": "does not want it"}, "frontdesk"))), look(), page(r=ok(act(op("OD"), "off", {"reason": "never done"}))), look()]
+        out += [a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "other", "eye": "OS"}), page(r=ok(a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "other", "eye": "OS", "name": "Iris repair"})))]
+        out += [a("provider", "POST", f"/patients/{pid}/surgeries", {"kind": "other", "eye": "OS", "name": "iris repair"}), a("frontdesk", "POST", f"/patients/{pid}/surgeries", {"kind": "tube", "eye": "OS"})[0], a("provider", "GET", f"/patients/{uuid.uuid4()}/surgeries")]
+        text = json.dumps(out).replace(ok(a("frontdesk", "GET", f"/patients/{pid}"))["last_name"], "Visitor")
+        for name, role in sorted(names.items(), key=lambda x: -len(x[0])):
+            text = text.replace(name, role)
+        return json.loads(text)
+    same(both, "an operation", story)
+
+
 def test_the_histories_of_the_demos_patients_read_as_the_server_writes_them(both):
     from app import checkin_answers as ca
     demo = both[1]
