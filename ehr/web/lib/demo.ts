@@ -644,7 +644,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (tasks.length) { save(db); met(await ask("met", {}, undefined, { tasks, allergies: [], problems: [], medications: lists(pid, true).medications }).catch(() => [])); }
     return done(x);
   };
-  if (p[0] === "portal" || p[2] === "portal" || path === "/clinic/portal") return portalRoutes({ db: () => db, save: () => save(db), p, path, query: q, method, body, role, need, fail, uid, picture: (s) => ({ id: s.instance_id, eye: s.eye, src: fileOf(db, s.instance_id)! }),      // the patient's own page (backend/app/portal.py)
+  if (p[0] === "portal" || p[2] === "portal" || path === "/clinic/portal" || path === "/messages" || p[2] === "messages") return portalRoutes({ name: USERS.find((u) => u.user_id === me.sub)?.full_name ?? "", account: (pid) => account(db, pid), localIso, db: () => db, save: () => save(db), p, path, query: q, method, body, role, need, fail, uid, picture: (s) => ({ id: s.instance_id, eye: s.eye, src: fileOf(db, s.instance_id)! }),      // the patient's own page (backend/app/portal.py)
     engine: (name, data, pid, form) => { const x = pat(pid); return ask(name, data, undefined, { whole: wholeOf(x), patient: { first_name: x.first_name, last_name: x.last_name, dob: x.dob, sex: x.sex }, tablet: timed(form ?? {}) },
       { encounter_id: "none", patient_id: pid, first_name: x.first_name, last_name: x.last_name, dob: x.dob, provider_id: PROVIDER, date_of_service: today(), status: "queued", chief_complaint: null, signed_at: null, intake_done_at: null, created_at: now() }); } });
   if (tablet) {

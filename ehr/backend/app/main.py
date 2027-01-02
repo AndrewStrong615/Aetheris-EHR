@@ -1898,6 +1898,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
     calls.wait(conn, rows)
+    portal_messages.can_send(conn, rows)
     return audit.read(conn, "tasks", rows, "task_id")
 
 
@@ -2909,6 +2910,7 @@ from . import told_meds_routes  # noqa: E402   # What the patient really takes, 
 from . import tablet  # noqa: E402   # The patient checks in on a tablet, and the health, family and social history (migration 071): /tablet/*, /patients/{id}/history
 from . import consents  # noqa: E402   # Consent forms the patient signs on the tablet (migration 074): /patients/{id}/consents, /consents/{id}, /tablet/sign, /consent-forms
 from . import portal  # noqa: E402,F401   # The patient's own page from home (migration 082): /portal/*, /patients/{id}/portal, /clinic/portal
+from . import portal_messages  # noqa: E402   # A patient and the clinic write to each other, and the bill to read at home (migration 083): /portal/messages, /portal/bill, /messages, /patients/{id}/messages
 from . import next_time  # noqa: E402   # Notes for the next visit, kept until Done (migration 059): POST .../next-time, /next-time/{id}
 from . import listen  # noqa: E402,F401   # The visit assistant: what was said against this patient's chart: POST .../listen
 from . import look_up as look_up_mod  # noqa: E402,F401   # The visit assistant: a question in the doctor's own words, answered with this patient's own entries: POST .../look-up

@@ -96,9 +96,25 @@ def _stand_ins():
 
 _stand_ins()
 
-from pydantic import ValidationError  # noqa: E402
+from pydantic import TypeAdapter, ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, glasses_shop, glasses_shop_routes, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, glasses_shop, glasses_shop_routes, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, portal_messages, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
+
+# ---------- the patient's own page: messages and the bill (portal_messages.py) ----------
+
+
+def _message(conn, e, b, u):
+    """What a message from home says. treated: the days of the treatments on the chart."""
+    words, n = TypeAdapter(portal_messages.WORDS).validate_python(b["words"]), min(((dt.date.fromisoformat(b["today"]) - dt.date.fromisoformat(d)).days for d in b["treated"]), default=None)
+    lately = f"treated {calls._ago(n)}" if n is not None and 0 <= n <= calls.AFTER_TREATMENT else None
+    return {"words": words, "lately": lately, **portal_messages.weigh(words, b["about"], lately, b["asked"])}
+
+
+def _bill(conn, e, b, u):
+    """The statement's own sums over the rows the demo keeps. Nobody prints statements there."""
+    f = {"printed": [], "balance": decimal.Decimal(b["balance"]), "address_line": None, "city": None, "state": None, "zip": None, "phone": None, "language": None, "needs_interpreter": None, **b["facts"]}
+    return portal_messages.bill_of({**f, "patient_id": "x", "dob": dt.date.fromisoformat(f["dob"])}, {}, dt.date.fromisoformat(b["today"]))
+
 
 # ---------- the database of one visit ----------
 
@@ -985,6 +1001,7 @@ CALLS = {
     "tablet-known": (dict, _tablet_known),      # the patient's own check-in
     "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
     "portal-answers": (checkin_answers.Answers, lambda conn, e, b, u: {**_contact(conn, e, a := b.model_dump(mode="json")), "strong": tablet.portal._strong(a), "told": tablet.portal._told(a)}),      # the same questions, answered at home (portal.py)
+    "portal-message": (dict, _message), "portal-bill": (dict, _bill),
     "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),
     "tablet-end": (dict, _tablet_end),
     "tablet-waiting": (dict, lambda conn, e, b, u: tablet.history(b["patient_id"], None, u, conn)["checkin"]),
