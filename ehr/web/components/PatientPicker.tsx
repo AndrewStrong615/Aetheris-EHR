@@ -19,10 +19,11 @@ export function Who({ p }: { p: Patient }) {
     {(p.former_names?.length ?? 0) > 0 && <> · formerly {p.former_names!.join(", ")}</>}</span> <LanguageChip p={p} /></span>;
 }
 
-export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p: Patient) => unknown; action?: string; find?: boolean }) {   // find: a chart that exists, nobody new
+/** find: a chart that exists, nobody new. start: somebody new whose details are known already (from a referral): one line that says them, and one press that registers them (`action`); the boxes stand behind "Change". */
+export function PatientPicker({ onPick, action = "Select", find, start, ready = true }: { onPick: (p: Patient) => unknown; action?: string; find?: boolean; start?: Partial<typeof EMPTY>; ready?: boolean }) {
   const [q, setQ] = useState("");
   const [found, setFound] = useState<{ q: string; rows: Patient[] }>({ q: "", rows: [] });   // which words these rows answer
-  const [form, setForm] = useState<typeof EMPTY | null>(null);
+  const [form, setForm] = useState<typeof EMPTY | null>(start ? { ...EMPTY, ...start } : null), [wide, setWide] = useState(!!start && !(start.first_name && start.last_name && start.dob));
   const [dups, setDups] = useState<Patient[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(""), [lost, setLost] = useState("");   // lost: why the search got no answer
@@ -67,36 +68,37 @@ export function PatientPicker({ onPick, action = "Select", find }: { onPick: (p:
 
   return (
     <div className="picker">
-      <div className="row">
+      {!start && <div className="row">
         <input style={{ flex: 1, minWidth: 220 }} placeholder="Name, phone number or birthday (1/22/1960)" value={q} autoComplete="off" autoFocus={action === "Book"}
           onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !form && found.q === q && found.rows.length === 1 && !found.rows[0].loose) pick(found.rows[0]); }} aria-label="Search patients" />
         {!find && <button disabled={busy} onClick={() => { typed.current = false; setErr(""); setDups([]); setForm(form ? null : { ...EMPTY, ...startForm(q) }); }}>{form ? "Cancel" : "New patient"}</button>}
-      </div>
+      </div>}
       {err && <p className="bad" role="alert">{err}</p>}
       <TryAgain what="The search got no answer." err={lost} again={() => search(++newest.current)} />
       {form && (
-        <fieldset className="card inset" disabled={busy} style={{ minWidth: 0 }}>
-          <div className="grid">
+        <fieldset className={start ? "newone" : "card inset"} disabled={busy} style={{ minWidth: 0 }}>
+          {start && !wide ? <div className="line"><span><b>{form.last_name}, {form.first_name}</b> <span className="m">· born {born(form.dob)}{form.phone && ` · ${form.phone}`}</span><span className="sub2">Nobody here has this name and birthday: a new chart.</span></span>
+            <button type="button" className="word" onClick={() => setWide(true)}>Change<i className="tri" aria-hidden="true" /></button></div> : <div className="grid">
             {f("first_name", "First name")}{f("last_name", "Last name")}{f("dob", "Date of birth", "date")}
             <label>Sex<select value={form.sex} onChange={(e) => fill({ sex: e.target.value })}>
               <option value="U">Unknown</option><option value="F">Female</option><option value="M">Male</option></select></label>
             {f("phone", "Phone")}{f("email", "Email")}<LanguageFields v={form} set={fill} />{f("insurance_payer_id", "Payer ID")}{f("insurance_member_id", "Member ID")}{f("primary_care_name", "Primary care doctor")}{f("referring_name", "Referring doctor")}
-          </div>
-          {!DEMO && <MoreInsurance v={form} set={fill} />}
+          </div>}
+          {!DEMO && !(start && !wide) && <MoreInsurance v={form} set={fill} />}
           {dups.length > 0 && (
             <div className="alert warn" role="alert" data-testid="near-matches">
               <b>Is it one of these?</b> The chart on file has the allergies and the history. What you typed here is not added to it.
               {dups.map((d) => (
                 <div key={d.patient_id} className="row" style={{ marginTop: 8 }}>
                   <span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span>
-                  <button onClick={() => { setForm(null); setDups([]); pick(d); }}>Use this chart</button>
+                  <button type="button" onClick={() => { if (!start) setForm(null); setDups([]); pick(d); }}>Use this chart</button>
                 </div>
               ))}
               <button className="link" style={{ marginTop: 8 }} onClick={() => register(true)}>None of these: register a new patient</button>
             </div>
           )}
-          <p />
-          {dups.length === 0 && <button className="primary" disabled={!form.first_name.trim() || !form.last_name.trim() || !form.dob} onClick={() => register()}>Register</button>}
+          {!start && <p />}
+          {dups.length === 0 && <button className="primary" data-testid="register" disabled={!ready || !form.first_name.trim() || !form.last_name.trim() || !form.dob} onClick={() => register()}>{start ? action : "Register"}</button>}
         </fieldset>
       )}
       {!form && found.rows.length > 0 && <div className="qlist" style={{ marginTop: 12, ...(found.q !== q && { opacity: .5 }) }}>

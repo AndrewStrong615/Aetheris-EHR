@@ -287,10 +287,11 @@ def _bytes(data):
 
 
 def _files(conn) -> list:
-    """(original, preview, sha256, type) of every picture whose files must exist: those on charts, and those of eye machines that still wait for a person or were put aside (from migration 070 on)."""
-    waiting = conn.execute("SELECT to_regclass('imaging_arrivals')").fetchone()[0]
+    """(original, preview, sha256, type) of every picture whose files must exist: those on charts, and those of eye machines and papers from outside that still wait for a person or were put aside (from migrations 070 and 079 on)."""
+    waiting, papers = conn.execute("SELECT to_regclass('imaging_arrivals'), to_regclass('incoming_documents')").fetchone()
     return conn.execute("SELECT object_key, preview_key, sha256, content_type FROM imaging_instances WHERE status = ANY(%s)"
-                        + (" UNION ALL SELECT object_key, preview_key, sha256, 'application/dicom' FROM imaging_arrivals WHERE status IN ('held', 'aside')" if waiting else "") + " ORDER BY object_key", (list(KEPT),)).fetchall()
+                        + (" UNION ALL SELECT object_key, preview_key, sha256, 'application/dicom' FROM imaging_arrivals WHERE status IN ('held', 'aside')" if waiting else "")
+                        + (" UNION ALL SELECT concat(d.clinic_id, '/', p ->> 'id', '/original'), NULL, p ->> 'sha256', 'image/png' FROM incoming_documents d, jsonb_array_elements(d.pages) p WHERE d.status <> 'filed'" if papers else "") + " ORDER BY object_key", (list(KEPT),)).fetchall()
 
 
 def _removed_since(url, key):

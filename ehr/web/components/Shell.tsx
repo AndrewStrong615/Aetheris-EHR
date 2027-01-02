@@ -23,6 +23,7 @@ import { nextUrgent, say, VISITS, waitsFirst, whenFree } from "@/lib/urgent";
 import { ANSWER, CALLS, TASKS } from "@/components/Calls";
 import { SaveNotice } from "@/components/SaveNotice";
 import { Menu, MenuItem, MenuLink } from "@/components/encounter/Menu";
+import type { Papers } from "@/lib/faxes";
 import { ASSISTANT_ENABLED } from "@/lib/encounter/flag";
 
 // The assistant on every page. Loaded behind the page, which never waits for it; a build without it holds nothing of it.
@@ -138,6 +139,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
         one("approvals", (desk || r === "biller") && !DEMO, "/approvals", keep("approvals"));
         one("surgeries", desk || r === "provider", "/surgeries/open", (x: OpenSurgeries) => { setLists((l) => ({ ...l, surgeries: x.rows.filter((s) => left(s, r, signedIn("sub"), x.today)) })); tellLists("surgeries", x); });
         one("arrivals", (r === "technician" || r === "provider") && !DEMO, "/arrivals", (x) => keep("arrivals")(x.waiting));
+        one("papers", desk, "/documents", (x: Papers) => { setLists((l) => ({ ...l, papers: x.papers.map((d) => d.patient ?? { task_id: d.document_id }) })); tellLists("papers", x); });
         one("claims", has("/claims"), "/claims/count", (x) => setClaims(x.attention));
       };
       load();

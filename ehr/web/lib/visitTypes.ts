@@ -14,6 +14,7 @@ export const TROUBLE = /\b(?:pain\w*|hurt\w*|sore|ache\w*|aching|red|redness|wor
 /** fresh: registered a moment ago, so nobody has seen them here. When nothing fits it is a follow-up: as long as any visit with that doctor. */
 export function kindOf(reason: string | null | undefined, fresh = false): Kind {
   const r = (reason ?? "").toLowerCase(), has = (re: RegExp) => re.test(r);
+  if (/^referr(?:ed by|al)\b/.test(r)) fresh = true;      // another doctor sent them (a paper that was filed): a first look, as long as a new patient's
   // a complaint is no routine visit, whatever it came after: the usual length, and never kept waiting like the next injection
   if (!fresh && !has(/\bnew (?:patient|pt)\b/) && has(TROUBLE)) return "follow-up";
   const shot = has(new RegExp(`\\binjections?\\b|\\bintravitreal\\b|\\banti-?vegf\\b|\\b(?:${DRUGS})\\b`)) && !has(/\b(?:no|after|since|without)\b[^,;.]*\binjections?\b/);

@@ -31,7 +31,7 @@ const NUMBERS: [string, string][] = [["va_sc", "Vision sc"], ["va_cc", "Vision c
 // money is not the physician's: these stand in the last fold (app/patient/page.tsx), everything else that is open with the medical story
 export const deskWork = (t: any) => t.role === "biller" || t.kind === "insurance";
 export const ScanName = ({ i }: { i: any }) => <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)}{i.kind === "outside_report" && i.description ? ` ${i.description}` : ""}</>;
-const unread = (i: any) => !i.read_outdated_at && !i.interpretation && !i.no_images_reason && !i.no_images_left;
+const unread = (i: any) => !["refill", "insurer", "records"].includes(i.paper) && !i.read_outdated_at && !i.interpretation && !i.no_images_reason && !i.no_images_left;
 export const ScanState = ({ i }: { i: any }) => i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span>
   : i.interpretation ? <>· read{i.read_after_signing ? ` after signing, ${new Date(i.reviewed_at).toLocaleDateString()}` : ""}: {i.interpretation}</>
     : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : i.no_images_left ? <span className="chip">no images left, never read</span> : <span className="chip warn">not read</span>;

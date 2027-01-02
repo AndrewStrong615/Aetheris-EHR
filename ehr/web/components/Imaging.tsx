@@ -50,7 +50,7 @@ const FIELD: Record<string, string> = { family_name: "family name", given_name: 
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
 /** Where a signed link leads. The public demo has no server: its pictures are files beside the page. */
-export const fileAt = (url: string) => (DEMO ? BASE : "/api") + url;
+export const fileAt = (url: string) => (url.startsWith("data:") ? url : (DEMO ? BASE : "/api") + url);
 
 /** One picture through its signed link (useLinks): src = it can be shown. A link lasts ~2 minutes, so a failed picture asks for a new one, twice; then it says so instead of trying for ever. */
 export function usePicture(i: any, urls: Record<string, any>, get: (iid: string) => unknown, wanted = true) {

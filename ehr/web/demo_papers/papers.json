@@ -1,0 +1,176 @@
+[
+ {
+  "id": "fax-ruth",
+  "way": "fax",
+  "sender": "Pretend Family Eye Care",
+  "minutes": 26,
+  "pages": [
+   "PRETEND FAMILY EYE CARE\n12 Madeup Lane, Sampletown\n\nREFERRAL TO OPHTHALMOLOGY\n\nPatient: Ruth Fakenham\nDate of birth: 04/12/1953\nSex: F\nHome phone: 214-555-0163\nInsurance: Demo Health\nMember ID: RF-204-118\n\nReason for referral: cataract evaluation, glare when driving at night\n\nBest corrected vision is 20/60 in the right eye and 20/40 in the left.\nNuclear sclerosis in both eyes, denser on the right. The retina looks\nhealthy in both eyes. New glasses did not help.\n\nPlease see her for an evaluation. Thank you for your help.\n\nReferring provider: Dr. Ellen Sampleworth, OD",
+   "PRETEND FAMILY EYE CARE\n12 Madeup Lane, Sampletown\n\nMEDICINES AND ALLERGIES\n\nPatient: Ruth Fakenham\nDate of birth: 04/12/1953\n\nMedicines\n  lisinopril 10 mg, once a day\n  atorvastatin 20 mg, at night\n\nAllergies\n  sulfa antibiotics, rash"
+  ],
+  "read": {
+   "kind": "referral",
+   "pages": [
+    {
+     "names": [
+      [
+       "Ruth",
+       "Fakenham"
+      ]
+     ],
+     "dobs": [
+      "1953-04-12"
+     ]
+    },
+    {
+     "names": [
+      [
+       "Ruth",
+       "Fakenham"
+      ]
+     ],
+     "dobs": [
+      "1953-04-12"
+     ]
+    }
+   ],
+   "readable": [
+    true,
+    true
+   ],
+   "urgent": false,
+   "doctor": "Dr. Ellen Sampleworth",
+   "reason": "cataract evaluation, glare when driving at night",
+   "drug": null,
+   "from": "Dr. Ellen Sampleworth, OD",
+   "phone": "214-555-0163",
+   "sex": "F",
+   "member": "RF-204-118",
+   "insurance": "Demo Health",
+   "who": {
+    "first_name": "Ruth",
+    "last_name": "Fakenham",
+    "dob": "1953-04-12"
+   },
+   "doubts": []
+  }
+ },
+ {
+  "id": "fax-eve",
+  "way": "fax",
+  "sender": "Invented Rheumatology Group",
+  "minutes": 64,
+  "pages": [
+   "INVENTED RHEUMATOLOGY GROUP\n400 Example Parkway, Sampletown\n\nCONSULTATION REPORT\n\nPatient: Eve Testova\nDate of birth: 09/09/1983\n\nReason for visit: dry eyes, question of Sjogren's syndrome\n\nFindings: dry mouth for about a year, no joint swelling.\nBlood tests: SS-A antibody positive, SS-B antibody negative.\n\nImpression: this fits early Sjogren's syndrome. She will be seen\nhere again in three months. Treatment of the dry eyes as you think best.\n\nFrom: Dr. Amir Notreal, MD"
+  ],
+  "read": {
+   "kind": "report",
+   "pages": [
+    {
+     "names": [
+      [
+       "Eve",
+       "Testova"
+      ]
+     ],
+     "dobs": [
+      "1983-09-09"
+     ]
+    }
+   ],
+   "readable": [
+    true
+   ],
+   "urgent": false,
+   "doctor": "Dr. Amir Notreal",
+   "reason": "dry eyes, question of Sjogren's syndrome",
+   "drug": null,
+   "from": "Dr. Amir Notreal, MD",
+   "phone": null,
+   "sex": null,
+   "member": null,
+   "insurance": null,
+   "who": {
+    "first_name": "Eve",
+    "last_name": "Testova",
+    "dob": "1983-09-09"
+   },
+   "doubts": []
+  }
+ },
+ {
+  "id": "fax-nora",
+  "way": "fax",
+  "sender": "Fictional Imaging Center",
+  "minutes": 95,
+  "pages": [
+   "FICTIONAL IMAGING CENTER\n77 Nowhere Road, Sampletown\n\nRADIOLOGY REPORT\n\nPatient: Nora Examplewood\nDate of birth: 02/10/1985\n\nExamination: MRI of the left knee\n\nImpression: small tear of the meniscus. No fracture."
+  ],
+  "read": {
+   "kind": "report",
+   "pages": [
+    {
+     "names": [
+      [
+       "Nora",
+       "Examplewood"
+      ]
+     ],
+     "dobs": [
+      "1985-02-10"
+     ]
+    }
+   ],
+   "readable": [
+    true
+   ],
+   "urgent": false,
+   "doctor": null,
+   "reason": null,
+   "drug": null,
+   "from": null,
+   "phone": null,
+   "sex": null,
+   "member": null,
+   "insurance": null,
+   "who": {
+    "first_name": "Nora",
+    "last_name": "Examplewood",
+    "dob": "1985-02-10"
+   },
+   "doubts": []
+  }
+ },
+ {
+  "id": "fax-toner",
+  "way": "fax",
+  "sender": "Bargain Toner Demo",
+  "minutes": 130,
+  "pages": [
+   "BARGAIN TONER DEMO\n\nSPECIAL OFFER FOR YOUR OFFICE\n\n40% off every cartridge this week only!\nCall 800-555-0100 and say DEMO.\n\nTo be removed from our fax list, call the same number."
+  ],
+  "read": {
+   "kind": "ad",
+   "pages": [
+    {
+     "names": [],
+     "dobs": []
+    }
+   ],
+   "readable": [
+    true
+   ],
+   "urgent": false,
+   "doctor": null,
+   "reason": null,
+   "drug": null,
+   "from": null,
+   "phone": null,
+   "sex": null,
+   "member": null,
+   "insurance": null,
+   "who": null,
+   "doubts": []
+  }
+ }
+]
