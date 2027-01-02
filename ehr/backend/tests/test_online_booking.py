@@ -411,7 +411,7 @@ def test_many_changes_a_day_go_by_phone(env, h, outbox):
 def test_kinds_are_the_same_as_in_the_booking_form():
     web = pathlib.Path(__file__).parents[2] / "web"
     said = json.loads((pathlib.Path(__file__).parent / "visit_kinds.json").read_text())
-    out = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", f"import {{ readFileSync }} from 'node:fs'; import ts from 'typescript'; const s = ts.transpileModule(readFileSync('lib/visitTypes.ts', 'utf8'), {{ compilerOptions: {{ module: 'ESNext', target: 'ES2022' }} }}).outputText; const m = await import('data:text/javascript,' + encodeURIComponent(s)); console.log(JSON.stringify({json.dumps(said)}.map((r) => m.kindOf(r))))"], cwd=web, capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", f"import {{ readFileSync }} from 'node:fs'; import {{ stripTypeScriptTypes }} from 'node:module'; const s = stripTypeScriptTypes(readFileSync('lib/visitTypes.ts', 'utf8')); const m = await import('data:text/javascript,' + encodeURIComponent(s)); console.log(JSON.stringify({json.dumps(said)}.map((r) => m.kindOf(r))))"], cwd=web, capture_output=True, text=True, check=True).stdout
     assert dict(zip(said, json.loads(out))) == {r: ob.kind_of(r) for r in said}
 
 
