@@ -500,6 +500,24 @@ def test_two_visits_are_never_ended_with_one_press(env, h):
     assert now_(env, a)["status"] == now_(env, b)["status"] == "scheduled" and desk(env, h)["open"]
 
 
+def test_a_visit_told_once_and_moved_since_still_counts(env, h):
+    """Two visits of one day in one reminder; one is moved, and the next reminder names the other alone. "No" may mean the moved one, whose new day nobody has told them yet."""
+    c = env["client"]
+    a = booking(env, h, 1, hour=10)
+    b = booking(env, h, 1, a["patient_id"], hour=15)
+    run(env)
+    later = (dt.datetime.fromisoformat(b["starts_at"]) + dt.timedelta(days=9)).isoformat()
+    assert c.post(f"/appointments/{b['appointment_id']}/move", headers=h["frontdesk"], json={"starts_at": later}).status_code == 200
+    assert run(env) == 1
+    assert says(env, h, a["patient_id"], "no")["result"] == "desk" and now_(env, a)["status"] == now_(env, b)["status"] == "scheduled"
+    # cancelled instead of moved: only one visit is left, and a clear answer counts
+    d = booking(env, h, 1, hour=10)
+    e = booking(env, h, 1, d["patient_id"], hour=15)
+    run(env)
+    assert c.post(f"/appointments/{e['appointment_id']}/status", headers=h["frontdesk"], json={"status": "cancelled"}).status_code == 200 and run(env) == 1
+    assert says(env, h, d["patient_id"], "no")["result"] == "cancelled"
+
+
 def test_it_says_when_it_stands_still(env, h):
     c = env["client"]
     owner_rows_do(env, "UPDATE clinics SET reminders = false, reminders_ran = now() - interval '5 days'")
@@ -548,7 +566,7 @@ def test_any_order_of_steps(env, h):
                 booking(env, h, rnd.choice((1, 2, 3)), p, hour=rnd.randrange(8, 17), fresh=rnd.random() < .2, reason=rnd.choice(("pressure check", "sudden loss of vision", "Eylea, right eye")))
         stopped = set()
         where = f"SEED={seed + n} TEXTS_N=1"
-        rows = lambda: {a["appointment_id"]: a for a in owner_rows(env, "SELECT a.*, p.phone FROM appointments a JOIN patients p USING (patient_id) WHERE a.patient_id = ANY(%s::uuid[])", people)}
+        rows = lambda: {a["appointment_id"]: a for a in owner_rows(env, "SELECT a.*, p.phone FROM appointments a JOIN patients p USING (patient_id) WHERE a.patient_id = ANY(%s::uuid[]) ORDER BY a.starts_at, a.created_at", people)}
         for _ in range(14):
             step, was = rnd.choice(("run", "run", "day", "move", "off", "say", "say", "say", "say")), rows()
             before = owner_rows(env, "SELECT * FROM patient_texts ORDER BY at")
