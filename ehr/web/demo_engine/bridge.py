@@ -96,7 +96,7 @@ _stand_ins()
 
 from pydantic import ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, corrections, db, diagnosis_search, drug_check, get_ready, glance, imaging, join_charts, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, papers, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, tablet, told_meds, told_meds_routes, unchanged, urgent, wrong_chart  # noqa: E402
 
 # ---------- the database of one visit ----------
 
@@ -115,6 +115,7 @@ class Signable(Exception):
 
 TASK = dict.fromkeys(("encounter_id", "eye", "due_on", "detail", "resolution", "done_at", "done_by", "call_id", "refill_of", "refill_off", "news")) | {"urgent": False, "cancel_at_pharmacy": False}
 USE = dict.fromkeys(("use_kind", "use_words", "use_on", "use_by", "use_encounter"))      # what the patient said about using a listed medicine
+BLANK_FORM = dict.fromkeys(("question_at", "signed_at", "signed_how", "patient_name", "signer", "signer_is", "relation", "interpreter", "ink", "recorded_by", "ended_at", "ended_by", "ended_kind", "ended_why"))
 COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time"))      # of clinical_findings: a box nobody has filled in is there, and empty
 
 
@@ -138,6 +139,8 @@ class Db:
         if not q:                                  # the only query that is put together from parts: the findings, when every check has passed
             raise Signable
         if (rows := self._refills(q, args)) is not None:
+            return _Rows(rows)
+        if "consent" in v and (rows := self._consents(q, args)) is not None:
             return _Rows(rows)
         if "'own plans '" in q:      # one visitor: nobody saves at the same moment
             return _Rows()
@@ -297,6 +300,68 @@ class Db:
             if re.match(pattern, q):
                 return rows()
 
+    def _consents(self, q, args):
+        """Consent forms (consents.py): the patient's forms, the clinic's own wordings, and what today's visit is about. A form of the made-up past has no words of its own: then it is our example."""
+        c, p = self.v["consent"], {"first_name": None, "last_name": None, "dob": None, **self.v["patient"]}      # Settings asks for no patient
+        name = f"{p['first_name']} {p['last_name']}"
+        rows = [{**BLANK_FORM, "example": True, **{k: consent_forms.FORMS[r["form"]][k] for k in ("title", "sheet", "statement")}, **r} for r in c["rows"]]
+        waits = lambda r: not r["signed_at"] and not r["ended_at"]      # noqa: E731
+
+        def full(r):
+            who = lambda k: c["names"].get(r[k])      # noqa: E731
+            return {**r, "others_name": False, "signed_on": r["signed_at"].date() if r["signed_at"] else None, "asked_name": who("asked_by"), "recorded_name": who("recorded_by"), "ended_name": who("ended_by"), "name_now": name, "first_name": p["first_name"], "last_name": p["last_name"], "dob": p["dob"], "clinic": "Demo Eye Clinic"}
+
+        def put(row):
+            c["rows"] = [*(r for r in c["rows"] if str(r["consent_id"]) != str(row["consent_id"])), row]
+            self.writes.append(["consents", row])
+            return []
+
+        def change(at, **new):
+            return put({**next(r for r in rows if str(r["consent_id"]) == str(at)), **new})
+
+        def insert():
+            row = dict(zip(("patient_id", "encounter_id", "form", "eye", "title", "sheet", "statement", "example", "doctor", "asked_by"), args))
+            if not any(waits(r) and (r["encounter_id"], r["form"], r["eye"]) == (row["encounter_id"], row["form"], row["eye"]) for r in rows):
+                put({**BLANK_FORM, **row, "consent_id": str(uuid.uuid4()), "asked_at": self.moment})
+            return []
+
+        def text():
+            row = {**dict(zip(("form", "sheet", "statement", "approved_by", "saved_by"), args)), "saved_at": self.moment}
+            c["texts"] = [*c["texts"], row]
+            self.writes.append(["consent_texts", row])
+            return []
+
+        for pattern, run in (
+                (r"SELECT consent_forms, tablet_checkin FROM clinics", lambda: [{"consent_forms": c["on"], "tablet_checkin": True}]),
+                (r"SELECT DISTINCT ON \(form\) \* FROM consent_texts", lambda: list({t["form"]: t for t in sorted(c["texts"], key=lambda t: t["saved_at"])}.values())),
+                (r"SELECT c\.\*, c\.signed_at::date .* WHERE c\.patient_id", lambda: sorted((full(r) for r in rows), key=lambda r: (-r["asked_at"].timestamp(), str(r["consent_id"])))),
+                (r"SELECT c\.\*, c\.signed_at::date .* WHERE c\.consent_id", lambda: [full(r) for r in rows if str(r["consent_id"]) == str(args[0])]),
+                (r"SELECT code, name, drug, eye, done_on, encounter_id FROM treatments", lambda: sorted(c["treatments"], key=lambda t: t["done_on"], reverse=True)),
+                (r"SELECT content FROM notes WHERE encounter_id = %s AND kind IN", lambda: [c["note"]] if c["note"] else []),
+                (r"SELECT title, eye FROM tasks WHERE patient_id = %s AND kind = 'order'", lambda: sorted((t for t in self.v["tasks"] if t["kind"] == "order" and t["status"] == "open"), key=lambda t: (t["created_at"], str(t["task_id"])))),
+                (r"SELECT reason FROM appointments WHERE encounter_id", lambda: [{"reason": x} for x in c["booked"]]),
+                (r"SELECT \* FROM encounters WHERE ", lambda: [self.v["encounter"]] if self.v.get("encounter") else []),
+                (r"SELECT 1 FROM encounters WHERE encounter_id = %s FOR SHARE", lambda: [{}]),
+                (r"SELECT needs_interpreter FROM patients", lambda: [{"needs_interpreter": c["interpreter"]}]),
+                (r"SELECT answers -> 'contact' ->> 'needs_interpreter'", lambda: [] if c["interpreter_said"] is None else [{"said": "true" if c["interpreter_said"] else "false"}]),
+                (r"SELECT first_name \|\| ' ' \|\| last_name AS name FROM patients", lambda: [{"name": name}]),
+                (r"UPDATE tablet_checkins SET key_until", list),      # lib/demo.ts does it
+                (r"SELECT \* FROM consents WHERE encounter_id = %s AND form = ", lambda: [r for r in rows if waits(r) and (r["encounter_id"], r["form"], r["eye"]) == tuple(args)]),
+                (r"SELECT \* FROM consents WHERE encounter_id = %s AND patient_id = %s AND signed_at IS NULL", lambda: [r for r in rows if waits(r) and r["encounter_id"] == args[0]]),
+                (r"SELECT \* FROM consents WHERE encounter_id = %s AND patient_id = %s FOR UPDATE", lambda: [r for r in rows if r["encounter_id"] == args[0]]),
+                (r"SELECT (\*|encounter_id) FROM consents WHERE consent_id", lambda: [r for r in rows if str(r["consent_id"]) == str(args[0])]),
+                (r"INSERT INTO consents ", insert),
+                (r"INSERT INTO consent_texts ", text),
+                (r"UPDATE consents SET ended_at = now\(\), ended_by = %s, ended_kind = 'not needed'", lambda: change(args[1], ended_at=self.moment, ended_by=args[0], ended_kind="not needed")),
+                (r"UPDATE consents SET ended_at = now\(\), ended_by = %s, ended_kind = %s", lambda: change(args[3], ended_at=self.moment, ended_by=args[0], ended_kind=args[1], ended_why=args[2])),
+                (r"UPDATE consents SET question_at = NULL", lambda: change(args[0], question_at=None)),
+                (r"UPDATE consents SET question_at = coalesce", lambda: change(args[0], question_at=self.moment)),
+                (r"UPDATE consents SET signed_at = now\(\), signed_how = 'paper'", lambda: change(args[1], signed_at=self.moment, signed_how="paper", question_at=None, recorded_by=args[0], patient_name=name)),
+                (r"UPDATE consents SET signed_at = now\(\), signed_how = 'tablet'", lambda: change(args["id"], signed_at=self.moment, signed_how="tablet", signer=name if args["is"] == "patient" else args["signer"], signer_is=args["is"], relation=args["rel"], interpreter=args["int"], ink=args["ink"], patient_name=name))):
+            if re.match(pattern, q):
+                return run()
+        return None
+
     def _measured(self):
         """urgent._earlier: the signed visits before this one that measured vision, newest first."""
         c, visit = self.v["chart"], self.v["encounter"]
@@ -441,6 +506,8 @@ next_time.spoken = lambda conn, pid, said_at=None: [_masked(conn, n["words"]) fo
 _shown, next_time.shown = next_time.shown, lambda conn, e: conn.v["next_shown"] if "next_shown" in conn.v else _shown(conn, e)      # get_ready.py
 urgent._earlier = lambda conn, visits: {visits[0]: conn._measured()}      # get_ready.py asks one visit at a time
 join_charts.mixed_up = lambda *a: None                    # one patient, one chart
+tablet.live_code = lambda conn, visit: conn.v["consent"]["code"]      # lib/demo.ts keeps the codes
+tablet.for_forms = lambda *a: None
 join_charts.others = lambda *a: []
 join_charts.look_alikes = lambda *a: []
 tablet.of_visits = lambda conn, ids: {t["encounter_id"]: {"contact": t["waits"]} for t in conn.v.get("tablets") or ()}      # worked out when it was typed (_contact)
@@ -543,6 +610,19 @@ def _contact(conn, visit, answers):
     """What is new for the front desk, and whether somebody should hear of it at once."""
     new = tablet._contact({**conn.v["whole"], **conn.v["tablet"], "answers": answers})
     return {"answers": answers, "contact": new, "contact_state": checkin_answers.state(new), "urgent": bool(urgent.strong_words(conn, visit, answers.get("reason")))}
+
+
+def _consents(conn, visit, body, user):
+    """consents.py, route by route. The tablet's two come with the check-in lib/demo.ts has found by its key."""
+    user, do, at = {**user, "role": body["role"]}, body["do"], body.get("id")
+    t = {**(conn.v["consent"].get("tablet") or {}), "consent_forms": conn.v["consent"]["on"]}
+    consents.tablet._mine = lambda who, route: (None, contextlib.nullcontext(conn))
+    consents.tablet._row = lambda conn, found: t
+    told = body.get("body") or {}
+    return {"list": lambda: consents.of_patient(body["patient"], at, user, conn), "ask": lambda: consents.ask(body["patient"], consents.AskIn(**told), user, conn), "paper": lambda: consents.on_paper(at, user, conn),
+            "end": lambda: consents.end(at, consents.EndIn(**told), user, conn), "one": lambda: consents.one(at, user, conn), "general": lambda: consents.general(conn, user, conn.v["encounter"]),
+            "waiting": lambda: {"forms": consents.waiting(conn, t), **consents.who_signs(conn, t)}, "sign": lambda: consents.sign(consent_forms.SignIn(**told), b""), "question": lambda: consents.question(consents.QuestionIn(**told), b""),
+            "switch": lambda: consents.switch(conn), "forms": lambda: consents.forms(conn), "save": lambda: consents.save_text(at, consents.TextIn(**told), user, conn)}[do]()
 
 
 def _tablet_known(conn, visit, body, user):
@@ -677,6 +757,7 @@ CALLS = {
     "drawn": (dict, _drawn),
     "next-done": (dict, lambda conn, e, b, u: next_time.unrecorded({**main.chart_lists(conn, conn.v["encounter"]["patient_id"], active_only=True), "next_time": []}, _masked(conn, b["words"]))),      # Done on a note for the next visit
     "met": (dict, lambda conn, e, b, u: _met(conn, conn.v)),
+    "consents": (dict, _consents),
     "tablet-known": (dict, _tablet_known),      # the patient's own check-in
     "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
     "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),

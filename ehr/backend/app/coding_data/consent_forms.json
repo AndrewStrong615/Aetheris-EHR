@@ -1,0 +1,83 @@
+[
+ {
+  "form": "general",
+  "title": "Treatment, privacy and payment",
+  "sides": null,
+  "good_days": 365,
+  "once": false,
+  "sheet": "This page is about your care in our clinic in general. Before a procedure you will get a page of its own.\n## Your examination and treatment\nI agree that the doctors and staff of this clinic examine my eyes and treat me. This can include eye drops that widen the pupils, photographs and scans of my eyes, and tests of my vision and eye pressure.\nAfter drops that widen the pupils, things look blurred and bright light is unpleasant for several hours. I should not drive until I can see clearly again.\n## Your privacy\nThe clinic has given me, or offered me, its Notice of Privacy Practices. It says how my health information may be used and shared, and which rights I have. I can ask for a copy at any time.\n## Payment\nThe clinic may send my insurance what it needs to pay for my care, and my insurance may pay the clinic directly. What my insurance does not pay, I may have to pay myself. I can ask beforehand what something will cost.",
+  "statement": "I have read this page, or it was read to me, and I could ask questions. I agree to being examined and treated here, I have been offered the Notice of Privacy Practices, and I understand the part about payment."
+ },
+ {
+  "form": "injection",
+  "title": "Injection of medicine into the eye (anti-VEGF)",
+  "sides": "any",
+  "good_days": 365,
+  "once": false,
+  "sheet": "## What it is\nA very thin needle puts a small amount of medicine into the inside of your eye. The medicine blocks a signal called VEGF, which makes blood vessels leak and grow where they should not. Medicines of this kind are Eylea, Vabysmo, Lucentis, Beovu, Avastin and others.\n## Why it is done\nFor wet macular degeneration, swelling of the retina from diabetes or a blocked vein, and similar diseases. It often keeps vision from getting worse. Sometimes vision gets better. Most people need injections again and again, often for years.\nAvastin is approved for other diseases and not for the eye. Eye doctors use it in the eye all over the world. If your doctor has chosen Avastin for you, ask why.\n## What happens\nYour eye is numbed and cleaned with iodine. Tell us if iodine has ever been a problem for you. The injection takes a few seconds. You may feel pressure.\n## What can go wrong\n- Common and harmless: a red spot on the white of the eye, scratchiness for a day, small floating spots, and eye pressure that is higher for a short time.\n- Rare but serious: an infection inside the eye, severe inflammation, a tear or detachment of the retina, bleeding inside the eye, damage to the lens, and lasting high pressure. Each of these can cause loss of vision, in rare cases blindness of that eye.\n- Very rare: a stroke or heart attack has been seen after these medicines. Nobody is sure whether the medicine was the cause. Tell us if you have had one, or if you are or may be pregnant.\n## Other choices\nWaiting and watching, another medicine, laser for some diseases, or no treatment. Without treatment these diseases often lead to lasting loss of vision.\n## Afterwards\nCall us at once, day or night, if in the days after the injection your eye hurts more and more, gets redder, is very sensitive to light, or sees worse.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above, and to repeating it with the same kind of medicine for up to one year. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "injection_ga",
+  "title": "Injection of medicine into the eye (geographic atrophy)",
+  "sides": "any",
+  "good_days": 365,
+  "once": false,
+  "sheet": "## What it is\nA very thin needle puts a small amount of medicine into the inside of your eye. Medicines of this kind are Syfovre and Izervay. They slow down a part of the immune system called complement.\n## Why it is done\nFor geographic atrophy, a late form of dry macular degeneration. The treatment can slow down the loss of retina. It does not bring back vision that is lost, and you will probably not notice a difference from one visit to the next.\n## What happens\nYour eye is numbed and cleaned with iodine. Tell us if iodine has ever been a problem for you. The injection takes a few seconds. It is repeated every month or every second month.\n## What can go wrong\n- Common and harmless: a red spot on the white of the eye, scratchiness for a day, small floating spots, and eye pressure that is higher for a short time.\n- Wet macular degeneration can begin in the treated eye. It then needs treatment of its own.\n- Rare but serious: an infection inside the eye, severe inflammation, inflamed or blocked blood vessels of the retina, a tear or detachment of the retina, and bleeding. Each of these can cause severe and lasting loss of vision.\n## Other choices\nNo treatment, with regular visits. Good light, magnifiers and training help many people to use the vision they have.\n## Afterwards\nCall us at once, day or night, if in the days after the injection your eye hurts more and more, gets redder, is very sensitive to light, or sees worse, or if straight lines look bent.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above, and to repeating it with the same kind of medicine for up to one year. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "injection_steroid",
+  "title": "Steroid injection or implant in the eye",
+  "sides": "any",
+  "good_days": 365,
+  "once": false,
+  "sheet": "## What it is\nA steroid is put into the eye through a needle, as a liquid or as a tiny rod that gives off medicine for months. Examples are Ozurdex, Iluvien, Yutiq, Triesence and Xipere.\n## Why it is done\nSteroids calm inflammation and swelling of the retina, for example from diabetes, a blocked vein or inflammation inside the eye.\n## What happens\nYour eye is numbed and cleaned with iodine. Tell us if iodine has ever been a problem for you. The injection takes a few seconds. You may feel pressure. You may see the implant as a small floating line.\n## What can go wrong\n- Higher eye pressure is common. It is usually treated with drops. A few people need laser or an operation. Tell us if you have glaucoma, or if steroids have raised your eye pressure before.\n- A cataract forms or gets worse in many people who still have their own lens. It can need an operation.\n- Rare but serious: an infection inside the eye, severe inflammation, a tear or detachment of the retina, bleeding, or an implant that moves to the front of the eye. Each of these can cause loss of vision.\n## Other choices\nOther medicines in the eye, drops, laser for some diseases, waiting and watching, or no treatment.\n## Afterwards\nYour eye pressure has to be checked in the weeks after the treatment, even if you feel well. Call us at once, day or night, if your eye hurts more and more, gets redder, is very sensitive to light, or sees worse.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above, and to repeating it with the same kind of medicine for up to one year. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "yag",
+  "title": "Laser for a cloudy lens capsule (YAG capsulotomy)",
+  "sides": "any",
+  "good_days": 90,
+  "once": true,
+  "sheet": "## What it is\nAfter a cataract operation the thin skin behind the new lens can become cloudy. A laser makes a small opening in it. Nothing is cut with a knife.\n## Why it is done\nTo take away blur and glare that come from the cloudy skin. It is usually needed only once.\n## What happens\nYou get drops and sit at a machine like the one for your exam. It takes a few minutes and does not hurt. You see bright flashes and hear clicks.\n## What can go wrong\n- Common and harmless: blur for some hours, and floating spots for days or weeks.\n- Less common: higher eye pressure, inflammation, or swelling of the retina, which are treated with drops.\n- Rare but serious: a tear or detachment of the retina, also months later, and marks on the new lens. A detachment needs an operation and can cause loss of vision.\n## Other choices\nWaiting. The cloudy skin does not harm the eye, but the blur usually does not go away by itself.\n## Afterwards\nCall us at once if you see many new floating spots, flashes of light or a curtain, or if the eye hurts or sees worse.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "lpi",
+  "title": "Laser opening in the iris (iridotomy)",
+  "sides": "any",
+  "good_days": 90,
+  "once": true,
+  "sheet": "## What it is\nA laser makes a very small hole in the iris, the colored part of the eye, so that the fluid inside the eye can find another way out.\n## Why it is done\nThe angle where the fluid leaves your eye is narrow. If it closes suddenly, the eye pressure shoots up. That hurts badly and can blind the eye within days. The opening makes this much less likely. It does not improve vision.\n## What happens\nYou get drops and sit at a machine like the one for your exam. It takes a few minutes. You may feel short pinches.\n## What can go wrong\n- Common: blur for some hours, a mild headache, slight bleeding from the iris that stops by itself, and some inflammation, which is treated with drops.\n- Less common: higher eye pressure for a short time, an opening that closes and has to be made again, and a line of light or a shadow that you go on seeing.\n- Rare but serious: damage to the lens, the cornea or the retina, and lasting high pressure.\n## Other choices\nDrops, taking out the lens, or waiting and watching with the risk of a sudden attack.\n## Afterwards\nAngles can stay narrow after the laser, so you still need checks. Call us at once if the eye hurts badly, gets red, or if you see halos around lights or feel sick.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "slt",
+  "title": "Laser to lower eye pressure (SLT)",
+  "sides": "any",
+  "good_days": 90,
+  "once": true,
+  "sheet": "## What it is\nA gentle laser treats the drain of the eye, so that fluid leaves it more easily and the eye pressure goes down.\n## Why it is done\nTo protect the optic nerve from glaucoma. It does not bring back vision that is lost. For some people it takes the place of drops, others still need them.\n## What happens\nYou get numbing drops and sit at a machine like the one for your exam. It takes about five minutes and hardly hurts. The effect comes slowly, within about two months.\n## What can go wrong\n- Common: a red, sore or light-sensitive eye and blur for a few days.\n- Less common: eye pressure that is higher for a short time, and inflammation, which is treated with drops.\n- It may not work well enough, and the effect often fades after some years. It can be repeated.\n- Rare but serious: lasting high pressure that needs an operation, and clouding of the cornea.\n## Other choices\nDrops, an operation, or no treatment. Glaucoma that is not treated can lead to blindness.\n## Afterwards\nGo on with your drops unless your doctor tells you to stop. Call us if the eye hurts badly or sees worse.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "retina_laser",
+  "title": "Laser of the retina",
+  "sides": "any",
+  "good_days": 90,
+  "once": false,
+  "sheet": "## What it is\nA laser makes many small, controlled scars in the retina, the layer at the back of the eye.\n## Why it is done\nYour doctor has told you which of these is the reason: to make sick blood vessels shrink in diabetes or after a blocked vein, to stop a leak, or to seal a tear so that the retina does not come off. The aim is to keep the vision you have. It usually does not get better.\n## What happens\nThe pupil is widened and the eye is numbed. You sit at a machine and see bright flashes. It takes 5 to 30 minutes and can sting. Sometimes several visits are needed.\n## What can go wrong\n- Common: blur for some days, a headache, and light sensitivity.\n- With a lot of laser: less vision to the side and in the dark. This can matter for driving.\n- Less common: swelling of the center of the retina with worse vision, blind spots near the center, and slower focusing.\n- Rare but serious: bleeding inside the eye, damage to the center of the retina, or a detachment of the retina in spite of the laser.\n## Other choices\nInjections into the eye for some diseases, an operation, or no treatment. Without treatment these diseases can lead to lasting loss of vision.\n## Afterwards\nCall us at once if you see many new floating spots, flashes of light or a curtain, or if you suddenly see worse.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the treatment, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this treatment of the eye named above. I can change my mind at any time before it begins."
+ },
+ {
+  "form": "cataract",
+  "title": "Cataract operation with a new lens",
+  "sides": "one",
+  "good_days": 90,
+  "once": true,
+  "sheet": "## What it is\nYour own lens has become cloudy. The surgeon takes it out through a very small cut and puts in a clear artificial lens, which stays in the eye.\n## Why it is done\nTo see better when glasses are no longer enough. A cataract hardly ever has to be taken out in a hurry. You decide when it bothers you enough.\n## What happens\nThe eye is numbed with drops or an injection beside the eye, and you get something to relax. The operation usually takes less than half an hour, and you go home the same day. Somebody has to drive you.\n## The new lens\nMost people still need glasses, for reading, for distance or for both. Talk with your doctor about the kinds of lenses, what they cost, and which distance you want to see well without glasses. The power of the lens is measured carefully, but the result can be a little off.\n## What can go wrong\n- Common: a scratchy or dry eye, glare, inflammation that needs drops for weeks, and later a cloudy skin behind the lens that is opened with a laser.\n- Less common: higher eye pressure, swelling of the retina or the cornea, a drooping lid, a tear in the skin that holds the lens, pieces of the cataract that stay in the eye, and a second operation.\n- Rare but serious: an infection inside the eye, severe bleeding, a detachment of the retina, or lasting clouding of the cornea. These can cause loss of vision, in very rare cases loss of the eye.\nTell us if you take or have ever taken tamsulosin (Flomax) or another medicine for the prostate or the bladder, and if you take blood thinners.\n## Other choices\nNew glasses, better light, or waiting. The cataract will probably get slowly worse.\n## Afterwards\nUse the drops as written down for you and do not rub the eye. Call us at once, day or night, if the eye hurts more and more, gets redder, sees worse, or if you see flashes or a curtain.",
+  "statement": "I have read this sheet, or it was read to me. My doctor has explained the operation and the kinds of lenses, its risks and the other choices to me and has answered my questions. I know that nobody can promise me a result. I agree to this operation on the eye named above. I can change my mind at any time before it begins."
+ }
+]

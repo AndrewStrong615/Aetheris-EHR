@@ -377,10 +377,10 @@ def test_urgent_words_put_the_patient_first(env, h):
     v = come(env, h)
     k = opened(env, v)
     r = env["client"].put("/tablet/answers", headers=bearer(k["key"]), json={"reason": "sudden loss of vision in my left eye"})
-    assert r.json() == {"urgent": True}
+    assert r.json()["urgent"] is True and r.json()["forms"] == []
     e = next(x for x in env["client"].get("/encounters", headers=h["provider"]).json() if x["encounter_id"] == v["encounter_id"])
     assert e["urgent"]["first"] and "typed at check-in" in e["urgent"]["reasons"][0]["text"]
-    assert env["client"].put("/tablet/answers", headers=bearer(k["key"]), json={"reason": "new glasses"}).json() == {"urgent": False}
+    assert env["client"].put("/tablet/answers", headers=bearer(k["key"]), json={"reason": "new glasses"}).json()["urgent"] is False
 
 
 def test_signed_without_a_look_is_one_task(env, h):
@@ -675,7 +675,7 @@ def test_the_same_key_hears_again_that_it_is_done(env, h):
     v = come(env, h)
     k = answer(env, v, reason="sudden loss of vision")
     again = env["client"].post("/tablet/done", headers=bearer(k["key"]))
-    assert again.status_code == 200 and again.json() == {"urgent": True} and put(env, k, reason="x").status_code == 401
+    assert again.status_code == 200 and again.json()["urgent"] is True and put(env, k, reason="x").status_code == 401
     assert review(env, h, v).status_code == 200 and env["client"].post("/tablet/done", headers=bearer(k["key"])).status_code == 401
 
 
