@@ -56,7 +56,7 @@ def get_plan(patient_id: UUID, user=Depends(auth.require_role(*CLINICAL)), conn=
     past = lens_plan.every(conn, patient_id)
     now = {p["eye"]: p for p in reversed(past)}
     checks = audit.read(conn, "lens_checks", conn.execute("SELECT c.*, u.full_name AS by FROM lens_checks c JOIN users u ON u.user_id = c.checked_by WHERE c.patient_id = %s ORDER BY c.checked_at DESC", (patient_id,)).fetchall(), "check_id")
-    cataract = conn.execute("SELECT problem_id FROM problems WHERE patient_id = %s AND status = 'active' AND (code ~ '^H2[568]' OR description ~* 'cataract')", (patient_id,)).fetchall()
+    cataract = conn.execute("SELECT problem_id FROM problems WHERE patient_id = %s AND status = 'active' AND (code ~ '^H2[568]' OR (description ~* 'cataract' AND coalesce(code, '') !~ '^Z'))", (patient_id,)).fetchall()
     eyes = {}
     for eye in lens_plan.EYES:
         p = now.get(eye)

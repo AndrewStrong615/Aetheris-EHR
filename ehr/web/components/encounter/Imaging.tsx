@@ -67,7 +67,8 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   // last time's pictures that ScanReads shows beside today's: a study is only folded when every one of its pictures stands there
   const beside = new Set((w ? studies : []).filter((s) => unread.has(s.study_id) && s.read_status === "none").flatMap((s) => { const eyes: string[] = imgs(s).map((i: any) => i.laterality);
     return [...new Set(eyes)].flatMap((eye) => lastTime<any>(d.studies, s, eye, w!.date_of_service)?.imgs.slice(0, eye === "OU" ? 2 : eyes.filter((x) => x === eye).length).map((i: any) => i.instance_id) ?? []); }));
-  const past = (list: any[]) => unread.size > 0 && list.every((s) => s.encounter_id !== encounterId && (s.encounter_id && ["current", "resolved_no_images"].includes(s.read_status) || s.read_status === "none" && s.instances.length > 0 && s.instances.every((i: any) => beside.has(i.instance_id)))), now = rows.filter((l) => !past(l)), old = rows.filter(past), notRead = old.flat().filter((s) => s.read_status === "none").length;
+  const before = (s: any, day: string) => new Date(s.study_at ?? s.created_at).toLocaleDateString("sv") < day;      // a scan that was filed without a visit: today's is not an earlier one
+  const past = (list: any[]) => unread.size > 0 && list.every((s) => s.encounter_id !== encounterId && ((s.encounter_id || w && before(s, w.date_of_service)) && ["current", "resolved_no_images"].includes(s.read_status) || s.read_status === "none" && s.instances.length > 0 && s.instances.every((i: any) => beside.has(i.instance_id)))), now = rows.filter((l) => !past(l)), old = rows.filter(past), notRead = old.flat().filter((s) => s.read_status === "none").length;
   const one = (list: any[]) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;
         return (
           <div key={`${cur.kind}|${cur.eye}`} className="series" data-testid="series">

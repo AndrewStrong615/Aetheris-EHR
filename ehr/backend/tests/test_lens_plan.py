@@ -181,6 +181,14 @@ def lines(r):
     return " ".join(r.json()["detail"]["lines"])
 
 
+def test_an_artificial_lens_on_file_is_no_cataract_to_plan_for(env, h):
+    """"Artificial lens after cataract surgery" on the problem list offered a lens plan at every glaucoma visit."""
+    pid = chart(env, h)
+    add = lambda code, text, eye: env["client"].post(f"/patients/{pid}/problems", headers=h["provider"], json={"code": code, "description": text, "eye": eye})      # noqa: E731
+    assert add("Z96.1", "Artificial lens after cataract surgery", "OS").status_code == 201 and not get(env, h, pid)["offer"]
+    assert add("H25.11", "Age-related nuclear cataract", "OD").status_code == 201 and get(env, h, pid)["offer"]
+
+
 def test_planned_checked_changed_and_checked_again(env, h):
     pid = chart(env, h)
     assert get(env, h, pid)["eyes"]["OD"]["state"] == "none" and not get(env, h, pid)["offer"]

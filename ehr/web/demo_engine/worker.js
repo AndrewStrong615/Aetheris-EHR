@@ -5,7 +5,7 @@ import { loadPyodide } from "./pyodide.mjs";
 const ready = (async () => {
   const [py, zip] = await Promise.all([loadPyodide(), fetch(new URL("server.zip", import.meta.url), { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(`server.zip: ${r.status}`); return r.arrayBuffer(); })]);
   py.unpackArchive(zip, "zip", { extractDir: "/srv" });
-  py.runPython("import sys; sys.path.insert(0, '/srv')");
+  py.runPython("import sys; sys.path.insert(0, '/srv'); import quick; quick.use()");
   return py.pyimport("bridge").call;
 })();
 ready.then(() => postMessage({ ready: true }), (e) => postMessage({ broken: String(e) }));

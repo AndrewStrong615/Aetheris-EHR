@@ -366,7 +366,7 @@ class Db:
                 (r"SELECT e\.encounter_id, e\.date_of_service AS on, f\.lens_od", lambda: [{**x, "on": x["date_of_service"]} for x in by(args[0], "exams") if x["lens_od"] is not None or x["lens_os"] is not None][:5]),
                 (r"SELECT e\.encounter_id, e\.date_of_service AS on, u\.full_name AS by, concat_ws", lambda: [{**x, "on": x["date_of_service"], "by": name(x["provider_id"])} for x in by(args[0], "exams")[:30]]),
                 (r"SELECT note_id, encounter_id, content->>'text' AS text FROM notes", lambda: [n for n in s["amended"] if n["encounter_id"] in args[0]]),
-                (r"SELECT problem_id FROM problems .* '\^H2", lambda: [p for p in self.v["problems"] if re.match(r"H2[568]", p.get("code") or "") or "cataract" in p["description"].lower()]),
+                (r"SELECT problem_id FROM problems .* '\^H2", lambda: [p for p in self.v["problems"] if re.match(r"H2[568]", p.get("code") or "") or "cataract" in p["description"].lower() and not (p.get("code") or "").startswith("Z")]),
                 (r"SELECT .* FROM patients WHERE patient_id = %s", lambda: [{k: s["people"][str(args[0])].get(k) for k in re.match(r"SELECT (.*?) FROM", q)[1].split(", ")}] if str(args[0]) in s["people"] else []),
                 (r"SELECT place FROM surgeries", lambda: [{"place": x} for x, _ in sorted(collections.Counter(x["place"] for x in s["surgeries"] if x["place"]).items(), key=lambda x: (-x[1], x[0]))]),
                 (r"SELECT user_id, full_name FROM users", lambda: [{"user_id": self.v["user"], "full_name": name(self.v["user"])}]),

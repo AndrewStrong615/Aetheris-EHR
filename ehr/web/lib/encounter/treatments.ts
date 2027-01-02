@@ -64,7 +64,7 @@ export const daysBetween = (a: string, b: string) => Math.round((at(b) - at(a)) 
 export function span(days: number): string {
   const s = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
   if (days < 14) return s(days, "day");
-  if (days > 364) return `${(days / 365.25).toFixed(1)} years`;
+  if (days > 364) return s(Math.round(days / 36.525) / 10, "year");
   return s(Math.floor(days / 7), "week") + (days % 7 ? ` ${s(days % 7, "day")}` : "");
 }
 // Per eye, newest first, as it stood at a visit: what that visit itself did, and anything later, is not history for it.

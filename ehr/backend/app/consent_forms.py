@@ -33,6 +33,8 @@ _NEEDLE = re.compile(r"\b(?:intra-?vitreal|ivi|eye injection|injection (?:into|i
 # What is only talked about, over, or not wanted is not offered. A missed one costs one press under "Another form"; the line is never a question and holds nothing up.
 _NOT_NOW = re.compile(r"\b(?:no|not|never|without|hold|held|on hold|declin\w*|refus\w*|stop\w*|cancel\w*|post[\s-]?op\w*|s\s?/\s?p|status post|after|since|following|follow[\s-]?up|f\s?/\s?u|last|previous\w*|prior|history|hx|had|"
                       r"discuss\w*|consider\w*|consult\w*|eval\w*|if|maybe|possibl\w*|instead|fail\w*|check|wife|husband|spouse|mother|father|mom|dad|sister|brother|son|daughter|friend)\b", re.I)
+# "post-op day 1, cataract surgery OD": the comma cuts the words apart, but they name the operation that is over. Only as the WHOLE reason: one more word ("Monday", "book", "left eye in one week") and it may be the one still to come.
+_OVER = re.compile(r"\s*(?:(?:\d+|one|two|three|four|six)[\s-]*(?:day|week|wk|month|mo)s?\s+)?(?:post[\s-]?op(?:erative)?(?:\s+(?:visit|check|exam))?|pod)\s*(?:#?\d+|(?:day|week|wk|month)\s*#?\s*(?:\d+|one|two|three|four))?\s*[,:;-]\s*(?:cataract (?:surgery|operation|extraction)|phaco)(?:,?\s*(?:OD|OS|right eye|left eye))?[\s.]*", re.I)
 _PAIR = re.compile(r"\b(?:od|right(?: eye)?)\s*(?:and|&|\+|/)\s*(?:os|left(?: eyes?)?)\s*(?=$|[,.;])|\b(?:os|left(?: eye)?)\s*(?:and|&|\+|/)\s*(?:od|right(?: eyes?)?)\s*(?=$|[,.;])", re.I)
 _ONLY_BOTH = re.compile(r"\s*(?:in |to )?(?:both(?: eyes)?|ou|bilateral(?:ly)?)\s*", re.I)
 _ONE = r"\b(?:od|os|right|left)\b"
@@ -59,6 +61,8 @@ def named(text: str, eye: str | None = None, strict: bool = True) -> list[dict]:
     """The treatments with a form of their own that an order, a booking or the reason of the visit names: [{"form", "eye"}], eye None when it is not sure which: then the staff pick it.
     THE WRONG EYE IS THE FAULT THAT HARMS, so the eye has to stand with the treatment. "Both" only where somebody wrote both ("right eye, the left one next week" is one eye); an eye from elsewhere in the text counts only
     if the text names one eye and one treatment. eye: the one an order is stored with; words that name another one make it unsure."""
+    if strict and _OVER.fullmatch(text or ""):
+        return []
     text, out = _joined(text or ""), []
     parts = [(text[a:b], bool(_NOT_NOW.search(text[a:b]))) for a, b in sr.clauses(text)]
     kinds = {f for part, _ in parts for f in _kinds(part)}

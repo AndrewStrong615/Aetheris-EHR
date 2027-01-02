@@ -114,7 +114,7 @@ const atMost = (list, n, where) => check(list.length <= n, `${where}: ${list.len
   const E2 = (await api('/encounters', { token: prov, body: { patient_id: P } })).encounter_id;
   await page.goto(`${WEB}/visit?id=${E2}`); await page.waitForSelector('#tx'); await page.waitForTimeout(500);
   await page.fill('#tx', 'Cornea clear both eyes. Lens clear both eyes. Assessment: dry eye both eyes. Plan: warm compresses. Return in 6 months.'); await page.click('[data-testid=structure]');
-  await page.locator('[data-testid=dx-offer]').first().click(); await page.waitForSelector('[data-testid=ready]'); await still(); await page.waitForTimeout(700);
+  await page.waitForSelector('[data-testid=ready]'); check(/H04\.123/.test(await page.getByTestId('note').innerText()), 'the dictated dry eye has its code: no question at all'); await still(); await page.waitForTimeout(700);
   atMost((await boxed(page)).filter((x) => !/^✓/.test(x)), 2, 'a note that can be signed'); await shot(page, '4_ready');
   await page.getByTestId('review-sign').click(); await windowReady(page);
   atMost(await boxed(page, '[data-testid=sign-dialog]'), 1, 'the signing window'); await shot(page, '5_signing'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=action-signed]');
