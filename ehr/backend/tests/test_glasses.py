@@ -1,5 +1,6 @@
 """The glasses prescription written at signing, printed with the take-home page, corrected after signing (app/glasses.py, migration 047)."""
 import datetime as dt
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
@@ -9,6 +10,11 @@ from app import glasses, refraction
 from tests.review_util import sign_confirming
 from tests.test_integrity import h, new_visit, owner_rows  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+
+def names(number, answer):
+    """Is this number in the answer, as a number of its own? The answer also holds times: "11:22:47.753894" is no 7.75."""
+    return re.search(rf"(?<!\d){re.escape(number)}(?!\d)", answer) is not None
 
 OD, OS = "-2.25 -0.50 x 090 add +2.00 20/20", "-1.75 sphere add +2.00 20/20"
 TEXT = "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, return in 1 year."
@@ -352,7 +358,7 @@ def test_numbers_that_were_corrected_or_withdrawn_stand_on_no_paper(env, h):
     assert "7.75" not in str(page(c, h, later)["content"]) and "7.75" not in str(page(c, h, eid)["content"])
     letters = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["letters"]
     assert letters and not any(l["ask"] for l in letters)                                      # a letter about the visit does not wait for a word about glasses
-    assert all("7.75" not in c.get(f"/letters/{l['letter_id']}", headers=h["frontdesk"]).text for l in letters)
+    assert all(not names("7.75", c.get(f"/letters/{l['letter_id']}", headers=h["frontdesk"]).text) for l in letters)
 
 
 def test_an_answer_about_billing_codes_holds_it_too(env, h):
@@ -466,7 +472,7 @@ def test_numbers_in_the_plan_do_not_count_after_a_correction(env, h):
     assert change(c, h, eid, od="-7.75 sphere", os=OS).status_code == 201
     p = page(c, h, eid)
     assert p["content"]["glasses"]["moved"] and any("only the prescription sheet counts" in t for t in p["tell"]) and "7.75" not in str(p["content"]["corrections"])
-    assert "no longer count" in read() and "7.75" not in read()
+    assert "no longer count" in read() and not names("7.75", read())
 
 
 @pytest.mark.parametrize("text, powers", [("New glasses OD -2.25", True), ("minus 2 both eyes", True), ("plano", True), ("OD-2.25-0.50x090, OS-1.75", True), ("right 2.25 myopic", True), ("minus two and a quarter", True), ("OD -2 sphere", True), ("-2.5 both eyes", True), ("Return in 1-2 weeks.", False), ("Continue latanoprost at bedtime.", False),
