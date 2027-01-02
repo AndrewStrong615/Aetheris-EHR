@@ -29,7 +29,7 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, checkin_answers, coding, config, consent_forms, contact_lenses, db, dicom, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, surgery_routes, tablet, told_meds, told_meds_routes
+from . import audit, auth, checkin_answers, coding, config, consent_forms, contact_lenses, db, dicom, glasses, hours, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, surgery_routes, tablet, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
@@ -158,7 +158,7 @@ def gather(conn, pid, since: dt.date | None) -> dict:
             # what came of an order or a referral is often written down in one place only: where the staff or the doctor closed it
             "results": [t for t in audit.read(conn, "tasks", conn.execute("SELECT task_id, title, eye, status, resolution, done_at FROM tasks WHERE patient_id = %s AND status <> 'open' AND resolution IS NOT NULL AND NOT starts_with(resolution, 'out of date: ') AND (kind IN ('order', 'referral') OR kind = 'clinical' AND role = 'provider' "
                                                                           "AND title ~ '^(Read the (result|report)|No report|Not done|Still waiting):') ORDER BY done_at DESC", (pid,)).fetchall(), "task_id") if new(of_day(t["done_at"]))],
-            "booked": audit.read(conn, "appointments", conn.execute("SELECT a.appointment_id, a.starts_at, u.full_name AS doctor FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at >= now() ORDER BY a.starts_at", (pid,)).fetchall(), "appointment_id"),
+            "booked": audit.read(conn, "appointments", conn.execute(f"SELECT a.appointment_id, a.starts_at, u.full_name AS doctor, {hours.AT} AS office FROM appointments a JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status = 'scheduled' AND a.starts_at >= now() ORDER BY a.starts_at", (pid,)).fetchall(), "appointment_id"),
             # said at a visit that is not signed yet: not in it, like all of that visit
             "next_time": [n for n in chart["next_time"]() if n["visit_status"] not in ("queued", "in-progress") and any(map(new, (n["said_on"], of_day(n["written_at"]), *([n["ended_on"]] if n["ended_on"] else ()))))],
             "recalls": audit.read(conn, "recalls", conn.execute("SELECT recall_id, due_on, reason FROM recalls WHERE patient_id = %s AND status IN ('due', 'scheduled') ORDER BY due_on", (pid,)).fetchall(), "recall_id"),
@@ -466,7 +466,7 @@ def write(d: dict, paper: bool, keep):
             [*([f"{x['rating']} of 5"] if x["rating"] else []), *([f"eyes worse since then: {'yes' if x['worse'] else 'no'}"] if x["worse"] is not None else []), *([x["words"]] if x["words"] else [])])) for x in d["surveys"]]) if d["surveys"] else ""),
         _section("Messages on your page", _table(("Day", "From", "Message"), [(day(of_day(m["sent_at"])), m["by"] or "You", m["words"]) for m in d["messages"]]) if d["messages"] else ""),
         _section("Notes of the doctor for the next visit", _table(("Said on", "By", "Note", "Dealt with on"), [(day(n["said_on"]), n["by"], n["words"], day(n["ended_on"]) if n["ended_on"] else "") for n in d["next_time"]]) if d["next_time"] else ""),
-        _section("Coming up", _lines([f"Booked: {day(of_day(x['starts_at']))}, {x['starts_at']:%I:%M %p}, {x['doctor']}" for x in d["booked"]] + [f"To come back around {day(x['due_on'])}: {x['reason']}" for x in d["recalls"]]) if d["booked"] or d["recalls"] else ""),
+        _section("Coming up", _lines([f"Booked: {day(of_day(x['starts_at']))}, {x['starts_at']:%I:%M %p}, {x['doctor']}" + (f", at {x['office']}" if x["office"] else "") for x in d["booked"]] + [f"To come back around {day(x['due_on'])}: {x['reason']}" for x in d["recalls"]]) if d["booked"] or d["recalls"] else ""),
         _section("Bills and payments",
                  _table(("Visit", "Codes", "Charge", "Paid by insurance", "Your part", "Where it stands"), [(day(b["date_of_service"]), ", ".join("-".join((x["code"], *(x.get("modifiers") or []))) for x in b["cpt_codes"]), money(b["total_charges"]),
                          money((b["paid_amount"] or 0) + (b["second_paid"] or 0)) if b["clearinghouse_status"] == "paid" else "", money(b["share"]) + (f", of which {money(b['written_off'])} is not charged" if b["written_off"] else ""), state(b)) for b in d["bills"]]) if d["bills"] else "",

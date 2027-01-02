@@ -3,15 +3,19 @@
 import { readFileSync } from 'node:fs';
 import { cannotBe, days, dayWith, nextOpen, oddTime, offers, places, plusDays, returnDay } from '../lib/hours.ts';
 
-const { clinics, odd, takes, places: spots, returns, offers: choices, cannot } = JSON.parse(readFileSync(new URL('../../backend/tests/hours_cases.json', import.meta.url)));
+const { clinics, odd, takes, places: spots, returns, offers: choices, cannot, offices } = JSON.parse(readFileSync(new URL('../../backend/tests/hours_cases.json', import.meta.url)));
 let n = 0;
 const is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) { console.error(`FAILED: ${what} -> ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); process.exit(1); } n++; };
 for (const [c, at, who, want] of odd) is(`${c} ${at} ${who}`, oddTime(clinics[c], at, who), want);
+for (const [c, at, who, office, want] of offices) is(`${c} ${at} ${who} at ${office}`, oddTime({ ...clinics[c], office: office ?? undefined }, at, who), want);
 for (const [c, at, who, n, want] of takes) is(`${c} ${at} ${who} ${n} minutes`, oddTime({ ...clinics[c], takes: n }, at, who), want);
 for (const [c, day, who, count, first, last] of spots) { const p = places(clinics[c], day, who); is(`places ${c} ${day} ${who}`, [p.length, p[0]?.slice(11) ?? null, p.at(-1)?.slice(11) ?? null], [count, first, last]); for (const at of p) is(`place ${at}`, oddTime(clinics[c], at, who), ''); }
 for (const [c, due, first, who, limit, want] of returns) is(`return ${c} ${due} from ${first} ${who}`, returnDay(clinics[c], due, first, who, limit), want);
 for (const [c, due, first, who, limit, want] of choices) is(`offers ${c} ${due} from ${first} ${who}`, offers(clinics[c], due, first, who, ['D1', 'D2', 'D3'], limit).map((x) => [x.day, x.provider]), want);
 for (const [c, due, limit, today, who, want] of cannot) is(`signing ${c} ${due} ${who}`, cannotBe(clinics[c], due, limit, today, who, [{ user_id: 'D1', full_name: 'Dr. One' }, { user_id: 'D2', full_name: 'Dr. Two' }]), want);
+is('Dr. One: the next day at Frisco, not the next day', nextOpen({ ...clinics.two, office: clinics.two.offices[1].office_id }, '2027-02-02', 'D1'), '2027-02-06');
+is('and never on a day that office is closed', nextOpen({ ...clinics.two, office: clinics.two.offices[1].office_id }, '2027-02-06', 'D1'), '2027-02-13');
+is('nobody chose an office: where the doctor is, half a day', places(clinics.two, '2027-02-02', 'D1').length, 12);
 is('an emergency on a closed day still gets a time', places(clinics.none, '2026-12-26', 'D1', true)[0], '2026-12-26T09:00');
 is('nobody works for a year: the search ends', nextOpen({ hours: null, closures: [{ closure_id: 'z', provider_id: null, from_day: '2026-01-01', to_day: '2030-12-31' }] }, '2026-12-21', 'D1'), '2026-12-22');
 is('no hours entered: the search also looks at the weekend, somebody may be booked on it', nextOpen(clinics.none, '2026-12-25', 'D1', true), '2026-12-26');

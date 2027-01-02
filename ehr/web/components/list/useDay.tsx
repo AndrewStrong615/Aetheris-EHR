@@ -3,6 +3,7 @@
 // the technician in one step. A doctor or technician sees it only when they ask for it (`on`).
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { clock } from "@/lib/time";
+import type { Where } from "@/lib/offices";
 import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { handed, HANDED } from "@/lib/assistant/handover";
 import { booked } from "@/lib/assistant/thread";
@@ -11,7 +12,7 @@ import { usd } from "@/components/Account";
 import { money } from "@/components/CheckOut";
 import { Receipt, usePaper } from "@/components/Paper";
 import { alsoThen, BookingTime, canBook, dayWords, slotBody, ymd, type Doctor, type Slot } from "@/components/BookingTime";
-import { clinicClosed, closedDay, doctorAway, visitMinutes, type Hours } from "@/lib/hours";
+import { clinicClosed, closedDay, doctorAway, several as offices, visitMinutes, type Hours } from "@/lib/hours";
 import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
 import { WeekCalendar, weekWords } from "@/components/WeekCalendar";
@@ -24,7 +25,7 @@ const WEEK = "aetheris_week";      // on this device: the week stands above the 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
 
 /** desk: whose work this is; then what is over goes to the end of the list. booked: something was booked, the follow-ups are read again. */
-export function useDay(on: boolean, desk: boolean, again: () => unknown): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean, text?: { id: string; said: string }) => void; openWeek: () => void; weekly: ReactNode; to?: { key: string; n: number }; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
+export function useDay(on: boolean, desk: boolean, again: () => unknown, where: Where): Source & { rows: any[]; isToday: boolean; got: unknown; load: () => Promise<unknown>; adding: boolean; move: (a: any, free?: boolean, text?: { id: string; said: string }) => void; openWeek: () => void; weekly: ReactNode; to?: { key: string; n: number }; view: string; title: React.ReactNode; tools: React.ReactNode; add: React.ReactNode } {
   const [date, setDate] = useState(local().slice(0, 10));
   const [got, setGot] = useState<{ day: string; rows: any[] }>({ day: "", rows: [] });
   const rows = got.day === date ? got.rows : [];   // never one day's list under another date
@@ -42,7 +43,8 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const [lost, setLost] = useState(""), [noDoctors, setNoDoctors] = useState("");   // why the day, or the list of doctors, could not be loaded
   const [taking, setTaking] = useState<{ of: string; id: string } | null>(null), [took, setTook] = useState<{ text: string; id: string } | null>(null);   // the copay of this booking is being taken; id: the payment's own number, so a second press is the same payment
   const { print, paper } = usePaper();
-  const [seen, setSeen] = useState<{ a: any; by: string } | null>(null);   // the doctor signed a visit today before this check-in: which visit is it?
+  const [seen, setSeen] = useState<{ a: any; by: string; here?: boolean } | null>(null), [far, setFar] = useState<{ a: any; text: string; at: string; seen?: boolean } | null>(null);   // far: booked at another office than the one this desk works at
+     // the doctor signed a visit today before this check-in: which visit is it?
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
   const [hours, setHours] = useState<Hours | null>(null);
@@ -126,16 +128,17 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   const drop = (a: any, t: string) => { if (adding && booking?.move !== a.appointment_id) return setMsg({ text: "Another booking is open above. Finish or close it first.", cls: "warn" }); if (!adding) move(a); edit({ at: t, auto: undefined }); setDate(t.slice(0, 10)); };
   // free: the day is closed or the doctor away, so the first free time after it is looked for
   const move = (a: any, free = false, text?: { id: string; said: string }) => { setMsg(null); setAdding(true); const at = local(new Date(a.starts_at)).slice(0, 16); change({ p: a, at: free ? `${at.slice(0, 10)}T09:00` : at, ...(free && { auto: "looking" as const }), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id, text, kind: a.visit_type ?? undefined, sooner: a.sooner_since ? a.sooner_note ?? "" : undefined, was: a.sooner_since ? a.sooner_note ?? "" : null }); };
-  async function checkIn(a: any, was?: boolean) {
-    setSeen(null);
+  async function checkIn(a: any, was?: boolean, here = false) {
+    setSeen(null); setFar(null);
+    const q = new URLSearchParams({ ...(was !== undefined && { seen: String(was) }), ...(where.mine && { desk: where.mine }), ...(here && { here: "true" }) }).toString();
     try {
-      const r = await api(`/appointments/${a.appointment_id}/check-in${was === undefined ? "" : `?seen=${was}`}`, { method: "POST" });
+      const r = await api(`/appointments/${a.appointment_id}/check-in${q && `?${q}`}`, { method: "POST" });
       const e = r.eligibility, to = r.joined ? `The visit was already ${r.encounter.status === "signed" || r.encounter.status === "billed" ? "seen and signed" : "open"}; this appointment now belongs to it.` : "Sent to the technician.";
       setMsg(!e ? { text: `${a.last_name} checked in, but the insurance could not be checked: it is on the task list. ${to}`, cls: "warn" }
         : e.active ? { text: `${a.last_name} checked in. ${a.second_payer ? `No copay now: ${a.second_payer} is asked for it first. ` : ""}${to}`, cls: "ok" }
         : { text: `${a.last_name} checked in, but insurance is NOT active: ${e.detail}. ${to} Collect payment details.`, cls: "warn" });
       load(); again();
-    } catch (x: any) { if (x.detail?.seen_by) { setMsg(null); setSeen({ a, by: x.detail.seen_by }); } else { if (x.detail?.doctor_left) move(a); setMsg({ text: errText(x), cls: "bad" }); load(); } }
+    } catch (x: any) { if (x.detail?.booked_at) { setMsg(null); setFar({ a, text: x.detail.message, at: x.detail.desk_at, seen: was }); } else if (x.detail?.seen_by) { setMsg(null); setSeen({ a, by: x.detail.seen_by, here }); } else { if (x.detail?.doctor_left) move(a); setMsg({ text: errText(x), cls: "bad" }); load(); } }
   }
   async function take(a: any, method: string) {
     if (busy) return;
@@ -174,11 +177,11 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
   // the clinic's doctors, and one who has left but still has patients that day
   const doctors = [...providers, ...rows.filter((a) => !providers.some((p) => p.user_id === a.provider_id)).map((a) => ({ user_id: a.provider_id, full_name: a.provider }))].filter((d, i, all) => all.findIndex((x) => x.user_id === d.user_id) === i);
   const shown = doctor ? rows.filter((a) => a.provider_id === doctor) : rows, several = doctors.length > 1;
-  const shut = hours && date ? [clinicClosed(hours, date) || (hours.hours && closedDay(hours, date, "")), ...providers.filter((d) => !doctor || doctor === d.user_id).map((d) => doctorAway(hours, date, d.user_id))].filter(Boolean) : [];
+  const shut = hours && date ? [clinicClosed(hours, date, "") || (!offices(hours) && hours.hours && closedDay(hours, date, "")), ...(hours.offices ?? []).map((o) => clinicClosed({ ...hours, office: o.office_id }, date, "")).filter((x, _, all) => offices(hours) && x !== clinicClosed(hours, date, "") && all.length), ...providers.filter((d) => !doctor || doctor === d.user_id).map((d) => doctorAway(hours, date, d.user_id))].filter(Boolean) : [];
   const mayTake = !DEMO && ["frontdesk", "admin"].includes(role() ?? "");
   const seenBy = (a: any) => a.status === "checked-in" && ["signed", "billed"].includes(a.visit_status);
   const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? They go to the follow-ups to book. If anything was measured, the doctor still has the visit to finish or cancel.`)) mark(a, "left"); };
-  const isToday = date === ymd(new Date()), first = shown.find((x) => x.status === "scheduled" && x.days_away === 0);
+  const isToday = date === ymd(new Date()), first = shown.find((x) => x.status === "scheduled" && x.days_away === 0 && !(where.mine && x.office_id && x.office_id !== where.mine));
   const item = (a: any): Item => {
     const seen = seenBy(a), out = seen && (DEMO || a.checked_out), who = `${a.first_name} ${a.last_name}`, over = out || ["no-show", "cancelled", "left"].includes(a.status);
     const act: Act | undefined = a.status === "scheduled" && a.days_away === 0 ? { label: "Check in", aria: `Check in ${who}`, run: () => checkIn(a) } : a.status === "left" && a.days_away === 0 ? { label: "Still here", aria: `Still here: ${who}`, run: () => mark(a, "checked-in") }
@@ -198,10 +201,10 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? (a.confirmed_at ? ["confirmed", "ok"] : [({ booked: "booked online", moved: "moved online" } as Record<string, string>)[a.by_patient] ?? "booked"]) : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
       : seen ? [out ? "seen" : "ready to leave", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
     return {
-      key: `booking ${a.appointment_id}`, pid: a.patient_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
+      key: `booking ${a.appointment_id}`, pid: a.patient_id, office: a.office_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,
       what: `${a.status === "scheduled" ? "booked" : pill?.[0]} ${clock(a.starts_at)}${isToday ? "" : `, ${dayName}`}`,
       line: <><span>{aboutOf(a)}</span>
-        {several && <span className="sub2">{a.provider}</span>}
+        {several && <span className="sub2">{a.provider}</span>}{where.where(a.office_id) && <span className="sub2" data-testid="at-office">{where.where(a.office_id)}</span>}
         {a.status === "scheduled" && a.days_away > 0 && a.sooner_since && <span className="sub2">Wants to come sooner{a.sooner_note && `: “${a.sooner_note}”`}</span>}
         {desk && a.estimate_due && a.days_away >= 0 && <span className="sub2" data-testid="estimate-due">No insurance on file: they have a right to a <a href={link(`/estimate?id=${a.patient_id}&appt=${a.appointment_id}&kind=${a.visit_type ?? kindOf(a.reason)}`)}>cost estimate</a> before they come</span>}
         {a.insurance_active === false && <span className="bad sub3">Insurance not active: ask for a new card or self-pay before the doctor sees them.</span>}
@@ -229,7 +232,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
     to, openWeek: () => { if (localStorage.getItem(WEEK) === null) setWeek(true); },
-    weekly: on && week && !!date && <WeekCalendar date={date} setDate={setDate} doctor={doctor} providers={providers} hours={hours} rev={got} placing={adding} onPlace={at} onMove={drop} onOpen={(a) => { setDate(local(new Date(a.starts_at)).slice(0, 10)); setTo((x) => ({ key: `booking ${a.appointment_id}`, n: (x?.n ?? 0) + 1, day: local(new Date(a.starts_at)).slice(0, 10) })); }}
+    weekly: on && week && !!date && <WeekCalendar date={date} setDate={setDate} doctor={doctor} providers={providers} hours={hours} where={where} rev={got} placing={adding} onPlace={at} onMove={drop} onOpen={(a) => { setDate(local(new Date(a.starts_at)).slice(0, 10)); setTo((x) => ({ key: `booking ${a.appointment_id}`, n: (x?.n ?? 0) + 1, day: local(new Date(a.starts_at)).slice(0, 10) })); }}
       picked={booking?.at && booking.auto !== "looking" ? { at: booking.at, minutes: visitMinutes(lasting(hours ?? { hours: null, closures: [] }, booking.kind ?? kindOf(booking.reason, booking.p.fresh)), booking.provider), id: booking.move } : place ? { at: place, minutes: 20 } : null} />,
     items: on ? shown.map(item) : [], rows, isToday, got, load: () => load(), adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy || !!taking, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
     add: <button disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,
@@ -240,8 +243,12 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
       <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} />
       <InSight of={seen}>{seen && <div className="callout" role="alert" style={{ marginBottom: 14 }}><b>{seen.by} has already seen {seen.a.first_name} {seen.a.last_name} today and signed the visit.</b>
         <div>Was that this appointment ({clock(seen.a.starts_at)}{seen.a.reason ? `, ${seen.a.reason}` : ""})?</div>
-        <div className="row" style={{ marginTop: 10, gap: 8 }}><button className="mini" onClick={() => checkIn(seen.a, true)}>Yes, already seen</button>
-          <button className="mini" onClick={() => checkIn(seen.a, false)}>No, here for another visit</button><button className="link" onClick={() => setSeen(null)}>Cancel</button></div></div>}</InSight>
+        <div className="row" style={{ marginTop: 10, gap: 8 }}><button className="mini" onClick={() => checkIn(seen.a, true, seen.here)}>Yes, already seen</button>
+          <button className="mini" onClick={() => checkIn(seen.a, false, seen.here)}>No, here for another visit</button><button className="link" onClick={() => setSeen(null)}>Cancel</button></div></div>}</InSight>
+      <InSight of={far}>{far && <div className="callout warn" role="alert" data-testid="other-office" style={{ marginBottom: 14 }}><b>{far.a.first_name} {far.a.last_name}: {far.text}</b>
+        <div>Is a doctor at {far.at} going to see them today?</div>
+        <div className="row" style={{ marginTop: 10, gap: 8 }}><button className="mini" onClick={() => checkIn(far.a, far.seen, true)}>Yes, they are seen at {far.at}</button>
+          <button className="mini" onClick={() => { const a = far.a; setFar(null); move(a); }}>Move the booking</button><button className="link" onClick={() => setFar(null)}>Cancel</button></div></div>}</InSight>
       {adding && (
         <div className="card">
           {!booking && place && <p className="muted" style={{ marginTop: 0 }} data-testid="placed">{dayWords(place)}, {clock(place)}. Who is it for?</p>}

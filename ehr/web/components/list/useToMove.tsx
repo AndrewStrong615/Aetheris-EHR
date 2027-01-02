@@ -26,7 +26,7 @@ export function useToMove(on: boolean, { again, busy, onMove }: { again: unknown
   return {
     items: (rows ?? []).map((a): Item => ({
       key: `move ${a.appointment_id}`, pid: a.patient_id, p: a, testid: "to-move", group: "away", rank: 0, at: a.starts_at, what: "booked when nobody can see them",
-      line: <><span className="what">Booked {dayWords(a.starts_at)} {clock(a.starts_at)}{a.reason ? `, ${a.reason}` : ""}: call and move</span><span className="sub2"><span className="warn">{a.why}</span> · {a.phone ?? "no phone on file"}</span></>,
+      line: <><span className="what">Booked {dayWords(a.starts_at)} {clock(a.starts_at)}{a.office && ` at ${a.office}`}{a.reason ? `, ${a.reason}` : ""}: call and move</span><span className="sub2"><span className="warn">{a.why}</span> · {a.phone ?? "no phone on file"}</span></>,
       act: { label: "Move", aria: `Move ${nameOf(a)}`, off: busy || saving, run: () => onMove(a) }, menu: [{ label: "Keep this time", off: busy || saving, run: () => keep(a) }] })),
     busy: false, ready: !on || rows !== null || !!failed, lost: !!failed, head: on && <><Say m={msg} /><TryAgain what="Could not check whether patients are booked on closed days." err={failed} again={() => load(false)} /></> };
 }

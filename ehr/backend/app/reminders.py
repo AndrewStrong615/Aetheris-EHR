@@ -85,7 +85,7 @@ def _clock(t: dt.datetime) -> str:
 def when(visits: list[dict], today: dt.date | None = None) -> str:
     """ "tomorrow, Tuesday, Jan 5 at 10:00 AM with Dr. A and at 2:30 PM with Dr. B" (local: the clinic's clock)."""
     day = visits[0]["local"].date()
-    return ("tomorrow, " if today and day == today + dt.timedelta(days=1) else "") + f"{day:%A, %b %-d} " + " and ".join(f"at {_clock(v['local'])} with {v['provider']}" for v in visits)
+    return ("tomorrow, " if today and day == today + dt.timedelta(days=1) else "") + f"{day:%A, %b %-d} " + " and ".join(f"at {_clock(v['local'])} with {v['provider']}" + (f" at {v['office']}" if v.get("office") else "") for v in visits)
 
 
 def text(key: str, clinic: dict, **words) -> str:
@@ -117,7 +117,7 @@ def possible() -> bool:
 # ---------- who gets a text
 
 _BOOKED = ("SELECT a.appointment_id, a.patient_id, a.starts_at, a.starts_at::timestamp AS local, a.starts_at::date - current_date AS away, a.confirmed_at, a.created_at::date = current_date AS fresh, "
-           "u.full_name AS provider, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
+           f"{hours.AT} AS office, u.full_name AS provider, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter FROM appointments a JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = a.provider_id "
            "WHERE a.status = 'scheduled' AND a.starts_at::date BETWEEN current_date + 1 AND current_date + %(n)s AND (%(p)s::uuid IS NULL OR a.patient_id = %(p)s) ORDER BY a.starts_at, a.appointment_id")
 
 

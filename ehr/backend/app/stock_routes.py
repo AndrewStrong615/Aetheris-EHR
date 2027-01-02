@@ -1,6 +1,6 @@
 """Injection drug stock: boxes come in, one is taken out for one eye of one visit, and what nobody has settled is asked (app/stock.py has the rules).
 GET /stock (what is there), /stock/open (the technician's rows of the patient list), /stock/given (who got a lot; bought doses on no claim)
-POST /stock/receive, /stock/{id}/count, /stock/{id}/correct, /encounters/{id}/draws, /draws/{id}/end, /treatments/{id}/box"""
+POST /stock/receive, /stock/{id}/count, /stock/{id}/correct, /stock/{id}/send, /encounters/{id}/draws, /draws/{id}/end, /treatments/{id}/box"""
 import datetime as dt
 from typing import Literal
 from uuid import UUID
@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, stock, treatments
+from . import audit, auth, db, hours, offices, stock, treatments
 from .main import CLINICAL, _task, app, conn_for
 from .textcheck import required_text
 from .treatment_routes import lot_known
@@ -31,7 +31,8 @@ def get_given(lot_id: UUID | None = None, user=Depends(auth.require_role(*KEEPER
 
 @app.get("/stock/open")
 def get_open(user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
-    return {"boxes": stock.boxes(conn), "unused": stock.unused(conn), "news": [f"{p['product']}: {n}" for p in stock.shelf(conn) for n in p["news"]]}
+    several = hours.several(hours.load(conn))
+    return {"boxes": stock.boxes(conn), "unused": stock.unused(conn), "news": [f"{p['product']}{' in ' + p['office'] if several else ''}: {n}" for p in stock.shelf(conn) for n in p["news"]]}
 
 
 class Receive(BaseModel):
@@ -42,6 +43,7 @@ class Receive(BaseModel):
     count: int = Field(ge=1, le=500)
     source: Literal["bought", "sample", "pharmacy"]
     gtin: str | None = Field(None, pattern="^[0-9]{14}$")
+    office_id: UUID | None = None                # several offices: whose shelf
 
 
 @app.post("/stock/receive", status_code=201)
@@ -53,14 +55,18 @@ def receive(body: Receive, user=Depends(auth.require_role(*KEEPERS)), conn=conn_
         raise HTTPException(422, f"these could be used until {stock.day(body.expires_on)}: they are over, do not put them on the shelf")
     if body.expires_on.year > db.today(conn).year + 10:
         raise HTTPException(422, f"the last day is in the year {body.expires_on.year}: check it on the box")
+    at = hours.at_office(hours.load(conn), None, db.today(conn), body.office_id)
     body.product = stock.called(conn, body.product)
     if body.gtin:
         known = [r["product"] for r in conn.execute("SELECT DISTINCT product FROM drug_lots WHERE gtin = %s ORDER BY product", (body.gtin,))]
         if known and body.product not in known:
             raise HTTPException(409, f"this barcode belongs to {known[0]} on the list so far, not {body.product}. Look at the box again. If the list is wrong, correct the drug of that lot first")
-    new = conn.execute("INSERT INTO drug_lots (product, lot, lot_key, expires_on, source, gtin) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (clinic_id, lower(product), lot_key, source) DO NOTHING RETURNING *",
-                       (body.product, body.lot, stock.key(body.lot), body.expires_on, body.source, body.gtin)).fetchone()
-    row = new or conn.execute("SELECT * FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s FOR UPDATE", (body.product, stock.key(body.lot), body.source)).fetchone()
+    new = conn.execute("INSERT INTO drug_lots (product, lot, lot_key, expires_on, source, gtin, office_id) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (clinic_id, office_id, lower(product), lot_key, source) DO NOTHING RETURNING *",
+                       (body.product, body.lot, stock.key(body.lot), body.expires_on, body.source, body.gtin, at)).fetchone()
+    row = new or conn.execute("SELECT * FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s AND office_id IS NOT DISTINCT FROM %s FOR UPDATE", (body.product, stock.key(body.lot), body.source, at)).fetchone()
+    if other := conn.execute("SELECT l.lot, l.expires_on, o.name FROM drug_lots l JOIN offices o USING (office_id, clinic_id) WHERE lower(l.product) = lower(%s) AND l.lot_key = %s AND l.expires_on <> %s AND l.lot_id <> %s",
+                             (body.product, stock.key(body.lot), body.expires_on, row["lot_id"])).fetchone():
+        raise HTTPException(409, f"lot {other['lot']} is in {other['name']} already and ends on {stock.day(other['expires_on'])}, not {stock.day(body.expires_on)}. Look at the box again, or correct the last day there first")
     if row["expires_on"] != body.expires_on:
         raise HTTPException(409, f"lot {row['lot']} is here already and ends on {stock.day(row['expires_on'])}, not {stock.day(body.expires_on)}. Look at the box again, or correct the last day of the lot first")
     if body.gtin and not row["gtin"]:                            # typed the first time, scanned now: the next scan knows it
@@ -115,7 +121,7 @@ def correct(lot_id: UUID, body: Correct, user=Depends(auth.require_role(*KEEPERS
         raise HTTPException(409, "doses of this lot are on charts already, so its number stays. Set the count to 0 and receive the boxes under the right number")
     if (old["expires_on"], old["source"], old["product"], old["lot"]) == (body.expires_on, body.source, product, lot):
         return old
-    if conn.execute("SELECT 1 FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s AND lot_id <> %s", (product, stock.key(lot), body.source, lot_id)).fetchone():
+    if conn.execute("SELECT 1 FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s AND lot_id <> %s AND office_id IS NOT DISTINCT FROM %s", (product, stock.key(lot), body.source, lot_id, old["office_id"])).fetchone():
         raise HTTPException(409, "the same lot stands on the list that way already: set the count of this one to 0 and count them there")
     conn.execute("UPDATE drug_lots SET expires_on = %s, source = %s, product = %s, lot = %s, lot_key = %s WHERE lot_id = %s", (body.expires_on, body.source, product, lot, stock.key(lot), lot_id))
     new = _one(conn, lot_id)
@@ -134,6 +140,32 @@ def correct(lot_id: UUID, body: Correct, user=Depends(auth.require_role(*KEEPERS
     return new
 
 
+class Send(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    office_id: UUID
+    count: int = Field(ge=1, le=500)
+    shown: int                                   # as in Count
+
+
+@app.post("/stock/{lot_id}/send")
+def send(lot_id: UUID, body: Send, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
+    """Boxes go to another office: out of the one shelf and into the other in one step. The lot keeps the day it came, its last day and who paid."""
+    to = offices.open_now(conn, body.office_id) or offices.gone()
+    lot = _locked(conn, lot_id)
+    if lot["office_id"] == to["office_id"]:
+        raise HTTPException(422, f"lot {lot['lot']} is in {to['name']} already")
+    if lot["left"] != body.shown or body.count > lot["left"]:
+        raise HTTPException(409, f"the list says {lot['left']} by now: look at the shelf once more")
+    there = "lower(product) = lower(%s) AND lot_key = %s AND source = %s AND office_id = %s"
+    conn.execute("INSERT INTO drug_lots (product, lot, lot_key, expires_on, source, gtin, office_id, received_at) SELECT product, lot, lot_key, expires_on, source, gtin, %s, received_at FROM drug_lots WHERE lot_id = %s "
+                 "ON CONFLICT (clinic_id, office_id, lower(product), lot_key, source) DO NOTHING", (to["office_id"], lot_id))
+    new = conn.execute(f"SELECT lot_id, expires_on FROM drug_lots WHERE {there} FOR UPDATE", (lot["product"], lot["lot_key"], lot["source"], to["office_id"])).fetchone()
+    if new["expires_on"] != lot["expires_on"]:
+        raise HTTPException(409, f"lot {lot['lot']} ends on {stock.day(new['expires_on'])} in {to['name']} and on {stock.day(lot['expires_on'])} here: look at the box and correct the wrong one first")
+    conn.execute("INSERT INTO drug_counts (lot_id, change, reason) VALUES (%s, %s, %s), (%s, %s, %s)", (lot_id, -body.count, f"Sent to {to['name']}", new["lot_id"], body.count, f"Came from {lot['office']}"))
+    return _one(conn, new["lot_id"])
+
+
 class Draw(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lot_id: UUID
@@ -143,12 +175,14 @@ class Draw(BaseModel):
 @app.post("/encounters/{encounter_id}/draws", status_code=201)
 def draw(encounter_id: UUID, body: Draw, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
     """One dose is taken out for one eye. Whether it is given, and that it is this drug, the physician says at signing."""
-    e = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR SHARE", (encounter_id,)).fetchone()
+    e = conn.execute("SELECT status, office_id FROM encounters WHERE encounter_id = %s FOR SHARE", (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
     if e["status"] not in ("queued", "in-progress"):
         raise HTTPException(409, "this visit is closed: nothing can be taken out for it")
     lot = _locked(conn, body.lot_id)
+    if e["office_id"] and lot["office_id"] and e["office_id"] != lot["office_id"]:
+        raise HTTPException(409, f"lot {lot['lot']} is in {lot['office']}, this visit is in {offices.name(conn, e['office_id'])}: take one that lies here")
     if lot["expires_on"] < db.today(conn):
         raise HTTPException(409, f"lot {lot['lot']} could be used until {stock.day(lot['expires_on'])}: take another one")
     if conn.execute("SELECT 1 FROM drug_draws WHERE encounter_id = %s AND eye = %s AND lot_id = %s AND status = 'out'", (encounter_id, body.eye, body.lot_id)).fetchone():

@@ -72,28 +72,31 @@ def day(d: dt.date) -> str:
 # ---------- what is there ----------
 
 def lots(conn) -> list[dict]:
-    return conn.execute(f"SELECT l.lot_id, l.product, l.lot, l.lot_key, l.expires_on, l.source, l.gtin, l.received_at, {LEFT} AS left, EXISTS (SELECT 1 FROM drug_draws d WHERE d.lot_id = l.lot_id) AS used FROM drug_lots l ORDER BY l.expires_on, l.received_at, l.lot_id").fetchall()
+    return conn.execute(f"SELECT l.lot_id, l.product, l.lot, l.lot_key, l.expires_on, l.source, l.gtin, l.received_at, l.office_id, (SELECT o.name FROM offices o WHERE o.office_id = l.office_id) AS office, {LEFT} AS left, EXISTS (SELECT 1 FROM drug_draws d WHERE d.lot_id = l.lot_id) AS used FROM drug_lots l ORDER BY l.expires_on, l.received_at, l.lot_id").fetchall()
 
 
 def shelf(conn) -> list[dict]:
-    """One entry per product, its lots in the order they should be used, and in `news` what somebody should know about it: dated facts, no order to buy."""
+    """One entry per product (and office: what lies in Plano is no help in Frisco), its lots in the order they should be used, and in `news` what somebody should know about it: dated facts, no order to buy."""
     today, out = db.today(conn), {}
-    used = {r["product"]: r for r in conn.execute("SELECT l.product, count(*) FILTER (WHERE e.date_of_service > current_date - %s)::int AS lately, count(*) FILTER (WHERE e.date_of_service > current_date - 60)::int AS two_months "
-                                                  "FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) JOIN encounters e USING (encounter_id, clinic_id) WHERE d.status = 'given' GROUP BY 1", (LOOK_BACK,))}
-    for r in lots(conn):
-        out.setdefault(r["product"], {"product": r["product"], "lots": []})["lots"].append({**r, "expired": r["expires_on"] < today})
+    used = {(r["office_id"], r["product"]): r for r in conn.execute("SELECT l.office_id, l.product, count(*) FILTER (WHERE e.date_of_service > current_date - %s)::int AS lately, count(*) FILTER (WHERE e.date_of_service > current_date - 60)::int AS two_months "
+                                                  "FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) JOIN encounters e USING (encounter_id, clinic_id) WHERE d.status = 'given' GROUP BY 1, 2", (LOOK_BACK,))}
+    rows = lots(conn)
+    for r in rows:
+        out.setdefault((r["office_id"], r["product"]), {"product": r["product"], "office_id": r["office_id"], "office": r["office"], "lots": []})["lots"].append({**r, "expired": r["expires_on"] < today})
     for p in out.values():
         good = [x for x in p["lots"] if not x["expired"]]
-        p["left"], p["lately"] = sum(x["left"] for x in good), used.get(p["product"], {}).get("lately", 0)
+        p["left"], p["lately"] = sum(x["left"] for x in good), used.get((p["office_id"], p["product"]), {}).get("lately", 0)
         news = [f"{x['left']} of lot {x['lot']} ended on {day(x['expires_on'])}: take {'it' if x['left'] == 1 else 'them'} off the shelf" for x in p["lots"] if x["expired"] and x["left"] > 0]
         news += [f"{x['left']} of lot {x['lot']} end{'s' if x['left'] == 1 else ''} on {day(x['expires_on'])}" for x in good if x["left"] > 0 and (x["expires_on"] - today).days <= SOON]
         news += [f"lot {x['lot']}: more were used than were counted in. Count again" for x in p["lots"] if x["left"] < 0]
-        if p["left"] <= 0 and used.get(p["product"], {}).get("two_months"):
+        if p["left"] <= 0 and used.get((p["office_id"], p["product"]), {}).get("two_months"):
             news.append("none left")
         elif 0 < p["left"] < p["lately"]:
             news.append(f"{p['left']} left, {p['lately']} given in the last {LOOK_BACK} days")
+        news += [f"lot {x['lot']} ends on {day(x['expires_on'])} here, but on {day(o['expires_on'])} in {o['office']}: look at both boxes" for x in p["lots"] for o in rows
+                 if o["office_id"] != x["office_id"] and (o["product"], o["lot_key"], o["source"]) == (x["product"], x["lot_key"], x["source"]) and o["expires_on"] != x["expires_on"]]
         p["news"] = news
-    return sorted(out.values(), key=lambda p: (not p["news"], p["left"] <= 0, p["product"].lower()))
+    return sorted(out.values(), key=lambda p: (not p["news"], p["left"] <= 0, p["product"].lower(), p["office"] or ""))
 
 
 # ---------- at a visit ----------
@@ -139,6 +142,9 @@ def link(conn, user, t) -> dict | None:
     if len(out) == 1:
         return _settled(conn, user, t, out[0])
     fits = [r for r in conn.execute("SELECT * FROM drug_lots WHERE lot_key = %s", (key(t["lot"]),)).fetchall() if same(t["drug"], r["product"])]
+    # a box of another office was not in this room: a person says what happened (boxes)
+    at = conn.execute("SELECT office_id FROM encounters WHERE encounter_id = %s", (t["encounter_id"],)).fetchone()["office_id"]
+    fits = [r for r in fits if not at or r["office_id"] in (None, at)]
     # bought and as a sample under one number, taken out for the other eye, or put back: a person says which one it was
     return given(conn, user, t, fits[0]) if len(fits) == 1 and not out and not any(r["status"] != "given" for r in doses) else None
 
@@ -198,7 +204,7 @@ def unnamed(conn, encounter_id, rows) -> str | None:
     if said := [r for r in out if free or r["status"] == "given" and any(t["eye"] == r["eye"] for t in rows)]:
         return f"{' and '.join(dict.fromkeys(_free(r) for r in said))} was taken out at this visit: was it the drug that was given?"
     shelf = conn.execute("SELECT l.product, l.lot FROM drug_lots l JOIN encounters e ON e.encounter_id = %s WHERE l.source <> 'bought' AND l.received_at::date <= e.date_of_service AND l.expires_on >= e.date_of_service "
-                         f"AND (EXISTS (SELECT 1 FROM drug_draws d WHERE d.lot_id = l.lot_id) OR {LEFT} > 0) ORDER BY l.received_at", (encounter_id,)).fetchall() if free else []
+                         f"AND (EXISTS (SELECT 1 FROM drug_draws d WHERE d.lot_id = l.lot_id) OR {LEFT} > 0 OR EXISTS (SELECT 1 FROM drug_counts c WHERE c.lot_id = l.lot_id AND c.reason LIKE 'Sent to %%')) ORDER BY l.received_at", (encounter_id,)).fetchall() if free else []
     if fits := [r for r in shelf if any(may(t["drug"], r["product"]) for t in free)]:
         return f"the clinic also has {_free(fits[0])} in its stock, and nobody has said yet which box was used"
     return None
@@ -222,14 +228,14 @@ def boxes(conn) -> list[dict]:
     if not have:
         return []
     first = min(r["received_at"] for r in have)
-    rows = conn.execute("SELECT t.treatment_id, t.encounter_id, t.patient_id, t.name, t.eye, t.drug, t.lot, t.done_on, p.first_name, p.last_name, p.dob FROM treatments t JOIN patients p USING (patient_id, clinic_id) "
+    rows = conn.execute("SELECT t.treatment_id, t.encounter_id, t.patient_id, t.name, t.eye, t.drug, t.lot, t.done_on, p.first_name, p.last_name, p.dob, e.office_id FROM treatments t JOIN patients p USING (patient_id, clinic_id) JOIN encounters e USING (encounter_id, clinic_id) "
                         "WHERE t.encounter_id IS NOT NULL AND t.code = ANY(%s) AND t.drug IS NOT NULL AND t.removed_at IS NULL AND t.done_on >= %s::timestamptz::date "
                         "AND NOT EXISTS (SELECT 1 FROM drug_draws d WHERE d.treatment_id = t.treatment_id) ORDER BY t.done_on, t.recorded_at, t.eye", (sorted(treatments.NEEDS_DRUG), first)).fetchall()
     out = []
     for t in rows:
-        fits = [{k: r[k] for k in ("lot_id", "product", "lot", "expires_on", "source", "left")} for r in have if may(t["drug"], r["product"]) and db_day(conn, r["received_at"]) <= t["done_on"]]
+        fits = [{k: r[k] for k in ("lot_id", "product", "lot", "expires_on", "source", "left", "office_id", "office")} for r in have if may(t["drug"], r["product"]) and db_day(conn, r["received_at"]) <= t["done_on"]]
         if fits:
-            out.append({**t, "lots": sorted(fits, key=lambda r: (another(t["drug"], r["product"]), r["left"] <= 0, r["expires_on"]))})
+            out.append({**t, "lots": sorted(fits, key=lambda r: (bool(t["office_id"]) and r["office_id"] != t["office_id"], another(t["drug"], r["product"]), r["left"] <= 0, r["expires_on"]))})
     return audit.read(conn, "treatments", out, "treatment_id")
 
 
@@ -240,7 +246,7 @@ def db_day(conn, at) -> dt.date:
 def unused(conn) -> list[dict]:
     """Taken out, and the visit was closed without it: signed with something else, cancelled, or the patient left. Any other unsigned visit is the physician's to finish first."""
     return audit.read(conn, "drug_draws", conn.execute(
-        f"SELECT d.draw_id, d.encounter_id, d.eye, d.taken_at, l.product AS drug, l.lot, e.status, e.date_of_service, p.patient_id, p.first_name, p.last_name, p.dob FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) "
+        f"SELECT d.draw_id, d.encounter_id, d.eye, d.taken_at, l.product AS drug, l.lot, e.status, e.date_of_service, e.office_id, p.patient_id, p.first_name, p.last_name, p.dob FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) "
         f"JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) WHERE d.status = 'out' AND (e.status NOT IN ('queued', 'in-progress') OR {LEFT_UNSEEN}) ORDER BY d.taken_at").fetchall(), "draw_id")
 
 

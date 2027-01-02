@@ -3,6 +3,7 @@
 // Three rules. (1) WHO: a name opens a chart by itself only when it was typed and exactly one patient has it; everybody else is chosen by a press, with birthday and phone beside the name.
 // (2) NOTHING IS STORED WITHOUT A PRESS on a button that says what and for whom; going somewhere, or a form that is filled in, stores nothing. (3) The forms, checks and
 // refusals are the ones the EHR has anyway: a possible double chart, a second booking on one day, a role that may not. This file adds no way around any of them.
+import { myOffice } from "@/lib/offices";
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, leaveTo, NAV, signOut, type Role } from "@/lib/api";
 import { askBeforeLeaving, askLeave } from "@/lib/keys";
@@ -370,7 +371,7 @@ export const about = (p: { dob?: string; phone?: string | null }) => [p.dob && `
 /** One arrival, one visit: a patient who is checked in to this doctor already gets that visit, never a second one beside it. */
 export async function startVisit(pid: string, me: Role): Promise<string> {
   const [now, who] = await Promise.all([api<any[]>("/encounters"), api("/auth/me")]), mine = now.find((e) => e.patient_id === pid && e.provider_id === who.user_id && !over(e)), at = me === "technician" ? "/intake?id=" : "/visit?id=";
-  return at + (mine ?? (await api("/encounters", { body: { patient_id: pid } }))).encounter_id;
+  return at + (mine ?? (await api("/encounters", { body: { patient_id: pid, office_id: myOffice() || undefined } }))).encounter_id;
 }
 const DOCTOR = /\b(?:dr|doctor|prof)\.?\s+[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)?/giu;
 /** May a patient be named in these words? Then `named` asks the server. */

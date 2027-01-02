@@ -547,7 +547,7 @@ def shown(r: Row) -> list[list[str]]:
             out += [[k, v] for k, v in (("Sex", d.get("sex")), ("Phone", d.get("phone")), ("E-mail", d.get("email")), ("Address", ", ".join(x for x in (d.get("address_line"), d.get("city"), d.get("state"), d.get("zip")) if x)),
                                         ("First insurer", plan("insurance")), ("Second insurer", plan("second")), ("Primary care doctor", d.get("primary_care_name")), ("Referring doctor", d.get("referring_name")), ("Language", d.get("language"))) if v]
         elif tab == "appointments":
-            out += [["Booked", f"{d['at']:%a} {words_of(d['at'])}, {hours.clock(d['at'].strftime('%H:%M'))}"], ["Doctor", d["doctor"]], *([["Reason", d["reason"]]] if d["reason"] else [])]
+            out += [["Booked", f"{d['at']:%a} {words_of(d['at'])}, {hours.clock(d['at'].strftime('%H:%M'))}"], ["Doctor", d["doctor"]], *([["Office", d["office"]]] if d["office"] else []), *([["Reason", d["reason"]]] if d["reason"] else [])]
         else:
             out.append([{"allergies": "Allergic to", "medications": "Medicine", "problems": "Diagnosis"}[tab], ", ".join(x for x in (
                 d.get("substance") or d.get("name") or d.get("description"), d.get("code"), d.get("eye") if d.get("eye") != "NA" else "", d.get("reaction"), d.get("severity"), d.get("sig")) if x)])
@@ -846,7 +846,7 @@ class Plan:
     def __init__(self, conn, body: LookIn):
         if sum(len(f.data) for f in body.files) > MAX_BYTES * 4 // 3 + 80:
             raise HTTPException(413, "These files are larger than 30 MB together. Bring them in one after the other: the patients first.")
-        self.conn, self.body, self.today = conn, body, db.today(conn)
+        self.conn, self.body, self.today, self.known = conn, body, db.today(conn), None      # known: opening hours and offices, once a booking asks
         self.files = [File(i, f, self.today) for i, f in enumerate(body.files)]
         if sum(len(f.rows) for f in self.files) > bf.MAX_ROWS:
             raise HTTPException(413, f"These files have more than {bf.MAX_ROWS:,} rows together. Bring them in one after the other: the patients first, the others find them by their number.")
@@ -1267,6 +1267,11 @@ class Plan:
                 r.left("skip", f'"{gone[:60]}" in the old system')
                 return
         d = {"at": at, "provider_id": doctor, "doctor": next(u["full_name"] for u in self.asked.staff if u["user_id"] == doctor), "reason": both or None}
+        self.known = self.known or hours.load(self.conn)
+        d["office_id"] = hours.place(self.known, doctor, at.date())
+        d["office"] = hours.office(self.known, d["office_id"])["name"] if hours.several(self.known) and d["office_id"] else None
+        if hours.several(self.known) and not d["office_id"]:      # never guessed: the patient would be sent there
+            raise Waits(f"it is not known at which office {d['doctor']} is on {hours.DAYS[at.isoweekday() % 7]}s (Settings, Offices)")
         there = self.minute.setdefault((r.person["chart"], at), (doctor, both))
         if there != (doctor, both):
             raise Unread(f'another booking of the same patient stands at the same minute{f" ({there[1]})" if there[1] else ""}')
@@ -1348,7 +1353,7 @@ class Plan:
         return [*dict.fromkeys(k for k in p["keys"] if k.startswith("n:")), *([] if known or other in self.people.keys else [other])]
 
     def answer(self) -> dict:
-        known = hours.load(self.conn)
+        known = self.known or hours.load(self.conn)
         odd = sum(bool(hours.odd(known, d["at"], d["provider_id"])[0]) for _, d in self.bookings())
         urgent = [{"patient": f"{w['first_name']} {w['last_name']}", "at": f"{words_of(d['at'])}, {hours.clock(d['at'].strftime('%H:%M'))}", "reason": d["reason"]} for w, d in self.bookings() if d["reason"] and call_words.strongest(d["reason"])]
         audit.read(self.conn, "patients", [*(c for *_, near in self.questions[:SHOWN] for _, c, _ in near if c.get("patient_id")), *({"patient_id": i} for i in sorted(self.people.shown))], "patient_id")
@@ -1410,7 +1415,7 @@ def bring_in(body: BringIn, user=Depends(auth.current_user), conn=conn_for):
     for t, p, d, key in plan.entries:
         i = uuid.uuid4()
         if t == "appointments":
-            rows[t].append({"appointment_id": i, "patient_id": p["chart"], "provider_id": d["provider_id"], "starts_at": d["at"], "reason": d["reason"]})
+            rows[t].append({"appointment_id": i, "patient_id": p["chart"], "provider_id": d["provider_id"], "starts_at": d["at"], "reason": d["reason"], "office_id": d["office_id"]})
             if d["reason"] and (words := call_words.strongest(d["reason"])) and not any(set(words) <= set(x["words"]) and not sides(d["reason"]) - sides(x["said"]) for x in known[p["chart"]]):
                 # "sudden loss of vision", booked for next week in the old system: a doctor sees it now, unless the same words wait on their list already. Only what cannot wait: every "red eye" of 3,000 bookings would bury it
                 calls.append({"call_id": uuid.uuid4(), "patient_id": p["chart"], "said": d["reason"] if len(d["reason"]) > 2 else f'"{d["reason"]}"', "urgent": True, "words": words, "appointment_id": i, "taken_by": user["sub"]})
