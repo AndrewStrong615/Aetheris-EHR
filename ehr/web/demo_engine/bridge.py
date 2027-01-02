@@ -175,7 +175,7 @@ class Db:
                 (r"SELECT e\.encounter_id, e\.patient_id, e\.status, e\.chief_complaint, e\.created_at", lambda: v["visits"]),      # wrong_chart.where_to: the physician's others of today
                 (r"SELECT table_name, record_id FROM audit_logs", lambda: v["mine"]),
                 (r"SELECT p.patient_id, p.first_name, p.last_name FROM encounters e", lambda: [{k: v["other"]["encounter"][k] for k in ("patient_id", "first_name", "last_name")}] if self._other(args) else []),
-                (r"SELECT (DISTINCT ON \(\w+\) )?(r\.)?\w+ AS id, ", lambda: [dict(x) for x in v["done_here"].get(re.search(r" FROM (\w+)", q)[1], ())]),      # wrong_chart._entered, by table; no scans and no target pressures in the demo
+                (r"SELECT (DISTINCT ON \(\w+\) )?(\w\.)?\w+ AS id, ", lambda: [dict(x) for x in v["done_here"].get(re.search(r" FROM (\w+)", q)[1], ())]),      # wrong_chart._entered, by table; no scans and no target pressures in the demo
                 (r"SELECT pgp_sym_decrypt", lambda: [{"w": args[0]}]),
                 (r"SELECT .* FROM chart_joins ", list),                      # one patient, one chart
                 (r"SELECT first_name, last_name, dob, corrected_at FROM patient_corrections", lambda: v["corrections"]),

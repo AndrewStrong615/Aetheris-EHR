@@ -861,9 +861,12 @@ def test_words_dictated_into_the_wrong_chart(both):
         # what was done on this chart meanwhile is named
         reminder = {"kind": "reminder", "item": uuid.uuid4().hex[:16], "text": "check the angle"}
         out += [a("provider", "PUT", f"/encounters/{eid}/assistant-kept", reminder)[0], a("provider", "POST", f"/patients/{pid}/asked", {"list": "medications", "shown": []})[0]]
+        box = ok(a("technician", "POST", "/stock/receive", {"product": "faricimab (Vabysmo)", "lot": "4471", "expires_on": str(dt.date.today() + dt.timedelta(days=90)), "count": 2, "source": "bought"}))
+        dose = ok(a("technician", "POST", f"/encounters/{eid}/draws", {"lot_id": box["lot_id"], "eye": "OS"}))
         entered = post("move-words", {"text": said})[1]
+        ok(a("technician", "POST", f"/draws/{dose['draw_id']}/end", {"how": "back"}))
         out += [sorted((x["kind"], x["text"]) for x in entered["entered"]), entered["pressed"]]
-        assert ("reminder", "check the angle") in out[-2] and ("asked", "medications gone through with the patient") in out[-2], out[-2]
+        assert ("reminder", "check the angle") in out[-2] and ("asked", "medications gone through with the patient") in out[-2] and "lot 4471" in str(out[-2]), out[-2]
         a("provider", "PUT", f"/encounters/{eid}/assistant-kept", {"kind": "reminder", "item": reminder["item"], "done": True})
         put("")
         _, body = draft(a, eid, own, [MILD])      # numbers go on: nothing that went means anything again
