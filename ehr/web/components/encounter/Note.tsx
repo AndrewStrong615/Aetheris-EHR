@@ -17,6 +17,8 @@ import { dateWords, dueWords } from "@/lib/time";
 import { DoneToday } from "@/components/Treatments";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { startWriting, WriteRx } from "./WriteRx";
+import { useSuggest, useUsual } from "./Usual";
+import { linesFor, returnsFor } from "@/lib/encounter/usual";
 import { SameAgain } from "./SameAgain";
 import { NotOffered, withDays } from "./Unchanged";
 import { sameDrops } from "@/lib/encounter/unchanged";
@@ -77,6 +79,10 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
   const [codesOpen, setCodesOpen] = useState(false);
   const { can, retry } = useBillingCodes(codesOpen);
   const codesRef = useRef<HTMLDetailsElement>(null);
+  // the doctor's own usual words, below the plan while a sentence is begun and below an empty follow-up (Usual.tsx)
+  const { usual, ask } = useUsual(), [caret, setCaret] = useState(0), plan = note?.findings.plan_text ?? "", going = linesFor(editable ? usual : null, plan, caret);
+  const planList = useSuggest(going.offers, (text) => [going.at, Math.min(caret, text.length)], ask);
+  const backList = useSuggest(editable ? returnsFor(usual, note?.follow_up ?? "") : [], (text) => [0, text.length], ask, true);
   const billingBlocked = w.readiness.blockers.some((b) => b.group === "billing" && b.fix !== "add_diagnosis");   // a missing diagnosis is picked in its own card
   useEffect(() => { if (billingBlocked) setCodesOpen(true); }, [billingBlocked]);   // a billing requirement opens the codes by itself (never closes them)
   if (!note) return null;
@@ -138,14 +144,14 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
         <div className="sechead"><h2 id="ap-h">Assessment &amp; plan</h2></div>
         <div className="ap">
           {(["assessment_text", "plan_text"] as const).map((k) => (
-            <div key={k}><label htmlFor={"f-" + k} className="flabel">{k === "assessment_text" ? "Assessment" : "Plan"}</label>{note.added?.fields.includes(k) && <New />}
+            <div key={k} {...(k === "plan_text" && { ...planList.on, onSelect: (e: React.SyntheticEvent) => { if (e.target instanceof HTMLTextAreaElement) setCaret(e.target.selectionEnd); } })}><label htmlFor={"f-" + k} className="flabel">{k === "assessment_text" ? "Assessment" : "Plan"}</label>{note.added?.fields.includes(k) && <New />}
               <textarea id={"f-" + k} className={(edited(k) ? "edited " : "") + (k === "assessment_text" && w.readiness.blockers.some((b) => b.fix === "assessment") ? "hot" : "")} value={note.findings[k] ?? ""}
-                placeholder={k === "assessment_text" ? "No assessment yet" : "No plan yet"} disabled={!editable} onChange={(e) => setField(k, e.target.value)} onBlur={w.flush} />
+                placeholder={k === "assessment_text" ? "No assessment yet" : "No plan yet"} disabled={!editable} onChange={(e) => { setField(k, e.target.value); if (k === "plan_text") setCaret(e.target.selectionEnd); }} onBlur={w.flush} {...(k === "plan_text" && planList.aria)} />{k === "plan_text" && planList.menu}
               {k === "plan_text" && drops && editable && <div className="muted small samedrops" data-testid="same-drops">On the list: {drops.list.join(" · ")} <button className="mini" onClick={() => { setField(k, drops.plan); w.flush(); }}>Write {drops.list.length > 1 ? "them" : "it"} in the plan</button></div>}
               {(edited(k) || note.evidence.some((x) => x.field === k)) && <Source k={k} note={note} baseline={baseline} edited={edited(k)} />}</div>))}
         </div>
-        <div className="fu"><label htmlFor="fu" className="flabel">Follow-up</label>{note.added?.fields.includes("follow_up") && <New />}
-          <Line id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onText={(v) => upd((n) => ({ ...n, follow_up: v || null }))} onBlur={w.flush} /></div>
+        <div className="fu" {...backList.on}><label htmlFor="fu" className="flabel">Follow-up</label>{note.added?.fields.includes("follow_up") && <New />}
+          <Line id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onText={(v) => upd((n) => ({ ...n, follow_up: v || null }))} onBlur={w.flush} {...backList.aria} />{backList.menu}</div>
         {(w.enc?.context?.recalls ?? []).length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
           <span className="flabel">Follow-ups due</span>
           {w.enc.context.recalls.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
@@ -335,7 +341,8 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
   const now = note.added && !w.saidMore && !add.live && stillAdded(note, baseline);      // while more is being said, the last addition is old news
   const came = now ? [...now.fields.map((k) => label(k.replace(/_text$/, ""))), ...now.lines] : [];
   // the form stands in the card it came from; one asked for in the signing window, or whose card is gone meanwhile, on top
-  const form = (r?: (typeof rows)[number]) => writing && <WriteRx v={writing} set={setWriting} note={note} item={r} disabled={!editable} file={(make) => { w.upd((n) => make(n) ?? n); w.flush(); }} />;
+  const { usual, ask } = useUsual();
+  const form = (r?: (typeof rows)[number]) => writing && <WriteRx usual={usual} ask={ask} v={writing} set={setWriting} note={note} item={r} disabled={!editable} file={(make) => { w.upd((n) => make(n) ?? n); w.flush(); }} />;
   const inCard = (r: (typeof rows)[number]) => writing?.item === r.id && r.state !== "confirmed" && !!r.write;
   const complete = !checking && left === 0 && mode !== "unknown";
   const rejected = w.sign.status === "rejected" ? w.sign : null;

@@ -82,3 +82,11 @@
 .ws .eyedraw .badge { fill: #fff; stroke: #23272e; stroke-width: 1.3; } .ws .eyedraw .num { font-size: 15px; font-weight: 700; text-anchor: middle; fill: #23272e; } .ws .eyedraw .side { font-size: 14px; text-anchor: middle; fill: #6a6f78; }
 .ws .drawn-n { display: inline-block; flex: none; min-width: 17px; height: 17px; margin: 0 1px 0 3px; padding: 0 3px; border: 1px solid #23272e; border-radius: 9px; font-size: 11.5px; font-weight: 700; line-height: 15px; text-align: center; vertical-align: 1px; background: #fff; }
 @media print { .ws .eyedraw { break-inside: avoid; } .ws .eyedraw svg { print-color-adjust: exact; } }
+/* the doctor's own usual words (Usual.tsx): a list that hangs below the box with the cursor and moves nothing; in the prescription form a few strong words below the directions */
+.ws .paper :is(.ap > div, .fu):has(> .usual) { position: relative; }
+.ws .paper :is(.ap > div, .fu) > .usual { grid-column: 2; grid-row: 1; position: absolute; z-index: 12; top: calc(100% + 4px); left: 0; width: min(100%, 460px); max-height: 264px; overflow: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 14px 34px rgba(24, 30, 50, .16); }
+.ws .paper :is(.ap > div, .fu) > .usual.up { top: auto; bottom: calc(100% + 4px); }
+.ws .usual > .small { padding: 4px 10px; } .ws .usual > [role=option] { padding: 9px 10px; border-radius: 10px; font-size: 15px; line-height: 1.35; cursor: pointer; } .ws .usual > [role=option]:is(:hover, .on) { background: rgba(28, 36, 60, .07); }
+@media (pointer: coarse) { .ws .usual > [role=option] { padding: 12px 10px; } }
+@media (max-width: 620px) { .ws .paper :is(.ap > div, .fu) > .usual { grid-column: 1; grid-row: auto; width: 100%; } }
+.ws .writerx > .often { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin-left: 2px; } .ws .writerx > .often .word { white-space: normal; text-align: left; } .ws .writerx > .often .word[aria-pressed=true] { background: rgba(28, 36, 60, .09); }
