@@ -47,14 +47,57 @@ def test_the_order_to_patch_an_eye_corrects_no_number_but_a_correction_does():
     assert beside == ["Sorry, left eye."], (got, beside)
 
 
-@pytest.mark.parametrize("box, wrong", [("Flap 1100 microns.", "flap"), ("ET 250 at distance.", "250"), ("MRD1 40 right, 4 left.", "MRD1"), ("Levator function 130 right.", "levator"), ("Optical zone 65.", "optical")])
+@pytest.mark.parametrize("box, wrong", [("Flap 1100 microns.", "flap"), ("ET 250 at distance.", "250"), ("MRD1 40 right, 4 left.", "MRD1"), ("Levator function 130 right.", "levator"), ("Optical zone 65.", "optical"), ("MRD1 right 1, left 40.", "MRD1")])
 def test_a_number_no_eye_has_is_named(box, wrong):
     assert any(wrong in x for x in X.odd(box)), X.odd(box)
 
 
-@pytest.mark.parametrize("box", ["Flap 110 microns both eyes.", "ET 25 at distance, 30 at near.", "MRD1 right -1, left 4.", "Lid crease 8 right, 9 left.", "Patched until age 7, now ET 10.", "Residual bed 290 right, 300 left."])
+@pytest.mark.parametrize("box", ["Flap 110 microns both eyes.", "ET 25 at distance, 30 at near.", "MRD1 right -1, left 4.", "Lid crease 8 right, 9 left.", "Patched until age 7, now ET 10.", "Residual bed 290 right, 300 left.", "Flap 110 microns, 6.5 mm optical zone both eyes.",
+                                 "Flap thickness 110, 9 mm diameter.", "Residual bed 337 right, 320 left, 35 percent altered.", "MRD1 1 right, 4 left, 20/20 both eyes.", "Flap 0.11 mm both eyes."])
 def test_ordinary_numbers_are_not(box):
     assert X.odd(box) == []
+
+
+# What the separate reviewer found (2027-01-02): the words, the lines one press files (eye, words; "ask" = the page asks which eye), what stands beside them
+@pytest.mark.parametrize("said, want, beside", [
+    ("Right eye: CCT 522, flap 110, optical zone 6.5.", [("OD", "Right eye: CCT 522, flap 110, optical zone 6.5.")], []),      # the eye was said once, for all of it
+    ("OD MRD1 1, MRD2 5, LF 12.", [("OD", "OD MRD1 1, MRD2 5, LF 12.")], []),
+    ("Right eye: cornea clear, flap 110, ablation 75.", [("ask", "flap 110, ablation 75.")], []),
+    ("MRD1 1, levator function 12.", [("ask", "MRD1 1"), ("ask", "levator function 12.")], None),
+    ("With glasses ET 20 at distance. She took them off. ET 45 at near.", [("OU", "With glasses ET 20 at distance. She took them off. ET 45 at near.")], []),
+    ("Without glasses. ET 40 at distance. With glasses. ET 10 at near.", [("OU", "Without glasses. ET 40 at distance. With glasses. ET 10 at near.")], []),
+    ("ET 25 at distance. With glasses on.", [("OU", "ET 25 at distance. With glasses on.")], []),
+    ("Last time. ET was 25 at distance.", [("OU", "Last time. ET was 25 at distance.")], []),
+    *[(x, [("OU", x)], []) for x in (      # never half of a sentence
+        "ET 25 distance, exo 10 near.", "Ortho distance, X 6 near.", "CSM right, CSUM left.", "CSM right, unsteady left.", "ET 25 distance, hyper 4 right.", "XT 30 distance, control score 3, 20 near.",
+        "RHT 6 primary, spread of comitance, tilts left 2, right 14.", "Residual bed 337 right, left not enough.", "Cap 120, lenticule 90.",
+        "LF 12 right, 14 left.", "Levator right 14, left 16.", "Sim K 44.5/46.2 right, 44/45 left.", "Eso 25 at distance, 30 at near.", "X 2, X' 10.", "IO overaction 2+ OU.", "Fix and follow both eyes.")],      # these were silent
+    ("K max 60.2 right.", [("OD", "K max 60.2 right.")], []), ("ECD 2100 right.", [("OD", "ECD 2100 right.")], []),
+    *[(f"ET 25 at distance. {x}", [("OU", "ET 25 at distance.")], [x]) for x in ("Exo.", "X, not E.", "Near, not distance.", "Could be 30.", "Double that.", "Preop.")],      # said right behind it
+    ("Flap 110 microns both eyes. Planned.", [("OU", "Flap 110 microns both eyes.")], ["Planned."]),
+])
+def test_what_the_reviewer_found(said, want, beside):
+    got, rest = lines("Cornea clear both eyes. " + said + REST)
+    assert [("ask" if x.get("eyes") else x["eye"], x["words"]) for x in got] == want and (beside is None or rest == beside), (got, rest)
+
+
+@pytest.mark.parametrize("said", ["Motility full and orthophoric.", "IOP 20 right, 18 left, upgaze 26 right, 25 left.", "Metoprolol XT 50 mg daily.", "Ortho K lenses for 3 years.", "Ortho appointment at 3.", "f&f x 2 days."])
+def test_an_ordinary_visit_is_asked_nothing_new(said):
+    assert lines("Cornea clear both eyes. " + said + REST) == ([], [])
+
+
+@pytest.mark.parametrize("words, box, same", [("MRD1 1 right, 4 left.", "MRD1: 1 right, 4 left", True), ("MRD1 1 right, 4 left.", "MRD1 4 right, 1 left", False), ("Ablation depth 75 right and 85 left.", "Ablation 85 right, 75 left", False),
+                                              ("Right gaze ET 20, left gaze ET 30.", "Right gaze ET 30, left gaze ET 20", False), ("ET 25 at distance, 30 at near.", "XT 30 distance, 25 near", False), ("ET 25 at distance, 30 at near.", "ET 25 distance, 30 near", True)])
+def test_the_opposite_typed_by_hand_answers_nothing(words, box, same):
+    kind = (X.found(words) or [("lid measurements", words)])[0][0]
+    assert X.typed(kind, words, box) is same
+
+
+@pytest.mark.parametrize("box, asked", [("MRD1 4 right, 1 left.", True), ("MRD1: right 1, left 4.", False), ("MRD1 1 right, 4 left.", False)])
+def test_exchanged_eyes_in_the_box_are_asked_about(box, asked):
+    text = "Cornea clear both eyes. MRD1 1 right, 4 left." + REST
+    f = scribe.structure(text, {}).findings.model_copy(update={"test_results": box})
+    assert bool(T.questions(text, f)) is asked
 
 
 def test_random_exams_lose_no_number_and_swap_no_eye():

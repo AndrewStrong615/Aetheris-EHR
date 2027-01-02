@@ -1,6 +1,6 @@
 // The special exams without a browser: which sentences give numbers, and random exams whose every number is known (SEED=, N=).
 import assert from 'node:assert';
-import { any, bed, boxesOf, calledFor, cell, read, worth, write, DIRECTIONS, ROWS } from '../lib/encounter/special.ts';
+import { any, bed, boxesOf, calledFor, cell, fits, read, unsure, worth, write, DIRECTIONS, ROWS } from '../lib/encounter/special.ts';
 
 let n = 0; const same = (a, b, say) => { n++; assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b, say); };
 const grid = (s) => read(s).grids.map((g) => [g.worn, g.at]), rows = (s) => read(s).rows;
@@ -44,6 +44,39 @@ same([cell('25', { D: 'ET 20' }), cell('et 25', {}), cell('x(t) 12', {}), cell('
 const C = (r, p = [], a = 40) => calledFor(r, p, a);
 for (const r of ['Annual eye exam', 'Dry eyes', 'Cataract evaluation, s/p LASIK 2009', 'Had LASIK, now blurry', 'Glaucoma follow-up', 'Blurred vision', 'Flashes and floaters', 'History of ptosis', 'Cannot smile, droopy face'.replace('droopy', 'weak'), 'Red eye', null]) same(C(r), [], String(r));
 same([C('Lazy eye check'), C('Droopy eyelids'), C('LASIK evaluation'), C('Keratoconus follow-up'), C('Well child', [], 5), C('Check', [{ code: 'H50.00' }]), C('Check', [{ code: 'H02.401' }])], [['align'], ['lids'], ['laser'], ['cornea'], ['align'], ['align'], ['lids']], 'called for');
+
+// ---- what the separate reviewer found (2027-01-02): [the words, grids, rows, "in words only"]
+for (const [s, g, r, left] of [
+  ['Right eye: CCT 522, flap 110, optical zone 6.5.', [], { cct: { od: '522' }, flap: { od: '110' }, zone: { od: '6.5' } }, []],                     // the eye was said once for all of it
+  ['OD MRD1 1, MRD2 5, LF 12.', [], { mrd1: { od: '1' }, mrd2: { od: '5' }, levator: { od: '12' } }, []],
+  ['Without glasses. ET 40 at distance. With glasses. ET 10 at near.', [['sc', { D: 'ET 40' }], ['cc', { N: 'ET 10' }]], {}, []],
+  ['With glasses ET 20 at distance. She took them off. ET 45 at near.', [['cc', { D: 'ET 20' }], ['sc', { N: 'ET 45' }]], {}, []],
+  ['ET 25 at distance. With glasses on.', [['', { D: 'ET 25' }]], {}, ['With glasses on.']],
+  ['Eye alignment with glasses: distance ET 20.\nRight gaze ET 30.', [['cc', { D: 'ET 20' }], ['', { right: 'ET 30' }]], {}, []],                       // typed by one person, dictated by another
+  ['ET 20 in upgaze and right gaze, 30 in downgaze.', [['', { up: 'ET 20', right: 'ET 20', down: 'ET 30' }]], {}, []],                                // two directions, not the corner
+  ['Before surgery. MRD1 1 right, 4 left. Levator 9 right.', [], {}, ['Before surgery.', 'MRD1 1 right, 4 left.', 'Levator 9 right.']],
+  ['Before surgery. MRD1 1 right, 4 left. Today MRD1 3 right, 4 left.', [], { mrd1: { od: '3', os: '4' } }, ['Before surgery.', 'MRD1 1 right, 4 left.']],
+  ['ET was 25 at distance.', [], {}, ['ET was 25 at distance.']], ['MRD1 was 1 right.', [], {}, ['MRD1 was 1 right.']],
+  ["ET 20 at distance, ET' 30.", [['', { D: 'ET 20', N: 'ET 30' }]], {}, []], ["ET' 30 at distance.", [], {}, ["ET' 30 at distance."]],
+  ['MRD1 1, right eye.', [], { mrd1: { od: '1' } }, []], ['Flap 110, ablation 75, left eye.', [], { flap: { os: '110' }, ablation: { os: '75' } }, []], ['MRD1 1 right, 4, left eye.', [], {}, ['MRD1 1 right, 4, left eye.']],
+  ['Ortho distance, X 6 near.', [['', { D: 'ortho', N: 'X 6' }]], {}, []], ['Right HT 6 at distance.', [], {}, ['Right HT 6 at distance.']], ['DVD 10 right eye.', [], {}, ['DVD 10 right eye.']],
+  ['RHT 6 in primary. Tilt right 14, tilt left 2.', [['', { D: 'RHT 6', tiltright: 'RHT 14', tiltleft: 'RHT 2' }]], {}, []],
+]) { const x = read(s); same([x.grids.map((y) => [y.worn, y.at]), x.rows, x.left], [g, r, left], s); }
+assert.ok(unsure(read('Flap 110 both eyes. Actually flap 130 left.')) && !unsure(read('Flap 110 both eyes.')), 'no sum beside a doubt'); n++;
+same(read('Child cried, only the right eye could be measured.').other, ['Child cried, only the right eye could be measured.'], 'typed words are never unseen');
+// Typed into the boxes in any order, also nonsense: each box is read back in its own place or stands in words; no box ever gets another one's number or deviation.
+{ let z = Number(process.env.SEED ?? 7); const R = (k) => { z = (z * 48271) % 2147483647; return z % k; }, P = (xs) => xs[R(xs.length)], places = [...DIRECTIONS, 'N', 'tiltright', 'tiltleft'];
+  const junk = ['25', 'XT 10', 'ET 20', 'et 15', 'ET 25 sc', "ET' 30", 'flick', 'ET', 'ortho', 'RHT 4', 'ET 20, LHT 4', '4.', 'x(t) 12', 'good'], num = ['12', '4.5', 'good', '1 left', '-1', '110', '20/20', '44.5/46.2', 'none'];
+  for (let i = 0; i < 6000; i++) {
+    const b = { grids: {}, rows: {}, other: '' };
+    for (let j = 0; j < 5; j++) { const w = P(['', 'cc', 'sc']), at = (b.grids[w] ??= {}), p = P(places), v = P(junk); at[p] = R(4) ? cell(v, at, p) : v; }
+    for (let j = 0; j < 3; j++) { const k = P(['mrd1', 'levator', 'cct', 'k', 'lag']); (b.rows[k] ??= {})[P(['od', 'os'])] = P(num); }
+    const text = write(b), x = read(text), words = [...x.left, ...x.other].join(' '); n++;
+    for (const w of ['', 'cc', 'sc']) { const at = b.grids[w] ?? {}, got = x.grids.find((g) => g.worn === w)?.at ?? {};
+      for (const p of places) { const moved = b.grids['']?.[p] === 'ET 25 sc'; if (moved && w !== 'cc') continue;      // "sc" typed behind the number says it itself: it stands without glasses
+        const v = at[p]; if (got[p] !== undefined) assert.ok(v && fits('cell', v, p) && got[p].replace(/[ ,]/g, '').toLowerCase() === v.replace(/[ ,']|\.$/g, '').toLowerCase(), `${p} ${v} -> ${got[p]}\n${text}`); else if (v) assert.ok(words.includes(v.replace(/[.,]/g, '').trim()), `lost: ${p} ${v}\n${text}\n${words}`); } }
+    for (const k of Object.keys(b.rows)) for (const e of ['od', 'os']) { const v = b.rows[k][e], got = x.rows[k]?.[e]; if (got !== undefined) assert.ok(v && got.replace(/ /g, '') === v, `${k} ${e} ${v} -> ${got}\n${text}`); else if (v) assert.ok(words.includes(v), `lost: ${k} ${v}\n${text}`); }
+  } }
 
 // Random exams with known numbers: written from boxes, and spoken in other orders, each read back whole.
 let seed = Number(process.env.SEED ?? 7); const N = Number(process.env.N ?? 20000), rnd = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * k); }, pick = (xs) => xs[rnd(xs.length)];

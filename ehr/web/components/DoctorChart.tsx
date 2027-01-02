@@ -63,7 +63,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       // corrections of anything but glasses numbers: beside them the exam is words, no drawing (EyeDrawing.tsx)
       corrected: p.notes.filter((x: any) => x.kind === "amendment" && x.encounter_id === e.encounter_id && !x.content.glasses).map((x: any) => x.content.text) }] : []; })
     .sort((a: any, b: any) => b.date_of_service.localeCompare(a.date_of_service) || String(b.at).localeCompare(String(a.at)));
-  const last = signed[0], spoken = (v: any) => [v.special_tests, v.test_results].filter(Boolean).join("\n"), special = signed.find((v) => any(read(spoken(v)))), measured = signed.filter((v) => NUMBERS.some(([k]) => v[k + "_od"] != null || v[k + "_os"] != null)), now = measured[0];
+  const last = signed[0], spoken = (v: any) => [v.test_results, v.special_tests].filter(Boolean).join("\n"), special = signed.find((v) => v.special_tests?.trim() || any(read(spoken(v)))), measured = signed.filter((v) => NUMBERS.some(([k]) => v[k + "_od"] != null || v[k + "_os"] != null)), now = measured[0];
   const tasks = p.tasks.filter((t: any) => t.status === "open" && !deskWork(t)), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
 
   const ids = new Set(p.encounters.map((e: any) => e.encounter_id)), alone = (x: any) => !ids.has(x.encounter_id);
@@ -105,7 +105,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       </section> : <p className="muted">No signed measurements yet.</p>}
       {/* alignment, lids, cornea or laser numbers of the newest visit that has them; words that were corrected later are read in the visit itself */}
       {special && <section aria-label="Special exam">{special.corrected.length ? <p className="muted">Special measurements of {dateWords(special.date_of_service)}: the note was corrected later, please read the visit.</p>
-        : <SpecialExam title={`Measured ${dateWords(special.date_of_service)}`} text={spoken(special)} before={signed.slice(signed.indexOf(special) + 1)} />}</section>}
+        : <SpecialExam always={!any(read(spoken(special)))} title={`Measured ${dateWords(special.date_of_service)}`} text={spoken(special)} before={signed.slice(signed.indexOf(special) + 1)} />}</section>}
       <Glance pid={id} chart={p} fresh={p} />
       <section className="ctx wide" aria-label="Where things stand">
         {last && <LastVisit last={last} ago={daysBetween(last.date_of_service, today)} exam={EXAM.some(([k]) => last[`${k}_od`] || last[`${k}_os`]) && { on: last.date_of_service, provider: "", findings: last, since: last.since, amended: last.corrected }} />}

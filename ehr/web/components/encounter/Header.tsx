@@ -117,6 +117,6 @@ export function Measurements({ enc, chart, edit }: { enc: any; chart?: boolean; 
       {!chart && !enc.intake_done_at && <span className="missing" data-testid="intake-missing">Not finished by the technician: blank means not measured, never normal.</span>}
       {el && !el.active && <span className="bad">Insurance not active, checked {dateWords(el.checked_at)}</span>}
     </p>
-    {!chart && (f.special_tests ? <SpecialExam text={f.special_tests} before={(enc.context.mixed_up ?? []).length ? undefined : enc.context.previous} />
+    {!chart && (f.special_tests ? <SpecialExam always text={f.special_tests} before={(enc.context.mixed_up ?? []).length ? undefined : enc.context.previous} />
       : !["signed", "billed", "cancelled"].includes(enc.status) && !(enc.context.mixed_up ?? []).length && <LastSpecial before={enc.context.previous} reason={enc.chief_complaint} problems={enc.context.problems} age={ageOn(enc.dob)} />)}</>;
 }

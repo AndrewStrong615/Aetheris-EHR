@@ -31,20 +31,20 @@ log = logging.getLogger("aetheris.test_results")
 TESTS = {
     "gonioscopy": (r"gonio(?!tom|photo)\w*(?: (?:was |done |performed )*with (?:an? |the )?(?:[\w-]+ ){1,2}(?:lens|mirror))?|(?:trabecular meshwork|tm)(?= (?:is |was )?(?:visible|seen))|(?<!canthal )angles?(?! (?:closure|kappa|suspects?|glaucoma|of\b|recession glaucoma|blockers?))|nva|neovasculari[sz]ation of the angle", "eye", "92020", "Gonioscopy"),
     "pachymetry": (r"pachy(?!vessel|choroid)\w*|pachs?|(?:central )?corneal thickness|cent(?:er|ral) thickness|ccts?|c\.c\.t|corneas? (?:measures?|is|are)(?= [3-7]\d\d)", "eye", "76514", "Pachymetry (corneal thickness)"),
-    "topography": (r"(?:corneal )?topograph\w*|pentacam|orbscan|galilei|(?:corneal )?(?:tomography|mapping)|(?:auto)?keratometry|k readings?|ks|k\W?max", "eye", "92025", "Corneal topography"),
+    "topography": (r"(?:corneal )?topograph\w*|pentacam|orbscan|galilei|(?:corneal )?(?:tomography|mapping)|(?:auto)?keratometry|k readings?|(?:sim(?:ulated)? )?ks|sim(?:ulated)? k|k\W?max", "eye", "92025", "Corneal topography"),
     "ultrasound": (r"(?:b|a)[- ]?scans?(?: ultrasound)?|" + "".join(f"(?<!{w} )" for w in ("carotid", "thyroid", "renal", "kidney", "abdominal", "pelvic", "breast", "liver", "cardiac", "leg", "neck")) + r"(?:ocular )?(?:ultraso(?:und|nography)|sonogram|echography)(?: biomicroscopy)?|ubm", "eye", "76512", "B-scan ultrasound"),
     "angiography": (r"(?:fluorescein |fundus |icg |indocyanine green ){1,4}angio\w*|(?<!ct )(?<!mr )angiogra(?:m|phy)|iv?fa|fa|icga?", "eye", "92235", "Fluorescein angiography"),
     "schirmer": (r"tear test(?!s)|schirmer'?s?(?: test(?:ing)?)?", "eye", "", ""),
     "tear film": (r"tbut|tear (?:film )?break\W?up(?: time)?", "", "", ""),
     "osmolarity": (r"(?:tear )?osmolarity|tear ?lab", "", "", ""),
     "tear tests": (r"phenol red|inflammadry|mmp\W?9", "", "", ""),
-    "corneal cells": (r"endothelial (?:cell )?(?:counts?|density)|cell (?:counts?|density)|specular(?: microscopy)?|confocal(?: microscopy)?", "eye", "92286", "Specular microscopy"),
+    "corneal cells": (r"ecd(?= \d)|endothelial (?:cell )?(?:counts?|density)|cell (?:counts?|density)|specular(?: microscopy)?|confocal(?: microscopy)?", "eye", "92286", "Specular microscopy"),
     "hertel": (r"hertel\w*|exophthalmometr?y?\w*", "eye", "", ""),
     "amsler": (r"amsler(?: grid)?", "eye", "", ""),
     "color vision": (r"colou?r (?:vision|plates?|test\w*)|ishihara(?: plates?)?|hrr|farnsworth\w*|hue tests?|d\W?15", "", "", ""),
     "seidel": (r"seidel(?:'s)?(?: test)?", "eye", "", ""),
     "eye length": (r"axial lengths?|al(?= \d\d\W)|(?:optical )?biometry|iol ?master|lenstar", "eye", "92136", "Biometry"),
-    "lid measurements": (r"mrd\W?[12]?(?!\d)|margin(?:al)?(?: to)? reflex distance|levator (?:function|excursion)|levator(?= \d)|palpebral fissures?", "eye", "", ""),
+    "lid measurements": (r"mrd\W?[12]?(?!\d)|margin(?:al)?(?: to)? reflex distance|levator (?:function|excursion)|levator(?= (?:right |left |od |os )?\d)|lf(?= \d)|palpebral fissures?", "eye", "", ""),
     "stereo": (r"stereo(?:psis|acuity)?(?: test\w*)?(?! photo)|titmus|randot|worth (?:4|four)\W?dots?", "", "", ""),
     "contrast and glare": (r"contrast sensitivity|glare test\w*|brightness acuity(?: test\w*)?|bat(?=,? (?:high|medium|low|20))|glare(?= (?:right |left |both eyes )?20/\d)|potential acuity(?: meter)?|pam(?= 20)", "eye", "", ""),
     "electrophysiology": (r"electroretinogra\w+|(?:mf|pattern |full field )?erg|p?vep|visual(?:ly)? evoked \w+|eog", "eye", "", ""),
@@ -84,7 +84,7 @@ STATED = re.compile(r"\b(?:is|are|was|were|came back|performed|done)\b.*\b(?:ope
 TALK = re.compile(r"\b(?:return|(?<!came )back|come|follow|see (?:you|me|her|him|them|us)|next|orders?|ordered|schedul\w*|repeat|recheck|get|needs?|will|plan(?:ned)?|consider|recommend\w*|discuss\w*|explain\w*|daily|home|weekly|every|due|when|would|should(?! be open)|may|might|could|refer|"
                   r"ask|continue|bring|request\w*|pending|await\w*|want\w*|let'?s|insurance|cost|consent\w*|before(?! (?:\w+ ){0,2}(?:surgery|laser|lasik)\b)|tomorrow|deferred|declin\w*|refus\w*|not done|here for|instruct\w*|monitor\w*|use|check(?:s|ing)?|if(?! (?:you|i) )|unless(?! s?he looks))\b", I)
 IF = re.compile(r"\bif\b(?! (?:you|i) )|\bunless\b(?! s?he looks)|\?|\bcall (?:me|us)\b", I)
-TIMES = re.compile(rf"{sr.INTERVAL.pattern}|\b(?:24|30|10|60)\W?(?:2|4)\b|\b\d{{1,2}}/\d{{1,2}}/\d{{2,4}}\b", I)
+TIMES = re.compile(rf"{sr.INTERVAL.pattern}|\b(?:(?:24|30|10)\W?|60[- ]?)(?:2|4)\b|\b\d{{1,2}}/\d{{1,2}}/\d{{2,4}}\b", I)
 _WHO = r"(?:doctors?|dr|physicians?|providers?|optometrists?|specialists?|clinics?|hospitals?|offices?|practices?|ophthalmologists?|er|emergency (?:room|department))\b"
 OUTSIDE = re.compile(rf"\boutside\b(?! (?:normal|the (?:fovea|macula|arcades?)|of (?:the )?(?:normal|fovea|macula)))|\bosh\b|\belsewhere\b|\bbrought (?:by|in|with|an?|her|his|the|their)\b|\b(?:from|by|at|per) (?:(?!today)\w+'?s? ){{0,3}}?{_WHO}"
                      rf"|\breferring {_WHO}|\b(?:other|another|previous|prior|her|his|retina|old) {_WHO}(?='s\b|’s\b)|\breferral (?:records?|notes?)\b|\boutside records?\b", I)
@@ -427,13 +427,19 @@ def pieces(text: str) -> tuple[Piece, ...]:
     speaks, same_test = {}, {}      # which sentences of the visit may belong beside a result: worked out once per kind of result, or a long dictation takes seconds
     for k, whole in enumerate(spoken):
         s = HEADING.sub("", whole)
-        if len(s) <= LONG and (special := special_exams.found(s)) and not IF.search(s) and not (TALK.search(s) and not re.search(r"\d", TIMES.sub(" ", s))):
+        if len(s) <= LONG and (special := special_exams.found(s)) and not IF.search(s) and not (TALK.search(special_exams.NAMES.sub(" ", s)) and not re.search(r"\d", TIMES.sub(" ", s))):
             if s in gone:                       # the sentence before has taken it along
+                continue
+            if words := _one(s, special):       # an eye said once for all of it, or half of it in words nobody knows: the sentence stays whole
+                found.append(_special(special[0][0], words, s, spoken, k, opened, None))
                 continue
             for kind, words in special:         # how the eyes stand, a small child's vision, lids, laser measurements
                 found.append(_special(kind, words, s, spoken, k, opened, gone if len(special) == 1 and words == s else None))
                 s = s.replace(words.rstrip("."), " , ", 1)
             s = re.sub(r"^[\s,;]+", "", s)
+        elif len(s) <= LONG and not IF.search(s) and not TALK.search(s) and (words := _one(s, [])):      # "Right eye: MRD1 1, MRD2 5, levator 12."
+            found.append(_special("lid measurements", words, s, spoken, k, opened, None))
+            continue
         if not ANY.search(s[:LONG]) or TEACHES.search(s) and not sr.sides(s):
             continue
         for words, clear in ((s, False),) if len(s) > LONG else _cut(s):
@@ -506,7 +512,7 @@ def pieces(text: str) -> tuple[Piece, ...]:
             no_eye = clear and not by_eye and not re.search(r"\b(?:right|left|od|os)\b", s, I) and (all(TESTS[t][1] == "" for t in tests) or set(_rest(words)) <= NEEDS_NO_EYE)
             mixed = _mixed(words, tests)
             plain = clear and not mixed and not begun[k] and not SECTION.search(whole[:max(whole.find(own), 0)]) and not _elsewhen(words) and _known(words) and not TAKEN_BACK.search(s) and talk is None
-            few = len(re.findall(r"\d+(?:\.\d+)?", left)) < 2
+            few = len(re.findall(r"\d+(?:\.\d+)?", K_PAIR.sub(" 1 ", left) if tests == ("topography",) else left)) < 2
             foreign = not_ours(whole) or bool(OTHER_DAY.search(COMPARED.sub(" ", words)) and "today" not in _words(words))
             found.append(Piece(words, tests, eyes, tests != ("stereo",) and (alone or not eyes and not no_eye and few), set(tests) <= OURS and not foreign, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)) if not _patching(x))[:3 * MOST_SHOWN], bool(plain), mixed))
     if any(p.tests[0] not in TESTS for p in found):      # in the order they were said
@@ -514,20 +520,60 @@ def pieces(text: str) -> tuple[Piece, ...]:
     return tuple(found)
 
 
+K_PAIR = re.compile(r"\d+(?:\.\d+)? ?(?:/|by) ?\d+(?:\.\d+)?(?: ?(?:@|at|x|axis) ?\d{1,3}\b)?", I)      # "44.5/46.2 @ 90" is one value of one eye
+HEAD_EYE = re.compile(r"^(?:(?:the )?(?:right|left) eye|od|os)\b(?! (?:is |was )?(?:the )?domina)", I)
+OWN_BOX = re.compile(r"\b(?:iop|pressures?|vision|va|acuity|refraction|sphere|cylinder)\b|\b20/\d", I)      # numbers that have a place of their own in the note
+MEASURES = {"lid measurements", "pachymetry", "topography", "hertel", "schirmer", "corneal cells", "stereo"}
+
+
+def _one(s: str, special: list) -> str:
+    """The whole sentence, when a part of it must not stand alone: "Right eye: flap 110, optical zone 6.5." (the eye was said once), "ET 25 at distance, exo 10 near." (half of it). Else ""."""
+    left = s
+    for _, words in special:
+        left = left.replace(words.rstrip("."), " , ", 1)
+    parts, names = [p for p in _parts(left) if _words(p)], [t for t in RX if RX[t].search(left)]
+    of_exam = [bool(said_findings.STRUCTURE.search(ANY.sub(" ", p)) or ELSEWHERE_IN_EYE.search(ANY.sub(" ", p)) or OWN_BOX.search(p)) for p in parts]
+    if HEAD_EYE.search(s) and not any(of_exam) and set(names) <= MEASURES and (special or "lid measurements" in names) and len(ANY.findall(s)) + len(special_exams.NAMES.findall(s)) > 1:
+        return s
+    if special and any(not x and not ANY.search(p) and (re.search(r"\d", TIMES.sub(" ", p)) or sr.sides(special_exams.GAZE.sub(" ", p)) or special_exams.TURN.search(p)) for p, x in zip(parts, of_exam)):
+        return s
+    return ""
+
+
+# Whether the glasses were on is said in a sentence of its own: "She took them off.", "Now without.", "With glasses on."
+WEARS = re.compile(r"\b(?:glasses|specs|spectacles|correction|contacts|bifocals?|them (?:on|off)|without|with|off|on|cc|sc)\b", I)
+
+
+WEAR_WORDS = set("with without glasses specs spectacles correction on off now his her their the no still new".split())
+
+
+def _wears(t: str) -> bool:
+    return len(_words(t)) < 8 and bool(WEARS.search(t)) and not re.search(r"\d", t) and not (_subject(t) and set(_words(t)) - WEAR_WORDS) and not SECTION.search(t) and not special_exams.found(t)
+
+
 def _special(kind, words, s, spoken, k, opened, gone) -> Piece:
     """A measurement of a special exam (special_exams.py) as a piece. `gone`: sentences behind it that go on with it ("ET 25 at distance. 30 at near.") are taken along."""
-    last = k
-    for j in range(k + 1, min(k + 8, len(spoken))) if gone is not None else ():
+    last, front = k, ""
+    for j in range(k + 1, min(k + 12, len(spoken))) if gone is not None else ():
         n, more = spoken[j], special_exams.found(spoken[j])
         if [x for x, _ in more] == [kind] and more[0][1] == n and not TAKEN_BACK.search(n) and (kind == "alignment" or not special_exams.eyes(kind, words) & special_exams.eyes(kind, n)):
-            words, last = f"{words.rstrip('.')}. {n}", j
             gone.add(n)
-        else:
+        elif kind != "alignment" or not _wears(n):
             break
+        words, last = f"{words.rstrip('.')}. {n}", j
+    before = spoken[k - 1] if k else ""
+    if gone is not None and before and before not in gone and (kind == "alignment" and _wears(before) or len(_words(before)) < 5 and _elsewhen(before) and not _subject(before)):      # "With glasses.", "Before surgery.": it belongs to the numbers
+        front, words = before, f"{before.rstrip('.:')}. {words}"
     may = [x for j, x in enumerate(spoken) if not _patching(x) and not k <= j <= last and (_may_speak(special_exams.GAZE.sub(" ", x[:LONG]), (), False) and not special_exams.found(x) or TAKEN_BACK.search(x))]
     near = [spoken[j] for j in (k - 1, last + 1) if 0 <= j < len(spoken) and _elsewhen(spoken[j])]
-    also = ([s] if s != words and (TAKEN_BACK.search(s) or _elsewhen(s.replace(words, " "))) else []) + ([spoken[opened[k]]] if k in opened else []) + near + may
-    return Piece(words, (kind,), special_exams.eyes(kind, words), special_exams.pick(kind, words), False, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN])
+    # a few words right behind the numbers that speak of nothing else: "Exo.", "Near, not distance.", "Could be 30.", "Planned."
+    near += [n for n in spoken[last + 1:last + 2] if len(_words(n)) < 6 and (not _subject(n) or len(_words(n)) < 4 and re.search(r"\b(?:that|it|this|those|them)\b", n, I)) and not SECTION.search(n) and not special_exams.found(n) and not _patching(n)]
+    also = ([s] if s != words and s not in words and (TAKEN_BACK.search(s) or _elsewhen(s.replace(words, " "))) else []) + ([spoken[opened[k]]] if k in opened else []) + ([s] if s in words and TAKEN_BACK.search(s) else []) + near + may
+    also = [x for x in also if x != front]
+    eyes = special_exams.eyes(kind, words)
+    # the eye stands elsewhere in the sentence ("Right eye: cornea clear, flap 110"): never filed for both without asking
+    elsewhere = not eyes and kind not in ("alignment", "pattern", "stereo", "contacts out") and bool(sr.sides(special_exams.GAZE.sub(" ", s)))
+    return Piece(words, (kind,), eyes, elsewhere or special_exams.pick(kind, words), False, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN])
 
 
 def _first(also) -> list[str]:
@@ -553,6 +599,17 @@ def _typed(findings: dict, dictated: set[str]) -> str:
     return typed
 
 
+def _by_eye(t: str) -> set[tuple[str, str]]:
+    """(eye, number) of "1 right, 4 left" or "right 1, left 4"; nothing when they do not simply take turns."""
+    x = [{"od": "right", "os": "left"}.get(w.lower(), w.lower()) for w in re.findall(r"\b(?:right|left|od|os)\b|(?<![\d.])[-−]?\d+(?:\.\d+)?(?!\d)", re.sub(r"\bmrd\W?[12]\b", " ", t, flags=I), I)]
+    a, b = x[::2], x[1::2]
+    eyes, numbers = (a, b) if a and a[0].isalpha() else (b, a)
+    return set(zip(eyes, numbers)) if len(a) == len(b) and all(w.isalpha() for w in eyes) and not any(w.isalpha() for w in numbers) else set()
+
+
+EXCHANGED = {"pachymetry", "topography", "hertel", "schirmer"}
+
+
 def _held(p: Piece, findings: dict, typed: str) -> bool:
     """Do these words stand in the note: as they were said, inside another box, or as the physician typed them?"""
     if _within(_flat(p.words), _flat(findings.get(NOTE))):
@@ -568,6 +625,11 @@ def _held(p: Piece, findings: dict, typed: str) -> bool:
         return True
     if (said := _pairs(p.words)) and not p.pick and not p.mixed and len(re.findall(r"\d+(?:\.\d+)?", ANY.sub(" ", p.words))) <= len(said) and said <= {x for s in SENTENCES.split(str(findings.get(NOTE) or "")) for w, _ in _cut(s) for x in _pairs(w)}:
         return set(says) <= {*_words(str(findings.get(NOTE) or "")), *(w for w in says if NUMBER.fullmatch(w))}      # "Pachymetry 515 left." again, and "Pachymetry 510 right, 515 left." stands there
+    # the same numbers with the eyes exchanged ("MRD1 4 right, 1 left" for "MRD1 1 right, 4 left") are no answer
+    if p.tests == ("lid measurements",) and (want := _by_eye(p.words)) and (mine := _by_eye(typed)) and mine != want and sorted(n for _, n in mine) == sorted(n for _, n in want):
+        return False
+    if said and p.tests[0] in EXCHANGED and (mine := {x for s in SENTENCES.split(typed) for w, _ in _cut(s) for x in _pairs(w) if x[0] in p.tests}) and mine != said and sorted(v for *_, v in mine) == sorted(v for *_, v in said):
+        return False
     # typed by the physician: it names this test and its eyes
     return any(RX[t].search(typed) for t in p.tests) and p.eyes <= (sr.sides(typed) or set()) and _is_result(typed)
 

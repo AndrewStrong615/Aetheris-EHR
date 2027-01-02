@@ -3,7 +3,7 @@
 // It paints only what lib/encounter/special.ts read out of the words or boxes, so correcting the words corrects the picture. On an ordinary visit it is nothing at all.
 // Blue and violet say which eye, amber only that a number has passed a published limit. Nothing is called better, worse or allowed.
 import { type ReactNode } from "react";
-import { any, bed, BED, calledFor, CHANGED, DIRECTIONS, joined, PLACES, read, ROWS, worth, type Eye, type Grid, type Group, type Pair, type Place, type Read } from "@/lib/encounter/special";
+import { any, bed, BED, calledFor, CHANGED, DIRECTIONS, joined, PLACES, read, ROWS, unsure, worth, type Eye, type Grid, type Group, type Pair, type Place, type Read } from "@/lib/encounter/special";
 import { dateWords } from "@/lib/time";
 import { EyeB } from "./Header";
 import "./special.css";
@@ -12,7 +12,8 @@ const EYES: Eye[] = ["od", "os"], WORN = { cc: "with glasses", sc: "without glas
 /** An earlier visit: the newest one that holds a value is the one a value is compared with. */
 export type Before = { date_of_service: string; test_results?: string | null; special_tests?: string | null; amendments?: unknown[] };
 type Seen = { on: string; corrected: boolean; r: Read };
-const earlier = (rows: Before[] | undefined): Seen[] => (rows ?? []).map((p) => ({ on: String(p.date_of_service).slice(0, 10), corrected: !!p.amendments?.length, r: read([p.special_tests, p.test_results].filter(Boolean).join("\n")) })).filter((p) => p.r.grids.length || Object.keys(p.r.rows).length);
+const earlier = (rows: Before[] | undefined): Seen[] => (rows ?? []).map((p) => ({ on: String(p.date_of_service).slice(0, 10), corrected: !!p.amendments?.length, r: read([p.test_results, p.special_tests].filter(Boolean).join("\n")) }))      // the signed words of the doctor first: what the technician typed differently never stands in their place
+  .filter((p) => p.r.grids.length || Object.keys(p.r.rows).length);
 function Last({ now, of, before }: { now?: string; of: (r: Read) => string | undefined; before: Seen[] }) {
   const p = before.find((x) => of(x.r) !== undefined); if (!p) return null; const v = of(p.r);
   return <small className="was">{v === now ? "same" : `last ${v}`} · {dateWords(p.on)}{p.corrected && ", note corrected later"}</small>;
@@ -45,7 +46,7 @@ function Bed({ e, r }: { e: Eye; r: Record<string, Pair> }) {
   const b = bed(r, e); if (!b) return null;
   const part = (n: number, name: string) => <span style={{ flexGrow: n }} className={name}><small>{name}</small>{n}</span>;
   return <div className="bedrow" data-eye={e}><div className="bedbar" aria-hidden="true">{part(b.f, "flap")}{part(b.a, "ablation")}{part(b.left, "bed")}</div>
-    <p><EyeB eye={e.toUpperCase()} /> {b.t} − {b.f} − {b.a} = <b>{b.left} µm</b> of bed left, {b.share}% of the cornea changed{b.said != null && <b className="warn">. {b.said} µm was said, these numbers give {b.left}</b>}
+    <p><EyeB eye={e.toUpperCase()} /> {b.t} − {b.f} − {b.a} = <b>{b.left} µm</b> of bed remaining, {b.share}% of the cornea changed{b.said != null && <b className="warn">. {b.said} µm was said, these numbers give {b.left}</b>}
       {(b.low || b.much) && <b className="warn" data-testid="bed-limit">. {[b.low && `Below ${BED} µm`, b.much && `${CHANGED}% or more`].filter(Boolean).join(", ")}</b>}</p></div>;
 }
 
@@ -59,10 +60,14 @@ export function LastSpecial({ before, reason, problems, age }: { before?: Before
 
 const TITLE: Record<Group, string> = { child: "Eye movements and depth vision", lids: "Eyelids", cornea: "Cornea", laser: "Before laser vision correction" };
 /** text: where the numbers come from. beside: the other source of the same visit (typed by the technician, dictated by the physician); what the two say differently is named, never settled. */
-export function SpecialExam({ text, beside, before, title }: { text?: string | null; beside?: string | null; before?: Before[]; title?: ReactNode }) {
-  const r = read(text); if (!any(r)) return null;
-  const old = earlier(before), other = read(beside), w = worth(r), all = joined(r, other), calc = w.laser && EYES.some((e) => bed(all, e));
+/** always: the technician's own text. Whatever was typed there is shown, also one number, and words that name nothing we know. */
+export function SpecialExam({ text, beside, before, title, always }: { text?: string | null; beside?: string | null; before?: Before[]; title?: ReactNode; always?: boolean }) {
+  const r = read(text); if (!any(r) && !(always && text?.trim())) return null;
+  const old = earlier(before), other = read(beside), w = worth(r), all = joined(r, other), words = [...r.left, ...(always ? r.other : [])], calc = w.laser && !unsure(r) && !unsure(other) && EYES.some((e) => bed(all, e));
   const keys = (g: Group) => Object.keys(ROWS).filter((k) => r.rows[k] && (ROWS[k].group === g || g === "laser" && ROWS[k].group === "cornea" && !w.cornea)), unlike = Object.keys(r.rows).flatMap((k) => EYES.filter((e) => r.rows[k][e] !== undefined && other.rows[k]?.[e] !== undefined && other.rows[k][e] !== r.rows[k][e]).map((e) => [k, e] as const));
+  // the same direction, both times with or both times without glasses, and two different numbers
+  const turned = r.grids.flatMap((g) => { const o = other.grids.find((x) => x.worn === g.worn); return (Object.keys(g.at) as Place[]).filter((p) => o?.at[p] !== undefined && o.at[p] !== g.at[p]).map((p) => `${PLACES[p]}${g.worn && ` ${WORN[g.worn]}`}: ${g.at[p]} here, ${o!.at[p]} measured before`); });
+  const differs = [...turned, ...unlike.map(([k, e]) => `${ROWS[k].name}, ${e === "od" ? "right" : "left"} eye: ${r.rows[k][e]} here, ${other.rows[k][e]} measured before`)];
   // whatever was read and has no block of its own still stands in a table: nothing read is left out
   const shown = (["child", "lids", "cornea", "laser"] as Group[]).filter((g) => w[g]).flatMap(keys), rest = Object.keys(r.rows).filter((k) => !shown.includes(k));
   const table = (ks: string[]) => <table className="sprows"><thead><tr><th scope="col"><span className="sr">Measurement</span></th>{EYES.map((e) => <th key={e} scope="col"><EyeB eye={e.toUpperCase()} /></th>)}</tr></thead><tbody>{ks.map((k) => { const { name, unit } = ROWS[k], p = r.rows[k], one = ROWS[k].both && p.od === p.os && k === "stereo";
@@ -76,7 +81,7 @@ export function SpecialExam({ text, beside, before, title }: { text?: string | n
       {table(keys(g))}{g === "laser" && calc && <div className="beds">{EYES.map((e) => <Bed key={e} e={e} r={all} />)}</div>}</div>)}
     {rest.length > 0 && <div className="spgroup" data-group="rest">{shown.length > 0 && <h3>Also measured</h3>}{table(rest)}</div>}
     {r.notes.length > 0 && <p className="spnotes">{r.notes.join(" · ")}</p>}
-    {unlike.length > 0 && <p className="warn" data-testid="special-unlike">{unlike.map(([k, e]) => `${ROWS[k].name}, ${e === "od" ? "right" : "left"} eye: ${r.rows[k][e]} here, ${other.rows[k][e]} measured before`).join(" · ")}</p>}
-    {r.left.length > 0 && <p className="muted small" data-testid="special-left">In words only: {r.left.join(" ")}</p>}
+    {differs.length > 0 && <p className="warn" data-testid="special-unlike">{differs.join(" · ")}</p>}
+    {words.length > 0 && <p className="muted small" data-testid="special-left">In words only: {words.join(" ")}</p>}
   </section>;
 }
