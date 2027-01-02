@@ -38,6 +38,7 @@ TIMED=(tests/test_unchanged.py::test_long_and_odd_input_is_quick
   tests/test_diagnosis_search.py::test_a_very_long_assessment_answers_in_time
   tests/test_test_results.py::test_long_and_odd_input_is_quick
   tests/test_refraction.py::test_long_dictations_take_no_time
+  tests/test_documents.py::test_a_hostile_page_is_read_in_time
   tests/test_calls.py::test_odd_input_is_quick
   tests/test_plan_lines.py::test_long_and_odd_input_is_quick
   tests/test_papers.py::test_long_and_odd_input_is_quick

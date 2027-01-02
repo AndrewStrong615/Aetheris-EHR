@@ -105,7 +105,7 @@ function Viewer() {
       right={s.image_revision != null ? <span className="chipl">Image set {s.image_revision}</span> : undefined}>
       <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{KINDS[s.kind] ?? s.kind} · <EyeTag eye={s.eye} /></h1>
-          <div className="sub">{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {filer(s)} {when(s.created_at)}</div></div></div>
+          <div className="sub">{s.kind === "outside_report" && s.description && <b>{s.description} · </b>}{p.last_name}, {p.first_name} · DOB {p.dob} · {studyDate(s)}{s.source_device ? ` · ${s.source_device}` : ""} · filed by {filer(s)} {when(s.created_at)}</div></div></div>
         <Msg m={msg} />{again}
         {!s.storage.production_ready && !DEMO && <p className="callout" style={{ margin: "0 0 12px" }}>Development image storage ({s.storage.backend}): not for real patients</p>}
         <h2 className="sr">Images</h2>
