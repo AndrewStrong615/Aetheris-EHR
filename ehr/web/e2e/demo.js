@@ -39,7 +39,10 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForSelector('text=Is it one of these'); await shot('2_duplicate');
   await page.click('button:has-text("Use this chart")');
   await page.click('.card button.primary:has-text("Book")');
-  await page.waitForSelector('text=Booked Synthetic');
+  // while the clinic is still open, the first free time is today, and she is booked today already: the form asks. Later in the day it offers another day and does not.
+  const booked = page.locator('text=Booked Synthetic'), second = page.getByRole('button', { name: 'Book a second appointment' });
+  await booked.or(second).first().waitFor();
+  if (await second.count()) { await second.click(); await booked.waitFor(); }
   // check in Ben (the list shows the day of the booking just made: back to today)
   const back = page.getByRole('button', { name: 'Today', exact: true }); if (await back.count()) await back.click();
   const ben = page.locator('.one .li', { hasText: 'Placeholder' }).first();
