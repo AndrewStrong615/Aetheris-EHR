@@ -34,6 +34,7 @@ LATERALITY = {"R": "OD", "L": "OS", "B": "OU", "U": "unknown"}
 UID = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 MAX_PIXELS = 60_000_000          # decompression-bomb guard for photos and previews
 PREVIEW_EDGE = 2048
+DEFLATED = b"1.2.840.10008.1.2.1.99"
 
 
 class Refused(ValueError):
@@ -59,7 +60,7 @@ def sniff(data: bytes) -> str | None:
 def _txt(v, n=200):
     if v is None or v == "":
         return None
-    s = str(v).strip()
+    s = str(v).replace("\x00", "").strip()      # a NUL cannot be stored, and some machines fill up with it
     return s[:n] if s else None
 
 
@@ -80,6 +81,12 @@ def _when(date, time=None):
         except ValueError:
             pass
     return day.isoformat()
+
+
+def _date_time(v):
+    """DICOM DT (YYYYMMDDHHMMSS.ffffff&ZZXX) -> ISO text as the machine wrote it, or None; the time zone behind it is left out."""
+    s = re.sub(r"[+-]\d{4}$", "", _txt(v) or "").split(".")[0]
+    return _when(s[:8], s[8:])
 
 
 def _norm(s):
@@ -114,7 +121,8 @@ def _scripts(s):
 # The identity fields compared with the chart, in report order. DICOM Patient ID is NOT used: it is the sending
 # system's own number, and this EHR has no documented mapping from any device's IDs to its patients.
 FIELDS = ("family_name", "given_name", "birth_date")
-FIELD_WORDS = {"family_name": "family name", "given_name": "given name", "birth_date": "birth date"}
+FIELD_WORDS = {"family_name": "family name", "given_name": "given name", "birth_date": "birth date",
+               "patient_number": "patient number"}
 RESULTS = ("agree", "conflict", "uncertain", "missing")
 
 
@@ -212,14 +220,14 @@ def _dicom_preview(ds):
         return None, "this DICOM object has no image (pixel data) to show"
     try:
         import numpy as np
+        import pydicom.pixels
         from PIL import Image
         if int(ds.get("Rows", 0)) * int(ds.get("Columns", 0)) > MAX_PIXELS:
             return None, "image too large for a preview"
-        a = ds.pixel_array
         frames = int(ds.get("NumberOfFrames", 1) or 1)
         spp = int(ds.get("SamplesPerPixel", 1) or 1)
-        if frames > 1:
-            a = a[frames // 2]   # a volume (e.g. OCT B-scans): the middle frame, labelled as such
+        # a volume (e.g. OCT B-scans): the middle frame, labelled as such. Only that one is unpacked: a small file can hold thousands of frames
+        a = pydicom.pixels.pixel_array(ds, index=frames // 2)
         a = np.asarray(a, dtype=np.float64)
         lo, hi = float(a.min()), float(a.max())
         a = np.zeros_like(a) if hi <= lo else (a - lo) * (255.0 / (hi - lo))
@@ -235,6 +243,8 @@ def _dicom_preview(ds):
 def _inspect_dicom(data):
     import pydicom
     from pydicom.errors import InvalidDicomError
+    if DEFLATED in data[:4096]:      # the whole file is one packed stream: 200 KB can unpack to gigabytes before anything about it is known
+        raise Refused("this DICOM file is packed as a whole (deflated), which is not read here: let the machine send it without that", 415)
     try:
         ds = pydicom.dcmread(io.BytesIO(data))
         ds.get("SOPInstanceUID")   # touch a few elements: a truncated file fails here, not later
@@ -267,10 +277,10 @@ def _inspect_dicom(data):
         "ImageLaterality": img_lat, "Laterality": ser_lat,
         # a visual field is dated by its test: its content date may be the day of the export
         "AcquisitionDateTime": (_when(ds.get("PerformedProcedureStepStartDate"), ds.get("PerformedProcedureStepStartTime")) if modality == "OPV" else None)
-        or _when(ds.get("AcquisitionDate") or ds.get("ContentDate"), ds.get("AcquisitionTime") or ds.get("ContentTime")),
+        or _date_time(ds.get("AcquisitionDateTime")) or _when(ds.get("AcquisitionDate") or ds.get("ContentDate"), ds.get("AcquisitionTime") or ds.get("ContentTime")),
         "StudyDateTime": _when(ds.get("StudyDate"), ds.get("StudyTime")),
         "BodyPartExamined": _txt(ds.get("BodyPartExamined"), 64), "Device": device,
-        "SeriesNumber": int(ds.SeriesNumber) if _txt(ds.get("SeriesNumber")) and str(ds.SeriesNumber).isdigit() else None,
+        "SeriesNumber": int(ds.SeriesNumber) if _txt(ds.get("SeriesNumber")) and str(ds.SeriesNumber).isdigit() and int(ds.SeriesNumber) < 2**31 else None,
         "SeriesDescription": _txt(ds.get("SeriesDescription")), "StudyDescription": _txt(ds.get("StudyDescription")),
         "AccessionNumber": _txt(ds.get("AccessionNumber"), 64),
         "InstitutionName": _txt(ds.get("InstitutionName")),

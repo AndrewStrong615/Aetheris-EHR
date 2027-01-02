@@ -16,6 +16,7 @@ import { useReturn } from "@/lib/useReturn";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
 import { TryAgain } from "@/components/TryAgain";
+import { HeldPictures } from "@/components/Arrivals";
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
@@ -26,10 +27,11 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const [show, setShow] = useState<Record<string, boolean>>({});
   const [earlierOpen, setEarlierOpen] = useState(false);
   const { urls, get } = useLinks();
+  const [more, setMore] = useState(false);      // pictures have arrived meanwhile, while scans that can be saved with one press stand here
   const seq = useRef(0);
   const load = () => {
     const mine = ++seq.current;
-    return getImaging(patientId).then((x) => { if (mine !== seq.current) return; if (x.patient?.patient_id === patientId) { setD(x); setErr(""); } else setErr("Imaging answered for a different patient and was not shown."); })
+    return getImaging(patientId).then((x) => { if (mine !== seq.current) return; if (x.patient?.patient_id === patientId) { setD(x); setErr(""); setMore(false); } else setErr("Imaging answered for a different patient and was not shown."); })
       .catch((x) => { if (mine === seq.current) setErr(errText(x)); });
   };
   useEffect(() => {
@@ -85,6 +87,8 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
         {open && role() === "provider" && <> <a className="btn" href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
       <TryAgain what={d ? "The scans below may be out of date." : "The scans could not be loaded."} err={err} again={load} />
       <TryAgain what="Your dictated words could not be loaded for the scans." err={werr} again={loadWords} />
+      {d && <HeldPictures to={d.patient} studies={d.studies} fresh={() => { if (w?.studies.length) setMore(true); else void reload(); }} />}
+      {more && <p className="callout" role="status" data-testid="more-pictures">This patient’s pictures have changed. <button className="link" onClick={() => void reload()}>Show them</button></p>}
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}
         stale={stale} late={["signed", "billed"].includes(w.status)} />}
       {!d && !err && <p className="muted">Loading…</p>}

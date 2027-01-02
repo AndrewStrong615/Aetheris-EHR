@@ -243,8 +243,7 @@ def create(to, recipient, url=None, store=None):
                 raise BackupError("pg_dump failed (its message is above)")
             manifest = {"format": FORMAT, "made_at": now.isoformat(timespec="seconds"), "database_sha256": f.sha.hexdigest(),
                         **fingerprint(conn), "sequences": before}
-            rows = conn.execute("SELECT object_key, preview_key, sha256, content_type FROM imaging_instances "
-                                "WHERE status = ANY(%s) ORDER BY object_key", (list(KEPT),)).fetchall()
+            rows = _files(conn)
         images, problems, removed = {}, [], []
         with Sealed(work / "images.age", recipient) as f, tarfile.open(fileobj=f, mode="w|") as tar:
             for original, preview, sha, ctype in rows:
@@ -285,6 +284,13 @@ def create(to, recipient, url=None, store=None):
 def _bytes(data):
     import io
     return io.BytesIO(data)
+
+
+def _files(conn) -> list:
+    """(original, preview, sha256, type) of every picture whose files must exist: those on charts, and those of eye machines that still wait for a person or were put aside (from migration 070 on)."""
+    waiting = conn.execute("SELECT to_regclass('imaging_arrivals')").fetchone()[0]
+    return conn.execute("SELECT object_key, preview_key, sha256, content_type FROM imaging_instances WHERE status = ANY(%s)"
+                        + (" UNION ALL SELECT object_key, preview_key, sha256, 'application/dicom' FROM imaging_arrivals WHERE status IN ('held', 'aside')" if waiting else "") + " ORDER BY object_key", (list(KEPT),)).fetchall()
 
 
 def _removed_since(url, key):
@@ -424,7 +430,7 @@ def images_again(src, identity, url, store):
     m = read_manifest(src, identity)
     _probe(store)
     with psycopg.connect(url) as conn:
-        wanted = {k for row in conn.execute("SELECT object_key, preview_key FROM imaging_instances WHERE status = ANY(%s)", (list(KEPT),)) for k in row}
+        wanted = {k for row in _files(conn) for k in row[:2]}
     skip = m["images"].keys() - wanted
     m["images"] = {k: v for k, v in m["images"].items() if k in wanted}
     return len(m["images"]), images(src, identity, m, store, skip)
@@ -443,6 +449,7 @@ def _make_safe(conn, made_at, lost_images):
                  "WHERE snapshot IS NOT NULL OR state IN ('recording', 'paused')")
     conn.execute("SELECT session_end(session_id, 'logout_all') FROM auth_sessions WHERE revoked_at IS NULL")
     conn.execute("UPDATE saves SET answer = NULL")      # kept for minutes only
+    machines = {r[0] for r in conn.execute("UPDATE machine_keys SET disabled_at = now() WHERE disabled_at IS NULL RETURNING clinic_id")}      # one switched off since the copy would work again
     conn.execute("DELETE FROM signin_codes")   # a one-time code used or withdrawn since the copy would work again
     held = conn.execute("UPDATE billing_claims b SET clearinghouse_status = 'error', lease_until = NULL, status_detail = %(why)s, "
                         "last_error = %(why)s, last_attempt_at = coalesce(last_attempt_at, now()) FROM encounters e "
@@ -473,6 +480,7 @@ def _make_safe(conn, made_at, lost_images):
                  "Visits, bookings and tasks since then have to be entered again. Until your biller is sure nothing is billed twice, every new claim "
                  "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims). The front desk agent is off: switch it on again under the patient list "
                  "once the bookings are right. So is the billing agent: switch it on under the claims once your biller is sure."
+                 + (" The eye machines' connection is switched off: make a new key for it (app/connect_machines.py), and send again what the machines took since then." if clinic in machines else "")
                  + (f" {lost_images} image file(s) could not be restored; the restore's output names them." if lost_images else "")),
                 ("biller", "Records restored: check before sending any claim",
                  "A claim shown here as waiting for review, rejected or in error may have been sent since then. A visit signed since then is open again, "

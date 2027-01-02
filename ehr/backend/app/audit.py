@@ -172,12 +172,13 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
          "recalls": ("recall_id", _OWN), "desk_actions": ("action_id", _OWN), "bill_actions": ("action_id", _OWN), "next_time_notes": ("next_id", _OWN), "tasks": ("task_id", _OWN), "imaging_studies": ("study_id", _OWN),
          "chart_joins": ("join_id", "%(p)s IN (kept, other)"), "charts_apart": ("pair_id", "%(p)s IN (chart_a, chart_b)"),
          "imaging_series": ("series_id", _STUDIES), "imaging_instances": ("instance_id", _STUDIES), "imaging_reads": ("read_id", _STUDIES),
+         "imaging_arrivals": ("arrival_id", f"arrival_id IN (SELECT instance_id FROM imaging_instances WHERE {_STUDIES})"),      # a machine's picture, before it was filed here
          # these three are logged under the recording's session id
          "ambient_sessions": ("session_id", _OWN), "ambient_finalizations": ("session_id", _VISITS), "ambient_identity_holds": ("session_id", _VISITS)}
 
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments", "/appointments/to-move",
-         "/recalls", "/calls", "/approvals", "/imaging/unread", "/claims", "/second-claims", "/balances", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/billing/done", "/encounters/{encounter_id}/move-words")
+         "/recalls", "/calls", "/approvals", "/imaging/unread", "/arrivals", "/arrivals/news", "/arrivals/likely", "/arrivals/aside", "/machine/worklist", "/claims", "/second-claims", "/balances", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/billing/done", "/encounters/{encounter_id}/move-words")
 REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words", "/encounters/{encounter_id}/missing-tests")   # the worklist's "up next" card fetches its visit with every refresh
 
 
