@@ -283,7 +283,10 @@ def test_the_drug_question_ends_with_the_prescription():
 
 def test_one_sentence_is_asked_about_once():
     """The nets come last: what any other question quotes is not asked about again."""
-    for text in ("Eylea given right eye today without difficulty.", "YAG capsulotomy performed right eye today without complication.", "Punctal plugs placed both lower lids without problems.", "Foreign body removed from right cornea without incident today."):
+    # Said this plainly, the offline note maker files it itself (67028, that eye): the code holds the words, so nothing is left to ask about.
+    plain = scribe.structure("Eylea given right eye today without difficulty.", {})
+    assert [(p.code, p.modifiers) for p in plain.billing.procedures] == [("67028", ["RT"])] and not asked("Eylea given right eye today without difficulty.")
+    for text in ("YAG capsulotomy performed right eye today without complication.", "Punctal plugs placed both lower lids without problems.", "Foreign body removed from right cornea without incident today."):
         assert "procedures[treatment]" not in asked(text) and len(asked(text)) == 1, asked(text)
 
 

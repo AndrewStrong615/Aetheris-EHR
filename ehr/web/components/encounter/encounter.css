@@ -332,6 +332,8 @@
 .ws .ctx .item { padding: 2px 0; font-size: 14.5px; line-height: 1.45; } .ws .paper .ctx .src { font-size: 13.5px; margin: 0; }
 .ws .ctx summary { color: var(--link); font-weight: 500; font-size: 14px; min-height: 30px; display: flex; align-items: center; }
 .ws .ctx .rest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 20px; font-size: 14px; } .ws .ctx .rest > span { line-height: 30px; } .ws .ctx .rest a { margin-left: auto; } .ws .ctx .rest details { flex: 1; }
+/* The family and social history stands last: what is read first is what changed, the last visit and the treatments. Answers of the patient that wait for a press stay in front. */
+.ws .ctx:not(.wide) { display: flex; flex-direction: column; } .ws .ctx > .hx:not(:has([data-testid=from-patient])) { order: 1; } .ws .ctx.wide > .hx { grid-column: 1 / -1; }
 .ws .ctx.wide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; align-items: start; }
 .ws .ctx.wide > section { background: var(--tint); border-radius: 20px; padding: 17px 20px; } .ws .ctx.wide > .rest { grid-column: 1 / -1; padding: 0 2px; }
 .ws .ctx.wide > section.recap { grid-column: 1 / -1; background: var(--teal-tint); } .ws .recap ul { list-style: none; margin: 0; padding: 0; } .ws .recap li { padding: 3px 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -364,7 +366,7 @@
 @media (max-width: 1279px) { .ws .paper { padding: 24px 24px 110px; } .ws .paperlay { grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; } }
 @media (max-width: 1099px) { .ws .dict:not(.compact) .tx { min-height: 74px; } }
 @media (max-width: 900px) { .ws .paper { padding: 18px 16px 150px; } }
-.ws:has(.helper:not(.off)) .paper { padding-bottom: 210px; }
+.ws:has(.helper:not(.off)) .paper { padding-bottom: 56px; }      /* the room for the line at the bottom is the page's own (main, --askh): reserved twice, every visit ended in a screen of nothing */
 @media (max-width: 620px) { .ws .ctx.wide { grid-template-columns: 1fr; } .ws .eyecard { padding: 10px; } .ws .eyes { gap: 8px; } }
 @media (pointer: coarse) { .ws .ctx summary { min-height: 44px; } .ws .ctx .rest > span { line-height: 40px; } .ws .dict.compact .dctl button { min-height: 44px; } }
 
