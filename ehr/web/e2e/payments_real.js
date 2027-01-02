@@ -158,8 +158,8 @@ async function apiLogin(email) {
     await sp.locator('button').click();
     await bp.locator(`text=The patient now owes $${full.toFixed(2)}`).waitFor();
     await bp.goto(WEB + '/balances');
-    await bp.locator('[data-testid=billing-rules] input').first().waitFor();
-    check(await bp.locator('[data-testid=billing-rules] input').first().isDisabled(), 'a biller sees the billing rules but cannot change them');
+    await bp.locator('[data-testid=billing-rules]').waitFor();
+    check(/may write off up to \$\d+\.\d\d per patient in a year.*Set by your administrator/.test(await bp.locator('[data-testid=billing-rules]').innerText()) && !(await bp.locator('[data-testid=billing-rules] :is(input, a, button)').count()), 'a biller sees the billing rules but cannot change them');
     await bp.screenshot({ path: `${SHOTS}/payments_6_rules.png`, fullPage: true });
     await bp.locator('tr', { hasText: last2 }).locator('a.nmlink').click();
     const bbox = bp.locator('[data-testid=account]'), bf = bp.locator('[data-testid=payment-form]'), bbal = bp.locator('[data-testid=balance]');

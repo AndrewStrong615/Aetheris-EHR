@@ -101,26 +101,32 @@ const reset = () => psql("UPDATE clinics SET hours = NULL; DELETE FROM closures;
     for (const x of [away, closed]) await api(`/clinic/closures/${x}/remove`, { token: boss, body: {} });
 
     // ---------- the administrator enters it ----------
-    const ad = await open(admin, '/balances'), form = ad.getByTestId('hours-form'), off = ad.getByTestId('closure-form'), section = ad.getByTestId('clinic-hours');
+    const ad = await open(admin, '/settings#hours'), form = ad.getByTestId('hours-form'), off = ad.getByTestId('closure-form'), section = ad.getByTestId('clinic-hours');
     await form.waitFor(); check((await form.innerText()).includes('Nothing is entered yet'), 'the box says that nothing is entered yet');
     await shot(ad, 'settings-empty');
     await form.getByLabel('Monday from').fill('08:00'); await form.getByRole('checkbox', { name: 'Friday' }).uncheck(); await form.getByLabel('Lunch from').fill('12:00');
     let asks = 0; ad.once('dialog', (d) => { asks++; return d.dismiss(); }); await ad.locator('nav a', { hasText: 'Patients' }).first().click(); await ad.waitForTimeout(300);
-    check(asks === 1 && ad.url().includes('/balances'), 'leaving with unsaved hours asks once');
+    check(asks === 1 && ad.url().includes('/settings'), 'leaving with unsaved hours asks once');
     await form.getByLabel('Lunch to').fill('13:00'); await form.getByLabel(`Minutes with ${baker}`).fill('45'); await form.getByRole('button', { name: 'Save hours' }).click();
     await form.locator('.msg.ok').waitFor(); check((await form.innerText()).includes('Saved'), 'hours, lunch and the length of a visit are saved in one press');
     await form.getByLabel('Tuesday from').fill('07:15'); await form.getByRole('checkbox', { name: 'Tuesday' }).uncheck(); await form.getByRole('checkbox', { name: 'Tuesday' }).check(); check(await form.getByLabel('Tuesday from').inputValue() === '07:15', 'a day unticked by mistake gets its typed times back'); await form.getByLabel('Tuesday from').fill('09:00');
-    await off.getByLabel('Who').selectOption(A); await off.getByLabel('From').fill(mon); await off.getByLabel('To (empty: one day)').fill(plus(mon, 1)); check(!(await off.getByLabel('Called (optional)').count()), 'nobody is asked why a doctor is away');
+    await ad.locator('#closed > summary').click(); await off.getByLabel('Who').selectOption(A); await off.getByLabel('From').fill(mon); await off.getByLabel('To (empty: one day)').fill(plus(mon, 1)); check(!(await off.getByLabel('Called (optional)').count()), 'nobody is asked why a doctor is away');
     await off.getByRole('button', { name: 'Add' }).click(); await section.locator('.msg.ok', { hasText: 'Added.' }).waitFor();
     check((await section.innerText()).includes('2 patients are booked then'), "a doctor's days away: the two patients booked on them are counted");
     await off.getByLabel('Who').selectOption(''); await off.getByLabel('From').fill(plus(mon, 2)); await off.getByLabel('Called (optional)').fill('Staff day'); await off.getByRole('button', { name: 'Add' }).click();
     await section.getByTestId('closure').filter({ hasText: 'Staff day' }).waitFor();
     await off.getByLabel('From').fill(plus(mon, 2)); await off.getByRole('button', { name: 'Add' }).click(); await section.locator('.msg.bad', { hasText: 'entered already' }).waitFor(); check(true, 'the same day twice is refused in words');
     ad.once('dialog', (d) => d.accept());
-    await section.locator('summary').click(); check(await section.locator('details input:checked').count() === 0, 'US holidays are offered, none is ticked');
-    const thanks = section.locator('details label', { hasText: 'Thanksgiving Day' }).first(); await thanks.locator('input').check(); await shot(ad, 'settings'); await section.getByRole('button', { name: 'Close on the ticked days' }).click();
-    await section.getByTestId('closure').filter({ hasText: 'Thanksgiving Day' }).waitFor(); check(!(await section.locator('details label', { hasText: 'Thanksgiving Day' }).count()), 'one press closes on the ticked holiday, and it is offered no more');
+    await section.locator('summary', { hasText: 'US holidays' }).click(); check(await section.locator('details details input:checked').count() === 0, 'US holidays are offered, none is ticked');
+    const thanks = section.locator('details details label', { hasText: 'Thanksgiving Day' }).first(); await thanks.locator('input').check(); await shot(ad, 'settings'); await section.getByRole('button', { name: 'Close on the ticked days' }).click();
+    await section.getByTestId('closure').filter({ hasText: 'Thanksgiving Day' }).waitFor(); check(!(await section.locator('details details label', { hasText: 'Thanksgiving Day' }).count()), 'one press closes on the ticked holiday, and it is offered no more');
     await ad.reload(); await form.waitFor(); check(await form.getByLabel('Monday from').inputValue() === '08:00' && !(await form.getByRole('checkbox', { name: 'Friday' }).isChecked()) && await form.getByLabel(`Minutes with ${baker}`).inputValue() === '45', 'all of it is still there after a reload');
+
+    // the same page in a second tab, where nobody knows yet who is signed in; each line says its answer, and a part is opened by its address
+    const tab = await ad.context().newPage(); await tab.goto(WEB + '/settings'); const lines = tab.locator('.settings'); await lines.getByText('Mon 8:00 AM to 5:00 PM').waitFor(); const text = (await lines.innerText()).replace(/\s+/g, ' ');
+    check(/Lunch 12:00 PM to 1:00 PM/.test(text) && /Closed days and days away (Now|Next): /.test(text) && /Your clinic Demo Eye Clinic/.test(text) && /A biller may write off up to \$/.test(text) && /can sign in or wait/.test(text), `closed, the lines say how the clinic is set: ${text.slice(0, 160)}`);
+    check(await lines.locator('input:visible').count() === 0, 'and no box stands open'); await shot(tab, 'settings-closed');
+    await tab.evaluate(() => { location.hash = '#rules'; }); await lines.getByLabel('Discount for patients without insurance').waitFor(); check(await lines.locator('input:visible').count() === 2, 'its address opens one line'); await tab.close();
 
     // ---------- the front desk moves or keeps who was booked ----------
     await fd.goto(WEB + '/patients'); await fd.fill('input[aria-label=Day]', mon); await shown(anna); await shown(berta);

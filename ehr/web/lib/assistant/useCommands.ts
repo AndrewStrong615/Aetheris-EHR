@@ -18,7 +18,7 @@ import * as thread from "./thread";
 
 export type How = "typed" | "said";
 /** Pages by the names people give them, for a name that is nearly one of these. */
-export const PAGES: Record<string, string> = { schedule: "/patients?show=day", calendar: "/patients?show=day", patients: "/patients", tasks: "/patients", claims: "/claims", balances: "/balances", reports: "/reports", staff: "/staff", sessions: "/sessions", today: "/patients", worklist: "/patients" };
+export const PAGES: Record<string, string> = { schedule: "/patients?show=day", calendar: "/patients?show=day", patients: "/patients", tasks: "/patients", claims: "/claims", balances: "/balances", reports: "/reports", staff: "/staff", settings: "/settings", sessions: "/sessions", today: "/patients", worklist: "/patients" };
 type Of<K extends Cmd["do"]> = Extract<Cmd, { do: K }>;
 export type Entry = Of<"allergy"> | Of<"medicine"> | Of<"problem">;
 type Act = { label: string; go: () => unknown; main?: boolean; /** the press stores something: a "yes" that was only heard is not enough */ stores?: boolean };
@@ -34,7 +34,7 @@ export const ROLES: Record<Of<"task">["role"], string> = { frontdesk: "the front
 export const nameOf = (p: { first_name: string; last_name: string }) => `${p.first_name} ${p.last_name}`;
 const local = (d = new Date()) => d.toLocaleDateString("en-CA"), over = (e: any) => ["signed", "billed", "cancelled"].includes(e.status);
 /** Which pages a role may open beside its own menu. */
-const MORE: Record<string, Role[]> = { "/claims/prices": ["admin"], "/sessions": ["provider", "technician", "frontdesk", "biller", "admin"], ...(!DEMO && { "/bring": ["admin"] }) };
+const MORE: Record<string, Role[]> = { "/claims/prices": ["admin"], "/sessions": ["provider", "technician", "frontdesk", "biller", "admin"], ...(!DEMO && { "/bring": ["admin"], "/staff": ["admin"] }) };
 export const mayOpen = (me: Role, path: string) => NAV[me].some(([h]) => h === path.split("?")[0]) || !!MORE[path]?.includes(me);
 const ROLE = (me: Role) => ({ clinical: ["provider", "technician", "admin"].includes(me), front: me !== "biller", money: ["frontdesk", "biller", "admin"].includes(me) });
 const NOT_HERE = "Not in this demo.";
@@ -82,7 +82,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
     put(mine, { is: "busy", words });
     const stop = (x: unknown) => { put(mine, { is: "say", words, lines: [errText(x)], bad: true }); };
     if (c.do === "help") { put(mine, { is: "help", words }); return true; }
-    if (c.do === "page") { const day = c.day;
+    if (c.do === "page") { const day = c.day; if (c.path === "/settings" && me !== "admin") c.path = "/sessions";      // "open settings": everybody else has only their own sign-in
       if (!mayOpen(me, c.path)) say("That page is not open to your role.");
       else if (day) { close(); thread.came(`Opened: ${pageName(me, c.path)}, ${dayWords(day)}.`); leaveWith(c.path, { to: "day", day }); }
       else if (on(c.path)) say("You are on that page.");
@@ -178,7 +178,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
 
   /** "Go to her insurance": on this page it is shown; on another one it is opened there. It presses nothing. */
   const part = (t: Extract<Talk, { do: "part" }>, words: string, how: How): boolean => {
-    const { me, visit, live } = now.current, p: Part = t.part;
+    const { me, visit, live } = now.current, p = placed(t.part, me);
     if (!t.go && (me === "provider" || live?.())) return false;      // "show me her allergies" is a question: the record answers
     const m = ++n.current, say = (lines: string[], acts?: Act[]) => put(m, { is: "say", words, lines, acts });
     const show = async () => { close(); const k = n.current; if (await showPart(p, 3000)) thread.came(`Here: ${p.label}.`); else if (k === n.current) put(++n.current, { is: "say", words, lines: [`This page shows no part called “${p.label}” now.`] }); };
@@ -343,7 +343,7 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
   };
   /** Shows a part of a page or of a chart. */
   const goPart = async (key: string, p: Patient | null): Promise<string> => {
-    const { visit } = now.current, x = (visit && VISIT_PARTS.find((y) => y.key === key)) || PARTS.find((y) => y.key === key); if (!x) return "There is no such part.";
+    const { visit, me } = now.current, it = (visit && VISIT_PARTS.find((y) => y.key === key)) || PARTS.find((y) => y.key === key), x = it && placed(it, me); if (!x) return "There is no such part.";
     const show = async () => ((await showPart(x, 3000)) ? `The page shows “${x.label}” now.` : `This page has no part called “${x.label}” now.`);
     if (x.at === "visit") return show();
     if (waiting.current && !(x.at === "chart" ? on("/patient") && p && now.current.here?.patient_id === p.patient_id : on(x.at))) return `Not done: this waits for the user's own press first: ${waiting.current}`;
@@ -354,7 +354,9 @@ export function useCommands(o: { me: Role | null; here: Here | null; /** the ope
 }
 export const LEAVING = "leaving", STAYED = "The page was not left: something on it is not saved, and the user chose to stay.";
 const on = (path: string) => location.pathname.replace(/\/$/, "").endsWith(path);
-const pageName = (me: Role, path: string) => NAV[me].find(([h]) => h === path)?.[1] ?? { "/patients?show=day": "Schedule", "/claims/prices": "Prices", "/sessions": "Sessions", "/bring": "Bring patients over" }[path] ?? path.slice(1);
+/** Where a part stands for this role: the settings of the clinic are the administrator's, everybody else has their own sign-in and reads the billing rules on Balances. */
+const placed = (p: Part, me: Role | null | undefined): Part => (me === "admin" ? p : p.key === "settings" ? PARTS.find((x) => x.key === "password")! : p.key === "rules" ? { ...p, at: "/balances" } : p);
+const pageName = (me: Role, path: string) => NAV[me].find(([h]) => h === path)?.[1] ?? { "/patients?show=day": "Schedule", "/claims/prices": "Prices", "/sessions": "Sessions", "/staff": "Staff", "/bring": "Bring patients over" }[path] ?? path.slice(1);
 const dayWords = (d: string) => new Date(`${d}T12:00`).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
 /** What stands in the conversation when a page is left for another one. */
 const goneTo = (path: string, name: string, x?: { to: string; day?: string; time?: string }) => x?.to === "book" ? `Opened the booking form for ${name}${x.day ? `, ${dayWords(x.day)}` : ""}${x.time ? ` at ${new Date(`2000-01-01T${x.time}`).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}. Nothing is booked before you press Book.` : x?.to === "move" ? `Opened the booking of ${name} to move it.` : `Opened: ${name}${/^\/visit|^\/intake/.test(path) ? ", the visit" : /^\/(statement|record|summary)/.test(path) ? `, ${path.slice(1).split("?")[0]}` : ", the chart"}.`;

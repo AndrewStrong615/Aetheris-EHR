@@ -46,7 +46,7 @@ type Choice = { words: string; said?: string; /** the same in our own wording */
 function Bar({ me, page, off }: { me: Role; page: string; off: () => void }) {
   const here = useHere(), doctor = me === "provider", today = page === "/patients";
   // a page of one patient, also while it is still loading and `here` is not known: nothing of the clinic is named there without a press, and "what is still open?" means that patient
-  const hers = !!here || !["/patients", "/claims", "/sessions", "/staff", "/reports", "/balances", "/bring"].includes(page);
+  const hers = !!here || !["/patients", "/claims", "/sessions", "/staff", "/settings", "/reports", "/balances", "/bring"].includes(page);
   const [q, setQ] = useState(""), [asked, setAsked] = useState<Asked | null>(null), [open, setOpen] = useState(false), [waits, setWaits] = useState(false), [note, setNote] = useState(""), [read, setRead] = useState(""), [err, setErr] = useState(""), [choice, setChoice] = useState<Choice>(null), [help, setHelp] = useState<"" | "asked" | "lists" | "unread" | "wanted">("");
   const page0 = useRef(""); page0.current = here?.patient_id ?? "";
   const n = useRef(0), root = useRef<HTMLDivElement>(null), box = useRef<HTMLInputElement>(null), shown = useRef("");

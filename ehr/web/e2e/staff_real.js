@@ -47,7 +47,7 @@ const secrets = {};
     // ---- adding a doctor ----
     sql(`UPDATE users SET npi = NULL WHERE email = 'provider@demo.example'`);
     await signIn(boss, 'admin@demo.example');
-    await boss.click('nav a:has-text("Staff")');
+    await boss.click('nav a:has-text("Settings")'); await boss.getByTestId('set-staff').getByRole('link').click();      // one page for what is set once
     await boss.waitForSelector('[data-testid=person]');
     check(await boss.locator('[data-testid=one-admin]').count() === 1, 'a clinic with one administrator is told what happens if they lose their phone');
     check(/NPI missing/.test(await person(boss, 'provider@demo.example').textContent()), 'a doctor without an NPI is marked');
@@ -245,7 +245,7 @@ const secrets = {};
     // ---- nobody else ----
     const front = await open(390); page = front;
     await signIn(front, 'frontdesk@demo.example');
-    check(await front.locator('nav a:has-text("Staff")').count() === 0, 'the front desk has no Staff page in the menu');
+    check(await front.locator('nav a:has-text("Staff"), nav a:has-text("Settings")').count() === 0, 'the front desk has no Staff or Settings page in the menu');
     await front.goto(WEB + '/staff');
     await alertText(front, /./).catch(() => {});
     check(!(await front.locator('[data-testid=person]').count()), 'and opening its address shows nobody');

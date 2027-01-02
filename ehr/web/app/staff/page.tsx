@@ -57,10 +57,10 @@ export default function Staff() {
         <State u={u} /></div>
     </button>);
   return (
-    <Shell crumb={<b>Staff</b>}>
+    <Shell crumb={<><a href={link("/settings")}>Settings</a><span aria-hidden="true">›</span><b>Staff</b></>}>
       <div style={{ maxWidth: 860 }}>
         <div className="ph"><div><h1>Staff</h1><div className="sub">Everyone who can sign in at this clinic.</div></div>
-          <div className="r"><a className="btn" href={link("/bring")}>Bring patients from an old system</a><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
+          <div className="r"><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
         <Msg m={msg} />
         <TryAgain what="Could not load the accounts." err={lost} again={load} />
         {rows && admins.filter((u) => u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: {admins.length > 1 ? "the second administrator has not used their one-time code yet." : "add a second administrator. A person has one role, so a doctor who becomes Admin can no longer sign visits."}</div>}

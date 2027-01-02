@@ -38,7 +38,7 @@ const plain = (touch) => {
   const bare = (s) => (parseFloat(s.borderTopWidth) === 0 || clear(s.borderTopColor)) && clear(s.backgroundColor) && s.backgroundImage === 'none' && s.boxShadow === 'none';
   const NAV = '.side, [role=tab], .palette, .nmlink, .nc-name, [role=option]', ROW = '.tabs > button, button.li, a.li, .dxrow';   // a row of a list is the button itself: buttons inside a row are checked
   const CALM = '.word, .arrow, .fold1, .tray > button, select.bare';   // steps in words (components/list/DESIGN.md): only in the places made for them, always the same strong words
-  const PLACES = '.one, .checkout, .ph, .didit, .claims, .listhead, [data-testid=took]';
+  const PLACES = '.one, .slip, .endbar, .heads, .checkout, .ph, .didit, .claims, .listhead, [data-testid=took]';
   const FLAT = '.fold1, .menu .pop > *, .list > button, .word, .arrow, .tray > button';   // a line in an open menu, the line that unfolds a group, a whole row: they need words one can read, not an edge
   const rgba = (c) => { const m = c.match(/[\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; }, over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
   const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
@@ -58,7 +58,7 @@ const plain = (touch) => {
   const DOES = /^(open|add|edit|show|hide|read|use|mark|print|download|remove|withdraw|correct|book|cancel|close|change|go to|back to|try|save|check|start|stop|note|prices|chart|full chart|look)\b/i;
   return [...document.querySelectorAll('button, a')].filter(seen).filter((e) => !e.closest(NAV) && !e.matches(ROW)).map((e) => {
     const s = getComputedStyle(e), text = (e.innerText.trim() || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').slice(0, 60), acts = e.tagName === 'BUTTON' || e.classList.contains('btn');
-    const calm = e.matches(CALM), why = calm && !e.closest(PLACES) ? 'words that act, outside the places for them' : calm && e.matches('.word') && !e.matches(':disabled') && parseInt(s.fontWeight) < 600 ? 'its words are not strong' : acts && !calm && bare(s) ? 'no border and no fill' : acts && s.textDecorationLine.includes('underline') ? 'underlined' : !acts && bare(s) && DOES.test(text) && !e.closest('.crumb') ? 'a link that acts, drawn as text'
+    const calm = e.matches(CALM), why = calm && !e.closest(PLACES) ? 'words that act, outside the places for them' : calm && e.matches('.word') && !e.matches(':disabled') && parseInt(s.fontWeight) < 600 ? 'its words are not strong' : acts && !calm && bare(s) ? 'no border and no fill' : acts && s.textDecorationLine.includes('underline') ? 'underlined' : !acts && bare(s) && DOES.test(text) && !e.closest('.crumb') && !calm ? 'a link that acts, drawn as text'
       : touch && e.matches('button.link, a.btn, .mini, .acts button, .word, .arrow, .tray > button') && e.getBoundingClientRect().height < 39.5 ? `only ${Math.round(e.getBoundingClientRect().height)} px high` : acts ? faint(e, s) : '';
     const next = acts && e.nextElementSibling?.matches('button, a.btn') && seen(e.nextElementSibling) && e.nextElementSibling, a = e.getBoundingClientRect(), b = next && next.getBoundingClientRect();
     const glued = b && !(next.matches('.arrow, .tray > button') || e.matches('.arrow')) && b.top < a.bottom && b.bottom > a.top && b.left - a.right < 3 && b.left >= a.left || b && b.top >= a.bottom && b.top - a.bottom < 2;
@@ -83,7 +83,7 @@ const plain = (touch) => {
   const drafts = { laptop: await visit(NOTE), tablet: await visit(NOTE), phone: await visit(NOTE) }, empty = await visit();
   const signed = psql(`SELECT encounter_id FROM encounters JOIN users u ON u.user_id = provider_id WHERE u.email = 'provider@demo.example' AND status IN ('signed', 'billed') ORDER BY encounters.created_at DESC LIMIT 1`);
   const PAGES = { provider: ['/patients', `/patient?id=${P}`, `/lens?id=${P}`, `/lens?id=${P}&check=1`, `/visit?id=${empty}`, `/visit?id=${empty}&view=classic`, `/visit?id=${drafts.laptop}&view=classic`, ...(signed ? [`/visit?id=${signed}`, `/summary?id=${signed}`] : []), '/sessions'],
-    technician: ['/patients', `/intake?id=${empty}`, `/patient?id=${P}`], frontdesk: ['/patients', '/patients?show=find', `/patient?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`], biller: ['/claims', '/claims/prices', '/patients', '/balances', `/patient?id=${P}`], admin: ['/patients', '/staff', '/bring', '/reports', '/balances', `/patient?id=${P}`] };
+    technician: ['/patients', `/intake?id=${empty}`, `/patient?id=${P}`], frontdesk: ['/patients', '/patients?show=find', `/patient?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`], biller: ['/claims', '/claims/prices', '/patients', '/balances', `/patient?id=${P}`], admin: ['/patients', '/settings', '/settings#hours', '/settings#closed', '/staff', '/bring', '/reports', '/balances', `/patient?id=${P}`] };
   const browser = await chromium.launch(), found = [];   // every page is looked at before the script says what is wrong
   try {
     for (const [size, width, height, touch] of [['laptop', 1366, 900, false], ['tablet', 834, 1194, true], ['phone', 390, 844, true]]) await Promise.all(Object.entries(PAGES).map(async ([role, pages]) => {

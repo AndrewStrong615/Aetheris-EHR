@@ -7,6 +7,8 @@ import { Receipt, usePaper } from "@/components/Paper";
 import { TryAgain } from "@/components/TryAgain";
 
 export const usd = (x: any) => `$${Math.abs(Number(x)).toFixed(2)}`;
+/** The clinic's two billing rules, in words (Balances, Settings). */
+export const rulesInWords = (r: any) => `A biller may write off up to ${usd(r.writeoff_limit)} per patient in a year. ${Number(r.self_pay_discount) ? `Patients without insurance pay ${Number(r.self_pay_discount)}% less.` : "No discount for patients without insurance."}`;
 export const owes = (b: any) => (Number(b) > 0 ? `owes ${usd(b)}` : Number(b) < 0 ? `paid ahead ${usd(b)}` : "nothing owed");
 
 export function Account({ pid, copay }: { pid: string; copay?: any }) {

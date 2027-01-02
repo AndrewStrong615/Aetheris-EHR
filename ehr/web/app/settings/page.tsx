@@ -1,0 +1,104 @@
+"use client";
+// The administrator's one page (2027-01-02): what is set once for the whole clinic. Each line says its answer; the boxes stand behind it. Before, these stood under Balances, Claims and Staff.
+// Calm rows, see components/list/DESIGN.md. "/settings#hours" opens that line.
+import { useEffect, useState } from "react";
+import { api, DEMO, errText, link, role } from "@/lib/api";
+import { Msg, Shell } from "@/components/Shell";
+import { rulesInWords } from "@/components/Account";
+import { ClinicHours } from "@/components/ClinicHours";
+import { Setting, useSaved } from "@/components/Setting";
+
+const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
+
+export default function Settings() {
+  return (
+    <Shell crumb={<b>Settings</b>}>
+      <div className="ph"><div><h1>Settings</h1><div className="sub">What is set once for the whole clinic.</div></div></div>
+      <Lines />
+    </Shell>
+  );
+}
+// a part of its own: in a new tab nobody knows who is signed in until Shell has asked, and only then is this put on the page
+function Lines() {
+  if (role() !== "admin") return <p className="muted">An administrator sets these.</p>;
+  return <div className="card slip settings">
+    {!DEMO && <><ClinicDetails /><ClinicHours /></>}
+    <Prices />
+    <BillingRules />
+    {!DEMO && <><People /><Setting id="bring" name="Patients from an old system" says="Brings patients, bookings and chart lists over from files, once, when the clinic starts." href="/bring" /></>}
+  </div>;
+}
+
+const DETAILS = [["name", "Clinic name", 60], ["phone", "Phone", 40], ["address_line", "Street address", 55], ["city", "City", 30], ["state", "State (two letters)", 2], ["zip", "ZIP code", 10]] as const;
+
+function ClinicDetails() {
+  const [d, setD] = useState<any>(null);
+  const [old, setOld] = useState<any>({});
+  const [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const [busy, setBusy] = useState(false), [lost, setLost] = useState("");
+  const load = () => api("/clinic/details").then((x) => { setD(x); setOld(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const body = Object.fromEntries(DETAILS.map(([k]) => [k, d?.[k]]).filter(([k, v]) => (v ?? "") !== (old[k] ?? "")));      // only what was changed: another administrator may have corrected the rest
+  const unsaved = Object.keys(body).length > 0;
+  useSaved(unsaved, "The clinic's details are not saved yet. Leave without saving them?");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setM(null);
+    if (!unsaved) return setM({ text: "Nothing was changed.", cls: "ok" });
+    setBusy(true);
+    try { const x = await api("/clinic/details", { method: "PATCH", body }); setD(x); setOld(x); setM({ text: "Saved.", cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); }
+    setBusy(false);
+  };
+  const where = [old.address_line, old.city, [old.state, old.zip].filter(Boolean).join(" ")].filter(Boolean).join(", "), lacks = [!old.phone && "phone number", !(old.address_line && old.city && old.state && old.zip) && "complete address"].filter(Boolean).join(" and no ");
+  return (
+    <Setting id="clinic" name="Your clinic" says={d && [old.name, where, old.phone].filter(Boolean).join(" · ")} warn={d && lacks && `No ${lacks} on file: letters, statements and the page patients take home lack it.`} unsaved={unsaved} lost={lost} again={load}>
+      {d && <form data-testid="clinic-details" onSubmit={save}>
+        <p className="muted sm">Printed on the page patients take home and on letters. The name and address also go on insurance claims: write them as the insurers have them on file.</p>
+        <div className="boxes2">{DETAILS.map(([k, label, max]) => <label key={k}>{label}<input required={!!old[k]} maxLength={max} value={d[k] ?? ""} onChange={(e) => { setM(null); setD({ ...d, [k]: e.target.value }); }} /></label>)}</div>
+        <button className="primary" disabled={busy}>Save clinic</button><Msg m={m} />
+      </form>}
+    </Setting>
+  );
+}
+
+function BillingRules() {
+  const [r, setR] = useState<any>(null), [old, setOld] = useState<any>(null);
+  const [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const [busy, setBusy] = useState(false), [lost, setLost] = useState("");
+  const load = () => api("/clinic/billing-rules").then((x) => { setR(x); setOld(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const unsaved = !!r && ["writeoff_limit", "self_pay_discount"].some((k) => r[k] === "" || Number(r[k]) !== Number(old[k]));
+  useSaved(unsaved, "The billing rules are not saved yet. Leave without saving them?");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setM(null);
+    try {      // only what was changed here: another administrator may have changed the other rule meanwhile
+      const now = await api("/clinic/billing-rules"), pick = (k: string) => (Number(r[k]) !== Number(old[k]) ? r[k] : now[k]);
+      const x = await api("/clinic/billing-rules", { method: "PUT", body: { writeoff_limit: pick("writeoff_limit"), self_pay_discount: Number(pick("self_pay_discount")) } }); setR(x); setOld(x); setM({ text: "Rules saved. Visits already billed keep their amount.", cls: "ok" }); }
+    catch (x) { setM({ text: errText(x), cls: "bad" }); }
+    setBusy(false);
+  };
+  return (
+    <Setting id="rules" name="Billing rules" says={old && rulesInWords(old)} unsaved={unsaved} lost={lost} again={load}>
+      {r && <form data-testid="billing-rules" onSubmit={save}>
+        <div className="boxes2"><label>A biller may write off per patient in a year ($)<input type="number" required min="0" max="100000" step="0.01" value={r.writeoff_limit} onChange={(e) => { setM(null); setR({ ...r, writeoff_limit: e.target.value }); }} /></label>
+          <label>Discount for patients without insurance (%)<input type="number" required min="0" max="90" step="1" value={r.self_pay_discount} onChange={(e) => { setM(null); setR({ ...r, self_pay_discount: e.target.value }); }} /></label></div>
+        <button className="primary" disabled={busy}>Save rules</button><Msg m={m} />
+      </form>}
+    </Setting>
+  );
+}
+
+// the price list and the accounts are long: they keep a page of their own, and here stands only how they are
+function Prices() {
+  const [rows, setRows] = useState<any[] | null>(null), [lost, setLost] = useState("");
+  const load = async () => { if (!DEMO) await api<any[]>("/clinic/prices").then((x) => { setRows(x); setLost(""); }).catch((x) => setLost(errText(x))); };      // the demo would fetch its whole note maker for this line
+  useEffect(() => void load(), []);
+  const wait = (rows ?? []).filter((r) => r.waiting).length, own = (rows ?? []).filter((r) => r.source === "clinic" || r.next).length, sample = (rows ?? []).filter((r) => r.source === "sample" && !r.next).length;
+  return <Setting id="prices" name="Prices" says={DEMO ? "What the clinic charges for each code." : rows && `${own ? `${many(own, "price", "prices")} of your own` : "None of your own yet"}${sample ? `, ${many(sample, "sample price", "sample prices")}` : ""}.`} warn={wait > 0 && `Claims wait for ${many(wait, "price", "prices")}.`} href="/claims/prices" lost={lost} again={load} />;
+}
+function People() {
+  const [rows, setRows] = useState<any[] | null>(null), [lost, setLost] = useState("");
+  const load = () => api<any[]>("/users").then((x) => { setRows(x); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => void load(), []);
+  const all = (rows ?? []).filter((u) => !u.disabled_at), npi = all.filter((u) => u.role === "provider" && !u.npi).length, boss = all.filter((u) => u.role === "admin" && u.has_password).length;
+  return <Setting id="staff" name="Staff" says={rows && `${many(all.length, "person", "people")} can sign in or wait for their code.`} warn={[npi > 0 && `${many(npi, "doctor has", "doctors have")} no NPI.`, rows && boss === 1 && "You are the only administrator."].filter(Boolean).join(" ")} href="/staff" lost={lost} again={load} />;
+}

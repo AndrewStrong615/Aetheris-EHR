@@ -26,8 +26,7 @@ export const NAV: Record<Role, [string, string][]> = {      // one list of patie
   technician: [["/patients", "Patients"]],
   frontdesk: [["/patients", "Patients"], ["/balances", "Balances"]],
   biller: [["/claims", "Claims"], ["/balances", "Balances"], ["/patients", "Patients"]],
-  admin: [["/patients", "Patients"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"],
-    ...(DEMO ? [] : [["/staff", "Staff"] as [string, string]])],   // the demo has no accounts to manage
+  admin: [["/patients", "Patients"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"], ["/settings", "Settings"]],   // accounts, prices, hours and the import stand behind Settings
 };
 /** Today, Schedule and Tasks are the one patient list now: their old addresses lead there, with whatever stood behind the "?". */
 export const oldPage = (more = "") => location.replace(link("/patients" + ([location.search.slice(1), more].some(Boolean) ? "?" : "") + [location.search.slice(1), more].filter(Boolean).join("&")));

@@ -162,6 +162,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
 
     // ---- 6. idle timeout and sign out everywhere ----
     await signIn(page);
+    await page.waitForLoadState('networkidle');   // else the list's own first requests meet the ended session before the press does
     const idleSid = sidOf(await accessToken(page));
     exec(`UPDATE auth_sessions SET last_activity_at = clock_timestamp() - interval '31 minutes' WHERE session_id = '${idleSid}'`);
     await page.click('nav.side a:has-text("Patients")');

@@ -92,7 +92,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
     await q.waitForSelector(sel, { timeout: 8000 });
     ok(true, r + ' signs in and lands on its page');
   }
-  await q.goto(B + '/reports/'); await q.waitForSelector('text=Median active physician time'); ok(true, 'admin reports');
+  await q.goto(B + '/reports/'); await q.waitForSelector("text=A doctor's time per visit"); ok(true, 'admin reports');
 
   console.log('errors', JSON.stringify(errs));
   if (errs.length) process.exit(1);

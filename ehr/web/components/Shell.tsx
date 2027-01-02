@@ -33,6 +33,7 @@ const ICON: Record<string, string> = {
   "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   "/balances": "M3 7h18v12H3zM3 11h18M7 15h4",
   "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  "/settings": "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   "/staff": "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M16 4.5a3.5 3.5 0 0 1 0 6M19 14.8c2 .8 3 2.6 3 5.2",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
 };
@@ -169,6 +170,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
   // (a physician's own urgent patient goes first, also while the technician still has them, and for the technician one who came with urgent words; not the one already open)
   const urgent = me === "provider" || tech ? nextUrgent(today.filter((e) => e.encounter_id !== openId && (!tech || waiting(e))), uid, tech) : undefined;
+  const at = here === "/staff" || here === "/bring" ? "/settings" : here;      // these stand behind it
   const ringing = here === "/patients" ? undefined : calls.find((c) => c.first);   // the server's order: whoever is on the phone, then patients who have come in or are booked for today
   const more = calls.filter((c) => c.first).length - 1;
   const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
@@ -185,7 +187,7 @@ export function Shell({ title, children, wide, crumb, right, own }: { /** this p
         <b className="brand"><span className="logo" aria-hidden="true" />Aetheris</b>
         <span className="nav">
           {me ? NAV[me].map(([href, label]) => (
-            <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
+            <a key={href} href={link(href)} className={at === href ? "on" : ""} aria-current={at === href ? "page" : undefined}>
               <Icon d={href} size={18} /> <span>{label}</span>{n(href) || red(href) ? <em className={red(href) ? "urg" : ""} aria-label={`${n(href)} waiting${red(href) ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
             </a>
           )) : before && state === "checking" && NAV[before].map(([href, label]) => <span key={href} className={here === href ? "on" : ""} aria-hidden="true"><Icon d={href} size={18} /> <span>{label}</span></span>)}
@@ -257,7 +259,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
     ...encs.filter((e) => !["signed", "billed"].includes(e.status) && words.every((w) => `${e.last_name} ${e.first_name}`.toLowerCase().includes(w)))
       .slice(0, 6).map((e) => ({ group: "Today's visits", label: `${e.last_name}, ${e.first_name}`, sub: e.chief_complaint ?? "", path: visitPath(e) })),
     ...pts.rows.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `born ${born(p.dob)}${p.phone ? ` · ${p.phone}` : ""}${p.former_names?.length ? ` · formerly ${p.former_names.join(", ")}` : ""}`, path: `/patient?id=${p.patient_id}` })),
-    ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
+    ...[...NAV[me], ...(me === "admin" ? [...(DEMO ? [] : [["/staff", "Staff"]]), ["/claims/prices", "Prices"]] : [])].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
     ...(s && pts.q === q && !pts.failed && me !== "biller" ? [{ group: "Not found?", label: "Register a new patient", path: "/patients?show=find", go: () => leaveWith("/patients", { to: "register", text: q.trim() }) }] : []),
   ];
   const enters = () => (items[i]?.group === "Not found?" && !chosen.current ? -1 : i);   // Enter alone never registers a new patient: a name typed wrong, or a page's name, would open the form

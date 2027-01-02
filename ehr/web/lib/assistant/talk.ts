@@ -35,9 +35,10 @@ export const PARTS: Part[] = [
   part("lastvisit", "Last visit", "last visit(?: note)?|last plan", "chart", /^Last visit/),
   part("phones", "Patients’ calls", "(?:phone|patient|patients'|waiting|open) calls|calls that wait(?: for a doctor)?|phone list|callbacks?", "/patients", /called: “/), part("tobook", "Follow-ups to book", "follow[- ]?ups to book|(?:the )?recall list|recalls to book|return visits to book", "/patients", /return visit to book/),
   part("unread", "Unread scans", "unread (?:scans?|images?|imaging|octs?|results?)|(?:scans?|images?) to read", "/patients", /scans? to read/),
-  part("hours", "Opening hours", "opening hours|clinic hours|office hours|working hours|hours", "/balances", /^Opening hours/), part("closed", "Closed days", "closed days|closing days|holidays|days? (?:off|away)|vacations?", "/balances", /^Closed days/),
-  part("clinic", "Your clinic", "clinic (?:details|address|settings|name)|our address", "/balances", /^Your clinic/), part("rules", "Billing rules", "billing rules|write[- ]?off (?:limit|rules)|self[- ]pay discount", "/balances", /^Billing rules/),
-  part("password", "Change your password", "(?:change )?(?:my |your )?password|(?:my )?(?:settings|profile|preferences)", "/sessions", /^(?:Change your password|Where you)/), part("newstaff", "Add a person", "(?:add|invite|create) (?:an? )?(?:new )?(?:staff member|person|doctor|physician|technician|biller|colleague|user|employee|account)|new (?:staff member|doctor|physician|technician|biller|colleague|user|employee|account)|(?:staff members?|staff accounts?|employees?|user accounts?)", "/staff", /^Add a person/),
+  part("hours", "Opening hours", "opening hours|clinic hours|office hours|working hours|hours", "/settings", /^Opening hours/), part("closed", "Closed days", "closed days|closing days|holidays|days? (?:off|away)|vacations?", "/settings", /^Closed days/),
+  part("clinic", "Your clinic", "clinic (?:details|address|settings|name)|our address", "/settings", /^Your clinic/), part("rules", "Billing rules", "billing rules|write[- ]?off (?:limit|rules)|self[- ]pay discount", "/settings", /^Billing rules/),
+  part("settings", "Settings", "(?:the )?settings|clinic setup", "/settings", /^Settings$/),
+  part("password", "Change your password", "(?:change )?(?:my |your )?password|my settings|(?:my )?(?:profile|preferences)", "/sessions", /^(?:Change your password|Where you)/), part("newstaff", "Add a person", "(?:add|invite|create) (?:an? )?(?:new )?(?:staff member|person|doctor|physician|technician|biller|colleague|user|employee|account)|new (?:staff member|doctor|physician|technician|biller|colleague|user|employee|account)|(?:staff members?|staff accounts?|employees?|user accounts?)", "/staff", /^Add a person/),
 ];
 /** The parts of an open visit, by the headings that stand on it. */
 export const VISIT_PARTS: Part[] = [
@@ -65,12 +66,13 @@ export const HOWS: How[] = [
   how("visit", "\\b(?:start|begin|open)\\b.*\\b(?:visit|encounter|walk)", ["Say whose visit. I ask before a new one is made."], { example: "Start a visit for Nora" }),
   how("call", "\\bcall", ["Say who called and why. The words stand ready on the patient’s page, and one press sends them to the doctors."], { example: "Nora called, her right eye hurts" }),
   how("task", "\\b(?:task|message|tell|ask)\\b", ["Say whom to tell and what. You see the task first, then press Send."], { example: "Tell the front desk to call Nora about her glasses" }),
+  how("settings", "\\bprices?\\b|\\bclinic(?:'s)? (?:name|address|phone|details)\\b|\\bbilling rules\\b|\\bdiscount\\b|\\bwrite[- ]?off limit\\b", ["An administrator changes that in Settings."], { part: "settings", label: "Open Settings" }),
   how("pay", "\\b(?:payment|copay|statement|bill|receipt|money)\\b", ["Payments, receipts and statements stand on the patient’s account. The front desk and the biller open it."], { example: "Open Nora’s account", path: "/balances", label: "Open Balances" }),
   how("claim", "\\bclaims?\\b", ["Every claim that needs somebody stands on the Claims page, with what is missing."], { path: "/claims", label: "Open Claims" }),
   how("join", "\\b(?:join|merge|combine|duplicate|double)\\b.*\\bcharts?\\b|\\bduplicates?\\b", ["Open one of the two charts and press “Join with another chart”. You see both side by side first."]),
   how("record", "\\bcopy\\b.*\\b(?:record|chart)|\\brecords?\\b.*\\bcopy", ["Open the chart and press “Copy of the record”."], { example: "Open a copy of Nora’s record" }),
   how("staff", "\\b(?:staff|user|colleague|doctor|technician|account)s?\\b.*|\\binvite\\b", ["An administrator does that on the Staff page. The person gets a one-time code and sets their own password."], { part: "newstaff", label: "Open Staff" }),
-  how("hours", "\\b(?:hours|holiday|closed|vacation|day off|days off)\\b", ["An administrator sets opening hours, closed days and doctors’ days away on the Balances page."], { part: "hours", label: "Open opening hours" }),
+  how("hours", "\\b(?:hours|holiday|closed|vacation|day off|days off)\\b", ["An administrator sets opening hours, closed days and doctors’ days away in Settings."], { part: "hours", label: "Open opening hours" }),
   how("password", "\\bpassword\\b|\\bsign[- ]?in\\b", ["You change it on the Sessions page."], { part: "password", label: "Open it" }),
   how("find", "\\b(?:find|open|search|look up)\\b.*\\b(?:patient|chart|somebody|someone)", ["Say or type the name, a birthday or a phone number."], { example: "Open Nora Examplewood" }),
   how("off", "\\bturn\\b.*\\boff\\b|\\bstop you\\b|\\bhide you\\b", ["The three dots beside the box: “Turn off the assistant”."]),

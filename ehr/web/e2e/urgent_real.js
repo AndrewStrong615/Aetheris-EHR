@@ -111,12 +111,12 @@ const login = async (email) => {
   // the line must not push a button away between press and release
   await box('IOP (mmHg) OD').fill('18'); await box('VA uncorrected OD').focus(); await t.waitForTimeout(500);
   await box('IOP (mmHg) OD').fill('58');
-  const drop = await t.locator('button:has-text("Dilating drops given now")').boundingBox();
+  const drop = await t.locator('[aria-label="Dilating drops given now"]').boundingBox();
   await t.mouse.move(drop.x + 20, drop.y + drop.height / 2); await t.mouse.down(); await t.waitForTimeout(250); await t.mouse.up();
-  await t.waitForSelector('button:has-text("Not given")');
+  await t.waitForSelector('[aria-label="Dilating drops not given"]');
   await t.waitForSelector('[data-testid=before-drops]:has-text("Drops were given. Tell the doctor")');
   check(true, 'U1: a press on "Dilating drops given now" right after 58 is not lost');
-  await t.click('button:has-text("Not given")');
+  await t.click('[aria-label="Dilating drops not given"]');
   await box('IOP (mmHg) OD').fill('18'); await box('IOP (mmHg) OS').fill('16'); await box('VA uncorrected OD').focus(); await t.waitForTimeout(500);
   await box('VA uncorrected OD').fill('HM'); await box('IOP (mmHg) OD').fill('58');
   await t.click('button:has-text("Save and send to doctor")');   // straight from the box
@@ -211,7 +211,7 @@ const login = async (email) => {
   const say = await t.locator('[data-testid=before-drops]').innerText();
   check(/Ask the doctor before dilating drops: Problem list: Narrow angles · Allergy to Tropicamide/.test(say), 'U7: narrow angles and the allergy are said before the drops');
   await t.locator('[data-testid=before-drops]').scrollIntoViewIfNeeded(); await shot(t, '6_drops');
-  await t.click('button:has-text("Dilating drops given now")');
+  await t.click('[aria-label="Dilating drops given now"]');
   check(/Drops were given. Tell the doctor/.test(await t.locator('[data-testid=before-drops]').innerText()), 'U7: it does not refuse, and says whom to tell');
 
   // U9: two routine patients were checked in before them

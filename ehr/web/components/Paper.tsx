@@ -84,5 +84,5 @@ export function Receipt({ r }: { r: any }) {
 
 // for the staff, on the screen: what the clinic's own details lack
 export function Missing({ keys }: { keys: string[] }) {
-  return <p className="warn" data-testid="clinic-missing">Your clinic&apos;s {keys.map((k) => (k === "phone" ? "phone number" : "address")).join(" and ")} {keys.length > 1 ? "are" : "is"} not on file, so the page cannot say {keys.includes("phone") ? "whom to call" : "where to send a check"}. An administrator enters {keys.length > 1 ? "them" : "it"} on the Balances page.</p>;
+  return <p className="warn" data-testid="clinic-missing">Your clinic&apos;s {keys.map((k) => (k === "phone" ? "phone number" : "address")).join(" and ")} {keys.length > 1 ? "are" : "is"} not on file, so the page cannot say {keys.includes("phone") ? "whom to call" : "where to send a check"}. An administrator enters {keys.length > 1 ? "them" : "it"} in Settings.</p>;
 }

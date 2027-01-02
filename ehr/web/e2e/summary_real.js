@@ -154,13 +154,13 @@ async function confirmAll(p) {
   await f.setViewportSize({ width: 1440, height: 900 });
 
   // ---- the clinic's own details
-  const a = await signIn(browser, 'admin@demo.example'); await a.goto(`${WEB}/balances`); const box = a.getByTestId('clinic-details'); await box.getByLabel('Phone').waitFor();
+  const a = await signIn(browser, 'admin@demo.example'); await a.goto(`${WEB}/settings#clinic`); const box = a.getByTestId('clinic-details'); await box.getByLabel('Phone').waitFor();
   await box.getByLabel('Phone').fill('555'); await box.getByRole('button', { name: 'Save clinic' }).click(); await box.locator('.bad').waitFor();
   check(/phone/i.test(await box.locator('.bad').innerText()), 'a phone number that cannot be right is refused');
   await box.getByLabel('Phone').fill('214 555 0142'); await box.getByLabel('Clinic name').fill('Demo Eye Clinic North'); await box.getByRole('button', { name: 'Save clinic' }).click(); await box.locator('.ok').waitFor();
   check(await box.getByLabel('Phone').inputValue() === '(214) 555-0142', 'saved'); await shot(a, 'summary_clinic');
   await f.reload(); await paper.waitFor(); check(/Demo Eye Clinic North/.test(await paper.innerText()) && /\(214\) 555-0142/.test(await paper.innerText()), 'and it stands on the page');
-  await f.goto(`${WEB}/balances`); await f.getByRole('heading', { level: 1 }).waitFor(); check(!(await f.getByTestId('clinic-details').count()), 'only an administrator has the box');
+  await f.goto(`${WEB}/settings`); await f.getByRole('heading', { level: 1 }).waitFor(); check(!(await f.getByTestId('clinic-details').count()), 'only an administrator has the box');
   await api('/clinic/details', { method: 'PATCH', token: await apiLogin('admin@demo.example'), body: { name: 'Demo Eye Clinic', phone: '(214) 555-0100' } });
 
   await browser.close();

@@ -51,10 +51,10 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10), 
   };
   try {
     // ---- T1: pages
-    const WHERE = [['schedule', '/patients'], ['tasks', '/patients'], ['today', '/patients'], ['patients', '/patients'], ['claims', '/claims'], ['balances', '/balances'], ['reports', '/reports'], ['staff', '/staff'], ['prices', '/claims/prices'], ['my sessions', '/sessions'], ['import', '/bring']];
+    const WHERE = [['schedule', '/patients'], ['tasks', '/patients'], ['today', '/patients'], ['patients', '/patients'], ['claims', '/claims'], ['balances', '/balances'], ['reports', '/reports'], ['staff', '/staff'], ['settings', '/settings'], ['prices', '/claims/prices'], ['my sessions', '/sessions'], ['import', '/bring']];
     const pages = {}; for (const [role, email] of [['provider', DOC], ['technician', TECH], ['frontdesk', DESK], ['biller', BILL], ['admin', ADMIN]]) {
       const p = pages[role] = await open(email), links = await p.locator('nav a').evaluateAll((a) => a.map((x) => new URL(x.href).pathname.replace(/\/$/, ''))); let k = 0, no = 0;
-      for (const [w, path] of WHERE) {
+      for (const [w, page] of WHERE) { const path = w === 'settings' && role !== 'admin' ? '/sessions' : page;      // only the administrator has settings of the clinic; everybody has their own sign-in
         await tell(p, `${['open the', 'go to', 'take me to the', 'show me the', 'bring up'][k++ % 5]} ${w}`); let got = '';
         for (let i = 0; i < 60 && !got; i++) { await p.waitForTimeout(120); if (new URL(p.url()).pathname.replace(/\/$/, '') === path) got = 'there'; else if (i > 4 && /not open|role|only|may not|administrator/i.test(await said(p))) got = 'told'; }
         if (!got || (got === 'told' && links.includes(path))) missed.push(`${role}: ${w} (${got || 'nothing happened'}: ${(await said(p)).slice(-120)})`); if (got === 'told') no++;

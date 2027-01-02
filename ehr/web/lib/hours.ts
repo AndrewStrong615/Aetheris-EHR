@@ -13,7 +13,7 @@ export const plusDays = (day: string, n: number) => { const d = new Date(`${day}
 const weekday = (day: string) => new Date(`${day}T12:00:00Z`).getUTCDay();
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const time = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const clock = (t: string) => `${mins(t) < 60 || mins(t) >= 780 ? Math.abs(Math.floor(mins(t) / 60) - 12) : Math.floor(mins(t) / 60)}:${t.slice(3)} ${mins(t) < 720 ? "AM" : "PM"}`;
+export const clock = (t: string) => `${mins(t) < 60 || mins(t) >= 780 ? Math.abs(Math.floor(mins(t) / 60) - 12) : Math.floor(mins(t) / 60)}:${t.slice(3)} ${mins(t) < 720 ? "AM" : "PM"}`;
 
 export const visitMinutes = (h: Hours, provider: string) => h.hours?.minutes?.[provider] ?? 20;
 /** Bookings that hold no place any more. */
