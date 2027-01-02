@@ -146,6 +146,7 @@ def full(env, h):
     assert c.post(f"/record-copies/{copy.text[-39:-3]}/given", headers=h["frontdesk"], json={"to": "the patient"}).status_code == 200      # locked from now on
     with psycopg.connect(env["owner"]) as o:                      # this patient has paid ahead, so no statement would be printed: test_statements.py
         o.execute("INSERT INTO portal_accounts (clinic_id, patient_id, contact, invited_by) SELECT p.clinic_id, patient_id, '2145550199', u.user_id FROM patients p JOIN users u USING (clinic_id) WHERE patient_id = %s AND u.role = 'frontdesk' LIMIT 1", (pid,))
+        o.execute("INSERT INTO portal_messages (message_id, clinic_id, patient_id, words) SELECT gen_random_uuid(), clinic_id, patient_id, 'May I come earlier?' FROM patients WHERE patient_id = %s", (pid,))
         o.execute("INSERT INTO portal_forms (clinic_id, patient_id, shown) SELECT clinic_id, patient_id, '{}' FROM patients WHERE patient_id = %s", (pid,))
         o.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'insurance', 'active' FROM appointments WHERE patient_id = %s LIMIT 1", (pid,))
         o.execute("INSERT INTO bill_actions (clinic_id, patient_id, claim_id, kind, result) SELECT clinic_id, patient_id, claim_id, 'answer', 'paid' FROM billing_claims JOIN encounters USING (encounter_id, clinic_id) WHERE patient_id = %s LIMIT 1", (pid,))

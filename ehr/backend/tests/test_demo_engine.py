@@ -1034,6 +1034,69 @@ def test_a_patient_answers_at_home(both, tmp_path, monkeypatch):
     same(both, "home", story)
 
 
+def test_a_patient_writes_and_sees_the_bill(both, tmp_path, monkeypatch):
+    """Messages and the bill on the patient's own page: the same rows, refusals and sums as the server's (app/portal_messages.py). The demo has no call list: a worrying message is a front desk task there."""
+    monkeypatch.setenv("OUTBOX_DIR", str(tmp_path))
+    def story(a):      # noqa: E306
+        real, held, number = isinstance(a, Real), {}, "21455" + str(uuid.uuid4().int)[:5]
+        def home(method, path, body=None):
+            if not real:
+                return a("", method, "/portal" + path, body)
+            r = a.c.request(method, "/portal" + path, headers={"X-Requested-With": "aetheris", "Cookie": f"aetheris_portal={held.get('key', '')}"}, json=body)
+            if k := re.search(r"aetheris_portal=([^;]+)", r.headers.get("set-cookie", "")):
+                held["key"] = k.group(1)
+                a.c.cookies.clear()
+            return r.status_code, r.json()
+        if real:
+            ok(a("admin", "PUT", "/clinic/portal", {"on": True}))
+        own = ok(a("frontdesk", "POST", "/patients?confirm_new=true", {"first_name": "Vera", "last_name": "Visitor" + uuid.uuid4().hex[:3].translate(str.maketrans("0123456789", "ghijklmnop")), "dob": "1957-03-14", "phone": number}))["patient_id"]
+        ok(a("frontdesk", "POST", f"/patients/{own}/portal", {"to": "phone", "contact": number}))
+        told = ok(home("POST", "/ask", {"contact": number, "dob": "1957-03-14"}))
+        ok(home("POST", "/enter", {"token": told["token"], "code": re.findall(r"code is (\d{6})", (tmp_path / "portal.jsonl").read_text())[-1] if real else told["hint"]}))
+        ids = []
+        def write(words, about=""):      # noqa: E306
+            ids.append(str(uuid.uuid4()))
+            time.sleep(0.01)
+            return home("POST", "/messages", {"message_id": ids[-1], "words": words, "about": about})
+        KEEP = ("theirs", "about", "words", "eye", "settled", "doctors", "taken_back")
+        mine = lambda r: (r[0], {**r[1], "messages": [{k: v for k, v in m.items() if k not in ("id", "by", "time", "on")} for m in r[1]["messages"]]} if r[0] == 200 else r[1])      # noqa: E731
+        talk = lambda r: (r[0], [[m[k] for k in KEEP] + [bool(m["read_at"]), bool(m["told_at"])] for m in r[1]["messages"]], r[1]["reach"]) if r[0] == 200 else r      # noqa: E731
+        rows = lambda who="frontdesk": [[x["about"], [m["words"] for m in x["waits"]], [m["words"] for m in x["unread"]], [m["words"] for m in x["before"]], x["reach"], x["late"], x["unsure"]] for x in ok(a(who, "GET", "/messages")) if x["patient_id"] == own]      # noqa: E731
+        seen = lambda about="": [m["id"] for m in ok(a("frontdesk", "GET", f"/patients/{own}/messages"))["messages"] if m["about"] == about][-1]      # noqa: E731
+        say = lambda who, words, about="", last=None: (time.sleep(0.01), talk(a(who, "POST", f"/patients/{own}/messages", {"message_id": str(uuid.uuid4()), "about": about, "words": words, "seen": last or seen(about)})))[1]      # noqa: E731
+        over = lambda who, how, about="": talk(a(who, "POST", f"/patients/{own}/messages/over", {"about": about, "seen": seen(about), "how": how}))      # noqa: E731
+        out = [mine(home("GET", "/messages")), home("GET", "/bill"), mine(write("What time do you open on Monday?")), rows(), write("  ")[0], mine(write("My drops sting a little")), rows(), mine(home("POST", "/messages/eye", {"message_id": ids[-1], "worse": False})), rows()]
+        out += [say("frontdesk", "We open at 8.", last=ids[0]), say("frontdesk", "We open at 8."), rows(), mine(home("GET", "/messages")), mine(write("Thank you!")), rows(), over("frontdesk", "nothing")]
+        out += [home("POST", "/messages/read", {"message_ids": [m["id"] for m in home("GET", "/messages")[1]["messages"]]})[0], talk(a("provider", "GET", f"/patients/{own}/messages"))]
+        out += [mine(write("Why do I owe this?", "bill")), rows("biller"), say("biller", "Your insurance did not pay for it.", "bill"), say("biller", "Hello", last=seen("")), talk(a("biller", "GET", f"/patients/{own}/messages")), rows("biller")]
+        mid = [m for m in ok(a("frontdesk", "GET", f"/patients/{own}/messages"))["messages"] if m["by"]][-1]["id"]
+        out += [talk(a("biller", "POST", f"/patients/{own}/messages/{mid}/take-back", {})), a("biller", "POST", f"/patients/{own}/messages/{mid}/take-back", {})[0], rows("biller"), over("biller", "told", "bill"), rows("biller")]
+        # an answer that answered nothing any more, "OK" to a question of ours, a wrong message that was read
+        out += [mine(write("May I drive myself home?")), say("frontdesk", "No. Can you come on Friday at 3?"), mine(write("Thanks")), mine(write("Ok great")), rows(), mine(write("There is something strange since Tuesday", "bill")), rows("biller")]
+        out += [home("POST", "/messages/read", {"message_ids": [m["id"] for m in home("GET", "/messages")[1]["messages"]]})[0]]
+        mid = [m for m in ok(a("frontdesk", "GET", f"/patients/{own}/messages"))["messages"] if m["by"] and "Friday" in m["words"]][-1]["id"]
+        r = a("frontdesk", "POST", f"/patients/{own}/messages/{mid}/take-back", {})
+        out += [talk(r), r[1]["was_read"], rows(), [(t["title"], t["detail"], t["urgent"]) for t in ok(a("frontdesk", "GET", "/tasks")) if t["patient_id"] == own and "was wrong" in t["title"]]]
+        # words that must not wait, and a "yes, my eye is worse"
+        out += [mine(write("Sudden loss of vision in my left eye")), rows(), mine(write("I have a question about the thing we spoke of")), mine(home("POST", "/messages/eye", {"message_id": ids[-1], "worse": True})), rows()]
+        urgent = ok(a("provider", "GET", "/calls")) if real else [x for x in ok(a("frontdesk", "GET", "/tasks")) if x["kind"] == "call"]
+        out.append(any(x["patient_id"] == own for x in urgent))
+        # the bill: nobody is insured here
+        _, eid = new_visit(a, pid=own)
+        _, body = draft(a, eid, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year.", [{"code": "H25.12", "description": "Age-related nuclear cataract, left eye", "eye": "OS"}])
+        claim = sign(a, eid, body)[-1][1]["claim"]
+        out.append(home("GET", "/bill"))
+        ok(a("biller", "POST", f"/claims/{claim['claim_id']}/bill-patient", {"reason": "no insurance", "amount": claim["total_charges"]}))
+        owes, today = ok(a("frontdesk", "GET", f"/patients/{own}/account"))["balance"], dt.date.today()
+        pay = lambda amount: a("frontdesk", "POST", f"/patients/{own}/payments", {"payment_id": str(uuid.uuid4()), "kind": "payment", "amount": amount, "method": "cash"})[0]      # noqa: E731
+        out += [home("GET", "/bill"), pay("30.00"), home("GET", "/bill")]
+        out.append(a("frontdesk", "POST", f"/patients/{own}/payment-plans", {"plan_id": str(uuid.uuid4()), "balance": f"{float(owes) - 30:.2f}", "monthly": "20.00", "first_on": str(today), "instead": []})[0])
+        out += [home("GET", "/bill"), pay("20.00"), home("GET", "/bill"), pay(f"{float(owes) - 50:.2f}"), home("GET", "/bill")]
+        ok(a("frontdesk", "POST", f"/patients/{own}/portal/end", {}))
+        return out + [home("GET", "/messages")[0], home("GET", "/bill")[0], rows(), say("frontdesk", "Are you there?")]
+    same(both, "messages", story)
+
+
 def test_a_patient_signs_consent_forms_on_the_tablet(both):
     """The demo's consent forms: the same forms, lines, refusals and papers as the server's (app/consents.py)."""
     INK, WHO = [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]], {"signer_is": "patient", "signer": "", "relation": "", "interpreter": "", "ink": [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]]}

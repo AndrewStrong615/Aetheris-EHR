@@ -7,7 +7,7 @@ import { TryAgain } from "@/components/TryAgain";
 
 const WHAT: Record<string, string> = { patients: "details", encounters: "visit", clinical_findings: "exam", notes: "note", physician_drafts: "note draft",
   prescriptions: "prescription", billing_claims: "claim", second_claims: "claim to the second insurer", patient_payments: "payment", allergies: "allergies", medications: "medications", problems: "problems",
-  tablet_checkins: "answers on the tablet", patient_histories: "history", consents: "consent form", portal_accounts: "access from home", portal_forms: "answers from home", portal_releases: "result released to the patient", chart_reviews: "lists gone through", eligibility_checks: "insurance check", prior_auths: "prior authorization", appointments: "appointment", recalls: "recall",
+  tablet_checkins: "answers on the tablet", patient_histories: "history", consents: "consent form", portal_accounts: "access from home", portal_forms: "answers from home", portal_messages: "message on the portal", portal_releases: "result released to the patient", chart_reviews: "lists gone through", eligibility_checks: "insurance check", prior_auths: "prior authorization", appointments: "appointment", recalls: "recall",
   tasks: "task", imaging_studies: "imaging", imaging_series: "imaging", imaging_instances: "images", imaging_reads: "image read",
   ambient_sessions: "recording", record_copies: "copy of the record", patient_statements: "statement", ambient_finalizations: "recording", ambient_identity_holds: "recording" };
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);

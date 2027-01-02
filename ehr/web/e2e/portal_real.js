@@ -3,11 +3,12 @@
 //  P2 an unknown number hears the same as a known one; a wrong code opens nothing; the key is in a cookie that no script sees and that ends with the browser
 //  P3 the physician releases one of two scans, with words; the patient sees that one and no other, and the picture really loads
 //  P4 the questions: an allergy typed at home; a lost connection is said and made up for; a second tab takes over and the first one writes nothing any more; sent, and it stands at the front desk
-//  P5 signed out: reload and Back show nothing, the old key opens nothing; the patient's browser gets no page of the staff; the access is ended while the patient is signed in
+//  P5 messages: worrying words are on the doctors' call list at once and the page says "call now"; a question waits at the front desk, a second desk's older page sends nothing, the answer is read; the bill says what the paper says
+//  P6 signed out: reload and Back show nothing, the old key opens nothing; the patient's browser gets no page of the staff; the access is ended while the patient is signed in
 const { chromium } = require('playwright');
 const crypto = require('crypto'), fs = require('fs'), path = require('path'), zlib = require('zlib');
 const { execFileSync } = require('child_process');
-const { freshCode } = require('./totp');
+const { freshCode } = require('./totp'), { entry } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', PASSWORD = 'demo-password-1234', SHOTS = process.env.E2E_SHOTS;
 const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
@@ -86,7 +87,21 @@ function png() {
   await f.reload(); await box.getByText(/answered at home/).waitFor(); check(true, 'and the front desk sees it');
 
   // ---- P5
-  await p.close(); await button(second, 'Sign out').click(); await view(second, 'who'); await second.reload(); await view(second, 'who'); await second.goBack().catch(() => {}); await second.waitForTimeout(400); check(!/Paula|drusen/.test(await second.locator('body').innerText()), 'signed out: reload and Back show nothing');
+  const wrote = async (words) => { const n = await second.getByTestId('p-message').count(); await second.getByRole('textbox').fill(words); await button(second, 'Send').click(); await second.waitForFunction((k) => document.querySelectorAll('[data-testid=p-message]').length > k, n); };
+  await second.getByTestId('p-messages').getByRole('button').first().click(); await wrote('I suddenly cannot see with my left eye'); await second.getByText(/Please call us now/).waitFor(); await shot(second, 'real_portal_call_now');
+  await d.goto(WEB + '/patients'); await d.getByText('I suddenly cannot see with my left eye').first().waitFor(); check(true, 'worrying words are on the doctors\' list at once, and the page says: call us now');
+  await wrote('Do I have to bring my sunglasses?'); if (await second.getByTestId('p-eye').count()) { await button(second, 'No').click(); await second.getByTestId('p-eye').waitFor({ state: 'detached' }); }
+  await f.goto(WEB + '/patients'); await entry(f, 'message-row', last, 'sunglasses'); const mine = f.locator('.li', { hasText: last }); await mine.getByRole('button', { name: /^Answer/ }).first().click(); const to1 = f.getByRole('textbox', { name: /^To Paula/ }); await to1.fill('Yes, please bring them.'); await shot(f, 'real_portal_answer');
+  await wrote('And my old glasses?'); if (await second.getByTestId('p-eye').count()) await button(second, 'No').click();
+  await button(f, 'Send').click(); await f.getByText(/was written here meanwhile/).waitFor(); check(sql(`SELECT count(*) FROM portal_messages WHERE patient_id = ${lit(pid)} AND sent_by IS NOT NULL`) === '0', 'an answer to an older page is not sent: the newer question is read first');
+  await f.reload(); await entry(f, 'message-row', last, 'old glasses'); await mine.getByRole('button', { name: /^Answer/ }).first().click(); await to1.fill('Yes, please bring both.'); await button(f, 'Send').click(); await f.getByText(/^Sent to Paula/).waitFor();
+  await button(second, 'Back').click(); await second.reload(); await view(second, 'home'); await second.getByTestId('p-news').getByRole('button').click(); await second.getByText('Yes, please bring both.').waitFor(); await shot(second, 'real_portal_messages');
+  for (let i = 0; i < 50 && sql(`SELECT count(*) FROM portal_messages WHERE patient_id = ${lit(pid)} AND read_at IS NOT NULL`) !== '1'; i++) await new Promise((r) => setTimeout(r, 100)); check(sql(`SELECT count(*) FROM portal_messages WHERE patient_id = ${lit(pid)} AND read_at IS NOT NULL`) === '1', 'the answer was read, and the clinic knows it');
+  check(messages().some((m) => /message/i.test(m) && !/Paula|glasses/.test(m)), 'the notice about the answer names nobody and says nothing of it');
+  await button(second, 'Back').click(); await view(second, 'home'); check(/Nothing to pay right now/.test(await second.getByTestId('p-bill').innerText()), 'nothing is owed, and the page says so');
+
+  // ---- P6
+  await f.goto(`${WEB}/patient?id=${pid}`); await p.close(); await button(second, 'Sign out').click(); await view(second, 'who'); await second.reload(); await view(second, 'who'); await second.goBack().catch(() => {}); await second.waitForTimeout(400); check(!/Paula|drusen/.test(await second.locator('body').innerText()), 'signed out: reload and Back show nothing');
   check((await fetch(WEB + '/api/portal/me', { headers: { cookie: `aetheris_portal=${cookie.value}` } })).status === 401, 'the old key opens nothing');
   await askCode(second, number); await second.getByLabel('The 6 digits').fill(await code()); await button(second, 'Sign in').click(); await view(second, 'home');
   const other = await second.context().newPage(); for (const at of ['/patients', `/patient?id=${pid}`]) { await other.goto(WEB + at); await other.locator('input[autocomplete=username]').waitFor(); } check(true, "the patient's browser gets the staff's sign-in page and nothing else"); await other.close();
