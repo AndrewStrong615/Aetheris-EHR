@@ -105,7 +105,7 @@ def _looks_like(said: str) -> bool:
 
 
 def _below(text: str, at: int) -> str:
-    return text[at:].lstrip("\n\t ").split("\n", 1)[0]
+    return text[at:at + 500].lstrip("\n\t ").split("\n", 1)[0]
 
 
 def _page(text: str, today: dt.date) -> dict:
@@ -124,9 +124,9 @@ def _page(text: str, today: dt.date) -> dict:
     unread = "a patient's name on it could not be read"
     for m in _PERSON.finditer(text):
         t = _TAIL.match(text, m.end())
-        rest, sep, word = text[t.end():].split("\n", 1)[0], t["sep"], m["w"].lower()
+        rest, sep, word = text[t.end():t.end() + 300].split("\n", 1)[0], t["sep"], m["w"].lower()
         patient = word in ("patient", "pt")
-        before = text[:m.start()].rsplit("\n", 1)[-1]
+        before = text[max(0, m.start() - 200):m.start()].rsplit("\n", 1)[-1]
         gap = not before.strip() or bool(re.search(r"(?:[|;\t*•]|  |, |\) )[ \t]*$", before))
         if not t["name"] and not sep and _ABOUT_THEM.match(text, t.end()) or sep == "#" and re.match(r"[ \t]*[A-Z]{0,3}\d", rest):      # "Patient phone", "Patient # 123"
             continue
@@ -166,7 +166,7 @@ def _page(text: str, today: dt.date) -> dict:
     days = []
     for m in _BORN.finditer(text):
         days.append(day(m, today))
-        if n := name(text[:m.start()].rsplit("\n", 1)[-1].strip(" \t(,-")):      # "Examplewood, Nora  DOB 3/4/1950"
+        if n := name(text[max(0, m.start() - 200):m.start()].rsplit("\n", 1)[-1].strip(" \t(,-")):      # "Examplewood, Nora  DOB 3/4/1950"
             add(n)
     if len(days) != len(_ANY_BORN.findall(text)) or None in days:      # it may be another one
         say("a birthday on it cannot be read for certain")

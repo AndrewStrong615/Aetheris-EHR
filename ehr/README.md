@@ -480,6 +480,11 @@ compressed transfer syntaxes other than baseline JPEG for previews, structured r
 production these routes do not exist. A picture goes onto the visit by itself when patient, day, visit, eye and kind are all certain; every other one waits for a person. How to try it, and what is open before a
 real machine: `ehr/bridge/README.md`.
 
+### Papers from outside (test fax line)
+
+A made-up fax line may hand in PDFs: `python -m app.connect_machines new <clinic> "Fax line" fax.key fax` makes its key, then `curl -H "Authorization: Bearer $(cat fax.key)" -H "X-Machine: Fax line" -H "X-Fax-From: Pretend Eye Care" --data-binary @fax.pdf http://localhost:8000/machine/fax`.
+In production this route does not exist: a real fax service needs a contract and a BAA. The front desk can also add a scanned sheet on the Patients page. Papers that are only pictures are read when [Tesseract](https://github.com/tesseract-ocr/tesseract) (`apt install tesseract-ocr`) is installed; without it somebody reads them on the screen.
+
 ## Backups
 
 `python -m app.backup` (`backend/app/backup.py`) copies the whole database and every image file into one encrypted folder, and restores it.
