@@ -39,6 +39,8 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.waitForSelector('text=Is it one of these'); await shot('2_duplicate');
   await page.click('button:has-text("Use this chart")');
   await page.click('.card button.primary:has-text("Book")');
+  const second = page.getByRole('button', { name: 'Book a second appointment' });      // early in the day the first free time is today, and this patient comes today already: asked first
+  await page.locator('text=Booked Synthetic').or(second).first().waitFor(); if (await second.count()) await second.click();
   await page.waitForSelector('text=Booked Synthetic');
   // check in Ben (the list shows the day of the booking just made: back to today)
   const back = page.getByRole('button', { name: 'Today', exact: true }); if (await back.count()) await back.click();
@@ -91,8 +93,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
   await page.reload(); await page.waitForSelector('text=Draft note');            // the stored draft comes back
   await page.click('button:has-text("Review & Sign")'); await page.waitForSelector('text=Signed. Your active time');
   // biller
-  await login('biller'); await page.waitForSelector('text=Needs review'); await shot('11_claims_review');
-  await page.click('button:has-text("Approve and submit")'); await page.waitForTimeout(5500); await page.reload(); await page.waitForSelector('text=999');
+  await login('biller'); await page.waitForSelector('[data-testid=needs-you] [data-testid=claim-row]'); await shot('11_claims_review');
+  await page.click('button:has-text("It was separate")'); await page.waitForTimeout(800); await page.click('button:visible:has-text("Approve and send")'); await page.waitForTimeout(5500); await page.reload(); await page.click('[role=tab]:has-text("All claims")');
+  await page.locator('[data-testid=claim-row]:has(.pill:text("with the insurer")) [data-testid=row-more]').first().click(); await page.locator('.choices button:visible:has-text("History and codes")').first().click(); await page.waitForSelector('text=999: A (stub)');
   await page.waitForSelector('text=TEST claim: not sent to a payer'); await shot('12_claims_acks');
   // a role cannot open another role's queue by changing the URL
   // admin reports + chart

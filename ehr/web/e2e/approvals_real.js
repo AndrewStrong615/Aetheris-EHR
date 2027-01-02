@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process'), path = require('path');
 const { freshCode } = require('./totp');
-const { visitScreen } = require('./visit');
+const { visitScreen, more } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', PASSWORD = 'demo-password-1234', SHOTS = process.env.E2E_SHOTS;
 const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
@@ -90,7 +90,7 @@ async function api(p, { method, body, token } = {}) {
   const said = await rows(desk, 'Cy').innerText();
   check(said.includes(`ends on ${words(day(12))}, in 12 days. Ask for a new one`) && said.includes('Next visit booked') && said.includes('PA-CY'), `A3 the front desk's row says what, until when and the next visit`);
   check(!await P.provider.getByText('Insurer approval for').count() && !await P.technician.getByText('Insurer approval for').count(), "A3 it is not on the doctor's or the technician's list");
-  await rows(desk, 'Cy').getByTestId('row-menu').click(); await desk.getByRole('menuitem', { name: /Asked the insurer/ }).click(); await desk.getByText(/Back on this list on/).waitFor(); await rows(desk, 'Cy').waitFor({ state: 'detached' });
+  await more(desk, rows(desk, 'Cy'), /Asked the insurer/); await desk.getByText(/Back on this list on/).waitFor(); await rows(desk, 'Cy').waitFor({ state: 'detached' });
   check(true, 'A3 "Asked the insurer" takes it off the list for a week and says so');
   await P.biller.evaluate(() => dispatchEvent(new Event('focus'))); await rows(P.biller, 'Cy').waitFor({ state: 'detached', timeout: 40000 }); check(true, "A3 the biller's open page hears of it by itself");
   sql(`UPDATE prior_auths SET look_again_on = current_date WHERE auth_number = 'PA-CY'`); await desk.reload(); await rows(desk, 'Cy').getByText('insurer asked on').waitFor();
@@ -111,7 +111,7 @@ async function api(p, { method, body, token } = {}) {
   check(!await line(P.provider).count(), 'A4 with a new approval on file the line is gone');
 
   const fay = await someone('Fay'); await letter(fay, { auth_number: 'PA-FAY', valid_from: day(-200), valid_until: day(-3) }); await inject(fay, 'aflibercept 2 mg (Eylea)');
-  await P.biller.goto(`${WEB}/claims`); const held = P.biller.locator('tr').filter({ hasText: `Fappr${tag}, Fay` }).first(); await held.waitFor();
+  await P.biller.goto(`${WEB}/claims`); const held = P.biller.getByTestId('claim-row').filter({ hasText: `Fappr${tag}, Fay` }).first(); await held.waitFor();
   check((await held.innerText()).includes(`the one for Eylea, left eye ended ${words(day(-3))}`), 'A4 a claim whose approval had ended waits for the biller and says why'); await shot(P.biller, 'claim');
 
   // ---- A5
@@ -145,7 +145,7 @@ async function api(p, { method, body, token } = {}) {
 
   // ---- B2
   const hal = await seen('Hal', AMD + 'do a prior auth for Vabysmo, left eye. Return in 4 weeks.', 'M78'); await sign(hal); work();
-  await doc.goto(WEB + '/patients'); const refused = doc.locator('.one').filter({ hasText: `Happr${tag}, Hal` }); await refused.getByText('The insurer refused Vabysmo, left eye').first().waitFor(); await refused.locator('button', { hasText: 'Show both' }).click(); await refused.getByText('Step therapy').waitFor(); await shot(doc, 'ask_refused_doctor');
+  await doc.goto(WEB + '/patients'); const refused = doc.locator('.one').filter({ hasText: `Happr${tag}, Hal` }); await refused.getByText('The insurer refused Vabysmo, left eye').first().waitFor(); await refused.getByTestId('row-more').click(); await refused.getByText('Step therapy').waitFor(); await shot(doc, 'ask_refused_doctor');
   check((await refused.innerText()).includes('Step therapy'), "B2 the physician's list has the insurer's words");
   await desk.goto(`${WEB}/patient?id=${hal.pid}`); await requests.getByText('the insurer refused it on').waitFor(); await shot(desk, 'ask_refused_desk');
   const V2 = (await api('/encounters', { token: T.provider, body: { patient_id: hal.pid } })).encounter_id;
@@ -157,7 +157,7 @@ async function api(p, { method, body, token } = {}) {
   const ivy = await seen('Ivy', AMD + 'return in 4 weeks.', 'M79'); await sign(ivy); await letter(ivy.pid, { auth_number: 'PA-IVY', valid_until: day(12) });
   await api('/appointments?confirm_second=true', { token: T.frontdesk, body: { patient_id: ivy.pid, starts_at: day(20) + 'T16:00:00Z', provider_id: sql(`SELECT user_id FROM users WHERE email = ${lit(mail.provider)}`), reason: 'Eylea' } });
   const ivys = desk.locator(`[data-patient="${ivy.pid}"]`).getByTestId('approval-row');   // folded with their other open things
-  await desk.goto(WEB + '/patients'); await desk.getByRole('button', { name: `Show Iappr${tag}, Ivy` }).click(); await ivys.waitFor(); await shot(desk, 'ask_list'); await ivys.getByRole('button', { name: /Ask the insurer for a new approval/ }).click();
+  await desk.goto(WEB + '/patients'); await desk.locator(`.li[data-patient="${ivy.pid}"]`).getByTestId('row-more').click(); await ivys.waitFor(); await shot(desk, 'ask_list'); await ivys.getByRole('button', { name: /Ask the insurer for a new approval/ }).click();
   await desk.getByText('The insurer is being asked.').waitFor(); await ivys.waitFor({ state: 'detached' }); check(true, 'B3 one press asks the insurer, and the row is gone');
   work(); check((await api(`/patients/${ivy.pid}/approvals`, { token: T.biller })).approvals.some((a) => a.auth_number.startsWith('PA-TEST-')), 'B3 the new approval is on file');
   const jo = await seen('Jo', AMD + 'return in 4 weeks.', 'X80'); await sign(jo); await desk.goto(`${WEB}/patient?id=${jo.pid}`); await box.getByRole('button', { name: 'Add an approval' }).click();

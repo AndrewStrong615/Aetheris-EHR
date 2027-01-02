@@ -64,7 +64,7 @@ function List() {
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
 
   const met = useRef(false); met.current ||= !!came && all.some((x) => x.key === came); const over1 = !!came && settled && !lost && !met.current, reached = useRef(false);
-  useEffect(() => { reached.current = met.current; });      // brought into sight once, never again when a list is read anew
+  useEffect(() => { reached.current ||= come.current && met.current; });      // it stands on the page, not only in an answer; brought into sight once, never again when a list is read anew
 
   // ---------- one row per patient; nothing moves while somebody is in the middle of something
   const busy = sources.some((x) => x.busy) || waiting.busy || calls.busy() || !!pick, view = `${book.view} ${tasks.turn} ${calls.turn} ${day}`, [shown, show] = useState(0);
@@ -110,7 +110,10 @@ function List() {
   const TITLE: Record<Group, ReactNode> = { first: "First", here: "Here now", day: book.title, away: AWAY[me] ?? "Not here, needs you", none: "Tasks about nobody in particular",
     done: tech ? "Sent to the doctor today" : doctor ? "Signed today" : book.isToday ? "Checked out, missed or cancelled today" : "Over that day" };
   const walkIn = (pid: string) => startVisit(pid, "provider").then(go).catch((x) => setErr(errText(x)));
-  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} at={reached.current ? "" : came} />;
+  // one real button on the page: whoever must not wait, then whoever stands at the desk to leave, then the next one
+  const has = (f: (x: Item) => unknown) => rows.find((r) => r.items[0].act && !r.items[0].act.open && !r.items[0].gone && (["first", "here", "day"].includes(r.group) || r.items.length === 1) && f(r.items[0]));
+  const solid = has((x) => x.group === "first") ?? has((x) => x.strong) ?? has((x) => x.next);
+  const row = (r: Row<Item>) => <PatientRow key={r.id} row={r} n={r.items[0] === next} solid={r === solid} at={reached.current ? "" : came} />;
   return <>
     <div className="ph"><div><h1>Patients</h1>
       <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{come.current && ["", ...(lost ? ["not everything could be loaded"] : sub)].join(" · ")}</div></div>

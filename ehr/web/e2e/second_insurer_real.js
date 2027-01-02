@@ -7,6 +7,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { freshCode } = require('./totp');
+const { claimMenu, claimRow } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -106,13 +107,13 @@ async function apiLogin(email) {
     if (claim.clearinghouse_status === 'review') await api(`/claims/${claim.claim_id}/approve`, { method: 'POST', token: bill });
     work();
     const b = await signedIn('biller@demo.example', '/claims');
-    const all = () => b.locator('[role=tab]', { hasText: /^All/ }).click();   // it opens on "Needs review" while any claim waits there
-    const row = b.locator('table').last().locator('tr', { hasText: last });
+    const all = () => b.locator('[role=tab]', { hasText: /^All/ }).click(), yours = () => b.locator('[role=tab]', { hasText: /^Needs you/ }).click();
+    const row = claimRow(b, last);
     await all();
-    await row.locator('button:has-text("Post 835")').click();
-    const second = b.getByTestId('second-claims'), line = second.locator('tr', { hasText: last });
-    await line.locator('text=goes out by itself').waitFor();
-    check(await line.locator('button').count() === 0, 'the claim for the second insurer has written itself; nothing to press');
+    await claimMenu(row, "Read the insurer's answer");
+    const line = b.getByTestId('second-row').filter({ hasText: last, hasNotText: 'Sent again, or changed by hand, since' }).first();
+    await line.locator('text=goes to DEMO2 by itself').waitFor();
+    check(await line.locator('button').count() === 0 && await yours().then(() => line.count()) === 0, 'the claim for the second insurer has written itself; nothing to press');
     await shot(b, '3_claims');
 
     const account = page.getByTestId('account');
@@ -128,13 +129,13 @@ async function apiLogin(email) {
     await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { second_member_id: 'X9' } });
     work();                                                          // the chart changed since it was written: a person looks
     await b.reload();
-    await line.locator('text=needs review').waitFor();
-    await line.locator('button:has-text("Send")').click();
-    await line.locator('text=goes out by itself').waitFor();
+    await line.locator('text=Look at it before DEMO2 is asked').waitFor();
+    await line.locator('button:has-text("Send to DEMO2")').click(); await line.waitFor({ state: 'detached' }); await all();
+    await line.locator('text=goes to DEMO2 by itself').waitFor();
     work();
-    await b.reload();
-    await line.locator('button:has-text("Post 835")').click();
-    await line.locator('text=denied CO-27').waitFor();
+    await b.reload(); await all();
+    await claimMenu(line, "Read the insurer's answer"); await line.locator('.pill:has-text("denied")').waitFor(); await yours();
+    await line.locator('text=the insurance had ended before the visit (CO-27)').waitFor();
     await line.locator('button:has-text("Bill the patient")').click();
     check(await line.getByLabel('The patient owes ($)').inputValue() === '40.00', 'what the first insurer left is filled in');
     await line.getByLabel('Why?').fill('plan ended before the visit');
@@ -149,21 +150,19 @@ async function apiLogin(email) {
     await api(`/patients/${pid}`, { method: 'PATCH', token: desk, body: { second_member_id: 'B1' } });
     const settled = sql(`SELECT * FROM second_claims WHERE encounter_id = '${e}'`);
     check(settled.length === 1 && settled[0].status === 'closed', 'one second claim, closed');
-    const settledToo = () => b.locator('button:has-text("Show settled")').click();
+    const settledToo = all;
     await b.reload(); await settledToo();
-    await line.locator('button:has-text("Send after all")').click();
+    await claimMenu(line, 'Send after all');
     await line.locator('text=got a claim for this visit and denied it').first().waitFor();
     check(await line.getByLabel("The insurer's claim number").inputValue() !== '', 'the number of the claim it denied is filled in');
     await shot(b, '6_on_file');
     await line.getByLabel('Nothing for this visit: I asked').check();
     await line.locator('button:has-text("Send it")').click();
-    await line.locator('text=goes out by itself').waitFor();
+    await line.locator('text=goes to DEMO2 by itself').waitFor();
     check(sql(`SELECT * FROM second_claims WHERE encounter_id = '${e}' AND superseded_at IS NOT NULL AND denial_code = 'CO-27'`).length === 1, 'the denied claim stays on file beside the new one');
     work();
-    await b.reload();
-    await line.locator('button:has-text("Post 835")').click();
-    await line.waitFor({ state: 'detached' });
-    await settledToo();
+    await b.reload(); await all();
+    await claimMenu(line, "Read the insurer's answer");
     await line.locator('text=paid $32.00, patient owes $8.00').waitFor();
     await page.goto(WEB + `/patient?id=${pid}`);
     await account.locator('text=DEMO2 paid $32.00').waitFor();
@@ -178,7 +177,7 @@ async function apiLogin(email) {
     await api(`/claims/${fixed.claim_id}/remit`, { method: 'POST', token: bill });
     await b.reload();
     await line.locator('text=paid 32.00 and left 8.00').waitFor();
-    await line.locator('button:has-text("Bill the patient")').click();
+    await claimMenu(line, 'Bill the patient…');
     check(await line.getByLabel('The patient owes ($)').inputValue() === '' && await line.locator('text=has paid for this visit before').count() === 1, 'nothing is filled in when that insurer has paid before');
     await line.getByLabel('The patient owes ($)').fill('8');
     await line.getByLabel('Why?').fill('their payment stands');
@@ -199,7 +198,7 @@ async function apiLogin(email) {
     // DEMO2 is the first insurer now: a correction has to say that it has a claim already, as the second one
     await b.reload();
     await b.getByRole('tab', { name: /^All/ }).click();
-    await row.first().locator('button', { hasText: /Correct|take back/ }).click();
+    await claimMenu(row.first(), 'Correct or take back');
     const correct = b.getByTestId('correct-form'), had = sql(`SELECT payer_claim_number AS n FROM second_claims WHERE encounter_id = '${e}' AND paid_amount IS NOT NULL ORDER BY posted_at DESC`)[0].n;
     await correct.locator('label', { hasText: `got this visit as the second insurer, number ${had}` }).click();
     check(await correct.getByLabel(/Payer.s claim number/).inputValue() === had, 'and its number is filled in');

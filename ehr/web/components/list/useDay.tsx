@@ -153,7 +153,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     const seen = seenBy(a), out = seen && (DEMO || a.checked_out), who = `${a.first_name} ${a.last_name}`, over = out || ["no-show", "cancelled", "left"].includes(a.status);
     const act: Act | undefined = a.status === "scheduled" && a.days_away === 0 ? { label: "Check in", aria: `Check in ${who}`, run: () => checkIn(a) } : a.status === "left" && a.days_away === 0 ? { label: "Still here", aria: `Still here: ${who}`, run: () => mark(a, "checked-in") }
       : seen && !DEMO && !out ? { label: "Check out", aria: `Check out and print the summary for ${who}`, run: () => go(`/summary?id=${a.encounter_id}`) }
-      : mayTake && a.copay_due && a.status === "checked-in" && !seen ? { label: `Take ${money(a.copay_due)}`, aria: `Take the copay of ${who}, ${money(a.copay_due)}`, off: busy, open: taking?.of === a.appointment_id, run: () => { setTook(null); setTaking(taking?.of === a.appointment_id ? null : { of: a.appointment_id, id: crypto.randomUUID() }); } }
+      : mayTake && a.copay_due && a.status === "checked-in" && !seen ? { label: taking?.of === a.appointment_id ? "Close" : `Take ${money(a.copay_due)}`, aria: `Take the copay of ${who}, ${money(a.copay_due)}`, off: busy, open: taking?.of === a.appointment_id, run: () => { setTook(null); setTaking(taking?.of === a.appointment_id ? null : { of: a.appointment_id, id: crypto.randomUUID() }); } }
       : mayTake && !a.copay_due && a.copay_open && a.status === "checked-in" && !seen ? { label: `Copay ${money(a.copay_open)}`, aria: `Copay of ${who}, ${money(a.copay_open)}: the account is not at zero, look at it first`, run: () => go(`/patient?id=${a.patient_id}#account`) } : undefined;
     // someone who comes on another day is moved to today first, then checked in
     const menu: Act[] = a.status === "scheduled" ? [...(a.days_away >= 0 ? [{ label: "Move", off: busy, run: () => move(a) }] : []), ...(a.days_away <= 0 ? [{ label: "No-show", run: () => mark(a, "no-show") }] : []), { label: "Cancel", run: () => mark(a, "cancelled") }]
@@ -170,25 +170,27 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
         {a.insurance_active && !over && a.status === "checked-in" && a.second_payer && <span className="sub2">Insurance active, then {a.second_payer}</span>}
         {Number(a.balance) > 0 && <span className="sub2"><a className="warn" href={link(`/patient?id=${a.patient_id}`)}>Owes {usd(a.balance)}</a></span>}</>,
       pill,
-      form: taking?.of === a.appointment_id && a.copay_due && <div className="row picks" role="group" aria-label={`How did ${who} pay?`} data-testid="take">
-        <span>Copay <b>{money(a.copay_due)}</b>, paid by</span>{["card", "cash", "check"].map((m) => <button key={m} type="button" disabled={busy} onClick={() => void take(a, m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
-        <a className="btn mini" href={link(`/patient?id=${a.patient_id}#account`)}>Another amount</a><button type="button" className="mini" disabled={busy} onClick={() => setTaking(null)}>Not now</button></div>,
+      form: taking?.of === a.appointment_id && a.copay_due && <div className="row takes" data-testid="take">
+        <span>{money(a.copay_due)} paid by</span><span className="tray" role="group" aria-label={`How did ${who} pay?`}>{["card", "cash", "check"].map((m) => <button key={m} type="button" disabled={busy} onClick={() => void take(a, m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}</span>
+        <a className="word" href={link(`/patient?id=${a.patient_id}#account`)}>Another amount</a></div>,
     };
   };
-  const tools = <><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
-    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="datechip" aria-label="Day" />
-    <button className="mini" onClick={() => shift(1)} aria-label="Next day">›</button>
-    {!isToday && <button className="mini" onClick={() => setDate(ymd(new Date()))}>Today</button>}
-    {(several || doctor) && <select aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
-      {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}</>;
+  const day1 = useRef<HTMLInputElement>(null);
+  const tools = <div className="daynav"><button className="arrow back" onClick={() => shift(-1)} aria-label="Previous day"><i className="tri" aria-hidden="true" /></button>
+    {/* the day in words; the browser's own calendar opens on it */}
+    <label className="daypick" onClick={() => { try { day1.current?.showPicker(); } catch { /* an older browser: it can be typed */ } }}><span aria-hidden="true">{dayName}</span><input ref={day1} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Day" /></label>
+    <button className="arrow on" onClick={() => shift(1)} aria-label="Next day"><i className="tri" aria-hidden="true" /></button>
+    {!isToday && <button className="word" onClick={() => setDate(ymd(new Date()))}>Today</button>}
+    {(several || doctor) && <select className="bare" aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
+      {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}</div>;
   const title = <span data-testid="day-title">{isToday ? "Today" : dayName}{got.day === date ? !shown.length && <span className="m"> · No appointments on this day{rows.length > 0 && " with this doctor"}</span> : !lost && <span className="m"> · Loading…</span>}
     {shown.length > 0 && shown.length < rows.length && <span className="m"> · {shown.length} of {rows.length}</span>}{shut.length > 0 && <b className="warn" data-testid="day-closed"> · {shut.join(" ")}</b>}</span>;
   return {
     items: on ? shown.map(item) : [], rows, isToday, got, load: () => load(), adding, move, view: `${date} ${doctor} ${got.day === date}`, busy: adding || busy || !!taking, ready: !on || got.day === date || !!lost, lost: on && !!lost, title, tools,
-    add: <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,
+    add: <button disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book"}</button>,
     head: on && <>
       <Say m={msg} />{paper}
-      {took && <div className="callout ok" role="status" data-testid="took">{took.text} <button type="button" className="mini" onClick={() => void api(`/payments/${took.id}/receipt`).then((r) => print(<Receipt r={r} />)).catch((x) => setMsg({ text: errText(x), cls: "bad" }))}>Print receipt</button></div>}
+      {took && <div className="callout ok" role="status" data-testid="took">{took.text} <button type="button" className="word" onClick={() => void api(`/payments/${took.id}/receipt`).then((r) => print(<Receipt r={r} />)).catch((x) => setMsg({ text: errText(x), cls: "bad" }))}>Print receipt</button></div>}
       <TryAgain what="The appointments of this day could not be loaded." err={lost} again={() => load()} />
       <TryAgain what="The list of doctors did not load." err={noDoctors} again={loadDoctors} />
       <InSight of={seen}>{seen && <div className="callout" role="alert" style={{ marginBottom: 14 }}><b>{seen.by} has already seen {seen.a.first_name} {seen.a.last_name} today and signed the visit.</b>

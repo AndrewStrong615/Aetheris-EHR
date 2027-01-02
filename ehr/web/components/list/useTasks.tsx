@@ -13,6 +13,7 @@ import { byPatient, sameWords } from "@/lib/late";
 import { pressing, scanEntries, toClaims } from "@/lib/unfinished";
 import { useLists } from "@/lib/useLists";
 import { nameOf, Say, type Act, type Item, type Source } from "./Rows";
+import { dateWords } from "@/lib/time";
 
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
@@ -125,7 +126,7 @@ export function useTasks(me: Role): Source & { load: () => Promise<unknown>; tur
       key: `task ${t.task_id}`, pid: t.patient_id, p: t.patient_id ? t : null, name: "System", testid: "pl-task",
       group: pressing(t, today) ? "first" : t.patient_id ? "away" : "none", rank: t.urgent ? 0 : 1, at: t.due_on ?? t.created_at, what: `${t.wait ? "WAIT, ask the doctor: " : ""}${t.title}${t.urgent ? " (urgent)" : over ? " (late)" : ""}`, hot: !!t.wait,
       line: <><span className="what"><b>{t.title}</b> {EYE(t.eye, t.title)}</span>
-        {(t.due_on || t.detail) && <span className="sub2" style={{ whiteSpace: "pre-line" }}>{[t.due_on && `${over ? "overdue since" : "due"} ${t.due_on}`, t.detail].filter(Boolean).join(" · ")}</span>}
+        {(t.due_on || t.detail) && <span className="sub2" style={{ whiteSpace: "pre-line" }}>{[t.due_on && `${over ? "overdue since" : "due"} ${dateWords(t.due_on)}`, t.detail].filter(Boolean).join(" · ")}</span>}
         {t.wait && <span className="bad sub3" role="alert" data-testid="wait"><b>WAIT, ask the doctor before it is called in.</b> New on the chart since it was ordered: {t.wait}</span>}</>,
       pill: t.urgent ? ["urgent", "bad"] : over ? ["late", "warn"] : undefined, act: acts[0], menu: acts.slice(1),
       form: open?.id === t.task_id && <form className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>

@@ -1168,6 +1168,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (unsigned(c).length) fail(`waiting for the physician: ${unsigned(c).join(", ")} is not in the signed note's codes`, 409);
       Object.assign(c, { clearinghouse_status: "queued", approved_by: me.sub, created: Date.now(), next_attempt_at: now() });
       closeTasks();
+    } else if (p[2] === "exam-separate") {   // the modifier on the visit code (the claim's first line), as main.exam_separate
+      const m = (c.review_reasons ?? []).map((x: string) => /add modifier (25|57)/.exec(x)?.[1]).find(Boolean), exam = c.cpt_codes[0];
+      if (c.clearinghouse_status !== "review" || !m) fail("this claim has no exam beside a procedure", 409);
+      if (!exam.modifiers.includes(m)) exam.modifiers = [m!, ...exam.modifiers.filter((x: string) => x !== "25" && x !== "57")];
     } else if (p[2] === "remit") {
       if (c.clearinghouse_status !== "accepted") fail("only an accepted claim can be paid or denied", 409);
       const t = c.frequency_code === "8" ? 0 : Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
