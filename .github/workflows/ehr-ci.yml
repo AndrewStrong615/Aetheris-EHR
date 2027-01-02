@@ -132,6 +132,7 @@ jobs:
             e2e/over_time_unit.mjs        # one eye over the years
             e2e/exam_beside_unit.mjs      # today's exam beside the last one
             e2e/eye_drawing_unit.mjs      # the exam as a picture: never a wrong eye or place, 30,000 random exams
+            e2e/special_unit.mjs          # special exams: a wrong eye or direction never, 20,000 random exams with a known answer
             e2e/injection_chart_unit.mjs  # an injected eye without a vision today: one line in the signing window
             e2e/people_unit.mjs           # a search becomes the start of a new patient's form
             e2e/hours_unit.mjs            # opening hours: the same answers as the server
@@ -184,6 +185,7 @@ jobs:
             demo_workspace.js
             demo_pictures.js     # the eye pictures: zoom, measure, an earlier one beside it
             demo_contact_lenses.js   # contact lenses: renewed, read once more, signed, printed
+            demo_special.js      # special exams: a child's crossed eyes, a drooping lid, before laser surgery, the technician's slip
             demo_sign_keys.js
             demo_shortcuts.js
             demo_nextcard.js

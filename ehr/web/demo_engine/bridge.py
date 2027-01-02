@@ -119,7 +119,7 @@ TASK = dict.fromkeys(("encounter_id", "eye", "due_on", "detail", "resolution", "
 USE = dict.fromkeys(("use_kind", "use_words", "use_on", "use_by", "use_encounter"))      # what the patient said about using a listed medicine
 NOTHING = types.SimpleNamespace(add_task=lambda *a, **k: None)      # BackgroundTasks: what the server looks at after an answer (is a printed page out of date?), the demo does not
 BLANK_FORM = dict.fromkeys(("question_at", "signed_at", "signed_how", "patient_name", "signer", "signer_is", "relation", "interpreter", "ink", "recorded_by", "ended_at", "ended_by", "ended_kind", "ended_why"))
-COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time"))      # of clinical_findings: a box nobody has filled in is there, and empty
+COLUMNS = dict.fromkeys((*scribe.Exam.model_fields, "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time", "special_tests"))      # of clinical_findings: a box nobody has filled in is there, and empty
 
 
 class Db:

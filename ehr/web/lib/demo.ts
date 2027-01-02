@@ -108,6 +108,15 @@ const PATIENTS: Pt[] = [
     history: [{ days: 20, reason: "cataract evaluation", secs: 54, codes: [["H25.11", "Age-related nuclear cataract", "OD"]],
       findings: { va_sc_od: "20/80", va_sc_os: "20/25", iop_od: 15, iop_os: 14, lens_od: "3+ nuclear sclerosis", lens_os: "trace nuclear sclerosis",
         assessment_text: "Visually significant cataract OD, glare at night", plan_text: "Cataract surgery right eye. Aim for near plano." } }] },
+  // the special exams (components/encounter/SpecialExam.tsx): a small child whose eyes cross, a drooping lid, somebody who asks about laser vision correction
+  { id: "p13", first: "Milo", last: "Madeupson", dob: "2023-02-11", sex: "M", problems: [["H50.43", "Accommodative component in esotropia", "NA", 190], ["H53.032", "Strabismic amblyopia, left eye", "OS", 190]],
+    history: [{ days: 190, reason: "eyes cross since last winter", secs: 58, codes: [["H50.43", "Accommodative component in esotropia", "NA"], ["H53.032", "Strabismic amblyopia, left eye", "OS"]],
+      findings: { va_sc_od: "CSM", va_sc_os: "CSNM", cornea_od: "clear", cornea_os: "clear", lens_od: "clear", lens_os: "clear", refraction_od: "+4.00", refraction_os: "+4.50", test_results: "Without glasses, ET 30 at distance, ET 40 at near.", assessment_text: "Accommodative esotropia with amblyopia, left eye", plan_text: "glasses full time, return in 3 months" } },
+    { days: 91, reason: "crossed eyes, first check with glasses", secs: 51, codes: [["H50.43", "Accommodative component in esotropia", "NA"], ["H53.032", "Strabismic amblyopia, left eye", "OS"]],
+      findings: { va_cc_od: "CSM", va_cc_os: "CSNM", test_results: "With glasses, ET 14 at distance, ET 18 at near. Inferior oblique overaction 2+ both eyes.", assessment_text: "Accommodative esotropia with amblyopia, left eye, better with glasses", plan_text: "glasses full time, patch the right eye 2 hours a day, return in 3 months" } }] },
+  { id: "p14", first: "Greta", last: "Makebelieve", dob: "1954-09-27", sex: "F", insured: true, problems: [["H25.13", "Age-related nuclear cataract, bilateral", "OU", 400]],
+    history: [{ days: 400, reason: "eye exam", secs: 44, codes: [["H25.13", "Age-related nuclear cataract, bilateral", "OU"]], findings: { va_cc_od: "20/25", va_cc_os: "20/25", iop_od: 15, iop_os: 15, lens_od: "1+ nuclear sclerosis", lens_os: "1+ nuclear sclerosis", special_tests: "MRD1 3 right, 4 left.", assessment_text: "Mild cataract both eyes", plan_text: "return in one year" } }] },
+  { id: "p15", first: "Theo", last: "Inventley", dob: "1997-05-06", sex: "M" },
 ];
 // His visits: days ago, reason, pressure and vision (right, left), what was seen, assessment, plan. Made up, like everything here.
 type Seen = [number, string, number, number, string, string, Row, string, string];
@@ -149,6 +158,11 @@ const DAY: Visit[] = [
   { pid: "p5", reason: "cataract evaluation, glare driving at night", ago: 21, intake: 6, tech: { va_sc_od: "20/60", va_sc_os: "20/30", iop_od: 17, iop_os: 16 } },
   { pid: "p10", reason: "glaucoma follow-up", ago: 18, intake: 4, tech: { va_sc_od: "20/30", va_sc_os: "20/20", iop_od: 28, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL" } },
   { pid: "p11", reason: "wet AMD injection visit, left eye, and visual field", ago: 15, intake: 3, tech: { va_sc_od: "20/30", va_sc_os: "20/40", iop_od: 16, iop_os: 15, pupils_od: "PERRL", pupils_os: "PERRL" } },
+  { pid: "p13", reason: "crossed eyes, check with glasses", ago: 14, intake: 3, tech: { va_cc_od: "CSM", va_cc_os: "CSM" } },
+  { pid: "p14", reason: "droopy right upper lid", ago: 13, intake: 2, tech: { va_cc_od: "20/25", va_cc_os: "20/25", iop_od: 15, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL",
+    special_tests: "MRD1 1 right, 4 left.\nPalpebral fissure 6 right, 9 left.\nLevator function 13 right, 15 left.\nLid crease 11 right, 8 left.\nLagophthalmos none both eyes." } },
+  { pid: "p15", reason: "LASIK evaluation", ago: 12, intake: 2, tech: { va_sc_od: "20/400", va_sc_os: "20/400", va_cc_od: "20/20", va_cc_os: "20/25", iop_od: 14, iop_os: 14,
+    special_tests: "Keratometry 44.5 / 46.2 right, 44.0 / 47.8 left.\nK max 47.1 right, 50.6 left.\nPachymetry 522 right, 482 left.\nDark pupils 6.5 both eyes.\nContact lenses out for 2 weeks." } },
   { pid: "p4", reason: "dry eye, burning OU", ago: 12 },
   { pid: "p3", reason: "new floaters OD", ago: 4 },
   { pid: "p1", reason: "wet AMD injection visit", later: 5 },     // at the front desk now: check-in, then intake (the demo's walk-through)
@@ -222,7 +236,7 @@ function treatWalter(db: Db) {      // after seedTreatments; counted from his fi
 
 function seedToday(db: Db) {
   db.meta ??= { days: [] };
-  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
+  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11", "p12", "p13", "p14", "p15"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
   if (opened && !late.length) return false;
   for (const p of PATIENTS) addPatient(db, p);
   if (late.includes(ASSISTANT_PATIENT)) seedNora(db);
@@ -1082,17 +1096,18 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const glasses = Object.fromEntries(["refraction_od", "refraction_os"].filter((k) => body[k] != null).map((k) => [k, body[k]]));
     if (Object.keys(glasses).length) Object.assign(body, await ask("glasses", glasses));   // before the visit is looked at: the note maker may have to start first
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
-    if (role === "technician" && Object.keys(body).some((k) => !/^(refraction_o[ds]|va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
+    if (role === "technician" && Object.keys(body).some((k) => !/^(refraction_o[ds]|va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|special_tests|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
     if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
     for (const k of ["iop_od", "iop_os"]) if (body[k] != null) {
       if (!/^\d{1,2}(\.0*)?$/.test(body[k])) fail(`${k}: a whole number from 0 to 99`, 422);
       body[k] = Number(body[k]);
     }
     for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os"]) if (body[k] != null) {
-      const m = String(body[k]).trim().toUpperCase().replace(/[−–]/g, "-").replace(/’/g, "'").match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?$|^(LP|NLP)$/);
-      if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP`, 422);
+      const m = String(body[k]).trim().replace(/^(?:fix(?:es|ates)?|f) ?(?:and|&|\+) ?f(?:ollows?)?$/i, "F&F").toUpperCase().replace(/[−–]/g, "-").replace(/’/g, "'").match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?$|^(LP|NLP|F&F|CSM|CSNM|CUSUM)$/);
+      if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP; a small child: F&F, CSM`, 422);
       body[k] = m![6] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} ${["'", "FEET"].includes(m![5]) ? "FT" : m![5]}` : ""));
     }
+    if (body.special_tests != null) body.special_tests = String(body.special_tests).split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n") || null;
     if (body.chief_complaint != null) body.chief_complaint = String(body.chief_complaint).trim() || null;
     const old: Row = { ...db.findings[p[1]], chief_complaint: e!.chief_complaint }, conflicts: Row = {}, replaces: Row = body.replaces ?? {}; delete body.replaces;
     for (const [k, v] of Object.entries(body)) if (old[k] != null && String(old[k]) !== String(v) && replaces[k] !== String(old[k])) conflicts[k] = { on_file: String(old[k]), new: v == null ? "" : String(v) };
