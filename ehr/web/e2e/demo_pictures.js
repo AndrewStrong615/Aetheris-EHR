@@ -63,7 +63,14 @@ const errs = [];
   ok((await db(page)).scans.filter((x) => !x.interpretation).length === 6, 'nothing is saved before the doctor saves it');
 
   // ---- measured words stay beside dictated ones: when the note is made again, the new words replace the old ones and the length stays ----
-  const box = page.locator('#scans textarea').first(), dictated = page.getByTestId('dictation').locator('textarea').first(), make = async (t) => { await dictated.fill(t); await page.getByTestId('structure').click(); await page.waitForFunction((w) => document.querySelector('#scans textarea')?.value.includes(w), /dry/.test(t) ? 'dry' : 'fluid', { timeout: 40000 }); };
+  const box = page.locator('#scans textarea').first(), dictated = page.getByTestId('dictation').locator('textarea').first(), save = page.getByTestId('save-reads');
+  // the page reads the words anew once or twice right after a note: for a moment only the length stands in the box. It must never be possible to save that alone: a saved read is final
+  await page.evaluate((length) => { window.__alone = 0; const look = () => { const t = document.querySelector('#scans textarea'), b = document.querySelector('#scans [data-testid=save-reads]'); if (window.__watch && t?.value === length && b && !b.disabled) window.__alone++; requestAnimationFrame(look); }; look(); }, now);
+  const make = async (t) => {
+    await dictated.fill(t); await page.waitForTimeout(150); ok(await box.inputValue() === now && await save.isDisabled(), 'dictated and not in a note yet: the length alone cannot be saved'); await page.evaluate(() => { window.__watch = true; });
+    await page.getByTestId('structure').click();
+    await page.waitForFunction((w) => { const on = document.querySelector('#scans textarea')?.value.includes(w); window.__since = on ? window.__since || Date.now() : 0; return on && Date.now() - window.__since > 1000; }, /dry/.test(t) ? 'dry' : 'fluid', { timeout: 40000 });
+    ok(await page.evaluate(() => { window.__watch = false; return window.__alone; }) === 0 && !await save.isDisabled(), 'never saveable without the dictated words, and with them it is'); };
   await make('OCT macula right eye trace fluid. Assessment: wet AMD OD.'); const one = await box.inputValue(); ok(/trace fluid\. Measured/.test(one) && one.endsWith(now), 'dictated and measured: ' + one);
   await make('OCT macula right eye dry. Assessment: wet AMD OD.'); const two = await box.inputValue(); ok(!/fluid/.test(two) && /dry/.test(two) && two.endsWith(now), 'said anew: ' + two);
 

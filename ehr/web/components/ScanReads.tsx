@@ -61,11 +61,12 @@ const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.repla
 /** Why the words of `w` are not what the physician said last ("" = they are). They count only while the dictation on the screen is, word for word,
  *  the one they were taken from: that one comparison also covers a note being made and a note that could not be made. Another window is the server's to
  *  notice (scan_reads.still_said). dictation = null: the note is known to come from the conversation on this page. wait = a reason the page knows. */
+const WITH_THE_NOTE = "What you said about these scans appears here with the note.";       // nothing was dictated yet
 export function notCurrent(w: Scans | null, ready: boolean, err: string, dictation: string | null, open: boolean, wait: string): string {
   if (wait) return wait;
   if (!w || (!w.transcript && !dictation?.trim())) return "";
   if (dictation?.trim() && !same(dictation, w.transcript)) return open ? "The dictation on this page is not the one the note was made from. Make the note to use its words here, or type them." : "The dictation was changed after the note was made, so its words are not used here. Type your read.";
-  if (open && dictation === "") return "What you said about these scans appears here with the note.";
+  if (open && dictation === "") return WITH_THE_NOTE;
   return err ? "What you said about these scans could not be loaded. Try again, or type it." : ready ? "" : "Loading what you said about these scans.";
 }
 
@@ -110,13 +111,15 @@ export function useReads({ words, studies, encounterId, live, treated, reload, s
       return { ...r, beside, chips, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, base, text, now: r.study.image_revision,
         pairs: eyes.map((eye) => ({ eye, imgs: imgs.filter((i: any) => i.laterality === eye), prior: lastTime<any>(studies, r.study, eye, words.date_of_service) })),
         more: ["failed", "uploading"].map((st) => [st, r.study.instances.filter((i: any) => i.status === st).length] as const).filter(([, n]) => n),
+        // only a length stands in the box while something was dictated that does not stand there (yet): saved now, the read would be final without those words
+        alone: !!stale && stale !== WITH_THE_NOTE && !base.trim() && !!text.trim(),
         viewer: imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url),
         moved: signing && first.current.get(r.study_id) !== r.study.image_revision || !!text.trim() && k.revision !== undefined && k.revision !== r.study.image_revision,
         shown: imgs.every((i: any) => seen[i.instance_id]), broken: imgs.some((i: any) => seen[i.instance_id] === false) };
     });
   // words now stand in a box: they belong to the pictures shown with them
   useEffect(() => { if (!signing) for (const r of rows) { const k = kept.get(r.key); if (r.text.trim() ? k?.revision === undefined : k?.revision === r.now && k?.text === undefined) kept.set(r.key, { ...k, name: r.name, visit: encounterId, revision: r.text.trim() ? r.now : undefined }); } });
-  const ready = rows.filter((r) => !r.viewer && r.shown && r.text.trim() && !r.moved);
+  const ready = rows.filter((r) => !r.viewer && r.shown && r.text.trim() && !r.moved && !r.alone);
   const waiting = rows.filter((r) => !r.viewer && r.text.trim() && !r.moved && !r.shown), broken = waiting.filter((r) => r.broken).length, loading = waiting.length - broken;
   const empty = rows.filter((r) => r.viewer || !r.text.trim()).length;
   // typed or refused, and no longer in the list (someone else read it, its picture was taken away, the visit changed): said below, with the words, which would vanish with the box
