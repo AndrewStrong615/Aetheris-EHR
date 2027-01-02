@@ -1,0 +1,8 @@
+/* Medicare quality scores (page.tsx), on top of reports.css. The bar is the share that is done, the short line on it the nationwide average: ink and grey, no colour says good or bad. */
+.qlist.one.quality .li { grid-template-columns: 300px 76px minmax(0, 1fr) auto; }
+.quality .scale { position: relative; display: block; height: 6px; margin: 9px 0 5px; max-width: 420px; border-radius: 3px; background: #e6e9f0; } .quality .scale i { display: block; height: 100%; border-radius: 3px; background: #6d7688; min-width: 2px; }
+.quality .scale em { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); } .quality .w small { color: var(--muted); font-size: 13px; }
+.quality .tray .num { margin-left: 5px; opacity: .75; } .quality .behind > p { max-width: 86ch; } .quality .whos li { grid-template-columns: 104px 210px minmax(0, 1fr); }
+.qnotes { max-width: 92ch; margin-top: 22px; padding: 0 8px; font-size: 13.5px; } .qnotes p { margin: 0 0 8px; }
+@media (max-width: 900px) { .qlist.one.quality .li { grid-template-columns: minmax(0, 1fr) auto auto; } .quality .whos li { grid-template-columns: 96px minmax(0, 1fr); } .quality .whos li .wd { grid-column: 1 / -1; grid-row: auto; } }
+@media (forced-colors: active) { .quality .scale { border: 1px solid; } .quality .scale i { background: Highlight; } .quality .scale em { background: CanvasText; } }
