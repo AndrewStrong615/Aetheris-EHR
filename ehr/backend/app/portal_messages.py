@@ -26,7 +26,7 @@ from pydantic import Field
 
 from . import audit, auth, calls, db, join_charts, portal, statements
 from .call_words import ordinary, strongest, worrying
-from .main import FRONT, _patient_exists, app, conn_for
+from .main import FRONT, _patient_exists, _task, app, conn_for
 from .portal import PAGE, _fence, _In, _Scope, _who
 from .textcheck import required_text
 
@@ -35,7 +35,13 @@ A_DAY, AT_MOST = 20, 60                               # messages of one patient 
 SHOWN = 200                             # of a conversation, the newest
 LONG = dt.timedelta(days=1)             # a patient has waited long
 NOT_READ = {True: dt.timedelta(hours=4), False: dt.timedelta(days=2)}      # so long an answer may stay unread before somebody calls: a doctor's answer to a complaint, or anything else
-THANKS = re.compile(r"(?:(?:ok(?:ay)?|great|perfect|thanks?|thank you|thx|ty|so much|very much|a lot|again|got it|will do|sounds good|see you(?: then)?|bye)\b[\s,.!]*)+", re.I)      # the whole message: it waits for nobody
+THANKS = re.compile(r"(?:(?:thanks?|thank you|thx|ty|so much|very much|a lot|again|bye)\b[\s,.!]*)+", re.I)      # the whole message, and nobody had asked them anything: it waits for nobody
+AGREES = re.compile(r"(?:(?:yes|no|ok(?:ay)?|great|perfect|thanks?|thank you|thx|ty|so much|very much|a lot|again|got it|will do|sounds good|see you(?: then)?|bye)\b[\s,.!]*)+", re.I)      # an answer to us: somebody reads it ("OK" may be a yes to a time that has to be booked), but the eye is not asked about
+# A question about a bill is not asked about the eye only if it holds no other word than these: whoever writes into the wrong box is asked like everybody else.
+MONEY = re.compile(r"(?:[\s,.?!$&/()-]|\d+|\b(?:why|what|when|where|how|who|which|do|does|did|is|are|was|were|can|could|may|will|would|should|have|has|had|i|i'm|we|you|it|its|my|me|our|your|this|that|these|the|a|an|and|or|for|of|on|in|to|by|from|at|with|if|so|much|many|more|less|all|"
+                   r"hi|hello|please|thanks|thank|pay|paid|paying|payment|payments|owe|owed|bill|bills|billed|billing|statement|amount|balance|total|charge|charged|charges|cost|costs|price|dollars?|money|fee|copay|deductible|insurance|insurer|plan|plans|medicare|claim|card|cash|check|refund|discount|"
+                   r"receipt|part|parts|next|last|first|second|month|months|monthly|week|weeks|day|days|later|earlier|already|again|twice|date|due|get|got|send|sent|mail|mailed|explain|understand|know|tell|visit|visits|not|don't|didn't)\b)+", re.I)
+WRONG = "Call the patient: a message on the portal was wrong"
 EYE = "says that something is new or worse with the eye"
 SENT = "sent to the patient on the portal"
 CALL = "This patient cannot read an answer on the portal any more. Please call."
@@ -62,19 +68,19 @@ class ReadIn(_In):
     message_ids: list[UUID] = Field(max_length=SHOWN)
 
 
-def weigh(words, about, lately) -> dict:
+def weigh(words, about, lately, asked=False) -> dict:
     """What a message says at first sight. why: the worrying words in it; call: what the page tells the patient to do ("now", "today", nothing); ask: whether it asks about the eye, which is whenever the words are not
-    surely an errand; thanks: nobody has to answer. lately: "treated 2 days ago"."""
-    now, thanks = strongest(words, treated=bool(lately)), bool(THANKS.fullmatch(words))
+    surely an errand; thanks: nobody has to answer. lately: "treated 2 days ago". asked: our newest message held a question."""
+    now, thanks = strongest(words, treated=bool(lately)), bool(THANKS.fullmatch(words)) and not asked
     why = worrying(words, treated=bool(lately)) or now
-    return {"why": why, "call": "now" if now else "today" if why else "", "thanks": thanks, "ask": not why and not thanks and about != "bill" and not ordinary(words, bool(lately))}
+    return {"why": why, "call": "now" if now else "today" if why else "", "thanks": thanks, "ask": not why and not AGREES.fullmatch(words) and not (about == "bill" and MONEY.fullmatch(words)) and not ordinary(words, bool(lately))}
 
 
 def _to_the_doctors(conn, pid, words: str, why: list[str], lately, user=None) -> UUID:
     """The patient's words on the doctors' call list, as if they had called. user: a press of the front desk."""
     phone = conn.execute("SELECT portal_contact(phone) AS c FROM patients WHERE patient_id = %s", (pid,)).fetchone()["c"]
     phone = f"{phone[:3]}-{phone[3:6]}-{phone[6:]}" if phone and phone.isdigit() else None
-    return conn.execute("INSERT INTO patient_calls (call_id, patient_id, said, phone, urgent, words, taken_by) VALUES (gen_random_uuid(), %s, %s, %s, true, %s, %s) RETURNING call_id",
+    return conn.execute("INSERT INTO patient_calls (call_id, patient_id, said, phone, urgent, on_portal, words, taken_by) VALUES (gen_random_uuid(), %s, %s, %s, true, true, %s, %s) RETURNING call_id",
                         (pid, words if len(words) > 2 else f'"{words}"', phone, list(dict.fromkeys([*why, *([lately] if lately else [])])), user and user["sub"])).fetchone()["call_id"]
 
 
@@ -96,7 +102,8 @@ def portal_messages(scope: _Scope = Depends(_who)):
 
 def _held(conn, pid):
     """The chart stays as it is meanwhile: no join, no number that ends the access."""
-    conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid,))
+    if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid,)).fetchone():      # joined into another chart a moment ago: that ended the access
+        raise HTTPException(401, portal.START)
 
 
 @app.post("/portal/messages", dependencies=PAGE)
@@ -107,7 +114,8 @@ def portal_write(body: MessageIn, scope: _Scope = Depends(_who)):
         if had and (not had["mine"] or (had["words"], had["about"]) != (body.words, body.about)):
             raise HTTPException(409, "This was not sent. Please sign out and in again, then look whether your message is here.")
         lately = calls._treated(conn, pid)
-        u = weigh(body.words, body.about, lately)
+        ours = conn.execute("SELECT words FROM portal_messages WHERE patient_id = %s AND about = %s AND sent_by IS NOT NULL AND taken_back_at IS NULL ORDER BY sent_at DESC LIMIT 1", (pid, body.about)).fetchone()
+        u = weigh(body.words, body.about, lately, bool(ours) and "?" in ours["words"])
         if not had:
             n = conn.execute("SELECT count(*) AS n FROM portal_messages WHERE patient_id = %s AND sent_by IS NULL AND sent_at > now() - interval '1 day'", (pid,)).fetchone()["n"]
             if n >= (AT_MOST if u["why"] else A_DAY):      # what is worrying goes through for longer
@@ -121,7 +129,7 @@ def portal_write(body: MessageIn, scope: _Scope = Depends(_who)):
 
 @app.post("/portal/messages/eye", dependencies=PAGE)
 def portal_eye(body: EyeIn, scope: _Scope = Depends(_who)):
-    """The answer to the one question. "Yes" goes to the doctors, whatever became of the message meanwhile; "no" after a "yes" takes nothing back."""
+    """The answer to the one question. The first "yes" goes to the doctors, whatever became of the message meanwhile, also when they have answered it already: they did not know that. "No" after a "yes" takes nothing back."""
     with auth.db_required("portal"), scope as (conn, pid):
         _held(conn, pid)
         m = conn.execute(f"SELECT message_id, words, call_id, eye FROM portal_messages WHERE message_id = %(m)s AND {_MINE} AND sent_by IS NULL AND sent_at > now() - interval '1 day' FOR UPDATE", {"p": pid, "m": body.message_id}).fetchone()
@@ -129,7 +137,7 @@ def portal_eye(body: EyeIn, scope: _Scope = Depends(_who)):
             raise HTTPException(404, "This message is not here any more. Please call us.")
         if not m["eye"]:
             conn.execute("UPDATE portal_messages SET eye = %s WHERE message_id = %s", (body.worse, m["message_id"]))
-        if body.worse and not m["call_id"]:
+        if body.worse and not m["eye"]:
             call = _to_the_doctors(conn, pid, m["words"], [EYE], calls._treated(conn, pid))
             conn.execute("UPDATE portal_messages SET call_id = %s, settled_at = coalesce(settled_at, now()), settled = coalesce(settled, 'doctors') WHERE message_id = %s", (call, m["message_id"]))
         return {"call": "now" if body.worse or m["eye"] else "", "ask": False, **_conversation(conn, pid)}
@@ -192,16 +200,16 @@ def messages(user=Depends(auth.require_role(*DESK)), conn=conn_for):
         thread = conn.execute(f"{_ROWS} WHERE m.patient_id = %s AND m.about = %s ORDER BY m.sent_at, m.message_id", (w["patient_id"], w["about"])).fetchall()
         reach = _reach(conn, w["patient_id"])
         waits = [m for m in thread if m["theirs"] and not m["settled"]]
-        unread = [m for m in thread if not m["theirs"] and not (m["read_at"] or m["told_at"] or m["taken_back_at"]) and (not reach or not m["same"] or now - m["sent_at"] > NOT_READ[m["call_id"] is not None])]
-        if not waits and not unread:
+        unread = [m for m in thread if not m["theirs"] and not (m["read_at"] or m["told_at"] or m["taken_back_at"])]      # all of it, as soon as there is a row: "told by phone" ends all of it
+        if not waits and not any(not reach or not m["same"] or now - m["sent_at"] > NOT_READ[m["call_id"] is not None] for m in unread):
             continue
         lately = bool(calls._treated(conn, w["patient_id"]))
         at = (waits or unread)[0]["sent_at"]
-        last = thread[-1]      # what the press has seen
-        out.append({**w, "waits": [_public(m) for m in waits], "unread": [_public(m) for m in unread], "before": [_public(m) for m in thread if m not in waits and m not in unread][-3:], "seen": last["message_id"], "reach": reach is not None,
-                    "at": at, "late": now - at > LONG, "unsure": any(m["eye"] is None and weigh(m["words"], m["about"], lately)["ask"] for m in waits), "_read": thread})
+        before = [m for m in thread if m not in waits and m not in unread][-3:]
+        out.append({**w, "waits": [_public(m) for m in waits], "unread": [_public(m) for m in unread], "before": [_public(m) for m in before], "seen": thread[-1]["message_id"], "reach": reach is not None,
+                    "at": at, "late": now - at > LONG, "unsure": any(m["eye"] is None and weigh(m["words"], m["about"], lately)["ask"] for m in waits), "_read": [*waits, *unread, *before]})
     audit.read(conn, "patients", out, "patient_id")
-    audit.read(conn, "portal_messages", [m for x in out for m in x.pop("_read")[-(len(x["waits"]) + len(x["unread"]) + 3):]], "message_id")
+    audit.read(conn, "portal_messages", [m for x in out for m in x.pop("_read")], "message_id")
     return sorted(out, key=lambda x: (not x["unsure"], x["at"]))
 
 
@@ -234,13 +242,13 @@ def _newest(conn, pid, about) -> UUID | None:
     return r and r["message_id"]
 
 
-def _settle(conn, user, pid, about, how) -> list[dict]:
-    return conn.execute(f"UPDATE portal_messages m SET settled = %s, settled_at = now(), settled_by = %s WHERE m.patient_id = %s AND m.about = %s AND {_OPEN} RETURNING m.*", (how, user["sub"], pid, about)).fetchall()
+def _settle(conn, user, pid, about, how, answer=None) -> list[dict]:
+    return conn.execute(f"UPDATE portal_messages m SET settled = %s, settled_at = now(), settled_by = %s, settled_with = %s WHERE m.patient_id = %s AND m.about = %s AND {_OPEN} RETURNING m.*", (how, user["sub"], answer, pid, about)).fetchall()
 
 
 @app.post("/patients/{patient_id}/messages", status_code=201)
 def write(patient_id: UUID, body: AnswerIn, background: BackgroundTasks, user=Depends(auth.require_role(*WRITERS)), conn=conn_for):
-    """The clinic writes: an answer to all that waits in this matter, or a first word."""
+    """The clinic writes: an answer to all that waits in this matter, or a first word. With `task_id` it is the doctor's answer to one call, and nothing else is answered by it: what waits keeps its own row."""
     _patient_exists(conn, patient_id)
     _mine(user, body.about)
     _held(conn, patient_id)
@@ -253,7 +261,7 @@ def write(patient_id: UUID, body: AnswerIn, background: BackgroundTasks, user=De
         raise HTTPException(409, CALL)
     if join_charts.mixed_up(conn, patient_id, "frontdesk"):
         raise HTTPException(409, "Two people may share this chart. That is settled first: please call.")
-    if _newest(conn, patient_id, body.about) != body.seen:
+    if not body.task_id and _newest(conn, patient_id, body.about) != body.seen:
         raise HTTPException(409, MEANWHILE)
     call = None
     if body.task_id:
@@ -263,7 +271,8 @@ def write(patient_id: UUID, body: AnswerIn, background: BackgroundTasks, user=De
             raise HTTPException(409, "The doctor has answered anew, or a colleague has told the patient. Nothing was sent: look at the list again.")
         call = t["call_id"]
     conn.execute("INSERT INTO portal_messages (message_id, patient_id, about, words, call_id) VALUES (%s, %s, %s, %s, %s)", (body.message_id, patient_id, body.about, body.words, call))
-    _settle(conn, user, patient_id, body.about, "answered")
+    if not call:
+        _settle(conn, user, patient_id, body.about, "answered", body.message_id)
     clinic = conn.execute("SELECT name FROM clinics WHERE clinic_id = current_clinic()").fetchone()["name"]
     background.add_task(portal.send, a["contact"], f"{clinic}: there is a message for you on your page: {portal.address()}")
     return _thread(conn, patient_id, user["role"])
@@ -289,9 +298,11 @@ def over(patient_id: UUID, body: OverIn, user=Depends(auth.require_role(*WRITERS
         raise HTTPException(409, "A colleague has dealt with this already.")
     if body.how == "doctors":
         lately = calls._treated(conn, patient_id)
-        done.sort(key=lambda m: m["sent_at"])
+        # with them already, and not answered yet: no second call with the same words
+        there = {c["call_id"] for c in conn.execute(f"SELECT c.call_id FROM patient_calls c {calls._NEWEST} WHERE c.call_id = ANY(%s) AND (w.answer IS NULL OR w.answer IN ('callback', 'again'))", ([m["call_id"] for m in done if m["call_id"]],)).fetchall()}
+        done = sorted((m for m in done if m["call_id"] not in there), key=lambda m: m["sent_at"])
         whole = "\n".join(m["words"] for m in done)
-        for some in ([done] if len(whole) <= 1600 else [[m] for m in done]):
+        for some in ([done] if done and len(whole) <= 1600 else [[m] for m in done]):
             words = "\n".join(m["words"] for m in some)
             call = _to_the_doctors(conn, patient_id, words, worrying(words, treated=bool(lately)), lately, user)
             conn.execute("UPDATE portal_messages SET call_id = %s WHERE message_id = ANY(%s)", (call, [m["message_id"] for m in some]))
@@ -300,19 +311,28 @@ def over(patient_id: UUID, body: OverIn, user=Depends(auth.require_role(*WRITERS
 
 @app.post("/patients/{patient_id}/messages/{message_id}/take-back")
 def take_back(patient_id: UUID, message_id: UUID, user=Depends(auth.require_role(*WRITERS)), conn=conn_for):
-    """A message of the clinic that was wrong, or meant for somebody else. It leaves the patient's page at once; what was read cannot be unread, so the answer says so. What it had answered waits again."""
+    """A message of the clinic that was wrong, or meant for somebody else. It leaves the patient's page at once. What the patient has read or heard already cannot be unread: the front desk gets a call to make. What it had answered waits again."""
     _patient_exists(conn, patient_id)
     _held(conn, patient_id)
-    m = conn.execute("UPDATE portal_messages SET taken_back_at = now(), taken_back_by = %s WHERE message_id = %s AND patient_id = %s AND about = ANY(%s) AND sent_by IS NOT NULL AND taken_back_at IS NULL RETURNING about, read_at, call_id",
+    m = conn.execute("UPDATE portal_messages SET taken_back_at = now(), taken_back_by = %s WHERE message_id = %s AND patient_id = %s AND about = ANY(%s) AND sent_by IS NOT NULL AND taken_back_at IS NULL RETURNING about, words, read_at, told_at, call_id",
                      (user["sub"], message_id, patient_id, _for(user["role"]))).fetchone()
     if not m:
         raise HTTPException(409, "This message is not there any more.")
-    conn.execute("UPDATE portal_messages m SET settled = NULL, settled_at = NULL, settled_by = NULL WHERE m.patient_id = %s AND m.about = %s AND m.settled = 'answered' "
-                 "AND NOT EXISTS (SELECT 1 FROM portal_messages s WHERE s.patient_id = m.patient_id AND s.about = m.about AND s.sent_by IS NOT NULL AND s.taken_back_at IS NULL AND s.sent_at > m.sent_at)", (patient_id, m["about"]))
-    if m["call_id"]:      # the patient has not heard the doctor's answer, unless there is a newer one
+    conn.execute("UPDATE portal_messages SET settled = NULL, settled_at = NULL, settled_by = NULL, settled_with = NULL WHERE patient_id = %s AND settled_with = %s", (patient_id, message_id))
+    heard = bool(m["read_at"] or m["told_at"])
+    if heard:
+        _task(conn, patient_id, None, "call", WRONG, None, "frontdesk", db.today(conn), f"\u201c{m['words']}\u201d was {'read' if m['read_at'] else 'told'} before it was taken back", True)
+    if m["call_id"] and (w := conn.execute("SELECT answer FROM call_answers WHERE call_id = %s ORDER BY answered_at DESC LIMIT 1", (m["call_id"],)).fetchone()) and w["answer"] == "line":      # the doctor's answer is to be told again, unless the doctor has done something else since
         conn.execute("UPDATE tasks t SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL WHERE t.call_id = %(c)s AND t.status = 'done' AND t.resolution = %(r)s "
                      "AND t.created_at = (SELECT max(k.created_at) FROM tasks k WHERE k.call_id = %(c)s AND k.kind = 'call')", {"c": m["call_id"], "r": SENT})
-    return {**_thread(conn, patient_id, user["role"]), "was_read": m["read_at"] is not None}
+    return {**_thread(conn, patient_id, user["role"]), "was_read": heard}
+
+
+def separated(conn, pids, since):
+    """Two charts were joined by mistake and are separate again: what somebody settled meanwhile may have been settled with the other person. It waits again, and what was told by phone counts as not told."""
+    conn.execute("UPDATE portal_messages SET settled = NULL, settled_at = NULL, settled_by = NULL, settled_with = NULL, call_id = CASE WHEN settled = 'doctors' THEN NULL ELSE call_id END "
+                 "WHERE patient_id = ANY(%s) AND sent_by IS NULL AND settled_at > %s AND (settled_by IS NOT NULL OR sent_at <= %s)", (list(pids), since, since))
+    conn.execute("UPDATE portal_messages SET told_at = NULL, told_by = NULL WHERE patient_id = ANY(%s) AND told_at > %s", (list(pids), since))
 
 
 def can_send(conn, tasks: list[dict]) -> None:
@@ -320,7 +340,7 @@ def can_send(conn, tasks: list[dict]) -> None:
     for t in tasks:
         if t["kind"] != "call" or t["status"] != "open" or t["title"] != calls.SAY["line"] or t["news"] is not None or not t["call_id"]:
             continue
-        m = conn.execute("SELECT 1 FROM portal_messages WHERE call_id = %s AND sent_by IS NULL", (t["call_id"],)).fetchone()
+        m = conn.execute("SELECT 1 FROM patient_calls WHERE call_id = %s AND on_portal", (t["call_id"],)).fetchone()
         w = m and conn.execute("SELECT w.answer, w.words, u.full_name FROM call_answers w JOIN users u ON u.user_id = w.answered_by WHERE w.call_id = %s ORDER BY w.answered_at DESC LIMIT 1", (t["call_id"],)).fetchone()
         if w and w["answer"] == "line" and _reach(conn, t["patient_id"]):
-            t["portal"] = {"words": f"{w['full_name']}: {w['words']}", "seen": _newest(conn, t["patient_id"], "")}
+            t["portal"] = {"words": f"{w['full_name']}: {w['words']}"}

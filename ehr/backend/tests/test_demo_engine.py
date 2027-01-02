@@ -1069,6 +1069,12 @@ def test_a_patient_writes_and_sees_the_bill(both, tmp_path, monkeypatch):
         out += [mine(write("Why do I owe this?", "bill")), rows("biller"), say("biller", "Your insurance did not pay for it.", "bill"), say("biller", "Hello", last=seen("")), talk(a("biller", "GET", f"/patients/{own}/messages")), rows("biller")]
         mid = [m for m in ok(a("frontdesk", "GET", f"/patients/{own}/messages"))["messages"] if m["by"]][-1]["id"]
         out += [talk(a("biller", "POST", f"/patients/{own}/messages/{mid}/take-back", {})), a("biller", "POST", f"/patients/{own}/messages/{mid}/take-back", {})[0], rows("biller"), over("biller", "told", "bill"), rows("biller")]
+        # an answer that answered nothing any more, "OK" to a question of ours, a wrong message that was read
+        out += [mine(write("May I drive myself home?")), say("frontdesk", "No. Can you come on Friday at 3?"), mine(write("Thanks")), mine(write("Ok great")), rows(), mine(write("There is something strange since Tuesday", "bill")), rows("biller")]
+        out += [home("POST", "/messages/read", {"message_ids": [m["id"] for m in home("GET", "/messages")[1]["messages"]]})[0]]
+        mid = [m for m in ok(a("frontdesk", "GET", f"/patients/{own}/messages"))["messages"] if m["by"] and "Friday" in m["words"]][-1]["id"]
+        r = a("frontdesk", "POST", f"/patients/{own}/messages/{mid}/take-back", {})
+        out += [talk(r), r[1]["was_read"], rows(), [(t["title"], t["detail"], t["urgent"]) for t in ok(a("frontdesk", "GET", "/tasks")) if t["patient_id"] == own and "was wrong" in t["title"]]]
         # words that must not wait, and a "yes, my eye is worse"
         out += [mine(write("Sudden loss of vision in my left eye")), rows(), mine(write("I have a question about the thing we spoke of")), mine(home("POST", "/messages/eye", {"message_id": ids[-1], "worse": True})), rows()]
         urgent = ok(a("provider", "GET", "/calls")) if real else [x for x in ok(a("frontdesk", "GET", "/tasks")) if x["kind"] == "call"]

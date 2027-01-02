@@ -16,6 +16,7 @@ CREATE TABLE portal_messages (
   settled       text CHECK (settled IN ('answered', 'nothing', 'told', 'doctors')),
   settled_at    timestamptz,
   settled_by    uuid REFERENCES users,
+  settled_with  uuid REFERENCES portal_messages,           -- the answer: taken back, exactly this waits again
   -- a message of the clinic has reached the patient once it was read on the page, or said on the phone
   read_at       timestamptz,
   told_at       timestamptz,
@@ -36,7 +37,10 @@ CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON portal_messages FOR EAC
 ALTER TABLE portal_messages ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant ON portal_messages USING (clinic_id = current_clinic()) WITH CHECK (clinic_id = current_clinic());
 -- who and when are the caller and the moment; the words of a message that was sent are never changed
-GRANT SELECT, INSERT (message_id, patient_id, about, words, call_id), UPDATE (eye, call_id, settled, settled_at, settled_by, read_at, told_at, told_by, taken_back_at, taken_back_by) ON portal_messages TO ehr_app;
+GRANT SELECT, INSERT (message_id, patient_id, about, words, call_id), UPDATE (eye, call_id, settled, settled_at, settled_by, settled_with, read_at, told_at, told_by, taken_back_at, taken_back_by) ON portal_messages TO ehr_app;
+
+-- A call that began as a message. Kept on the call: a message can go to the doctors twice ("it is worse now"), and both calls were written by the patient.
+ALTER TABLE patient_calls ADD COLUMN on_portal boolean NOT NULL DEFAULT false;
 
 -- 2. What the patient sees of them (082: a grant for the columns and a rule for the rows)
 GRANT SELECT (message_id, clinic_id, patient_id, charts, about, words, eye, sent_by, sent_at, call_id, read_at, taken_back_at) ON portal_messages TO ehr_portal;

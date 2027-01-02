@@ -107,7 +107,7 @@ def _message(conn, e, b, u):
     """What a message from home says. treated: the days of the treatments on the chart."""
     words, n = TypeAdapter(portal_messages.WORDS).validate_python(b["words"]), min(((dt.date.fromisoformat(b["today"]) - dt.date.fromisoformat(d)).days for d in b["treated"]), default=None)
     lately = f"treated {calls._ago(n)}" if n is not None and 0 <= n <= calls.AFTER_TREATMENT else None
-    return {"words": words, "lately": lately, **portal_messages.weigh(words, b["about"], lately)}
+    return {"words": words, "lately": lately, **portal_messages.weigh(words, b["about"], lately, b["asked"])}
 
 
 def _bill(conn, e, b, u):

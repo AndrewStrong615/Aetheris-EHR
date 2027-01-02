@@ -37,12 +37,14 @@ export function notCome(db: Db, a: Row, uid: () => string) {
   db.tasks.push({ task_id: uid(), patient_id: a.patient_id, encounter_id: null, kind: "clinical", title: AT_HOME, eye: null, role: "technician", due_on: null, status: "open", created_at: new Date().toISOString(), detail: `No visit came of it. Ask the patient and put onto the chart what is right: ${[...new Set(f.told)].join(" ")}`, urgent: false });
 }
 
-const WROTE = "Call the patient now: written in a message on the portal";
+const WRONG = "Call the patient: a message on the portal was wrong", WROTE = "Call the patient now: written in a message on the portal";
 type Tools = { name: string; account: (pid: string) => Row; localIso: (s: string) => string; db: () => Db; save: () => void; p: string[]; path: string; query: URLSearchParams; method: string; body: any; role: string; need: (role: string, ...may: string[]) => void; fail: (text: string, status?: number) => never; uid: () => string; engine: (name: string, data: unknown, pid: string, form?: Row) => Promise<any>; picture: (s: Row) => { id: string; eye: string; src: string } };
 export async function portalRoutes(t: Tools): Promise<any> {
   const { p, path, method, body, role, need, fail } = t, db = t.db(), all = db.portal!, now = new Date().toISOString();
   const alive = (a?: Row) => !!a && !all.off && !a.ended_at && [db.patients.find((x) => x.patient_id === a.patient_id)].some((x) => x && [contact(x.phone), contact(x.email)].includes(a.contact));
   const talk = (all.messages ??= []), patient = (pid: string) => db.patients.find((x) => x.patient_id === pid) ?? fail("patient not found", 404), reach = (pid: string) => all.accounts.some((a) => a.patient_id === pid && alive(a));
+  // the demo has no call list for the doctors: a front desk task, first in the list, as for the check-in questions
+  const callFor = (d: Db, pid: string, title: string, detail: string) => d.tasks.push({ task_id: t.uid(), patient_id: pid, encounter_id: null, kind: "call", title, eye: null, role: "frontdesk", due_on: day(new Date().toISOString()), status: "open", created_at: new Date().toISOString(), detail, urgent: true });
   const may = (pid: string) => (db.scans ?? []).filter((s) => s.patient_id === pid && s.interpretation && s.read_revision && SIGNED.includes(db.encounters.find((e) => e.encounter_id === s.encounter_id)?.status ?? "signed")).sort((a, b) => b.study_at.localeCompare(a.study_at));
   const given = (s: Row) => all.releases.find((r) => r.study_id === s.study_id), onDay = (s: Row) => day(s.study_at);
 
@@ -53,7 +55,7 @@ export async function portalRoutes(t: Tools): Promise<any> {
     const sees = (m: Row) => role !== "biller" || m.about === "bill", shown = (m: Row) => ({ id: m.message_id, theirs: !m.by, by: m.by, about: m.about, words: m.words, at: m.sent_at, eye: m.eye, settled: m.settled, doctors: !m.by && m.doctors, read_at: m.read_at, told_at: m.told_at, taken_back: m.taken_back });
     const waits = (m: Row) => !m.by && !m.settled, unread = (m: Row) => m.by && !m.read_at && !m.told_at && !m.taken_back;
     if (path === "/messages") return [...new Set(talk.filter((m) => sees(m) && (waits(m) || unread(m))).map((m) => `${m.patient_id} ${m.about}`))].flatMap((k) => {
-      const [pid, about] = k.split(" "), of = talk.filter((m) => m.patient_id === pid && m.about === about), w = of.filter(waits), u = of.filter((m) => unread(m) && (!reach(pid) || Date.now() - Date.parse(m.sent_at) > 2 * 864e5)), x = patient(pid), at = (w[0] ?? u[0])?.sent_at;
+      const [pid, about] = k.split(" "), of = talk.filter((m) => m.patient_id === pid && m.about === about), w = of.filter(waits), all3 = of.filter(unread), u = w.length || all3.some((m) => !reach(pid) || Date.now() - Date.parse(m.sent_at) > 2 * 864e5) ? all3 : [], x = patient(pid), at = (w[0] ?? u[0])?.sent_at;
       return at ? [{ patient_id: pid, about, first_name: x.first_name, last_name: x.last_name, dob: x.dob, phone: x.phone, language: x.language, needs_interpreter: x.needs_interpreter, waits: w.map(shown), unread: u.map(shown), before: of.filter((m) => !w.includes(m) && !u.includes(m)).slice(-3).map(shown), seen: of.at(-1)!.message_id, reach: reach(pid), at, late: Date.now() - Date.parse(at) > 864e5, unsure: w.some((m) => m.unsure && m.eye === null) }] : [];
     }).sort((a, b) => Number(b.unsure) - Number(a.unsure) || a.at.localeCompare(b.at));
     patient(p[1]);
@@ -61,9 +63,10 @@ export async function portalRoutes(t: Tools): Promise<any> {
     if (method === "GET") return all2();
     if (role === "biller" && (p[4] ? talk.find((m) => m.message_id === p[3])?.about : body.about) !== "bill") fail("The billing answers what is about a bill.", 403);
     if (p[4] === "take-back") {
-      const m = talk.find((x) => x.message_id === p[3] && x.patient_id === p[1] && x.by && !x.taken_back) ?? fail("This message is not there any more.", 409), later = of(m.about).some((x) => x.by && !x.taken_back && x !== m && x.sent_at > m.sent_at);
-      m.taken_back = true; if (!later) of(m.about).forEach((x) => { if (x.settled === "answered" && !of(m.about).some((y) => y.by && !y.taken_back && y.sent_at > x.sent_at)) x.settled = null; });
-      t.save(); return { ...all2(), was_read: !!m.read_at };
+      const m = talk.find((x) => x.message_id === p[3] && x.patient_id === p[1] && x.by && !x.taken_back) ?? fail("This message is not there any more.", 409), heard = !!(m.read_at || m.told_at);
+      m.taken_back = true; of(m.about).forEach((x) => { if (x.settled_with === m.message_id) x.settled = x.settled_with = null; });
+      if (heard) callFor(db, p[1], WRONG, `\u201c${m.words}\u201d was ${m.read_at ? "read" : "told"} before it was taken back`);
+      t.save(); return { ...all2(), was_read: heard };
     }
     if (talk.some((m) => m.message_id === body.message_id)) return all2();
     if (!p[3] && !reach(p[1])) fail("This patient cannot read an answer on the portal any more. Please call.", 409);
@@ -71,7 +74,7 @@ export async function portalRoutes(t: Tools): Promise<any> {
     const open = of(body.about ?? "").filter((m) => waits(m) || body.how === "told" && unread(m));
     if (p[3] === "over" && !open.length) fail("A colleague has dealt with this already.", 409);
     if (body.how === "doctors") fail("Calls for the doctors are not part of this demo.", 409);
-    open.forEach((m) => { if (m.by) m.told_at = now; else m.settled = body.how ?? "answered"; });
+    open.forEach((m) => { if (m.by) m.told_at = now; else { m.settled = body.how ?? "answered"; if (!body.how) m.settled_with = body.message_id; } });
     if (!p[3]) talk.push({ message_id: body.message_id, patient_id: p[1], about: body.about ?? "", words: body.words.trim(), eye: null, by: t.name, sent_at: now, doctors: false, settled: null, read_at: null, told_at: null, taken_back: false, unsure: false });
     t.save(); return all2();
   }
@@ -116,17 +119,16 @@ export async function portalRoutes(t: Tools): Promise<any> {
   if (p[1] === "summaries") { const s = all.pages.find((x) => x.encounter_id === p[2] && x.patient_id === pid) ?? fail("This page is not here.", 404); return { content: s.content, handed_on: day(s.made_at), out_of_date: false, newer_visit: null }; }
   if (p[1] === "messages") {
     const mine = () => t.db().portal!.messages!.filter((m) => m.patient_id === pid && !m.taken_back), out2 = () => ({ messages: mine().map((m) => ({ id: m.message_id, mine: !m.by, by: m.by, words: m.words, bill: m.about === "bill", doctors: !m.by && m.doctors, new: !!m.by && !m.read_at, on: day(m.sent_at), time: new Date(m.sent_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) })) });
-    // the demo has no call list for the doctors: a front desk task, first in the list, as for the check-in questions
-    const callThem = (d: Db, words: string) => d.tasks.push({ task_id: t.uid(), patient_id: pid, encounter_id: null, kind: "call", title: WROTE, eye: null, role: "frontdesk", due_on: day(now), status: "open", created_at: new Date().toISOString(), detail: `\u201c${words}\u201d`, urgent: true });
+    const callThem = (d: Db, words: string) => callFor(d, pid, WROTE, `\u201c${words}\u201d`);
     if (p[2] === "read") { mine().forEach((m) => { if (m.by && body.message_ids.includes(m.message_id)) m.read_at ??= now; }); t.save(); return { ok: true }; }
     if (p[2] === "eye") {
       const m = mine().find((x) => x.message_id === body.message_id && !x.by) ?? fail("This message is not here any more. Please call us.", 404);
-      if (!m.eye) m.eye = body.worse;
-      if (body.worse && !m.doctors) { m.doctors = true; m.settled ??= "doctors"; callThem(db, m.words); }
+      const first = body.worse && !m.eye; if (!m.eye) m.eye = body.worse;
+      if (first) { m.doctors = true; m.settled ??= "doctors"; callThem(db, m.words); }
       t.save(); return { call: m.eye ? "now" : "", ask: false, ...out2() };
     }
     if (method === "POST") {
-      const u = await t.engine("portal-message", { words: body.words, about: body.about ?? "", today: day(now), treated: (db.treatments ?? []).filter((x) => x.patient_id === pid && !x.removed_at && x.done_on <= day(now)).map((x) => x.done_on) }, pid), d = t.db(), had = d.portal!.messages!.find((m) => m.message_id === body.message_id);
+      const u = await t.engine("portal-message", { words: body.words, about: body.about ?? "", asked: !!talk.filter((m) => m.patient_id === pid && m.about === (body.about ?? "") && m.by && !m.taken_back).at(-1)?.words.includes("?"), today: day(now), treated: (db.treatments ?? []).filter((x) => x.patient_id === pid && !x.removed_at && x.done_on <= day(now)).map((x) => x.done_on) }, pid), d = t.db(), had = d.portal!.messages!.find((m) => m.message_id === body.message_id);
       if (!had) {
         d.portal!.messages!.push({ message_id: body.message_id, patient_id: pid, about: body.about ?? "", words: u.words, eye: null, by: null, sent_at: new Date().toISOString(), doctors: u.why.length > 0, settled: u.why.length ? "doctors" : u.thanks ? "nothing" : null, read_at: null, told_at: null, taken_back: false, unsure: u.ask });
         if (u.why.length) callThem(d, u.words);

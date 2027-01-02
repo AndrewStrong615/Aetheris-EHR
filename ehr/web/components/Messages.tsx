@@ -41,8 +41,8 @@ export function Write({ pid, name, about = "", seen, task, start = "", label, ty
 export function Conversation({ pid, name, calm }: { pid: string; name: string; calm?: boolean }) {
   const [t, setT] = useState<Talk | null>(null), [open, setOpen] = useState(false), [about, setAbout] = useState<"" | "bill" | null>(null), [err, setErr] = useState(""), [say, setSay] = useState("");
   const load = () => api<Talk>(`/patients/${pid}/messages`).then((x) => { setT(x); setErr(""); }).catch((x) => setErr(errText(x)));
-  const back = async (m: Msg) => { if (!confirm(m.read_at ? "The patient has read this already. Take it back all the same?" : "Take this message back? The patient does not see it any more.")) return;
-    try { const r = await api<Talk>(`/patients/${pid}/messages/${m.id}/take-back`, { method: "POST" }); setT(r); setErr(""); setSay(r.was_read ? "Taken back, but it was read before: please call the patient." : "Taken back. What it had answered waits again."); } catch (x) { setErr(errText(x)); void load(); } };
+  const back = async (m: Msg) => { if (!confirm(m.read_at ? "The patient has read this already. Take it back, and have the front desk call?" : "Take this message back? The patient does not see it any more.")) return;
+    try { const r = await api<Talk>(`/patients/${pid}/messages/${m.id}/take-back`, { method: "POST" }); setT(r); setErr(""); setSay(r.was_read ? "Taken back. The patient had read or heard it: the front desk has an urgent call to make." : "Taken back. What it had answered waits again."); } catch (x) { setErr(errText(x)); void load(); } };
   const newest = (a: string) => t?.messages.filter((m) => m.about === a).at(-1)?.id ?? null, step = calm ? "word" : "link";
   return <div className="line"><div className="what"><h3>Messages</h3>
     {open && t && <>{t.messages.length ? <Bubbles of={t.messages} name={name} back={back} /> : <div className="muted">Nothing was written yet</div>}

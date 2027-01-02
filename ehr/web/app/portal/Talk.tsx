@@ -29,8 +29,9 @@ export function BillCard({ bill, day, again, question }: { bill: Bill | null; da
 
 export function Messages({ talk, set, about, setAbout, draft, setDraft, ask, failed, say, setSay, tel, back }: { talk: Written[] | null; set: (t: Written[]) => void; about: "" | "bill"; setAbout: (a: "" | "bill") => void; draft: string; setDraft: (s: string) => void;
   ask: Ask; failed: (x: any) => void; say: string; setSay: (s: string) => void; tel: ReactNode; back: () => void }) {
-  const [busy, setBusy] = useState(false), [call, setCall] = useState<"" | "now" | "today">(""), [asked, setAsked] = useState(""), [sent, setSent] = useState(false), one = useRef({ id: "", words: "", about: "" }), end = useRef<HTMLLIElement>(null), top = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false), [call, setCall] = useState<"" | "now" | "today">(""), [asked, setAsked] = useState(""), [sent, setSent] = useState(false), one = useRef({ id: "", words: "", about: "" as "" | "bill", lost: false }), box = useRef(draft), end = useRef<HTMLLIElement>(null), top = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set<string>()), fresh = (talk ?? []).filter((m) => m.new && !seen.current.has(m.id)).map((m) => m.id).join(" ");
+  box.current = draft;
   const load = () => ask("GET", "/messages").then((r) => { set(r.messages); setSay(""); }).catch(failed);
   useEffect(() => { if (!talk) void load(); }, []);
   // an answer counts as read once it stands here, in a page somebody looks at
@@ -45,10 +46,15 @@ export function Messages({ talk, set, about, setAbout, draft, setDraft, ask, fai
   const run = async (f: () => Promise<any>) => { if (busy) return; setBusy(true); setSay(""); try { const r = await f(); set(r.messages); setCall(r.call); return r; } catch (x: any) { failed(x); } finally { setBusy(false); } };
   const send = async () => {
     const words = draft.trim(); if (!words) return;
-    if (one.current.words !== words || one.current.about !== about) one.current = { id: crypto.randomUUID(), words, about };      // pressed again after a lost answer it is the same message
-    setSent(false); const r = await run(() => ask("POST", "/messages", { message_id: one.current.id, words, about }));
-    if (r) { setDraft(""); setAsked(r.ask ? one.current.id : ""); setSent(true); }
+    if (one.current.words !== words || one.current.about !== about) one.current = { id: crypto.randomUUID(), words, about, lost: false };      // pressed again after a lost answer it is the same message
+    await post();
   };
+  const post = async () => {
+    const { id, words, about: its } = one.current; one.current.lost = true; setSent(false); const r = await run(() => ask("POST", "/messages", { message_id: id, words, about: its }));
+    if (r) { one.current.lost = false; if (box.current.trim() === words) setDraft(""); setAsked(r.ask ? id : ""); setSent(true); }
+  };
+  // it had arrived, only the answer was lost: asked for once more, because that answer may say "call us now"
+  useEffect(() => { if (!busy && one.current.lost && talk?.some((m) => m.id === one.current.id)) void post(); }, [talk]);
   const eye = async (worse: boolean) => { if (await run(() => ask("POST", "/messages/eye", { message_id: asked, worse }))) setAsked(""); };
   return <section><button type="button" className="word back" onClick={back}>Back</button><h1>{about ? "Your question about the bill" : "Messages"}</h1>
     <p className="help"><b>Something new or worse with your eye?</b> Do not write, call us{tel ? <>: {tel}</> : ""}. In an emergency call 911.</p>

@@ -33,7 +33,8 @@ export function useMessages(on: boolean): Source {
     const answer: Act = { label: open === key ? "Close" : "Answer", aria: `${open === key ? "Close the answer to" : "Answer"} ${who}`, off, open: open === key, run: () => { if (open === key && typed.current && !confirm("Close it? What you typed and did not send is gone.")) return; setMsg(null); setOpen(open === key ? "" : key); } };
     const told: Act = { label: "Told by phone", aria: `${who} was told by phone`, off, run: () => over(x, "told", `${who} was told by phone.`) };
     return { key: `message ${key}`, pid: x.patient_id, p: x, testid: "message-row", group: "away", rank: x.unsure ? 0 : 1, at: x.at, time: minsSince(x.at)! < 1440 ? span(minsSince(x.at)) : `${Math.floor(minsSince(x.at)! / 1440)} d`, long: x.late, hot: x.unsure, what: waits ? `wrote: “${short(last.words)}”` : "has not read our answer",
-      line: <>{waits ? x.waits.map((m) => <span key={m.id} className="what said">{m === x.waits[0] && (x.about ? "Wrote about the bill: " : "Wrote: ")}“{m.words}”</span>) : <span className="what said">Has not read our answer: “{last.words}”</span>}
+      line: <>{waits ? x.waits.map((m) => <span key={m.id} className="what said">{m === x.waits[0] && (x.about ? "Wrote about the bill: " : "Wrote: ")}“{m.words}”</span>) : null}
+        {x.unread.map((m) => <span key={m.id} className={waits ? "sub2" : "what said"}>{waits ? "Not read yet, tell them too" : "Has not read our answer"}: “{m.words}”</span>)}
         {x.unsure && <span className="sub2 warn">Did not say whether the eye is worse. {DEMO ? "If it may be, call now." : "If it may be, ask the doctors or call now."}</span>}
         {(!waits || !x.reach) && <span className="sub2">{x.reach ? "Please call" : "Cannot read an answer on the portal any more, please call"}: {x.phone ?? "no phone on file"}</span>}</>,
       act: waits && x.reach ? answer : told,

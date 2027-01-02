@@ -110,7 +110,7 @@ def test_worrying_words_about_a_bill_go_to_the_doctors_too(env, h, outbox):
 
 def test_a_thank_you_waits_for_nobody(env, h, outbox):
     p, c = patient_in(env, h, outbox)
-    for w in ("Thank you!", "ok, thanks so much", "Great. Will do."):
+    for w in ("Thank you!", "Thanks so much", "thank you again, bye"):
         a = says(c, w)
         assert not a["ask"]
     assert row(env, h, p) is None
@@ -286,7 +286,7 @@ def test_the_doctors_answer_is_sent_with_one_press(env, h, outbox):
     doctor_says(env, h, p, "Cold compresses, and come on Thursday if it is not better.")
     t = told_task(env, h, p)
     assert "Cold compresses, and come on Thursday if it is not better." in t["portal"]["words"]
-    r = answer(env, h, p, t["portal"]["words"], seen=t["portal"]["seen"], task_id=t["task_id"])
+    r = answer(env, h, p, t["portal"]["words"], seen=None, task_id=t["task_id"])
     assert r.status_code == 201, r.text
     assert told_task(env, h, p) is None and "Cold compresses" in box(c)[-1]["words"]
     age(env, p, 0.2)
@@ -333,6 +333,148 @@ def test_joined_and_separated_charts_never_show_the_other_ones_messages(env, h, 
     assert box(enter(outbox, a)) == []
     assert separate(env, h, j).status_code == 200
     assert [m["words"] for m in row(env, h, b)["waits"]] == ["WORDS OF B"] and [m["words"] for m in row(env, h, a)["waits"]] == ["WORDS OF A"]
+
+
+# ---------- what a separate reviewer broke ----------
+
+def eye(c, mid, worse):
+    r = c.post("/portal/messages/eye", headers=OURS, json={"message_id": mid, "worse": worse})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def back(env, h, p, mid):
+    r = env["client"].post(f"/patients/{p['id']}/messages/{mid}/take-back", headers=h["frontdesk"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def wrong_task(env, h, p):
+    return [t for t in env["client"].get("/tasks", headers=h["frontdesk"]).json() if t["patient_id"] == p["id"] and "was wrong" in t["title"]]
+
+
+def test_worse_after_the_doctors_answer_is_news(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    r = says(c, "There is something strange since Tuesday")
+    mid = r["messages"][-1]["id"]
+    assert r["ask"] and over(env, h, p, "doctors").status_code == 200
+    doctor_says(env, h, p, "This can wait until the next visit.")
+    assert not waiting_calls(env, h, p)
+    assert eye(c, mid, True)["call"] == "now"
+    [w] = waiting_calls(env, h, p)
+    assert w["taken_by_name"] == "the patient, on the portal"
+    eye(c, mid, True)
+    assert len(waiting_calls(env, h, p)) == 1, "pressed again it is no second call"
+    assert told_task(env, h, p)["portal"], "the first answer can still be sent"
+
+
+def test_the_doctors_answer_closes_no_other_question(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    says(c, "My eye is a little red and itches")
+    says(c, "May I stop my blood thinner before the laser?")
+    doctor_says(env, h, p, "Use cold compresses.")
+    t = told_task(env, h, p)
+    assert answer(env, h, p, t["portal"]["words"], seen=None, task_id=t["task_id"]).status_code == 201
+    assert [m["words"] for m in row(env, h, p)["waits"]] == ["May I stop my blood thinner before the laser?"]
+
+
+@pytest.mark.parametrize("ours, theirs, waits", [("Can you come Friday at 3 PM?", "Sounds good, thanks", True), ("Can you come Friday at 3 PM?", "Thank you", True), ("We are open until 5.", "OK", True), ("We are open until 5.", "Thank you so much!", False)])
+def test_a_yes_to_our_question_is_read_by_somebody(env, h, outbox, ours, theirs, waits):
+    p, c = patient_in(env, h, outbox)
+    says(c, "When may I come?")
+    assert answer(env, h, p, ours).status_code == 201
+    assert not says(c, theirs)["ask"] and bool((row(env, h, p) or {}).get("waits")) == waits
+
+
+@pytest.mark.parametrize("how", ["told", "nothing", "doctors", "answered"])
+def test_separated_charts_ask_again_what_was_settled_meanwhile(env, h, outbox, how):
+    a, _ = patient_in(env, h, outbox)
+    b, d = patient_in(env, h, outbox)
+    says(d, "May I stop the drops before my laser?")
+    j = joined(env, h, a["id"], b["id"])
+    if how == "answered":
+        assert invite(env, h, a).status_code == 201
+        enter(outbox, a)
+        assert answer(env, h, a).status_code == 201
+    else:
+        assert over(env, h, a, how).status_code == 200
+    assert separate(env, h, j).status_code == 200
+    assert [m["words"] for m in row(env, h, b)["waits"]] == ["May I stop the drops before my laser?"]
+
+
+def test_taking_back_an_answer_opens_exactly_its_question(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    says(c, "May I stop the blood thinner before the laser?")
+    answer(env, h, p, "MEANT FOR SOMEBODY ELSE")
+    first = newest(env, h, p)
+    says(c, "Where do I park?")
+    answer(env, h, p, "In the garage.")
+    assert not back(env, h, p, first)["was_read"] and not wrong_task(env, h, p)
+    assert [m["words"] for m in row(env, h, p)["waits"]] == ["May I stop the blood thinner before the laser?"]
+
+
+@pytest.mark.parametrize("told", [False, True])
+def test_a_wrong_message_that_was_heard_is_a_call_to_make(env, h, outbox, told):
+    p, c = patient_in(env, h, outbox)
+    answer(env, h, p, "Stop all your drops today.", seen=None)
+    mid = newest(env, h, p)
+    if told:
+        assert over(env, h, p, "told").status_code == 200
+    else:
+        assert c.post("/portal/messages/read", headers=OURS, json={"message_ids": [mid]}).status_code == 200
+    assert back(env, h, p, mid)["was_read"]
+    [t] = wrong_task(env, h, p)
+    assert t["urgent"] and "Stop all your drops today." in t["detail"]
+
+
+def test_told_by_phone_ends_only_what_stood_in_the_row(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    answer(env, h, p, "STOP the drops today.", seen=None)
+    assert row(env, h, p) is None, "not late yet"
+    says(c, "Where do I park?")
+    r = row(env, h, p)
+    assert [m["words"] for m in r["unread"]] == ["STOP the drops today."] and len(r["waits"]) == 1
+
+
+@pytest.mark.parametrize("words, asks", [("There is something strange since Tuesday", True), ("Why do I owe this much?", False), ("May I pay the next part a week later this month?", False), ("I can't read the bill, it is all foggy", True)])
+def test_a_complaint_in_the_box_for_the_bill_is_asked_about(env, h, outbox, words, asks):
+    p, c = patient_in(env, h, outbox)
+    r = says(c, words, about="bill")
+    assert (r["ask"] or r["call"] != "") == asks
+
+
+def test_no_second_call_with_the_same_words(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    r = says(c, "There is something strange since Tuesday")
+    answer(env, h, p, "MEANT FOR SOMEBODY ELSE")
+    mid = newest(env, h, p)
+    eye(c, r["messages"][-1]["id"], True)
+    back(env, h, p, mid)
+    assert row(env, h, p)["waits"] and over(env, h, p, "doctors").status_code == 200
+    assert len(waiting_calls(env, h, p)) == 1 and row(env, h, p) is None
+
+
+def test_a_taken_back_answer_is_not_told_again_when_the_doctor_has_spoken_with_them(env, h, outbox):
+    p, c = patient_in(env, h, outbox)
+    says(c, "My eye is a little red and itches")
+    [w] = waiting_calls(env, h, p)
+    doctor_says(env, h, p, "Use cold compresses.")
+    t = told_task(env, h, p)
+    assert answer(env, h, p, t["portal"]["words"], seen=None, task_id=t["task_id"]).status_code == 201
+    had = env["client"].get(f"/calls?call_id={w['call_id']}", headers=h["provider"]).json()[0]
+    r = env["client"].post(f"/calls/{w['call_id']}/answer", headers=h["provider"], json={"answer": "spoke", "was": had["answer_id"]})
+    assert r.status_code in (200, 201), r.text
+    back(env, h, p, newest(env, h, p))
+    assert told_task(env, h, p) is None
+
+
+def test_a_chart_that_was_joined_this_moment_says_so(env, h, outbox):
+    """The key was looked at before the join, the message is written after it: never a fault of the server, which would read like a bad connection."""
+    a, _ = patient_in(env, h, outbox)
+    b, d = patient_in(env, h, outbox)
+    joined(env, h, a["id"], b["id"])
+    r = d.post("/portal/messages", headers=OURS, json={"message_id": str(uuid.uuid4()), "words": "Sudden loss of vision in my left eye"})
+    assert r.status_code == 401
 
 
 # ---------- the bill ----------
