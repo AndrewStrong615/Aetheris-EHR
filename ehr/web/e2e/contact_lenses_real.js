@@ -69,7 +69,15 @@ async function api(p, { body, token } = {}) {
 
     // ---- L4
     await go(E); await t('lenses-change').click(); await box('Power', 'left').fill('-3.25'); check(await t('lenses-save').isDisabled(), 'a correction needs its reason'); await t('lenses-reason').fill('typing mistake'); await t('lenses-save').click(); await p.waitForFunction(() => !document.querySelector('[data-testid=lenses-form]')); check(rows().endsWith('-3.25 -3.25 true false'), 'the corrected one counts, the old ones stay on file');
-    await desk.goto(`${WEB}/patient?id=${pid}`); const d = desk.getByTestId('contact-lenses'); await d.waitFor(); check(/Biofinity -3\.25/.test(flat(await d.innerText())) && await d.getByTestId('lenses-print').count() === 1 && await d.locator('[data-testid=lenses-change], [data-testid=lenses-withdraw], [data-testid=lenses-write]').count() === 0, 'the front desk reads and prints them, and can change nothing'); if (SHOTS) await desk.screenshot({ path: `${SHOTS}/lenses_desk_${size}.png`, fullPage: true });
+    {      // another window corrects them while the form is open here: its numbers are not written over with the older ones in the boxes
+      await t('lenses-change').click(); await box('Power', 'right').waitFor(); await p.waitForTimeout(5200);      // (coming back to the window looks again after 5 s)
+      const was = (await api(`/patients/${pid}/contact-lenses?visit=${E}`, { token: T.provider })).rows[0].rx_id, b = { brand: 'Biofinity', bc: '8.6', dia: '14.0' };
+      await api(`/encounters/${E}/contact-lenses`, { token: T.provider, body: { was, act: 'write', final: true, reason: 'other window', od: { ...b, sph: '-3.75' }, os: { ...b, sph: '-3.25' }, replacement: 'month' } });
+      await p.evaluate(() => window.dispatchEvent(new Event('focus'))); await t('lenses-moved').waitFor(); await box('Power', 'left').fill('-4.00'); await t('lenses-reason').fill('mine');
+      check(await t('lenses-save').isDisabled(), 'changed in another window meanwhile: nothing can be saved over it'); await t('lenses-cancel').click(); await t('lenses-change').click(); check(await box('Power', 'right').inputValue() === '-3.75', 'begun again, it starts from the other window\'s numbers');
+      await box('Lens', 'right').fill('MyDay'); check(await box('Diameter', 'right').inputValue() === '14.2' && await box('Base curve', 'right').inputValue() === '8.4', 'another lens does not keep the sizes of the old one'); await t('lenses-cancel').click();
+    }
+    await desk.goto(`${WEB}/patient?id=${pid}`); const d = desk.getByTestId('contact-lenses'); await d.waitFor(); check(/Biofinity -3\.75/.test(flat(await d.innerText())) && await d.getByTestId('lenses-print').count() === 1 && await d.locator('[data-testid=lenses-change], [data-testid=lenses-withdraw], [data-testid=lenses-write]').count() === 0, 'the front desk reads and prints them, and can change nothing'); if (SHOTS) await desk.screenshot({ path: `${SHOTS}/lenses_desk_${size}.png`, fullPage: true });
 
     // ---- L5
     E = await visit('Cornea clear both eyes. Assessment: myopia, both eyes. Plan: return in 1 year.'); await go(E); await t('lenses-renew').waitFor(); check(await t('lenses-form').count() === 0 && /Prescribed on/.test(flat(await t('contact-lenses').innerText())), 'at the next visit one line says what they wear'); await wide('the line'); await shot('renew');

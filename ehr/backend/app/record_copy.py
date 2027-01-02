@@ -110,6 +110,7 @@ def gather(conn, pid, since: dt.date | None) -> dict:
     since_then = {k for k, e in signed.items() if new(e["date_of_service"]) or new(of_day(e["signed_at"])) or k in lately}
     visits = [e for k, e in signed.items() if k in since_then]
     ours = lambda x: x["encounter_id"] in since_then      # noqa: E731
+    scripts = [x for x in scripts if (x.get("standing") or {}).get("state") != "back"]      # contact lenses that were taken back before the signature never were a prescription
     for x in scripts:      # contact lenses typed by the older route have no word about being a prescription: as before, the newest of them reads as good, an older one says that there is a newer one
         if x["kind"] == "contacts" and x["final"] is None and not x["withdrawn"]:
             x["standing"] = {"state": "newer" if any(y["kind"] == "contacts" and y["encounter_id"] != x["encounter_id"] and y["encounter_id"] in signed and y["created_at"] > x["created_at"] and not y["withdrawn"] and y["final"] is not False for y in scripts) else None}

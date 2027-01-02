@@ -618,10 +618,13 @@ def _medical(page: dict, with_medicines: bool) -> tuple:
     return (page["corrections"], page["diagnoses"], [d["name"] for d in page["done"]], *([page["medicines"], page["which_stops"]] if with_medicines else []))
 
 
-def _lenses(page: dict):
-    """The contact lens prescription on this paper: None, when it has none (trial lenses, withdrawn, held)."""
-    x = page.get("contacts") or {"state": "none"}
-    return None if x["state"] else (x["od"], x["os"], x["until"])
+def _other_lenses(now: dict, printed: dict) -> bool:
+    """Is the contact lens prescription on the printed paper wrong by now? One that only expired (its last day stands on the paper) or that a newer visit replaced was not wrong."""
+    a, b = (p.get("contacts") or {"state": "none", "rx": None} for p in (now, printed))
+    if a["rx"] and a["rx"] == b["rx"] and a["state"] in ("newer", "expired"):
+        return False
+    a, b = (None if x["state"] else [x[k] for k in ("od", "os", "until", "replacement", "notes")] for x in (a, b))
+    return a != b
 
 
 _ALSO_DROPS = {"triamcinolone", "dexamethasone", "vancomycin", "ceftazidime", "ganciclovir", "methotrexate"}      # injected into eyes, and prescribed for home as well
@@ -701,7 +704,7 @@ def get_summary(encounter_id: UUID, conn=conn_for):
     said = glasses.pages(conn, e)                                            # against the paper alone, and against the paper after a "do not use it": the same numbers printed again are news then
     changed = any(glasses.news([r for r in said if r["kind"] == "printed" or stopped and (r["g"] or {}).get("state") == "withdrawn"], page["glasses"]) for stopped in (False, True))
     return {"encounter_id": encounter_id, **{k: e[k] for k in ("patient_id", "first_name", "last_name", "dob")}, "today": e["date_of_service"] == db.today(conn), "content": page, "tell": tell,
-            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or changed or _lenses(page) != _lenses(last["content"])}}
+            "printed": last and {"on": _day(last["day"]), "by": last["by"], "out_of_date": _medical(page, both) != _medical(last["content"], both) or changed or _other_lenses(page, last["content"])}}
 
 
 class Printed(BaseModel):

@@ -47,7 +47,7 @@ export function CancelledView({ enc }: { enc: any }) {
       <h2>Visit cancelled</h2>
       <p><b>{enc.cancel_reason}</b> <span className="muted">· {enc.cancelled_by_name ?? "a physician"}, {new Date(enc.cancelled_at).toLocaleString()}</span></p>
       <p className="muted">Nothing here was signed, and nothing can be added. To see this patient, start a new visit.</p>
-      {(enc.prescriptions ?? []).map((r: any) => <p key={r.rx_id} className="warn">A {r.kind} prescription was written here. It is not valid.</p>)}
+      {(enc.prescriptions ?? []).length > 0 && <p className="warn">{enc.prescriptions.some((r: any) => r.kind === "contacts") ? "Contact lenses were written here. They do not count." : "A glasses prescription was written here. It does not count."}</p>}
       {draft?.transcript && <details><summary className="muted">Dictation of the draft that was never signed</summary><pre style={{ whiteSpace: "pre-wrap" }}>{draft.transcript}</pre></details>}
     </section>);
 }

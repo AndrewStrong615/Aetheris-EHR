@@ -1571,6 +1571,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     unclear = [] if body.medication_list and body.medication_list.unclear_settled else med_list.unclear(active, _plan_words(body.findings))
 
     worn = contact_lens_routes.at_signing(conn, encounter_id)      # before anything is written
+    if worn and worn["final"] and not body.contact_lenses:
+        raise HTTPException(409, {"code": "medication_list_changed", "message": f"This visit has a contact lens prescription that was not shown before signing (right eye {worn['od']}; left eye {worn['os']}), so nothing was signed. Press Review & sign again on the new visit screen, or take it back there."})
     if body.contact_lenses and str(body.contact_lenses) != (worn["rx"] if worn else "none"):
         raise HTTPException(409, {"code": "medication_list_changed", "message": "The contact lenses of this visit changed while the signing window was open, so nothing was signed. Press Review & sign again."})
 
@@ -2538,6 +2540,8 @@ def prescribe(encounter_id: UUID, body: RxIn, user=Depends(auth.require_role("pr
         if not (eye.bc and eye.dia):
             raise HTTPException(422, f"{side}: contact lenses need base curve and diameter")
     _open_encounter(conn, encounter_id)
+    if conn.execute("SELECT 1 FROM prescriptions WHERE encounter_id = %s AND kind = 'contacts' AND final IS NOT NULL LIMIT 1", (encounter_id,)).fetchone():
+        raise HTTPException(409, "This visit has contact lenses already: change them there (POST .../contact-lenses).")
     expires = db.today(conn) + dt.timedelta(days=365) 
     return conn.execute(
         "INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, pd_mm, notes, expires_on) "

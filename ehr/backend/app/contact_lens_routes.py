@@ -92,7 +92,7 @@ def set_lenses(encounter_id: UUID, body: LensesIn, user=Depends(auth.require_rol
         if not now or now["withdrawn"] or body.act == "still right" and now["standing"]["state"] not in ("held", "again"):
             raise HTTPException(409, "there is nothing to withdraw or to confirm")
         od, os, final, replacement, notes, until = now["od"], now["os"], bool(now["final"]), now["replacement"], now["notes"], now["expires_on"]
-        reason = body.reason or ("Still right." if signed else None)
+        reason = " ".join(x for x in (cl.STILL, body.reason) if x) if body.act == "still right" else body.reason
     else:
         wrong, eyes = [], {}
         for side, eye in (("od", body.od), ("os", body.os)):
@@ -105,10 +105,10 @@ def set_lenses(encounter_id: UUID, body: LensesIn, user=Depends(auth.require_rol
         od, os, final, replacement, notes, reason = eyes["od"], eyes["os"], body.final, body.replacement, trim(body.notes or "") or None, body.reason
         if final and signed and not had and e["date_of_service"] + dt.timedelta(days=cl.FINAL_WITHIN) < today:
             raise HTTPException(409, f"This visit is more than {cl.FINAL_WITHIN} days ago: look at the eyes again and prescribe at a new visit.")
-        if had and signed and had["expires_on"] < today:
+        if final and signed and now and now["stood"] and now["stood"] < today:
             raise HTTPException(409, "This prescription has expired: a new one needs a new visit.")
-        until = had["expires_on"] if had and final and signed else cl.a_year_from(today)
-        lines = cl.look_again(od, os, _glasses(conn, e), _before(rows, encounter_id))
+        until = min(cl.a_year_from(today), now["stood"]) if now and now["stood"] and final and signed else cl.a_year_from(today)      # corrected, or withdrawn and written again: never longer than the first one
+        lines = cl.look_again(od, os, _glasses(conn, e), _before(rows, encounter_id), replacement)
         if set(lines) - set(body.seen):
             raise HTTPException(409, {"code": "look", "message": "Please read this again before it is saved.", "lines": lines})
     conn.execute("INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, notes, expires_on, written_by, reason, withdrawn, final, replacement) VALUES (current_clinic(), %s, 'contacts', %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -116,6 +116,8 @@ def set_lenses(encounter_id: UUID, body: LensesIn, user=Depends(auth.require_rol
     if signed and had and had["standing"]["state"] in (None, "held", "again") and body.act != "still right":
         _tell(conn, e, "was withdrawn: they must not buy lenses with it any more" if body.act == "withdraw" else "is trial lenses again and no prescription any more: they must not buy lenses with the old one" if not final
               else "was corrected: print the new one and give it to them; the old one does not count any more")
+    elif signed and final and body.act != "withdraw" and (body.act == "write" or now["standing"]["state"] == "again"):      # what the desk was told before is not true any more
+        _tell(conn, e, "is the one that counts now: print it and give it to them; any other one they have does not count", only_open=True)
     return get_lenses(e["patient_id"], encounter_id, user, conn)
 
 
@@ -133,29 +135,36 @@ def _before(rows, encounter_id) -> dict | None:
     return x and {"od": x["od"], "os": x["os"], "on": x["date_of_service"]}
 
 
-def _tell(conn, e, what: str) -> None:
+def _tell(conn, e, what: str, only_open=False) -> None:
     """The patient may have the old one in their hands: one open task of the front desk per patient, always with the newest state."""
     detail = f"The contact lens prescription of the visit on {e['date_of_service']:%b} {e['date_of_service'].day}, {e['date_of_service'].year} {what}. Close this with how they were told."
-    if not conn.execute("UPDATE tasks SET detail = %s, encounter_id = %s WHERE patient_id = %s AND title = %s AND status = 'open' RETURNING 1", (detail, e["encounter_id"], e["patient_id"], CHANGED)).fetchone():
+    if not conn.execute("UPDATE tasks SET detail = %s, encounter_id = %s WHERE patient_id = %s AND title = %s AND status = 'open' RETURNING 1", (detail, e["encounter_id"], e["patient_id"], CHANGED)).fetchone() and not only_open:
         _task(conn, e["patient_id"], e["encounter_id"], "clinical", CHANGED, None, "frontdesk", detail=detail)
 
 
 def sheet(conn, encounter_id, patient_id, day) -> tuple[dict | None, list[str]]:
     """The prescription of a signed visit as it prints, and what the person who prints it has to know. Numbers that do not count stand nowhere on it."""
-    r = next((r for r in rows_of(conn, patient_id) if r["encounter_id"] == encounter_id), None)
+    rows = rows_of(conn, patient_id)
+    r = next((r for r in rows if r["encounter_id"] == encounter_id), None)
     if not r:
         return None, []
-    state, on = r["standing"]["state"], r["standing"]["on"] and day(r["standing"]["on"])
+    if r["standing"]["state"] == "back":      # nothing of it ever counted
+        return None, []
+    state, on = "mixed" if join_charts.mixed_up(conn, patient_id, "provider") else r["standing"]["state"], r["standing"]["on"] and day(r["standing"]["on"])
+    tried = next((x for x in rows if x["signed_at"] and x["final"] is False and (x["date_of_service"], x["signed_at"]) > (r["date_of_service"], r["signed_at"])), None) if not state else None
     tell = {"trial": "The contact lenses of this visit are trial lenses: there is no prescription to give out yet.",
             "withdrawn": "The contact lens prescription of this visit was withdrawn by the doctor: do not give it out. If the patient has a copy, tell them not to use it.",
             "newer": f"There is a newer contact lens prescription, of the visit on {on}: give the patient that one.",
+            "mixed": "Two people shared this chart, and nobody has gone through it yet: no contact lens prescription is printed. Ask the physician whose lenses these are.",
             "expired": f"The contact lens prescription of this visit expired on {day(r['expires_on'])} and is not printed any more.",
             "again": f"The contact lens prescription of the later visit on {on} was withdrawn, so this older one is not printed. Ask the physician which one is right.",
             "held": "The note was corrected after the contact lens prescription was written, so it is not printed. Ask the physician to open the signed visit and press \u201cStill right\u201d or correct it.",
             "unsigned": "Contact lenses were typed at this visit and never confirmed as a prescription: they are not printed. Ask the physician.",
             "open": "The visit is not signed yet: the contact lens prescription counts once it is."}.get(state)
+    if tried:
+        tell = f"Other contact lenses were tried at the later visit on {day(tried['date_of_service'])}: ask the physician whether this prescription is still the right one before you give it out."
     return {"rx": str(r["rx_id"]), "state": state, "od": None if state else cl.typed(r["od"]), "os": None if state else cl.typed(r["os"]), "replacement": None if state else cl.REPLACED.get(r["replacement"]),
-            "notes": None if state else r["notes"], "until": day(r["expires_on"]), "written": day(r["created_at"].date())}, [tell] if tell else []
+            "notes": None if state else r["notes"], "until": day(r["expires_on"]), "written": day(r["wrote"].date())}, [tell] if tell else []
 
 
 def at_signing(conn, encounter_id) -> dict | None:

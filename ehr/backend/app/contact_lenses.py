@@ -6,6 +6,7 @@ harms. What is impossible is refused by name; what is only unusual ("the eyes lo
 Rows are never changed. The newest row of a visit counts: trial lenses, then the prescription, then a corrected or withdrawn one. TRIAL LENSES ARE NO PRESCRIPTION: nothing prints that a shop would take.
 THE LENS LIST AND THE LIMITS ARE OURS: an eye doctor must confirm them before real use."""
 import datetime as dt
+import math
 import re
 from decimal import Decimal, InvalidOperation
 
@@ -60,7 +61,7 @@ _MINUS = str.maketrans({"\u2212": "-", "\u2013": "-", "\u2014": "-", "\uff0b": "
 
 
 def _number(typed: str) -> Decimal:
-    if not re.fullmatch(r"(?a)[+-]?(?:\d{1,3}(?:\.\d{0,2})?|\.\d{1,2})", typed):
+    if not re.fullmatch(r"(?a)[+-]?(?:\d{1,3}(?:\.\d{1,2})?|\.\d{1,2})", typed):
         raise InvalidOperation
     return Decimal(typed)
 
@@ -131,7 +132,7 @@ def read(eye: Eye, side: str) -> dict:
                 wrong.append("a cylinder needs its axis, 1 to 180" + (f' ("{t["axis"]}" is none)' if t["axis"] else ""))
             else:
                 out["axis"] = int(t["axis"])
-    if t["axis"] and not t["cyl"]:
+    if t["axis"] and not out.get("cyl") and not (t["cyl"] and wrong):
         wrong.append("an axis needs a cylinder")
     if t["add"]:
         m = re.fullmatch(r"(?ia)(low|lo|med|mid|medium|high|hi|\+?(?:\d(?:\.\d{1,2})?|\.\d{1,2}))(?: ?[(]?([dn])[)]?)?", t["add"].replace(",", "."))
@@ -190,26 +191,46 @@ def _whole(e: dict) -> float:
     return e["sph"] + (e.get("cyl") or 0) / 2
 
 
-def _glasses(text: str | None) -> float | None:
-    """The power a soft lens would need for these glasses (spherical equivalent). None: nothing that can be read."""
+def _cross(cyl: float, axis: int | None) -> tuple[float, float]:
+    """A cylinder as two numbers that can be subtracted: the same for a plus and a minus cylinder, and 178 is near 2."""
+    a = math.radians(2 * (axis or 0))
+    return (-cyl / 2 * math.cos(a), -cyl / 2 * math.sin(a))
+
+
+def _all(e: dict) -> tuple[float, float, float]:
+    return (_whole(e), *_cross(e.get("cyl") or 0, e.get("axis")))
+
+
+def _apart(a: tuple, b: tuple) -> float:
+    return abs(a[0] - b[0]) + math.hypot(a[1] - b[1], a[2] - b[2])
+
+
+def _axis(c: tuple) -> float:
+    return math.degrees(math.atan2(c[2], c[1])) / 2 % 180
+
+
+def _glasses(text: str | None) -> tuple | None:
+    """What a soft lens would need for these glasses: the spherical equivalent and the cylinder. None: nothing that can be read."""
     try:
         x = refraction.parse(text) if (text or "").strip() else None
     except ValueError:
         return None
-    return None if not x or x.balance else (_at_the_eye(x.sphere) + _at_the_eye(x.sphere + x.cyl)) / 2
+    return None if not x or x.balance else ((_at_the_eye(x.sphere) + _at_the_eye(x.sphere + x.cyl)) / 2, *_cross(_at_the_eye(x.sphere + x.cyl) - _at_the_eye(x.sphere), x.axis))
 
 
 def _soft(e: dict) -> bool:
     return 13 <= e["dia"] <= 15.5 and e["bc"] >= 7.8
 
 
-def look_again(od: dict, os: dict, glasses: dict | None, before: dict | None) -> list[str]:
+def look_again(od: dict, os: dict, glasses: dict | None, before: dict | None, replacement: str | None = None) -> list[str]:
     """What is unusual about these lenses, in words. Nothing of it forbids anything. `glasses`: {"od", "os", "on"}, the newest measured glasses powers; `before`: the same of the last contact lenses (stored form)."""
     out, pair = [], {"od": od, "os": os}
     have = {k: e for k, e in pair.items() if not none(e)}
     for k, e in have.items():
         if known := _KNOWN.get(e["brand"].casefold()):
-            name, curves, sizes, _, kind = known
+            name, curves, sizes, schedule, kind = known
+            if replacement and replacement != schedule:
+                out.append(f"{EYES[k].capitalize()}: {name} is a lens to change {REPLACED[schedule]}, as far as this program knows. You wrote {REPLACED[replacement]}.")
             if _mm(e["bc"]) not in curves or _mm(e["dia"]) not in sizes:
                 out.append(f"{EYES[k].capitalize()}: {name} is made with base curve {' or '.join(curves)} and diameter {' or '.join(sizes)}, as far as this program knows. You wrote {_mm(e['bc'])} and {_mm(e['dia'])}.")
             if kind == "toric" and not e.get("cyl"):
@@ -220,18 +241,30 @@ def look_again(od: dict, os: dict, glasses: dict | None, before: dict | None) ->
                 out.append(f"{EYES[k].capitalize()}: {name} has an add, and none is written.")
     if len(have) == 2 and od["sph"] * os["sph"] < 0:
         out.append(f"One eye is plus and the other minus: right eye {od['sph']:+.2f}, left eye {os['sph']:+.2f}.")
+    last = {k: e for k in EYES if not none(e := (before or {}).get(k))}
+    for k, e in have.items():      # -22.5 for -2.25 has nothing to be compared with at a first fitting
+        if abs(e["sph"]) > 10 and not (k in last and abs(_whole(e) - _whole(last[k])) <= 1):
+            out.append(f"{EYES[k].capitalize()}: {e['sph']:+.2f} is a very strong lens.")
+        if e.get("zone") == "D" and not any(x.get("zone") == "N" for x in have.values()):
+            out.append(f"{EYES[k].capitalize()}: the D behind the add stands for the D (distance) design of the lens, not for diopters.")
+    if len(have) == 2 and od["sph"] * os["sph"] >= 0 and abs(_whole(od) - _whole(os)) > 3 and not (len(last) == 2 and abs(_whole(od) - _whole(last["od"])) <= 1 and abs(_whole(os) - _whole(last["os"])) <= 1):
+        out.append(f"The two eyes are far apart: right eye {od['sph']:+.2f}, left eye {os['sph']:+.2f}.")
     for what, other, far in (("the glasses numbers", {k: _glasses((glasses or {}).get(k)) for k in EYES}, 1.5),
-                             ("the last contact lenses", {k: _whole(e) if not none(e := (before or {}).get(k)) else None for k in EYES}, 1.0)):
+                             ("the last contact lenses", {k: _all(last[k]) if k in last else None for k in EYES}, 1.0)):
         on = ((glasses if far == 1.5 else before) or {}).get("on")
         was = {k: v for k, v in other.items() if v is not None and k in have and (far != 1.5 or _soft(have[k]))}
         on = f" of {on:%b} {on.day}, {on.year}" if on else ""
-        if len(was) == 2 and abs(was["od"] - was["os"]) >= 0.75 and (a := abs(_whole(od) - was["os"]) + abs(_whole(os) - was["od"])) <= 1 and a + 0.75 <= abs(_whole(od) - was["od"]) + abs(_whole(os) - was["os"]):
-            out.append(f"Right and left look exchanged when compared with {what}{on}.")
+        flat = lambda k, v: v if have[k].get("cyl") else (v[0], 0, 0)      # noqa: E731   # a lens without a cylinder leaves it out on purpose
+        if len(was) == 2 and (a := sum(_apart(_all(have[k]), flat(k, was[o])) for k, o in (("od", "os"), ("os", "od")))) <= 1 and a + 0.75 <= sum(_apart(_all(have[k]), flat(k, was[k])) for k in EYES):
+            out.append(f"Right and left look exchanged when compared with {what}{on}: right eye {numbers(od)}, left eye {numbers(os)}.")
             continue
         for k, v in was.items():
-            d = _whole(have[k]) - v
+            d = _whole(have[k]) - v[0]
             if d < -far or d > (2.75 if far == 1.5 else far):      # one eye set for reading is plus 1 to 2.5 stronger on purpose
                 out.append(f"{EYES[k].capitalize()}: {have[k]['sph']:+.2f} is {abs(d):.1f} D {'more plus' if d > 0 else 'more minus'} than {what}{on} would suggest.")
+            mine, size = _all(have[k]), 2 * math.hypot(v[1], v[2])
+            if have[k].get("cyl") and size >= 0.7 and 20 < (turn := abs(_axis(mine) - _axis(v))) < 160:
+                out.append(f"{EYES[k].capitalize()}: axis {have[k]['axis']:03d} is {round(min(turn, 180 - turn))} degrees from {what}{on}.")
     return out
 
 
@@ -245,9 +278,17 @@ def a_year_from(day: dt.date) -> dt.date:
 
 
 def counts(rows: list[dict]) -> list[dict]:
-    """Of each visit the newest row; what it replaced is left out. Rows of the old route (final NULL) all stay: nobody said that one replaces another. `rows`: newest first."""
-    seen, out = set(), []
+    """Of each visit the newest row; what it replaced is left out. Rows of the old route (final NULL) all stay: nobody said that one replaces another. `rows`: newest first.
+    What the left out ones still say: `stood` = the last day of the prescription of that visit that was last in force (None: none ever was), `wrote` = when these numbers were written ("Still right" is no writing)."""
+    seen, out, of = set(), [], {}
     for r in rows:
+        of.setdefault(r["encounter_id"], []).append(r)
+    for r in rows:
+        mine = [x for x in of[r["encounter_id"]] if x["final"] is not None]
+        before = next((x for x in mine if x["note_version"] is None), None)      # the one that the signature made valid
+        r["stood"] = next((x["expires_on"] for x in mine if x["final"] and not x["withdrawn"] and (x["note_version"] is not None or x is before)), None) if r["signed_at"] else None
+        k = mine.index(r) if r in mine else 0
+        r["wrote"] = next((x["created_at"] for x in mine[k:] if not (x["reason"] or "").startswith(STILL)), r["created_at"])
         if r["encounter_id"] not in seen:
             out.append(r)
         if r["final"] is not None:
@@ -259,7 +300,8 @@ def title(r: dict) -> str:
     return "Contact lens prescription" if r["final"] is not False else "Contact lenses to try"
 
 
-WHY = {"open": "counts once the visit is signed", "trial": "trial lenses, no prescription", "withdrawn": "withdrawn", "newer": "there is a newer one", "expired": "expired",
+STILL = "Still right."
+WHY = {"open": "counts once the visit is signed", "trial": "trial lenses, no prescription", "withdrawn": "withdrawn", "back": "taken back before it was a prescription", "newer": "there is a newer one", "expired": "expired",
        "again": "a later one was withdrawn", "held": "the note was corrected later", "unsigned": "nobody confirmed it"}
 
 
@@ -267,9 +309,11 @@ def standing(r: dict, rows: list[dict], amended: set, today: dt.date) -> dict:
     """Does this prescription count, and if not, why: {"state", "on", "visit"}. state None: it prints. `rows`: counts() of the patient, each with date_of_service, signed_at; `amended`: (encounter_id, version) of every later
     correction of a note."""
     key = lambda x: (x["date_of_service"], x["signed_at"])      # noqa: E731
-    after = [x for x in rows if r["signed_at"] and x["signed_at"] and x["encounter_id"] != r["encounter_id"] and key(x) > key(r) and x["final"]]
-    newer, gone = next((x for x in after if not x["withdrawn"]), None), next((x for x in after if x["withdrawn"] and x["created_at"] > r["created_at"]), None)
-    state, x = (("withdrawn", None) if r["withdrawn"] else ("open", None) if not r["signed_at"] else ("unsigned", None) if r["final"] is None else ("newer", newer) if newer else ("trial", None) if not r["final"]
+    after = [x for x in rows if r["signed_at"] and x["signed_at"] and x["encounter_id"] != r["encounter_id"] and key(x) > key(r) and x["final"] is not None]
+    newer = next((x for x in after if x["final"] and not x["withdrawn"]), None)
+    # a later prescription that was in force and is no more, or later lenses stopped after the signature: nobody has said that the older ones are right again. Taken back before the signature = nothing happened there
+    gone = next((x for x in after if x["created_at"] > r["created_at"] and (x["withdrawn"] and x["note_version"] is not None or x["stood"] and not x["final"])), None)
+    state, x = (("withdrawn" if r["stood"] else "back", None) if r["withdrawn"] else ("open" if r["final"] is not False else "trial", None) if not r["signed_at"] else ("unsigned", None) if r["final"] is None else ("newer", newer) if newer else ("trial", None) if not r["final"]
                 else ("expired", None) if r["expires_on"] < today else ("again", gone) if gone
                 else ("held", None) if any(e == r["encounter_id"] and v > (r["note_version"] or 0) for e, v in amended) else (None, None))
     return {"state": state, "on": x["date_of_service"] if x else None, "visit": x["encounter_id"] if x else None}

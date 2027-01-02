@@ -94,6 +94,10 @@ def new_visit(c, h, pid=None):
 
 
 def sign(c, h, eid, extra=None, expect=200):
+    """As the page does: with the contact lenses that the signing window showed."""
+    if "contact_lenses" not in (extra or {}):
+        shown = c.post(f"/encounters/{eid}/medication-list", headers=h["provider"], json={"medications": []}).json()["contact_lenses"]
+        extra = {**(extra or {}), "contact_lenses": shown["rx"] if shown else "none"}
     r = base.sign(c, h, eid, BODY[eid] | (extra or {}))
     assert r.status_code == expect, r.text
     return r.json()
@@ -134,7 +138,7 @@ def test_from_trial_lenses_to_the_page_the_patient_takes_home(c, env, h):
     assert put(c, h, eid, final=None).status_code == 422                                        # trial or prescription: somebody says so
     assert put(c, h, eid, od=None, os=None).status_code == 422
     assert put(c, h, eid, final=False).status_code == 201
-    assert state(c, h, pid, eid) == "open"
+    assert state(c, h, pid, eid) == "trial"
     shown = c.post(f"/encounters/{eid}/medication-list", headers=h["provider"], json={"medications": []}).json()["contact_lenses"]
     assert shown["final"] is False and shown["od"] == "Biofinity, -2.25, base curve 8.6, diameter 14.0"
     r = put(c, h, eid, os=None, replacement="month", notes="Not at night.")
@@ -255,7 +259,7 @@ def test_any_order_of_steps_prints_only_what_counts(c, env, h):
         eids, pid, log = [], None, {}
         first, pid = new_visit(c, h)
         eids = [first]
-        log[first] = {"signed": False, "last": None, "note": 0, "at": 0}
+        log[first] = {"signed": 0, "last": None, "note": 0, "at": 0, "was": False}
         clock = 0
         for _ in range(14):
             clock += 1
@@ -265,10 +269,10 @@ def test_any_order_of_steps_prints_only_what_counts(c, env, h):
             if step == "visit" and len(eids) < 3 and all(x["signed"] for x in log.values()):
                 e = new_visit(c, h, pid)[0]
                 eids.append(e)
-                log[e] = {"signed": False, "last": None, "note": 0, "at": 0}
+                log[e] = {"signed": 0, "last": None, "note": 0, "at": 0, "was": False}
             elif step == "sign" and not s["signed"]:
                 sign(c, h, e)
-                s["signed"] = True
+                s["signed"], s["was"] = clock, bool(s["last"] and s["last"][0] == "final")
             elif step == "amend" and s["signed"]:
                 assert c.post(f"/encounters/{e}/amend", headers=h["provider"], json={"text": "More words."}).status_code == 201
                 s["note"] = clock
@@ -279,6 +283,7 @@ def test_any_order_of_steps_prints_only_what_counts(c, env, h):
                 assert (r.status_code == 201) == bool(ok), (seed, step, r.text)
                 if ok:
                     s["last"], s["at"] = (step, sph if step != "withdraw" else s["last"][1]), clock
+                    s["was"] = s["was"] or bool(s["signed"] and step == "final")      # a prescription of this visit has been in force
             elif step == "still" and s["last"]:
                 r = put(c, h, e, act="still right")
                 if r.status_code == 201:
@@ -286,11 +291,141 @@ def test_any_order_of_steps_prints_only_what_counts(c, env, h):
             for k, e in enumerate(eids):
                 s, later = log[e], [log[x] for x in eids[k + 1:]]
                 good = (s["signed"] and s["last"] and s["last"][0] == "final" and s["at"] > s["note"] and not any(x["signed"] and x["last"] and x["last"][0] == "final" for x in later)
-                        and not any(x["signed"] and x["last"] and x["last"][0] == "withdraw" and x["final"] and x["at"] > s["at"] for x in later if x.setdefault("final", True)))
+                        and not any(x["signed"] and x["last"] and x["at"] > s["at"] and (x["last"][0] == "withdraw" and x["at"] > x["signed"] or x["last"][0] == "trial" and x["was"]) for x in later))
                 if not s["last"]:
                     continue
                 page = sheet(c, h, e)
-                if page["od"]:
-                    assert good and page["od"]["sph"] == s["last"][1], (seed, step, log)
-                elif good:
-                    assert page["state"] == "again", (seed, page, log)                            # a withdrawn trial of a later visit is not in this account
+                assert bool(page.get("od")) == bool(good) and (not good or page["od"]["sph"] == s["last"][1]), (seed, step, page, log)
+
+
+# ---------- what the separate reviewer found (2027-01-02) ----------
+
+TORIC = {"brand": "Biofinity Toric", "bc": "8.7", "dia": "14.5", "sph": "-2.00", "cyl": "-0.75", "axis": "180"}
+
+
+def raw(c, h, eid, **b):
+    return c.post(f"/encounters/{eid}/contact-lenses", headers=h["provider"], json={"act": "write", "final": True, "was": None, **b})
+
+
+def printed_page(c, h, eid):
+    s = c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
+    assert c.post(f"/encounters/{eid}/summary/printed", headers=h["frontdesk"], json={"version": s["content"]["version"]}).status_code in (200, 201)
+    return lambda: c.get(f"/encounters/{eid}/summary", headers=h["frontdesk"]).json()
+
+
+@pytest.mark.parametrize("od, os, replacement, says", [
+    ({**R, "sph": "-22.5"}, {**L, "sph": "-12.5"}, None, ["very strong", "very strong", "far apart"]),
+    (R, {**L, "sph": "-12.50"}, None, ["very strong", "far apart"]),
+    ({"brand": "MyDay", "bc": "8.4", "dia": "14.2", "sph": "-2.25"}, None, "month", ["every day"]),
+    ({**R, "brand": "Some multifocal", "add": "+2.00 D"}, None, None, ["not for diopters"]),
+    ({**R, "brand": "Some multifocal", "add": "+2.00 D"}, {**L, "brand": "Some multifocal", "add": "+2.00 N"}, None, [])])
+def test_slips_of_the_hand_are_read_once_more(od, os, replacement, says):
+    got = cl.look_again(cl.read(cl.Eye(**od), "od"), cl.read(cl.Eye(**os), "os") if os else {"none": True}, None, None, replacement)
+    assert len(got) == len(says) and all(any(s in g for g in got) for s in says), got
+
+
+def test_exchanged_and_turned_cylinders_are_read_once_more():
+    eye_ = lambda **x: cl.read(cl.Eye(**{**TORIC, **x}), "od")      # noqa: E731
+    od, os = eye_(), eye_(sph="-1.75", cyl="-1.25", axis="90")
+    assert cl.look_again(od, os, None, {"od": od, "os": os}) == []
+    got = cl.look_again(os, od, None, {"od": od, "os": os})
+    assert len(got) == 1 and "exchanged" in got[0] and "-1.75 -1.25 x 090" in got[0], got
+    got = cl.look_again(eye_(axis="18"), eye_(axis="90"), None, {"od": od, "os": eye_()})
+    assert len(got) == 1 and "90 degrees" in got[0] and got[0].startswith("Left eye"), got      # 180 and 018 are 18 degrees apart
+    assert cl.look_again(eye_(axis="5"), eye_(axis="175"), {"od": "-2.00 -0.75 x 175", "os": "-2.75 +0.75 x 090"}, None) == []      # the same glasses, written with a plus cylinder
+
+
+@pytest.mark.parametrize("typed", [{"sph": "-2."}, {"bc": "8."}, {"cyl": "0", "axis": "90"}, {"cyl": "plano", "axis": "90"}])
+def test_half_typed_numbers_are_refused(typed):
+    with pytest.raises(ValueError):
+        cl.read(eye(**typed), "od")
+
+
+def test_an_older_prescription_does_not_come_back_by_itself(c, env, h):
+    a, pid = prescribed(c, h)
+    b, _ = new_visit(c, h, pid)
+    put(c, h, b, od={**R, "sph": "-2.75"}, os={**L, "sph": "-3.50"})
+    sign(c, h, b)
+    assert sheet(c, h, a)["state"] == "newer"
+    put(c, h, b, final=False, od={**R, "sph": "-2.75"}, os={**L, "sph": "-3.50"}, reason="still fitting")
+    assert sheet(c, h, a)["state"] == "again"
+    put(c, h, b, act="withdraw", reason="red eye")
+    assert sheet(c, h, a)["state"] == "again" and "withdrawn by the doctor" in sheet(c, h, b)["tell"][0]
+    assert put(c, h, a, act="still right").status_code == 201 and sheet(c, h, a)["state"] is None
+    assert "counts now" in tasks(env, pid)[0]
+
+
+def test_what_was_taken_back_before_the_signature_never_was(c, env, h):
+    a, pid = prescribed(c, h)
+    b, _ = new_visit(c, h, pid)
+    put(c, h, b)
+    put(c, h, b, act="withdraw")
+    sign(c, h, b)
+    assert sheet(c, h, a)["state"] is None and sheet(c, h, a)["tell"] == [] and state(c, h, pid, b) == "back"
+    assert c.get(f"/encounters/{b}/contact-lenses", headers=h["frontdesk"]).status_code == 404
+    assert not [t for t in c.get(f"/encounters/{b}/summary", headers=h["frontdesk"]).json()["tell"] if "contact" in t]
+    assert "A later one was withdrawn" not in words(paper(env, h, pid))
+
+
+def test_lenses_tried_later_are_named_on_the_older_prescription(c, env, h):
+    a, pid = prescribed(c, h)
+    b, _ = new_visit(c, h, pid)
+    put(c, h, b, final=False)
+    sign(c, h, b)
+    page = sheet(c, h, a)
+    assert page["state"] is None and "were tried at the later visit" in page["tell"][0]
+    put(c, h, b, act="withdraw", reason="ulcer, stop all lenses")
+    assert sheet(c, h, a)["state"] == "again"
+
+
+def test_the_desk_is_told_the_newest_state_and_the_year_does_not_grow(c, env, h):
+    a, pid = prescribed(c, h)
+    with psycopg.connect(env["owner"]) as k:
+        k.execute("SET session_replication_role = replica")
+        k.execute("UPDATE prescriptions SET expires_on = current_date + 186 WHERE encounter_id = %s", (a,))
+    until = sheet(c, h, a)["until"]
+    put(c, h, a, act="withdraw", reason="wrong lens")
+    assert "withdrawn" in tasks(env, pid)[0]
+    assert put(c, h, a, od={**R, "sph": "-2.50"}, reason="new lens chosen").status_code == 201
+    page, told = sheet(c, h, a), tasks(env, pid)
+    assert page["state"] is None and page["until"] == until and len(told) == 1 and "counts now" in told[0]
+
+
+def test_the_printed_page_is_out_of_date_only_when_it_is_wrong(c, env, h):
+    a, pid = prescribed(c, h, replacement="month")
+    now = printed_page(c, h, a)
+    assert not now()["printed"]["out_of_date"]
+    put(c, h, a, replacement="month", notes="NOT AT NIGHT", reason="forgotten")
+    assert now()["printed"]["out_of_date"]
+    now = printed_page(c, h, a)
+    b, _ = new_visit(c, h, pid)
+    put(c, h, b)
+    sign(c, h, b)
+    assert sheet(c, h, a)["state"] == "newer" and now()["printed"]["out_of_date"] is False
+
+
+def test_a_chart_two_people_shared_prints_none(c, env, h, monkeypatch):
+    from app import join_charts
+    a, pid = prescribed(c, h)
+    monkeypatch.setattr(join_charts, "mixed_up", lambda *x: "Two people shared this chart.")
+    page = sheet(c, h, a)
+    assert page["state"] == "mixed" and page["od"] is None and "whose lenses" in page["tell"][0]
+
+
+def test_a_screen_that_does_not_show_them_signs_nothing(c, env, h):
+    eid, pid = new_visit(c, h)
+    put(c, h, eid)
+    sign(c, h, eid, extra={"contact_lenses": None}, expect=409)
+    old = {"kind": "contacts", "od": {"sph": -9, "bc": 8.6, "dia": 14.0}, "os": {"sph": -9, "bc": 8.6, "dia": 14.0}}
+    assert c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"], json=old).status_code == 409
+    sign(c, h, eid)
+
+
+def test_still_right_does_not_change_the_day_it_was_written(c, env, h):
+    a, pid = prescribed(c, h)
+    with psycopg.connect(env["owner"]) as k:
+        k.execute("SET session_replication_role = replica")
+        k.execute("UPDATE prescriptions SET created_at = created_at - interval '40 days' WHERE encounter_id = %s", (a,))
+    written = sheet(c, h, a)["written"]
+    c.post(f"/encounters/{a}/amend", headers=h["provider"], json={"text": "One more line."})
+    assert put(c, h, a, act="still right").status_code == 201 and sheet(c, h, a)["written"] == written
