@@ -247,7 +247,7 @@ def test_hours_without_food(ate, arrived, until, hours):
 def test_topical_needs_no_anesthesia_step(env, h, center):  # noqa: F811
     pid, op = planned(env, h, anesthesia="topical")
     page = write(env, h, op, "arrival", press=True, **{k: v for k, v in arrival(env, pid).items() if k not in ("ate", "drank")}).json()
-    assert [s["state"] for s in page["steps"]] == ["done", "skip", "next", "open", "open"] and not [w for w in page["watch"] if w["what"] in ("Anesthesia", "Food and drink")]
+    assert [s["state"] for s in page["steps"]] == ["done", "skip", "next", "later", "later"] and not [w for w in page["watch"] if w["what"] in ("Anesthesia", "Food and drink")]
 
 
 def test_called_off_on_the_day_the_patient_still_goes_home(env, h, center):  # noqa: F811

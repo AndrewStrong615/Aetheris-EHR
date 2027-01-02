@@ -31,7 +31,7 @@ export function left(s: OpenSurgery, role: string | null, me: string | null, tod
 export const lensWords = (x: OpenSurgery["lens"]) => (!x ? "" : x.state === "stands" ? `lens ${x.label}` : x.state === "none" ? "no lens planned" : "the lens plan does not count any more");
 
 // ---------- the day of an operation in the clinic's own surgery center (backend/app/surgery_day_routes.py) ----------
-export type DayStep = { key: "arrival" | "anesthesia" | "timeout" | "room" | "home"; name: string; state: "done" | "next" | "open" | "skip"; line: string | null };
+export type DayStep = { key: "arrival" | "anesthesia" | "timeout" | "room" | "home"; name: string; state: "done" | "next" | "later" | "open" | "skip"; line: string | null };
 export type DayEntry = { entry_id: string; part: string; content: Record<string, any>; day: string; by: string; recorded_at: string; reason: string | null; late: string | null; lines: [string, string][]; why?: string | null; gone?: boolean };
 export type ToRead = { what: string; text: string; level: "stop" | "look" };
 export type SurgeryDay = { patient: any; on: boolean; today: string; clock: string; charts_ok: boolean; kind: string | null; allergies: { substance: string; reaction: string | null }[]; said_allergies: string[]; no_allergies: boolean; asked: boolean;

@@ -33,7 +33,7 @@ import { brought, notCome, portalRoutes, seedPortal } from "@/lib/demo_portal";
 import { usualRows } from "@/lib/demo_usual";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[] }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; surgery_entries?: Row[]; center_off?: boolean; op_day?: string; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -124,6 +124,11 @@ const PATIENTS: Pt[] = [
   { id: "p14", first: "Greta", last: "Makebelieve", dob: "1954-09-27", sex: "F", insured: true, problems: [["H25.13", "Age-related nuclear cataract, bilateral", "OU", 400]],
     history: [{ days: 400, reason: "eye exam", secs: 44, codes: [["H25.13", "Age-related nuclear cataract, bilateral", "OU"]], findings: { va_cc_od: "20/25", va_cc_os: "20/25", iop_od: 15, iop_os: 15, lens_od: "1+ nuclear sclerosis", lens_os: "1+ nuclear sclerosis", special_tests: "MRD1 3 right, 4 left.", assessment_text: "Mild cataract both eyes", plan_text: "return in one year" } }] },
   { id: "p15", first: "Theo", last: "Inventley", dob: "1997-05-06", sex: "M" },
+  { id: "p16", first: "Selma", last: "Fableworth", dob: "1951-08-09", sex: "F", allergies: [["penicillin", "hives", "moderate"]],      // operated on today, has just come in (lib/demo_surgery.ts)
+    meds: [["semaglutide 1 mg", "NA", "once a week"], ["lisinopril 10 mg", "NA", "once daily"]], problems: [["H25.12", "Age-related nuclear cataract", "OS"]],
+    history: [{ days: 16, reason: "cataract evaluation", secs: 52, codes: [["H25.12", "Age-related nuclear cataract", "OS"]],
+      findings: { va_sc_od: "20/30", va_sc_os: "20/70", iop_od: 16, iop_os: 15, lens_od: "1+ nuclear sclerosis", lens_os: "3+ nuclear sclerosis",
+        assessment_text: "Visually significant cataract OS", plan_text: "Cataract surgery left eye. Aim for near plano." } }] },
 ];
 // His visits: days ago, reason, pressure and vision (right, left), what was seen, assessment, plan. Made up, like everything here.
 type Seen = [number, string, number, number, string, string, Row, string, string];
@@ -243,7 +248,7 @@ function treatWalter(db: Db) {      // after seedTreatments; counted from his fi
 
 function seedToday(db: Db) {
   db.meta ??= { days: [] };
-  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11", "p12", "p13", "p14", "p15"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
+  const d = today(), opened = db.meta.days.includes(d), late = [ASSISTANT_PATIENT, "p11", "p12", "p13", "p14", "p15", "p16"].filter((id) => !db.patients.some((x) => x.patient_id === id));   // a demo that was opened today before these patients existed gets them as well
   if (opened && !late.length) return false;
   for (const p of PATIENTS) addPatient(db, p);
   if (late.includes(ASSISTANT_PATIENT)) seedNora(db);
@@ -697,17 +702,18 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[0] === "documents") { need(role, "frontdesk", "admin"); const r = demoPapers(db, p, q, method, body, { ...paperHelp(db), fail: (why: string, status: number, detail?: any) => fail(why, status, detail) }); return method === "GET" ? r : done(r); }
   if (p[0] === "surgeries") {
-    need(role, ...(["change", "off"].includes(p[2]) || p[1] === "open" ? ["frontdesk", "admin", "technician", "provider"] : ["provider"]));
+    need(role, ...(p[2] === "day" ? ["provider", "technician"] : ["change", "off"].includes(p[2]) || p[1] === "open" ? ["frontdesk", "admin", "technician", "provider"] : ["provider"]));
     if (p[1] === "open") {   // every list of patients asks this, and the server's code takes seconds to start on a new page: the answer stands until one of the rows it is made from changes
-      const key = mark([2, today(), surgData(db, USERS, localIso)]), known = db.checked?.[`operations ${role}`];
+      const key = mark([3, today(), surgData(db, USERS, localIso)]), known = db.checked?.[`operations ${role}`];
       if (known?.key === key) return known.found;
       const found = await operate("open"); (db.checked ??= {})[`operations ${role}`] = { key, found }; save(db); return found;
     }
     if (p[1] === "my-text") return operate("my-text", { id: p[2] });
-    return operate(p[2], { id: p[1], body }, (db.surgeries!.find((s) => s.surgery_id === p[1]) ?? fail("operation not found", 404)).patient_id);
+    return operate(p[2] !== "day" ? p[2] : p[3] ? "day-back" : method === "GET" ? "day" : "write-day", { id: p[1], body }, (db.surgeries!.find((s) => s.surgery_id === p[1]) ?? fail("operation not found", 404)).patient_id);
   }
   if (p[0] === "patients" && p[2] === "surgeries") { need(role, ...(method === "GET" ? ["frontdesk", "admin", "technician", "provider", "biller"] : ["provider"])); return operate(method === "GET" ? "page" : "plan", { body }, p[1]); }
   if (p[0] === "patients" && (p[2] === "lens-plan" || p[2] === "lens-check")) { need(role, ...(p[2] === "lens-plan" && method !== "GET" ? ["provider"] : ["provider", "technician"])); return operate(p[2] === "lens-check" ? p[2] : method === "GET" ? "lens-plan" : "set-lens", { body }, p[1]); }
+  if (path === "/clinic/surgery-center") { need(role, "frontdesk", "technician", "provider", "admin"); if (method === "PUT") { need(role, "admin"); db.center_off = !body.on; } return done({ on: !db.center_off }); }
   if (path === "/clinic/tablet") { need(role, "frontdesk", "technician", "admin"); if (method === "PUT") { need(role, "admin"); db.tablet_off = !body.on; } return done({ on: !db.tablet_off }); }
   if (p[0] === "encounters" && p[2] === "tablet") {
     need(role, "frontdesk", "technician", "admin"); const e = enc(p[1]);

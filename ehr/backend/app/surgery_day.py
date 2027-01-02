@@ -310,7 +310,7 @@ def check_drug(name: str, eye: str, route: str, lists: dict) -> list[dict]:
 # ---------- where the day stands ----------
 
 def steps(s: dict, now: list[dict], noted: bool) -> list[dict]:
-    """The five steps of the page: {"key", "name", "state": done | next | open | skip, "line"}. `next` = the one that comes now; an earlier one that was left out stays `open`. noted: the operative note is signed."""
+    """The five steps of the page: {"key", "name", "state": done | next | later | open | skip, "line"}. `next` = the one that comes now, `later` = behind it; an earlier one that was left out stays `open`. noted: the operative note is signed."""
     a, n, t, r, h = (one(now, p) for p in ONCE)
     begun, ended = moment(now, "surgery_start"), moment(now, "surgery_end")
     given, many = sum(x["part"] == "drug" for x in now), sum(x["part"] == "vitals" for x in now)
@@ -324,7 +324,7 @@ def steps(s: dict, now: list[dict], noted: bool) -> list[dict]:
            ("home", bool(h), f"{clock(h['at'])}{', with ' + h['escort'] if h.get('escort') else ''}" if h else f"may go home since {clock(r['at'])}" if r else None)]
     last = max((i for i, x in enumerate(out) if x[1] or x[0] == "room" and begun), default=-1)
     coming = next((i for i, (k, done, _) in enumerate(out) if not done and i >= last and not (k == "anesthesia" and skip) and not (off and k != "home")), None)
-    return [{"key": k, "name": PARTS[k], "state": "done" if done else "next" if i == coming else "skip" if k == "anesthesia" and skip or off and k != "home" else "open", "line": line} for i, (k, done, line) in enumerate(out)]
+    return [{"key": k, "name": PARTS[k], "state": "done" if done else "next" if i == coming else "skip" if k == "anesthesia" and skip or off and k != "home" else "later" if coming is not None and i > coming else "open", "line": line} for i, (k, done, line) in enumerate(out)]
 
 
 def waits_for(s: dict, now: list[dict], noted: bool) -> tuple[str | None, str | None]:

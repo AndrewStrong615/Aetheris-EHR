@@ -3,6 +3,7 @@
 // Before something is saved that the chart or the day speaks against, the server answers with lines to read (409 "look"); the second press says that they were read. At the time-out a stop needs a reason as well.
 import { Fragment, useEffect, useState } from "react";
 import { errText } from "@/lib/api";
+import { born } from "@/lib/people";
 import { dateWords } from "@/lib/time";
 import { useUnsaved } from "@/lib/unsaved";
 import type { DayEntry, SurgeryDay, ToRead } from "@/lib/surgery";
@@ -11,6 +12,8 @@ import { Word } from "@/components/list/Rows";
 
 export type Write = (body: Record<string, any> & { part: string }, said: string) => Promise<void>;
 /** was: the entry that is corrected. now(): the clinic's clock, null when the day is over. changed(): somebody else has written meanwhile, the page is read again. */
+/** The public demo has no wristband to look at. */
+const Wrist = ({ d }: { d: SurgeryDay }) => process.env.NEXT_PUBLIC_DEMO === "1" ? <p className="muted small">In this demo the wristband says {born(d.patient.dob)}, and the {d.operation.eye === "OD" ? "right" : "left"} eye is marked.</p> : null;
 type All = { d: SurgeryDay; write: Write; changed: (x: any) => Promise<void>; now: () => string | null; was?: DayEntry; close?: () => void };
 const SIDES = [["OD", "Right eye"], ["OS", "Left eye"]] as const;
 /** A whole number that was typed: null = left empty, undefined = not a number. */
@@ -52,7 +55,7 @@ export function ArrivalForm(a: All) {
   const [f, setF] = useState(start), [n, setN] = useState(numsOf(c)), set = (x: Partial<typeof start>) => { setF({ ...f, ...x }); e.touched(); }, food = a.d.kind !== "topical";
   e.typed(JSON.stringify(f) !== JSON.stringify(start) || JSON.stringify(n) !== JSON.stringify(numsOf(c)));
   return <form data-testid="arrival-form" onSubmit={(x) => { x.preventDefault(); void e.send({ birthday: f.birthday || null, says: f.says, marked: f.marked === "no" ? null : f.marked, ate: f.ate || null, drank: f.drank || null, escort: t(f.escort), ...readNums(n) }, "The arrival is written down."); }}>
-    <label className="short">Birthday on the wristband<input type="date" min="1900-01-01" value={f.birthday} onChange={(x) => set({ birthday: x.target.value })} disabled={e.busy} /></label>
+    <label className="short">Birthday on the wristband<input type="date" min="1900-01-01" value={f.birthday} onChange={(x) => set({ birthday: x.target.value })} disabled={e.busy} /></label><Wrist d={a.d} />
     <fieldset><legend>“Which eye is operated on today?” The patient says</legend><Tray label="The patient says" of={SIDES} is={f.says} set={(says) => set({ says })} off={e.busy} /></fieldset>
     <fieldset><legend>Marked with the pen</legend><Tray label="Marked with the pen" of={[...SIDES, ["no", "Not marked yet"]]} is={f.marked} set={(marked) => set({ marked })} off={e.busy} /></fieldset>
     <div className="fields three">{food && <><label>Last ate at<input type="time" value={f.ate} onChange={(x) => set({ ate: x.target.value })} disabled={e.busy} /></label><label>Last drank at<input type="time" value={f.drank} onChange={(x) => set({ drank: x.target.value })} disabled={e.busy} /></label></>}
@@ -81,7 +84,7 @@ export function TimeOutForm(a: All) {
   e.typed(JSON.stringify(f) !== JSON.stringify(start));
   return <form data-testid="timeout-form" onSubmit={(x) => { x.preventDefault(); void e.send({ birthday: f.birthday, eye: f.eye, present: f.present.trim() }, "The time-out is written down."); }}>
     <p className="muted">Everybody stops. Look at the wristband and at the mark once more.</p>
-    <label className="short">Birthday on the wristband<input type="date" min="1900-01-01" value={f.birthday} onChange={(x) => set({ birthday: x.target.value })} disabled={e.busy} /></label>
+    <label className="short">Birthday on the wristband<input type="date" min="1900-01-01" value={f.birthday} onChange={(x) => set({ birthday: x.target.value })} disabled={e.busy} /></label><Wrist d={a.d} />
     <fieldset><legend>The marked eye</legend><Tray label="The marked eye" of={SIDES} is={f.eye} set={(eye) => set({ eye })} off={e.busy} /></fieldset>
     <label>Who is in the room<input value={f.present} maxLength={300} onChange={(x) => set({ present: x.target.value })} disabled={e.busy} /></label>
     {e.more}{e.fixing}{e.read}{e.button("Compare with the plan", [f.birthday < "1900" && "the birthday", !f.eye && "the marked eye", f.present.trim().length < 2 && "who is in the room"])}</form>;
