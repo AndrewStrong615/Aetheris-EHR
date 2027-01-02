@@ -147,7 +147,7 @@ async function apiLogin(seeded) {
     if (isNew) { await page.waitForFunction(() => !document.querySelector('[data-testid=structure]')?.disabled, null, { timeout: 40000 }); if (await make().count()) await make().click(); } else await make().click(); await noted();      // the page may have asked again by itself meanwhile, and the note is there
     await box(two).fill('Vitreous syneresis OD. PVD OD.'); await until(async () => /PVD/.test(await kept(D)), 'the second window has no note yet and says more'); await two.close();
     await crash(D); await more().waitFor(); check(/Vitreous syneresis OD\.\nPVD OD\.$/.test(await box().inputValue()), 'opened again: only what is not in the note stands behind it');
-    const three = await tab(D); await box(three).fill(await box(three).inputValue() + ' Drusen OS.'); await until(async () => /Drusen/.test(await kept(D)), 'a third window adds to it');
+    const three = await tab(D); await until(async () => /PVD OD\.$/.test(await box(three).inputValue()), 'a third window has the kept words'); await box(three).fill(await box(three).inputValue() + ' Drusen OS.'); await until(async () => /Drusen/.test(await kept(D)), 'a third window adds to it');
     await box().fill(await box().inputValue() + ' Iris OK.'); await other().waitFor(); await three.getByTestId('more-out').click(); await until(async () => await kept(D) === '', 'and leaves it all out');
     await other().waitFor({ state: 'detached', timeout: 25000 }); check(true, 'the line about other words goes by itself'); await three.close();
 
