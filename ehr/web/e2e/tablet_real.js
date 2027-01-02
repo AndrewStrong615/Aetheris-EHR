@@ -107,7 +107,12 @@ async function api(p, { method, body, token } = {}) {
   await d.reload(); const hx = d.getByTestId('history'); await hx.getByText('glaucoma (mother)').waitFor(); check(await d.getByTestId('from-patient').count() === 0 && /cataract surgery, left eye/i.test(flat(await hx.innerText())), `the doctor: "${flat(await hx.innerText())}"`); await shot(d, 'tablet_doctor');
   await d.goto(`${WEB}/patient?id=${pid}`); await d.getByTestId('history').getByText('glaucoma (mother)').waitFor(); await shot(d, 'tablet_chart');
   // ---- T6 the next check-in: nobody types anything twice, and what is put down in the middle is kept
-  const again = (await api(`/encounters/${visit}/tablet`, { token: T.frontdesk, method: 'POST' })).code; await box.fill(again); await next.click(); await born('04', '09', '1951'); await t.getByText('Hello, Tilda').waitFor();
+  const again = (await api(`/encounters/${visit}/tablet`, { token: T.frontdesk, method: 'POST' })).code;
+  // the technician is done: the code no longer stands in the row by itself, one press in the opened row shows it
+  const doneAt = sql(`SELECT coalesce(intake_done_at::text, '') FROM encounters WHERE encounter_id = ${lit(visit)}`); sql(`UPDATE encounters SET intake_done_at = now() WHERE encounter_id = ${lit(visit)}`); await f.reload(); await (await row()).getByText('ready for doctor').waitFor();
+  check(await (await row()).getByTestId('tablet').count() === 0, 'with the doctor: no code in the row'); await more(f, await row(), 'Tablet code'); check(flat(await (await row()).getByTestId('tablet').innerText()).replace(/\D/g, '') === again, 'one press shows it, and it is the same code');
+  sql(`UPDATE encounters SET intake_done_at = ${doneAt ? lit(doneAt) : 'NULL'} WHERE encounter_id = ${lit(visit)}`);
+  await box.fill(again); await next.click(); await born('04', '09', '1951'); await t.getByText('Hello, Tilda').waitFor();
   await go('Skip this'); await t.getByLabel('City').fill('Frisco'); await t.getByRole('button', { name: 'Stop', exact: true }).click(); await box.waitFor(); check(stored().contact?.city === 'Frisco', '"Stop" saves the last word first');
   await box.fill(again); await next.click(); await born('04', '09', '1951'); await t.getByText('Hello, Tilda').waitFor(); await t.route('**/tablet/answers', (r) => r.abort()); await go('Skip this'); await t.getByLabel('City').fill('Dallas'); await t.getByRole('button', { name: 'Stop', exact: true }).click();
   await t.getByText('Your last answers may be missing').waitFor(); await t.unroute('**/tablet/answers'); check(stored().contact.city === 'Frisco', 'and when it cannot, it says so');
