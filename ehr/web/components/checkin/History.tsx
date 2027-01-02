@@ -3,6 +3,7 @@
 // above it, compared with the chart: untick what is not right, one press puts the rest onto the chart. Used by the technician's intake (`calm`), the patient page, the doctor's chart and the
 // visit. A line to ask about (amber) cannot be put onto the chart by a press: somebody has to ask, and change the list by hand.
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import "./checkin.css";
 import { api, errText } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
@@ -17,11 +18,11 @@ type Of = { history: { history_id: string; said: Said; lines: [string, string][]
 const spaced = (c: string) => `${c.slice(0, 4)} ${c.slice(4)}`;
 
 /** visit: of an open visit, so that the tablet can be offered and followed. turn: read again when it changes. read: nothing to write here. */
-export function History({ pid, visit, calm, read, brief, turn, onChange, onTyping }: { pid: string; visit?: string; calm?: boolean; read?: boolean; /** on the visit: nothing at all while there is nothing to say; changed on the chart */ brief?: boolean; turn?: unknown; onChange?: () => unknown; onTyping?: (unsaved: boolean) => void }) {
+export function History({ pid, visit, top, calm, read, brief, turn, onChange, onTyping }: { pid: string; visit?: string; /** where the waiting answers stand instead: on top of the technician's slip, because they fill half of it */ top?: HTMLElement | null; calm?: boolean; read?: boolean; /** on the visit: nothing at all while there is nothing to say; changed on the chart */ brief?: boolean; turn?: unknown; onChange?: () => unknown; onTyping?: (unsaved: boolean) => void }) {
   const [of, setOf] = useState<Of | null>(null), [lost, setLost] = useState(""), [err, setErr] = useState(""), [off, setOff] = useState<string[]>([]), [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState<Said | null>(null), n = useRef(0), was = useRef("");
   const show = (x: Of) => { setOf(x); setLost(""); if (x.checkin?.checkin_id !== was.current) { was.current = x.checkin?.checkin_id ?? ""; setOff([]); } };
-  const load = (background = false) => { const k = ++n.current; return api<Of>(`/patients/${pid}/history${visit ? `?visit=${visit}` : ""}`, { background }).then((x) => whenFree(() => { if (k === n.current) show(x); })).catch((x) => { if (k === n.current && !background) setLost(errText(x)); }); };
+  const load = (background = false) => { const k = ++n.current; return api<Of>(`/patients/${pid}/history${visit ? `?visit=${visit}` : ""}`, { background }).then((x) => whenFree(() => { if (k === n.current && !(background && top && document.activeElement?.matches("input, textarea"))) show(x); })).catch((x) => { if (k === n.current && !background) setLost(errText(x)); }); };
   useEffect(() => void (pid && load()), [pid, visit, turn]);
   useReturn(() => void load(true));
   const going = !!visit && !!calm && ["waiting", "filling in"].includes(of?.tablet?.state ?? "");      // while the patient is at it, the technician sees it come
@@ -37,11 +38,11 @@ export function History({ pid, visit, calm, read, brief, turn, onChange, onTypin
     {!t.code && <button type="button" className="word" disabled={busy} onClick={() => void press(async () => { await api(`/encounters/${visit}/tablet`, { method: "POST" }); return api(`/patients/${pid}/history?visit=${visit}`); })}>Get a code</button>}</p>;
   if (brief && !c && !lines.length) return null;
   return <section className={(calm ? "part " : "") + "hx"} aria-label="Health and family history" data-testid="history">
-    {c && <div className="typed" data-testid="from-patient"><h3>{c.filling ? "The patient is answering on the tablet" : "Answered by the patient at check-in"}</h3>
+    {c && ((x: React.ReactNode) => (top ? createPortal(x, top) : x))(<div className="typed" data-testid="from-patient"><h3>{c.filling ? "The patient is answering on the tablet" : "Answered by the patient at check-in"}</h3>
       {c.rows.length === 0 ? <p className="muted">{c.filling ? "Nothing new so far." : "Everything matches the chart."}</p> : <ul>{c.rows.map((r) => <li key={r.id} className={r.kind === "ask" ? "ask" : undefined}>{r.kind === "ask" ? <>{r.text}. <b>Ask the patient.</b></>
         : read ? r.text : <label><input type="checkbox" checked={!off.includes(r.id)} disabled={busy} onChange={() => setOff(off.includes(r.id) ? off.filter((x) => x !== r.id) : [...off, r.id])} />{r.text}</label>}</li>)}</ul>}
       {!read && !c.filling && <button type="button" disabled={busy} data-testid="take-over" onClick={() => void press(() => api(`/tablet-checkins/${c.checkin_id}/review`, { body: { keep: keep.map((r) => r.id), state: c.state } }))}>{keep.length ? `Put ${keep.length === can.length ? (keep.length === 1 ? "this" : "these") : keep.length} on the chart` : can.length ? "Put nothing on the chart" : "Looked at"}</button>}
-      <p className="muted sm">{c.rows.length ? "The drug checks count this already." : ""}</p></div>}
+      <p className="muted sm">{c.rows.length ? "The drug checks count this already." : ""}</p></div>)}
     <div className="line"><div className="what"><h3>History</h3>
       {edit ? null : lines.length ? <>{lines.filter(([l]) => l !== "Denied").map(([l, x]) => <div key={l}><span className="muted">{l}:</span> {x}</div>)}{lines.filter(([l]) => l === "Denied").map(([l, x]) => <details key={l}><summary>Denied</summary>{x}</details>)}
         <span className="src">{h!.from_patient ? `From the patient, checked by ${h!.by}` : h!.by} · {dateWords(h!.recorded_at)}</span></> : <span className="muted">Family, operations, smoking: not asked yet.</span>}{ask}</div>

@@ -406,12 +406,17 @@ def test_new_contact_details_wait_for_the_front_desk(env, h):
     t = row(env, h, v)["tablet"]
     assert t["state"] == "done" and t["code"] is None and [(x["label"], x["was"], x["new"]) for x in t["contact"]] == [("Street address", None, "1 Main St"), ("City", None, "Springfield"), ("Says the insurance has changed", None, None)]
     assert chart(env, h, v)["address_line"] is None
+    again = lambda: env["client"].post(f"/encounters/{v['encounter_id']}/tablet", headers=h["frontdesk"])      # noqa: E731
+    assert again().status_code == 409      # a new code would put the new address out of sight
     post = lambda keep, state=t["contact_state"]: env["client"].post(f"/tablet-checkins/{t['checkin_id']}/contact", headers=h["frontdesk"], json={"keep": keep, "state": state})      # noqa: E731
     assert post(["address_line"], "x").status_code == 409
     assert post(["address_line", "insurance"]).json() == {"changed": ["address_line"]}
     c = chart(env, h, v)
     assert c["address_line"] == "1 Main St" and c["city"] is None and c["insurance_payer_id"] == "DEMO1" and row(env, h, v)["tablet"]["contact"] == []
     assert post(["city"]).status_code == 409
+    assert again().status_code in (200, 201)
+    w = env["client"].get(f"/patients/{v['patient_id']}/history?visit={v['encounter_id']}", headers=h["technician"]).json()      # the technician follows the new one, and the answers nobody looked at still stand there
+    assert w["tablet"]["state"] == "waiting" and w["tablet"]["code"] and w["checkin"]["encounter_id"] == v["encounter_id"]
 
 
 def test_the_staff_write_the_history_too(env, h):
