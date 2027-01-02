@@ -76,7 +76,7 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   await page.unroute('**/api/patients/search');
   // Ctrl K: Enter pressed before the answer opens the patient that was asked for
   await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(phone); await page.keyboard.press('Enter');
-  await page.waitForURL((u) => u.search.includes(G.patient_id)); check(true, 'Ctrl K finds the phone number, Enter opens that chart');
+  await page.waitForURL((u) => u.search.includes(G.patient_id)); await page.locator('h1', { hasText: last }).waitFor(); check(true, 'Ctrl K finds the phone number, Enter opens that chart');      // the chart itself, not only its address: the page hears no key before
   const twin = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Aaron', last_name: last, dob: '1933-03-04' } });
   await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(last); await page.keyboard.press('Enter'); await page.locator('.palette button', { hasText: 'Aaron' }).waitFor(); await page.waitForTimeout(400);
   check(page.url().includes(G.patient_id) && await page.locator('.palette').count() === 1, 'two people fit: Enter pressed before the answer opens neither'); await page.keyboard.press('Escape');
