@@ -29,7 +29,7 @@ export default function ContactsPage() {
   return <Shell crumb={<><a href={link(`/patient?id=${c.patient.id}`)}>{c.patient.name}</a><span aria-hidden="true">›</span><b>Contact lenses</b></>}>
     <div className="noprint"><h1>Contact lens prescription for {c.patient.name}</h1>
       {changed && <p className="warn" role="alert"><b>It was changed since you opened this page. Nothing was printed: read it again first.</b></p>}
-      {c.tell.length > 0 && <div className="callout" data-testid="contacts-tell"><b>Not printed</b><ul>{c.tell.map((t: string) => <li key={t}>{t}</li>)}</ul></div>}{again}
+      {c.tell.length > 0 && <div className="callout" data-testid="contacts-tell"><b>{c.state ? "Not printed" : "Before you print"}</b><ul>{c.tell.map((t: string) => <li key={t}>{t}</li>)}</ul></div>}{again}
       {!c.state && <div className="row summaryacts"><button className="primary" disabled={busy} onClick={() => void print()}>Print</button><span className="muted">Give it to the patient without being asked, and keep the signed slip.</span></div>}</div>
     <p className="paperonly">Nothing was printed. Press the Print button on the page: it checks that the prescription still counts.</p>
     {!c.state && <article ref={paper} className="summary rxonly" data-testid="contacts-paper"><ContactSheet x={c} clinic={c.clinic} patient={c.patient.name} dob={c.patient.dob} exam={c.exam} physician={c.physician} /></article>}
