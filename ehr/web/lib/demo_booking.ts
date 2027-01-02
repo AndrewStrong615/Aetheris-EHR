@@ -69,6 +69,6 @@ export function seedBookings(db: Db, id: () => string, hours: Hours, provider: s
     db.patients.push({ patient_id, first_name, last_name, dob, sex, language: null, needs_interpreter: null, phone: `214-555-02${pad(i)}`, insurance_payer_id: "DEMO-PAYER", insurance_member_id: `M-200-${first_name}`, created_at: now });
     db.appointments.push({ appointment_id: id(), patient_id, provider_id: provider, starts_at: at(n, time), reason, status: "scheduled", encounter_id: null, ...kept({ visit_type, sooner: waits ? "mornings only" : undefined }) });
   });
-  (db.freed ??= []).push({ freed_id: id(), provider_id: provider, starts_at: at(3, "11:00") });
+  (db.freed ??= []).push({ freed_id: id(), provider_id: provider, starts_at: at(3, "11:00") });      // the texts of the demo make another one (demo_reminders.ts)
   return true;
 }

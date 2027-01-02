@@ -13,6 +13,7 @@ import { SurgeryLine } from "@/components/Surgery";
 import { CallHistory, TakeCall, takesCalls } from "@/components/Calls";
 import { ChartAccess } from "@/components/ChartAccess";
 import { History } from "@/components/checkin/History";
+import { PatientTexts } from "@/components/PatientTexts";
 import { Consents } from "@/components/consent/Consents";
 import { ContactLenses, lensWorth, seesLenses } from "@/components/encounter/ContactLenses";
 import { ChartLists, saidNone } from "@/components/ChartLists";
@@ -140,6 +141,7 @@ export default function Chart() {
       <aside className="chartside">
         {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box" id="account"><Account pid={id} copay={ins?.active && !p.second_payer_id && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
         {p.calls?.some((c: any) => c.answers.length || c.state === "answered") && <div className="box"><CallHistory calls={p.calls} /></div>}
+        {["frontdesk", "admin"].includes(role() ?? "") && <PatientTexts pid={id} />}
         {!tech && boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
         {["technician", "admin"].includes(role() ?? "") && <div className="box"><History pid={id} onChange={load} /></div>}

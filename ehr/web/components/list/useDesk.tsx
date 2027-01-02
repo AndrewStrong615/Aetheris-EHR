@@ -6,12 +6,14 @@ import { api, DEMO, errText, go, link, role } from "@/lib/api";
 import { clock } from "@/lib/time";
 import { dayWords } from "@/components/BookingTime";
 import { TryAgain } from "@/components/TryAgain";
+import type { Told } from "./useTexts";
 import { nameOf, type Item, type Source, Say } from "./Rows";
 
 const when = (s: string) => `${dayWords(s)}, ${clock(s)}`;
 const LOOK = 300_000;   // ms: the agent works every ten minutes
 
-export function useDesk(wanted: boolean, again: () => unknown): Source & { line: React.ReactNode } {
+/** texts: what the texts before visits did today (useTexts): one line says both. */
+export function useDesk(wanted: boolean, again: () => unknown, texts: Told | null): Source & { line: React.ReactNode } {
   const on = wanted && !DEMO;
   const [rows, setRows] = useState<any[] | null>(null), [done, setDone] = useState<any>(null), [lost, setLost] = useState("");
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState<{ text: string; cls: string } | null>(null), [said, setSaid] = useState<{ text: string; cls: string } | null>(null);
@@ -38,11 +40,13 @@ export function useDesk(wanted: boolean, again: () => unknown): Source & { line:
   const admin = role() === "admin", list = (done?.rows ?? []) as any[], today = list.filter((x) => x.today), missed = list.filter((x) => x.kind === "missed"), plans = list.filter((x) => x.kind === "insurance"), bad = plans.filter((x) => x.result === "inactive"), good = plans.filter((x) => x.result === "active");
   const name = (x: any) => <a className="nmlink" href={link(`/patient?id=${x.patient_id}`)}>{nameOf(x)}</a>;
   const flip = (to: boolean) => press("/desk/agent", { method: "PUT", body: { on: to } }, setSaid, to ? "Switched on. It begins within ten minutes." : "Switched off. Nothing is done by itself any more: missed visits and insurance stand where the staff did them before.");
-  const show = on && done && (list.length > 0 || done.trouble || admin);
-  const line = show && <section className="didit" data-testid="desk-done">
+  const agent = on && done && (list.length > 0 || done.trouble || admin), more = wanted && texts?.used ? texts : null, n = (agent ? today.length : 0) + (more?.today ?? 0);
+  const line = (agent || more) && <section className="didit" data-testid="desk-done">
     <button type="button" className="fold1" aria-expanded={open} onClick={() => setOpen(!open)}><i className="tri" aria-hidden="true" />
-      <span>{!done.on ? "The front desk agent is off" : today.length ? `${today.length} thing${today.length === 1 ? " was" : "s were"} done for you today` : list.length ? `${list.length} missed visit${list.length === 1 ? "" : "s"} marked for you this week` : done.trouble ? "The front desk agent has stopped" : !done.ran ? "The front desk agent has not begun yet" : "Nothing was done by itself today"}</span>{done.on && done.trouble && <b className="warn">Look</b>}</button>
+      <span>{agent && !done.on && !more ? "The front desk agent is off" : n ? `${n} thing${n === 1 ? " was" : "s were"} done for you today` : !agent ? "Nothing was done by itself today" : list.length ? `${list.length} missed visit${list.length === 1 ? "" : "s"} marked for you this week` : done.trouble ? "The front desk agent has stopped" : !done.ran ? "The front desk agent has not begun yet" : "Nothing was done by itself today"}{!!more?.call && ` · ${more.call} to call before their visit`}</span>{(agent && done.on && done.trouble || more?.trouble) && <b className="warn">Look</b>}</button>
     {open && <div className="card">
+      {more?.body}
+      {agent && <>
       {done.trouble && <p className="warn" role="status">{done.trouble}</p>}
       <Say m={said?.text ? said : null} />
       {missed.length > 0 && <><h3>Did not come</h3><p className="muted sm">Booked, never checked in, and not seen that day. They stand under the return visits to book.</p>
@@ -51,7 +55,7 @@ export function useDesk(wanted: boolean, again: () => unknown): Source & { line:
       {bad.length > 0 && <><h3>Insurance not active</h3><ul>{bad.map((x) => <li key={x.action_id}><span>{name(x)} <span className="muted">visit on {when(x.starts_at)}</span></span></li>)}</ul></>}
       {good.length > 0 && <><h3>Insurance active</h3><p>{good.map((x, i) => <span key={x.action_id}>{i > 0 && " · "}{name(x)}</span>)}</p></>}
       <p className="muted sm">By fixed rules: it asks the insurer up to three days before a visit, and marks who never came the day after. It books, cancels and charges nothing.</p>
-      {admin && <button type="button" className="word" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}
+      {admin && <button type="button" className="word" disabled={busy} onClick={() => void flip(!done.on)}>{done.on ? "Switch it off" : "Switch it on"}</button>}</>}
     </div>}
   </section>;
   return { items, line, busy: false, ready: !on || rows !== null || !!lost, lost: !!lost, head: on && <><Say m={msg?.text ? msg : null} /><TryAgain what="Could not check whose insurance is not active before their visit." err={lost} again={() => load()} /></> };

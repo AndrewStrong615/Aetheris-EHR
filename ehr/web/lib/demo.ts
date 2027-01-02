@@ -24,12 +24,13 @@ import { isOperation, KEYS, notNeeded, putRow, seedSurgery, surgData } from "./d
 import { fileOf, fieldFiles, seedScans, studyOf } from "./demo_scans";
 import { papers as demoPapers, seedPapers } from "./demo_papers";
 import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStock, shelf, type DemoStock } from "./demo_stock";
+import { remind, texts as textsOf } from "@/lib/demo_reminders";
 import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } from "@/lib/demo_booking";
 import type { Hours } from "@/lib/hours";
 import { ownerNumbers } from "@/lib/demo_reports";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; freed?: Row[]; booked?: boolean; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; freed?: Row[]; booked?: boolean; texts?: Row[]; no_texts?: Record<string, string>; texts_off?: boolean; texts_day?: string; payments?: Row[]; estimates?: Row[]; plans?: Row[]; treatments?: Row[]; scans?: Row[]; papers?: Row[]; stock?: DemoStock; consents?: DemoConsents; prescriptions?: Row[]; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; surgeries?: Row[]; operative_notes?: Row[]; lens_plans?: Row[]; lens_checks?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -310,6 +311,13 @@ function empty(): Db {
 const hoursOf = (): Hours => { const y = new Date().getFullYear();
   return { hours: null, types: LENGTHS, closures: [y, y + 1].flatMap((k) => [[`${k}-01-01`, "New Year's Day"], [`${k}-12-25`, "Christmas Day"]]).map(([d, label]) => ({ closure_id: d, provider_id: null, from_day: d, to_day: d, label })) } as Hours; };
 const paperHelp = (db: Db) => ({ uid, now, today, ago: (m: number) => new Date(Date.now() - m * 60000).toISOString(), task: (pid: string, kind: string, title: string, r: string, detail: string | null) => void task(db, pid, null, kind, title, null, r, null, detail) });
+// a booking is cancelled, as the front desk does it: to be booked again, and its time is free
+function cancelled(db: Db, a: Row) {
+  const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
+  if (r) r.status = "due"; else { a.recall_id = uid(); db.recalls.push({ recall_id: a.recall_id, patient_id: a.patient_id, encounter_id: null, due_on: ymd(new Date(a.starts_at)), reason: a.reason ?? "missed appointment", status: "due", created_at: now() }); }
+  gaveBack(db, a, uid); a.status = "cancelled";
+}
+const TEXTS = (db: Db) => ({ uid, provider: PROVIDER, doctor: "Dr. Demo Provider", cancel: (a: Row) => cancelled(db, a) });
 function load(): Db {
   let d: Db | null = null;
   try { const x = JSON.parse(page ?? localStorage.getItem(KEY) ?? ""); if (x.appointments) d = x; } catch { /* first visit */ }
@@ -319,8 +327,8 @@ function load(): Db {
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
   seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d), plan = seedPlan(d, uid, today(), (n) => addDays(-n).toISOString(), (n) => ymd(addDays(n))); seedStock(d, FOR_STOCK); const operated = seedSurgery(d, { uid, today: today(), day: (n) => ymd(addDays(n)), at: (n) => addDays(-n).toISOString(), doctor: USERS[0], technician: USERS[1] }); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
-  const came = seedPapers(d, paperHelp(d));
-  if (seedBookings(d, uid, hoursOf(), PROVIDER) || came || walter || plan || operated || lenses || more) save(d);
+  const came = seedPapers(d, paperHelp(d)), booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d));
+  if (booked || came || told || walter || plan || operated || lenses || more) save(d);
   return d;
 }
 /** A short mark of some rows: another mark, other rows (FNV, twice 32 bits). */
@@ -948,6 +956,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return medsDone(m.patient_id, Object.assign(m, { status: "stopped", stopped_at: now(), stopped_reason: body?.reason ?? null, mistake: !!body?.mistake, stopped_by_name: by }));
   }
 
+  // texts before a visit
+  const texted = textsOf(db, TEXTS(db), role, method, p, body, fail, () => save(db)); if (texted !== undefined) return done(texted);
+
   // scheduling
   const end = (a: Row) => Date.parse(a.starts_at) + (a.minutes ?? 20) * 6e4, alsoThen = (a: Row) => db.appointments.filter((x) => x !== a && x.appointment_id !== a.appointment_id && !["cancelled", "no-show", "left"].includes(x.status) && Date.parse(x.starts_at) < end(a) && Date.parse(a.starts_at) < end(x)).map((x) => withName(db, x));
   if (path.startsWith("/appointments/week")) return week(db, q.get("day")!, "Dr. Demo Provider", (r) => waits(db, r)[1]);
@@ -983,6 +994,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (ymd(new Date(body.starts_at)) < today()) fail("choose today or a later day", 422);
     const r = ymd(new Date(body.starts_at)) !== ymd(new Date(a.starts_at)) && db.recalls.find((x) => x.recall_id === a.recall_id);
     if (Date.parse(body.starts_at) !== Date.parse(a.starts_at)) gaveBack(db, a, uid);
+    if (Date.parse(body.starts_at) !== Date.parse(a.starts_at)) a.confirmed_at = null;
     Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id, ...bookingKept(body, a) });
     if (r) lateOver(r);
     return done({ ...a, late: r ? bookedLate(r, a) : false, also_then: alsoThen(a) });
