@@ -68,6 +68,7 @@ function OwnPage() {
   return <Setting id="portal" name="Patient portal" says={of && (of.on ? "On: patients who were invited see their own page at home." : "Off")} warn={of?.on && "No real text or e-mail is sent: codes go to a test sender."} lost={lost} again={load}>
     <span className="tray" role="group" aria-label="Patient portal">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={of?.on === x} disabled={busy || !of} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
     <p className="muted sm">Patients open <b>{typeof location !== "undefined" && `${location.host}${link("/portal")}`}</b> and sign in with a code. They see their next visits, the take-home pages that were printed, and the scans a doctor released; before a visit they answer the check-in questions. The front desk invites each patient on the patient's page. Off signs everybody out at once.</p>
+    {of?.on && <OnlineBooking />}
   </Setting>;
 }
 
@@ -82,6 +83,18 @@ function GlassesShop() {
     <p className="muted sm">For a clinic that sells glasses itself. The front desk and the technicians order a pair from the signed prescription, check the lenses when they come, and see which frames are left. The order is printed for the lab; nothing is sent.</p>
     {of?.on && <p><a className="btn mini" href={link("/glasses")}>Open the glasses shop</a></p>}
   </Setting>;
+}
+
+// patients book, move and cancel visits on that page (app/online_booking): a part of the portal, so it stands in the same line
+function OnlineBooking() {
+  const [b, setB] = useState<{ on: boolean; missing: string | null } | null>(null), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const load = () => api("/clinic/online-booking").then((x) => { setB(x); setM(null); }).catch((x) => setM({ text: errText(x), cls: "bad" }));
+  useEffect(() => void load(), []);
+  const set = async (on: boolean) => { if (busy || on === b?.on) return; setBusy(true); setM(null); try { setB(await api("/clinic/online-booking", { method: "PUT", body: { on } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <div data-testid="online-booking"><h3>Patients book visits themselves</h3>
+    <span className="tray" role="group" aria-label="Patients book visits themselves">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={b?.on === x} disabled={busy || !b || x && !!b.missing} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
+    {b?.missing && <p className="warn sm">{b.missing}</p>}
+    <p className="muted sm">Only free times inside the opening hours, with their own doctor. A return visit stays near the day the doctor wanted it, injections stay four weeks apart, and visits for an operation, a laser or a complaint are changed by phone. Who says that something is new or worse gets no booking: the doctors have it at once, and the page says to call.</p></div>;
 }
 
 // consent forms the patient signs on the tablet (app/consents): on or off, and the clinic's own approved wording in place of our examples

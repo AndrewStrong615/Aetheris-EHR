@@ -1,5 +1,6 @@
 // The demo's part of the patient's own page (backend/app/portal.py): it keeps who may sign in, what was released and what was answered at home. What the questions show and what an answer means is the server's own code
 // (bridge.py). No message leaves the browser: the code stands on the page. The page after a visit is a made-up one for one patient, because the demo writes no take-home pages.
+import { onlineHome, onlineStaff, type Tools as Online } from "./demo_online";
 type Row = Record<string, any>;
 type Db = { patients: Row[]; encounters: Row[]; appointments: Row[]; tasks: Row[]; scans?: Row[]; portal?: { off?: boolean; accounts: Row[]; releases: Row[]; forms: Row[]; pages: Row[]; messages?: Row[] }; claims: Row[]; payments?: Row[]; plans?: Row[]; treatments?: Row[] };
 const CLINIC = { name: "Aetheris Eye Clinic (demo)", phone: "(214) 555-0100", address_line: "1 Example Street", city: "Springfield", state: "IL", zip: "62701" }, SIGNED = ["signed", "billed"], KEY = "portal-demo", FORM_DAYS = 14;
@@ -38,7 +39,7 @@ export function notCome(db: Db, a: Row, uid: () => string) {
 }
 
 const WRONG = "Call the patient: a message on the portal was wrong", WROTE = "Call the patient now: written in a message on the portal";
-type Tools = { name: string; account: (pid: string) => Row; localIso: (s: string) => string; db: () => Db; save: () => void; p: string[]; path: string; query: URLSearchParams; method: string; body: any; role: string; need: (role: string, ...may: string[]) => void; fail: (text: string, status?: number) => never; uid: () => string; engine: (name: string, data: unknown, pid: string, form?: Row) => Promise<any>; picture: (s: Row) => { id: string; eye: string; src: string } };
+type Tools = { name: string; account: (pid: string) => Row; localIso: (s: string) => string; db: () => Db; save: () => void; p: string[]; path: string; query: URLSearchParams; method: string; body: any; role: string; need: (role: string, ...may: string[]) => void; fail: (text: string, status?: number) => never; uid: () => string; engine: (name: string, data: unknown, pid: string, form?: Row) => Promise<any>; picture: (s: Row) => { id: string; eye: string; src: string } } & Pick<Online, "hours" | "doctor" | "limit" | "injected" | "desk">;
 export async function portalRoutes(t: Tools): Promise<any> {
   const { p, path, method, body, role, need, fail } = t, db = t.db(), all = db.portal!, now = new Date().toISOString();
   const alive = (a?: Row) => !!a && !all.off && !a.ended_at && [db.patients.find((x) => x.patient_id === a.patient_id)].some((x) => x && [contact(x.phone), contact(x.email)].includes(a.contact));
@@ -48,6 +49,9 @@ export async function portalRoutes(t: Tools): Promise<any> {
   const may = (pid: string) => (db.scans ?? []).filter((s) => s.patient_id === pid && s.interpretation && s.read_revision && SIGNED.includes(db.encounters.find((e) => e.encounter_id === s.encounter_id)?.status ?? "signed")).sort((a, b) => b.study_at.localeCompare(a.study_at));
   const given = (s: Row) => all.releases.find((r) => r.study_id === s.study_id), onDay = (s: Row) => day(s.study_at);
 
+  const online = { ...t, db: t.db as unknown as Online["db"], portal: () => !all.off, tell: (pid: string, said: string, id: string) => { const d = t.db();      // as _tell there: in the messages and, for want of a call list, a task
+    d.portal!.messages!.push({ message_id: id, patient_id: pid, about: "", words: said, eye: true, by: null, sent_at: new Date().toISOString(), doctors: true, settled: "doctors", read_at: null, told_at: null, taken_back: false, unsure: false }); callFor(d, pid, WROTE, `\u201c${said}\u201d`); t.save(); } } satisfies Online;
+  const staff = onlineStaff(online); if (staff !== undefined) return staff;
   if (path === "/clinic/portal") { need(role, "frontdesk", "technician", "provider", "admin"); if (method === "PUT") { need(role, "admin"); all.off = !body.on; t.save(); } return { on: !all.off, possible: true }; }
   // ---------- messages, seen from the clinic (backend/app/portal_messages.py)
   if (path === "/messages" || p[0] === "patients" && p[2] === "messages") {
@@ -113,9 +117,10 @@ export async function portalRoutes(t: Tools): Promise<any> {
   if (p[1] === "leave") { sessionStorage.removeItem(KEY); return { ok: true }; }
   const me = all.accounts.find((a) => a.account_id === sessionStorage.getItem(KEY) && alive(a)) ?? fail("Please sign in again.", 401), pid: string = me.patient_id, form = (d: Db) => d.portal!.forms.find((x) => x.patient_id === pid && !x.used_at);
   const ahead = db.appointments.filter((a) => a.patient_id === pid && a.status === "scheduled" && day(a.starts_at) >= day(now)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)), asks = ahead.some((a) => Date.parse(a.starts_at) - Date.now() <= FORM_DAYS * 864e5);
-  if (p[1] === "me") return { first_name: db.patients.find((x) => x.patient_id === pid)!.first_name, today: day(now), clinic: CLINIC, visits: ahead.map((a) => ({ at: a.starts_at, on: day(a.starts_at), time: new Date(a.starts_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), doctor: DOCTOR })),
+  if (p[1] === "me") return { first_name: db.patients.find((x) => x.patient_id === pid)!.first_name, today: day(now), clinic: CLINIC, visits: ahead.map((a) => ({ id: a.appointment_id, at: a.starts_at, on: day(a.starts_at), time: new Date(a.starts_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), doctor: DOCTOR })),
     pages: all.pages.filter((x) => x.patient_id === pid).map(({ encounter_id, on, doctor }) => ({ encounter_id, on, doctor })), form: asks ? { begun: fresh(form(db)), sent_on: fresh(form(db)) && form(db)!.sent_at ? day(form(db)!.sent_at) : null } : null,
     results: may(pid).filter(given).map((s) => ({ study_id: s.study_id, kind: s.kind, eye: s.eye, taken_on: onDay(s), interpretation: s.interpretation, words: given(s)!.words, released_on: day(given(s)!.released_at), by: DOCTOR, pictures: [t.picture(s)] })) };
+  const booking = await onlineHome(online, pid); if (booking !== undefined) return booking;
   if (p[1] === "summaries") { const s = all.pages.find((x) => x.encounter_id === p[2] && x.patient_id === pid) ?? fail("This page is not here.", 404); return { content: s.content, handed_on: day(s.made_at), out_of_date: false, newer_visit: null }; }
   if (p[1] === "messages") {
     const mine = () => t.db().portal!.messages!.filter((m) => m.patient_id === pid && !m.taken_back), out2 = () => ({ messages: mine().map((m) => ({ id: m.message_id, mine: !m.by, by: m.by, words: m.words, bill: m.about === "bill", doctors: !m.by && m.doctors, new: !!m.by && !m.read_at, on: day(m.sent_at), time: new Date(m.sent_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) })) });

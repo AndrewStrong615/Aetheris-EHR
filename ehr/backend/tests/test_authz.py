@@ -71,6 +71,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/glasses-orders"): SHOP, ("POST", "/glasses-orders/{order_id}/steps"): SHOP, ("GET", "/frames"): SHOP, ("POST", "/frames/receive"): SHOP, ("POST", "/frames/{frame_id}/count"): SHOP, ("POST", "/frames/{frame_id}/correct"): SHOP,
     ("GET", "/patients/{patient_id}/history"): CLIN, ("POST", "/outside-records/{document_id}/review"): {"provider", "technician"}, ("POST", "/patients/{patient_id}/history"): CLIN, ("POST", "/tablet-checkins/{checkin_id}/review"): CLIN,
     ("GET", "/clinic/portal"): FRONT, ("PUT", "/clinic/portal"): {"admin"}, ("GET", "/patients/{patient_id}/portal"): FRONT, ("POST", "/patients/{patient_id}/portal"): FRONT,      # the patient's own page: test_portal
+    ("GET", "/clinic/online-booking"): FRONT, ("PUT", "/clinic/online-booking"): {"admin"}, ("GET", "/appointments/online"): FRONT,      # patients book for themselves: test_online_booking
     ("GET", "/messages"): DESK | {"biller"}, ("GET", "/patients/{patient_id}/messages"): FRONT | {"biller"}, ("POST", "/patients/{patient_id}/messages"): FRONT | {"biller"},      # what patients write from home: test_portal_messages
     ("POST", "/patients/{patient_id}/messages/over"): FRONT | {"biller"}, ("POST", "/patients/{patient_id}/messages/{message_id}/take-back"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/portal/end"): FRONT, ("POST", "/patients/{patient_id}/portal/release"): {"provider"}, ("POST", "/patients/{patient_id}/portal/hide"): {"provider"},
@@ -293,7 +294,8 @@ MACHINE = {("POST", "/machine/fax"), ("POST", "/machine/pictures"), ("GET", "/ma
 TABLET = {("POST", "/tablet/start"), ("POST", "/tablet/open"), ("PUT", "/tablet/answers"), ("POST", "/tablet/done"), ("POST", "/tablet/sign"), ("POST", "/tablet/question"), ("POST", "/tablet/here")}
 # The patient's own page from home: a code, the birthday and a cookie of its own, nobody's sign-in. Tested in test_portal, also that its key opens none of the staff's routes.
 PORTAL = {("POST", "/portal/ask"), ("POST", "/portal/enter"), ("POST", "/portal/leave"), ("GET", "/portal/me"), ("GET", "/portal/summaries/{encounter_id}"), ("GET", "/portal/images/{instance_id}"),
-          ("GET", "/portal/messages"), ("POST", "/portal/messages"), ("POST", "/portal/messages/eye"), ("POST", "/portal/messages/read"), ("GET", "/portal/bill"), ("POST", "/portal/form"), ("PUT", "/portal/form"), ("POST", "/portal/form/send")}
+          ("GET", "/portal/messages"), ("POST", "/portal/messages"), ("POST", "/portal/messages/eye"), ("POST", "/portal/messages/read"), ("GET", "/portal/bill"), ("POST", "/portal/form"), ("PUT", "/portal/form"), ("POST", "/portal/form/send"),
+          ("GET", "/portal/booking"), ("GET", "/portal/times"), ("POST", "/portal/book"), ("POST", "/portal/book/worse"), ("POST", "/portal/visits/{appointment_id}/move"), ("POST", "/portal/visits/{appointment_id}/cancel")}
 
 
 def routes():

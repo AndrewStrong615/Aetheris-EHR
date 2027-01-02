@@ -2367,7 +2367,7 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
     provider = _provider(conn, user, body.provider_id or a["provider_id"])
     kind = body.visit_type or a["visit_type"]
     said = hours.told(conn, body.starts_at, provider, kind)
-    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s, closed_ok = %s, visit_type = %s, minutes = %s WHERE appointment_id = %s RETURNING *",
+    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s, closed_ok = %s, visit_type = %s, minutes = %s, by_patient = NULL, by_patient_at = NULL, patient_was = NULL, patient_moves = 0 WHERE appointment_id = %s RETURNING *",
                      (body.starts_at, provider, said["closed_ok"], kind, said["minutes"], appointment_id)).fetchone()
     if "sooner" in body.model_fields_set:
         m = waiting.mark(conn, appointment_id, body.sooner)
@@ -2682,6 +2682,7 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
     the same, but the physicians get a task: only they can say whether the patient can wait."""
     if (body.starts_at is None) == (body.appointment_id is None):
         raise HTTPException(422, "give either starts_at (a new appointment) or appointment_id (one already booked)")
+    conn.execute("SELECT 1 FROM patients WHERE patient_id = (SELECT patient_id FROM recalls WHERE recall_id = %s) FOR NO KEY UPDATE", (recall_id,))      # the chart before the follow-up and the doctor's day, as when a patient books it at home
     r = conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING *",
                      (recall_id,)).fetchone()
     if not r:
@@ -2942,4 +2943,5 @@ from . import owner  # noqa: E402,F401   # The clinic's numbers for whoever runs
 from . import quality  # noqa: E402,F401   # Medicare's quality measures, worked out from signed charts and sent nowhere: /reports/quality, /reports/quality/rows
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import documents  # noqa: E402,F401   # Papers from outside, faxed or scanned (migration 079): /documents, /machine/fax
+from . import online_booking  # noqa: E402,F401   # Patients book, move and cancel their own visits on the portal (migration 086): /portal/booking, /clinic/online-booking, /appointments/online
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1
