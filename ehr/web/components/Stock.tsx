@@ -17,9 +17,11 @@ export function ScanBox({ onScan, label, auto }: { onScan: (text: string) => voi
 const LIKELY = /\binject|intravitreal|\bshot\b|eylea|aflibercept|vabysmo|faricimab|avastin|bevacizumab|lucentis|ranibizumab|byooviz|cimerli|pavblu|beovu|syfovre|izervay|ozurdex|iluvien|yutiq|triesence|xipere/i;
 /** At the chair: nothing stands here unless the clinic keeps a stock and this patient may get an injection: one before, one the visit is for, or the doctor has seen them (intake done). */
 export function DrugOut({ enc, off, load }: { enc: any; off: boolean; load: () => unknown }) {
-  const [lots, setLots] = useState<Lot[] | null>(null), [lost, setLost] = useState(""), [open, setOpen] = useState(false), [eye, setEye] = useState(""), [all, setAll] = useState(false), [busy, setBusy] = useState(false), of = useId();
+  const [lots, setLots] = useState<Lot[] | null>(null), elsewhere = useRef<Lot[]>([]), [lost, setLost] = useState(""), [open, setOpen] = useState(false), [eye, setEye] = useState(""), [all, setAll] = useState(false), [busy, setBusy] = useState(false), of = useId();
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null), pressed = useRef(0);
-  const read = () => api("/stock").then((x: { products: Product[] }) => { setLots(x.products.flatMap((p) => p.lots).filter((l) => !enc.office_id || !l.office_id || l.office_id === enc.office_id));      // only the refrigerator of the office this visit is in
+  const read = () => api("/stock").then((x: { products: Product[] }) => {
+    const every = x.products.flatMap((p) => p.lots), here = every.filter((l) => !enc.office_id || !l.office_id || l.office_id === enc.office_id);      // only the refrigerator of the office this visit is in
+    elsewhere.current = every.filter((l) => !here.includes(l)); setLots(here);
     setLost(""); }).catch((x) => setLost(errText(x)));
   useEffect(() => void read(), [enc.encounter_id, enc.office_id]);
   const drawn: Drawn[] = enc.context.drawn ?? [], before = (enc.context.treatments ?? []).filter((t: any) => t.drug && !t.removed_at);
@@ -34,7 +36,8 @@ export function DrugOut({ enc, off, load }: { enc: any; off: boolean; load: () =
     await Promise.all([load(), read()]); setBusy(false);
   };
   const take = (l: Lot) => send(() => api(`/encounters/${enc.encounter_id}/draws`, { body: { lot_id: l.lot_id, eye } }), "");
-  const scan = (t: string) => { const l = findLot(t, lots ?? []); if (l === "several") setMsg({ text: "More than one box here has this number: choose it below.", cls: "warn" }); else if (l) void take(l);
+  const scan = (t: string) => { const l = findLot(t, lots ?? []), far = l ? null : findLot(t, elsewhere.current); if (l === "several") setMsg({ text: "More than one box here has this number: choose it below.", cls: "warn" }); else if (l) void take(l);
+    else if (far) setMsg({ text: `This box is counted ${far === "several" ? "at another office" : `in ${far.office}: lot ${far.lot}`}, not here. Is it really here? Then send it to this office under Drug stock first.`, cls: "warn" });
     else setMsg({ text: readCode(t) ? "This box is not in the stock yet, or its lot could not be read. Choose it below, or receive it under Drug stock first." : `No lot “${t.trim()}” in the stock here. Choose it below, or receive it under Drug stock first.`, cls: "warn" }); };
   const end = (d: Drawn, how: string, said: string) => () => void send(() => api(`/draws/${d.draw_id}/end`, { body: { how } }), said);
   return (
@@ -50,7 +53,7 @@ export function DrugOut({ enc, off, load }: { enc: any; off: boolean; load: () =
       {open && <div id={of} className="drugout">
         <div className="row"><span>For the</span><span className="tray" role="group" aria-label="For which eye?">{[["OD", "Right eye"], ["OS", "Left eye"]].map(([k, l]) => <button key={k} type="button" aria-pressed={eye === k} disabled={busy} onClick={() => setEye(k)}>{l}</button>)}</span></div>
         {eye && <><ScanBox auto label="Scan the box, or choose it below" onScan={scan} key={eye} />
-          <div className="lots">{few.map((l) => <button key={l.lot_id} type="button" className="word" disabled={busy} onClick={() => void take(l)} aria-label={`Take out ${l.product}, lot ${l.lot}`}>{l.product}<span className="muted"> · lot {l.lot} · until {dateWords(l.expires_on)}{l.source === "sample" ? " · free sample" : l.source === "pharmacy" ? " · sent for one patient" : ""}</span></button>)}
+          <div className="lots">{few.map((l) => <button key={l.lot_id} type="button" className="word" disabled={busy} onClick={() => void take(l)} aria-label={`Take out ${l.product}, lot ${l.lot}`}>{l.product}<span className="muted"> · lot {l.lot} · until {dateWords(l.expires_on)}{!enc.office_id && l.office ? ` · in ${l.office}` : ""}{l.source === "sample" ? " · free sample" : l.source === "pharmacy" ? " · sent for one patient" : ""}</span></button>)}
             {offered.length > few.length && <button type="button" className="word" onClick={() => setAll(true)}>{offered.length - few.length} more</button>}
             {!offered.length && <p className="muted">Nothing that can be used is left by the count.</p>}</div></>}
       </div>}

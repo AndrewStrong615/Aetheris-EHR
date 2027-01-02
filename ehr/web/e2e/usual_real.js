@@ -94,7 +94,7 @@ async function apiLogin(seeded) {
     for (const [w, h] of [[1366, 768], [1024, 768], [820, 1180], [390, 844]]) {
       await page.setViewportSize({ width: w, height: h }); await open(a); await back.fill(''); await back.blur(); await back.click(); await list.waitFor(); await page.waitForTimeout(500);
       for (const [box, type] of [[back, ''], [plan, ' lid']]) {
-        if (type) { await box.click(); await box.press('Control+End'); await page.keyboard.type(type); await list.waitFor(); await page.waitForTimeout(450); } await shot(`${w}_${type ? 'plan' : 'followup'}`);
+        if (type) { await back.press('Escape'); await list.waitFor({ state: 'detached' }); await box.click(); await box.press('Control+End'); await page.keyboard.type(type); await list.waitFor(); await page.waitForTimeout(450); } await shot(`${w}_${type ? 'plan' : 'followup'}`);
         const hit = await lines().last().evaluate((e) => { const r = e.getBoundingClientRect(), x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { on: !!x && e.contains(x), wide: r.left >= 0 && r.right <= innerWidth, by: x?.outerHTML.slice(0, 80) }; }); check(hit.on && hit.wide, `${w} x ${h}: the last line of the list can be pressed ${hit.on ? '' : hit.by}`);
         if (type) for (let k = 0; k < type.length; k++) await page.keyboard.press('Backspace');
       }

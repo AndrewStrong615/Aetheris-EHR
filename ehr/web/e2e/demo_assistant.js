@@ -188,12 +188,12 @@ const ROOM = (clip) => {      // a microphone that hears a recording when `__say
 
     // the voice on a slow line, in a browser without the page's own helper (it would fetch the file past this script): the answer does not wait for it, and it is never said into a dictation
     const slow = await (await browser.newContext({ permissions: ['microphone'], serviceWorkers: 'block' })).newPage(); slow.setDefaultTimeout(60000); await slow.addInitScript(ROOM, fs.readFileSync(__dirname + '/speech/ask_pressure.ogg').toString('base64'));
-    let asked = 0; await slow.route('**/voice.mp3', async (r) => { asked++; await new Promise((f) => setTimeout(f, 3000)); await r.continue(); });
+    let asked = 0, comes; const held = () => new Promise((f) => { comes = f; }); let wait = held(); await slow.route('**/voice.mp3', async (r) => { asked++; await wait; await r.continue(); });   // the file comes when this script says so: with a fixed time a slow machine had too little of the 5 s left after which the page stays silent
     await signIn(slow); await slow.locator('button:has-text("Examplewood")').first().click(); await slow.locator('#tx').waitFor(); await slow.getByTestId('ask-box').waitFor();
     const ask = async () => { await examples(slow); await slow.getByTestId('ask-by-press').locator('button:has-text("Last pressure")').click(); }, spoken = () => slow.evaluate(() => window.__played.length), t0 = Date.now();
     await ask(); await slow.getByTestId('answer').first().waitFor(); ok(Date.now() - t0 < 2000 && asked === 1 && !await spoken(), 'a slow line: the answer stands there before its voice is loaded');
-    await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');
-    await slow.reload(); await slow.locator('#tx').waitFor(); await ask(); await slow.getByTestId('answer').first().waitFor(); await slow.getByTestId('dict-toggle').click(); await slow.waitForTimeout(5000);
+    comes(); await slow.waitForFunction(() => window.__played.length > 0); ok(true, 'and is said when the voice comes');
+    wait = held(); await slow.reload(); await slow.locator('#tx').waitFor(); await ask(); await slow.getByTestId('answer').first().waitFor(); await slow.getByTestId('dict-toggle').click(); comes(); await slow.waitForTimeout(5000);
     ok(asked === 2 && !await spoken(), 'somebody began to dictate meanwhile: it is not said into that');
     ok(!errs.length, 'no script errors ' + errs.join(' | '));
   } catch (e) { await page.screenshot({ path: SHOTS + '/demo_assistant_failed.png', fullPage: true }).catch(() => {}); console.log((await page.locator('main').innerText().catch(() => '')).slice(0, 2500)); console.log('dictated: ' + await box.inputValue({ timeout: 2000 }).catch(() => '')); throw e; }
