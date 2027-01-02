@@ -2,27 +2,32 @@
 // When and with whom: the two fields every booking uses (schedule, follow-ups), with the first free time of that doctor filled in until
 // someone types one, inside the clinic's opening hours (lib/hours.ts), and one line that says who already has that time and what is
 // unusual about it. A warning, never a refusal: clinics do put two patients in one place, and see an emergency on a Sunday.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { days, dayWith, GONE, holiday, nextOpen, notFilled, oddTime, offers, opening, places, plusDays, taken, type Hours, type Offer } from "@/lib/hours";
+import { days, dayWith, firstFree, GONE, holiday, nextOpen, notFilled, oddTime, offers, opening, places, plusDays, taken, visitMinutes, type Hours, type Offer } from "@/lib/hours";
 import { clock } from "@/lib/time";
+import { KINDS, kindOf, lasting, type Kind } from "@/lib/visitTypes";
 import { TryAgain } from "@/components/TryAgain";
 
 // at: YYYY-MM-DDTHH:MM here. auto: the time is not typed: "looking" for a free one (nothing can be booked yet), or found and still "ours"
-export type Slot = { at: string; provider: string; auto?: "looking" | "ours" };
+// kind: what somebody chose instead of the guess from the reason. sooner: they would like to come sooner if a time opens ("" or what they said: "mornings only"); undefined: no. was: what the booking that is moved said about it (null: no), so that only a change is sent: another desk may have written something meanwhile
+export type Slot = { at: string; provider: string; auto?: "looking" | "ours"; kind?: Kind; sooner?: string; was?: string | null };
 export type Doctor = { user_id: string; full_name: string };
 export const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 /** Nothing is booked on a day that is over, at half a date, or before the first free time is known. */
 export const canBook = (s: Slot) => !!s.provider && s.auto !== "looking" && /^20\d\d-\d\d-\d\dT\d\d:\d\d/.test(s.at) && s.at.slice(0, 10) >= ymd(new Date());
+/** What is sent of it, whichever form it is: the time, the doctor, the kind of visit (its length follows from it), and whether they wait for an earlier one. */
+export const slotBody = (s: Slot, reason?: string | null, fresh?: boolean) => ({ starts_at: new Date(s.at).toISOString(), provider_id: s.provider || undefined, visit_type: s.kind ?? kindOf(reason, fresh), sooner: s.was !== undefined && s.was === (s.sooner ?? null) ? undefined : s.sooner?.trim() ?? null });
 /** The day as it is told after booking; the year only when it is another one. */
 export const dayWords = (at: string) => { const d = new Date(at); return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) }); };
 
 /** besides: the appointment that is being moved. roll: a full or closed day goes on to the next one. A follow-up goes to the day it is `due`, or to the
  *  nearest day with a free place the doctor can accept (`limit`: the last day this visit can wait); one that is moved, to the nearest one to the day it was
  *  booked for. Nothing past the limit is filled in while an earlier day can be offered: then a person chooses (`offered`). */
-export function BookingTime({ slot, set, providers, besides, roll, due, limit, autoFocus }: { slot: Slot; set: (x: Partial<Slot>) => void; providers: Doctor[]; besides?: string; roll?: boolean; due?: string | null; limit?: string | null; autoFocus?: boolean }) {
+export function BookingTime({ slot, set, providers, besides, roll, due, limit, autoFocus, reason, fresh }: { reason?: string | null; /** registered a moment ago */ fresh?: boolean; slot: Slot; set: (x: Partial<Slot>) => void; providers: Doctor[]; besides?: string; roll?: boolean; due?: string | null; limit?: string | null; autoFocus?: boolean }) {
   const [lists, setLists] = useState<Record<string, any[] | null>>({});   // who is booked, per day; null: could not be read
-  const [h, setH] = useState<Hours & { failed?: boolean } | null>(null);
+  const [all, setH] = useState<Hours & { failed?: boolean } | null>(null), kind = slot.kind ?? kindOf(reason, fresh);
+  const h = useMemo(() => all && lasting(all, kind), [all, kind]);      // the opening hours, for a visit of this length
   const date = slot.at.slice(0, 10), others = (day: string) => (lists[day] ?? []).filter((a) => a.appointment_id !== besides), rows = others(date);
   const known = !!h && !!lists[date], failed = lists[date] === null;
   const [from] = useState(date);   // where the search for a free time began: it gives up after three weeks of full days, never on a closed one, then the hint says who has the time
@@ -46,7 +51,7 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     if (h.failed && besides) return set({ at: "", auto: undefined });   // moved because of a closed day, and nobody knows which days are open: a person chooses
     if (due && want) {      // a follow-up: its days are compared, each with who is booked on it
       const now = `${ymd(new Date())}T${new Date().toTimeString().slice(0, 5)}`, spots = (day: string, who: string) => places({ ...h, holidays: [], now }, day, who);   // on a holiday too: a person can choose it
-      const free = (day: string, who: string) => spots(day, who).find((t) => !taken(h, others(day), t, who).length);
+      const free = (day: string, who: string) => firstFree({ ...h, holidays: [], now }, day, who, others(day));
       const enough = Object.keys(lists).length >= 40;      // full for weeks: the day itself, and the hint says who has the time
       const search: Hours = { ...h, now, full: (day, who) => !enough && !!lists[day] && spots(day, who).length > 0 && !free(day, who) }, own = chosen ?? dayWith(search, due, first, slot.provider, limit, want);
       if (!chosen && limit && !h.failed && (own.day > limit || own.full) && !providers.length) return;      // who else could see the patient is not known yet
@@ -62,10 +67,13 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     }
     if (!known) return;
     const worked = !h.hours && rows.some((a) => a.provider_id === slot.provider), closed = !!notFilled(h, date, slot.provider, worked);
-    const free = closed && onward ? undefined : places(h, date, slot.provider, closed || worked).find((t) => new Date(t).getTime() > Date.now() && !taken(h, rows, t, slot.provider).length);
+    const free = closed && onward ? undefined : firstFree({ ...h, now: `${ymd(new Date())}T${new Date().toTimeString().slice(0, 5)}` }, date, slot.provider, rows, closed || worked);
     if (!free && onward && asked < (closed ? 25 : 21)) { const to = nextOpen(h, date, slot.provider, asked < 21); setAsked(asked + 1); return set({ at: `${to}T${opening(h, to)}` }); }
     set({ at: free ?? `${date}T${opening(h, date)}`, auto: "ours" });
   }, [slot.auto, slot.provider, slot.at, lists, h, chosen, providers]);
+  // the reason now says that the visit takes longer, and the free time that was found is too short for it: another one is looked for
+  const tight = slot.auto === "ours" && !!slot.at && known && !chosen && !offered.length && (taken(h!, rows, slot.at, slot.provider).length > 0 || !!oddTime(h!, slot.at, slot.provider)), was = useRef(kind);
+  useEffect(() => { if (was.current === kind || !known) return; was.current = kind; if (tight) { setAsked(0); set({ at: `${from}T09:00`, auto: "looking" }); } }, [kind, known, tight]);
   const d = new Date(slot.at), same = known ? taken(h, rows, slot.at, slot.provider) : [];
   const over = canBook({ ...slot, provider: "-", auto: undefined }) ? d.getTime() < Date.now() - 20 * 6e4 && "This time has passed." : !!slot.at && !/^[01]/.test(slot.at) && slot.at.slice(0, 10) < ymd(new Date()) && "This day is over: choose another.";
   const n = rows.filter((a) => a.provider_id === slot.provider && !GONE.includes(a.status)).length;
@@ -76,6 +84,8 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
     <label>Provider<select value={slot.provider} required onChange={(e) => { afresh(); setOffered([]); setChosen(null); choose({ provider: e.target.value, ...(slot.auto && { at: `${from}T09:00`, auto: "looking" }) }); }}>
       {!providers.some((p) => p.user_id === slot.provider) && <option value="">Choose a doctor</option>}
       {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
+    <label>Visit<select value={kind} data-testid="kind" onChange={(e) => set({ kind: e.target.value as Kind })}>
+      {(Object.keys(KINDS) as Kind[]).map((k) => <option key={k} value={k}>{KINDS[k]}{all && `, ${visitMinutes(lasting(all, k), slot.provider)} min`}</option>)}</select></label>
     {offered.length > 0 && h && <div role="group" aria-label="Which day?" data-testid="offers" className="offers">
       <p className="sm warn" role="status">{dayWords(`${start}T12:00`)}: {notFilled(h, start, offered.at(-1)!.provider)} {who(offered.at(-1)!.provider)} has no free time near that day.</p>
       {offered.map((o) => { const n = days(due!, o.day), off = holiday(h, o.day);
@@ -89,6 +99,10 @@ export function BookingTime({ slot, set, providers, besides, roll, due, limit, a
         {/* looked up again: the time that stands above stays, only what is said about it changes */}
         <TryAgain what={[failed && "Could not check who already has this time.", h?.failed && "Could not check the opening hours."].filter(Boolean).join(" ")} err={failed || h?.failed ? "You can book all the same." : ""} again={() => Promise.all([h?.failed && readHours(), failed && read([date], () => true)])} /></>}</div>}
     {late && <p className="sm warn booked-then" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {dayWords(`${due}T12:00`)}. If no earlier day is possible, book it: the physicians will be told.</p>}
+    {/* only where an earlier visit is possible at all: nobody waits for a day before the one the doctor wanted */}
+    {(slot.sooner !== undefined || !isNaN(d.getTime()) && slot.auto !== "looking" && date > plusDays(ymd(new Date()), 2) && !(due && date <= due)) && <div className="row sooner" data-testid="sooner">
+      <label className="row"><input type="checkbox" checked={slot.sooner !== undefined} onChange={(e) => set({ sooner: e.target.checked ? "" : undefined })} />Wants to come sooner if a time opens</label>
+      {slot.sooner !== undefined && <input aria-label="When could they come?" maxLength={120} placeholder="When? e.g. mornings only" value={slot.sooner} onChange={(e) => set({ sooner: e.target.value })} />}</div>}
   </>;
 }
 

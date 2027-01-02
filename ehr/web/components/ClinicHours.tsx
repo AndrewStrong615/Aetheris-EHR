@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { Setting, useSaved } from "@/components/Setting";
 import { clock, USUAL, type Closure, type Entered, type Hours } from "@/lib/hours";
+import { KINDS, type Kind } from "@/lib/visitTypes";
 import { dateWords } from "@/lib/time";
 import { Msg } from "@/components/Shell";
 import { ymd, type Doctor } from "@/components/BookingTime";
@@ -71,6 +72,8 @@ export function ClinicHours() {
         <div className="row" style={{ gap: 10 }}><span style={{ width: 130 }}>Lunch</span><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><input type="time" aria-label="Lunch from" required={!!f.lunch} value={f.lunch?.[0] ?? ""} onChange={(e) => lunch(0, e.target.value)} style={{ width: 130 }} /> to <input type="time" aria-label="Lunch to" required={!!f.lunch} value={f.lunch?.[1] ?? ""} onChange={(e) => lunch(1, e.target.value)} style={{ width: 130 }} /></span>
           {f.lunch ? <button type="button" className="mini" onClick={() => { setM(null); setF({ ...f, lunch: null }); }}>No lunch</button> : <span className="muted sm">empty: no break</span>}</div>
         {docs.map((d) => <div key={d.user_id} className="row" style={{ gap: 10 }}><span>A visit with {d.full_name} takes</span><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}><input type="number" required min={5} max={120} step={5} aria-label={`Minutes with ${d.full_name}`} value={f.minutes?.[d.user_id] ?? 20} onChange={(e) => length(d.user_id, e.target.value)} style={{ width: 80 }} /> minutes</span></div>)}
+        {h.types && <><p className="muted sm" style={{ margin: "6px 0 0" }}>Some visits take a time of their own, whoever the doctor is. Booking finds out from the reason which kind it is.</p>
+          <div className="grid" data-testid="type-lengths">{(Object.keys(KINDS) as Kind[]).filter((k) => k in h.types! && (h.types![k] !== null || f.types?.[k])).map((k) => <label key={k}>{KINDS[k]}, minutes<input type="number" required min={5} max={240} step={5} value={f.types?.[k] ?? h.types![k] ?? ""} onChange={(e) => { setM(null); setF({ ...f, types: { ...f.types, [k]: e.target.value === "" ? "" as any : Number(e.target.value) } }); }} /></label>)}</div></>}
         <div><button className="primary" disabled={busy || (!edited && !!h.hours)}>Save hours</button></div>
         <Msg m={m} />
       </fieldset></form>}</Setting>

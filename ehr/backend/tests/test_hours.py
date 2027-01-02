@@ -28,6 +28,11 @@ def test_what_is_said_about_a_time(clinic, at, who, want):
     assert hours.odd(known(clinic), dt.datetime.fromisoformat(at), who)[1] == want
 
 
+@pytest.mark.parametrize("clinic,at,who,takes,want", CASES["takes"])
+def test_what_is_said_about_a_visit_of_this_length(clinic, at, who, takes, want):
+    assert hours.odd(known(clinic), dt.datetime.fromisoformat(at), who, takes)[1] == want
+
+
 def test_us_holidays():
     want = {2026: "01-01 01-19 02-16 05-25 06-19 07-04 07-03 09-07 10-12 11-11 11-26 11-27 12-25", 2027: "01-01 01-18 02-15 05-31 06-19 06-18 07-04 07-05 09-06 10-11 11-11 11-25 11-26 12-25 12-24"}
     for year, days in want.items():

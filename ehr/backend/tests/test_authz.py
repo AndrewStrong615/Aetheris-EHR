@@ -86,6 +86,11 @@ POLICY = {
     ("POST", "/clinic/closures/{closure_id}/remove"): {"admin"},
     ("GET", "/appointments/to-move"): FRONT,
     ("POST", "/appointments/{appointment_id}/keep"): FRONT,
+    ("GET", "/appointments/week"): FRONT,
+    ("GET", "/waiting"): FRONT,
+    ("POST", "/appointments/{appointment_id}/sooner"): FRONT,
+    ("POST", "/freed-times/{freed_id}/give"): FRONT,
+    ("POST", "/freed-times/{freed_id}/no"): FRONT,
     ("POST", "/treatments/{treatment_id}/remove"): CLIN,             # one of a signed note: provider only
     ("POST", "/encounters"): CLIN,
     ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},
@@ -273,7 +278,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id")})
 
 
 @pytest.fixture(scope="module")
@@ -356,11 +361,13 @@ def other(env, heads):
                                    "WHERE encounter_id = %s RETURNING checkin_id", (open_eid,)).fetchone()[0])
         consent = str(conn.execute("INSERT INTO consents (clinic_id, patient_id, encounter_id, form, eye, title, sheet, statement, example, doctor, asked_by) SELECT clinic_id, patient_id, encounter_id, 'slt', 'OD', 'SLT', 'x', 'x', true, 'x', provider_id FROM encounters "
                                    "WHERE encounter_id = %s RETURNING consent_id", (open_eid,)).fetchone()[0])
+        freed = str(conn.execute("INSERT INTO freed_times (clinic_id, provider_id, starts_at) SELECT clinic_id, provider_id, now() + interval '20 days' FROM appointments WHERE appointment_id = %s RETURNING freed_id",
+                                 (appt["appointment_id"],)).fetchone()[0])
     old = {"files": [{"name": "p.csv", "data": base64.b64encode(b"First Name,Last Name,DOB\nBrought,Over,1951-02-03\n").decode()}]}
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"surgery_id": surgery, "kind": "cataract", "form": "no such form", "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -462,6 +469,9 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},
         ("POST", "/appointments/{appointment_id}/move"): {"starts_at": when},
         ("POST", "/appointments/{appointment_id}/keep"): {"keys": ["weekday"], "starts_at": "2030-01-05T09:00:00Z", "provider_id": str(uuid.uuid4())},
+        ("POST", "/appointments/{appointment_id}/sooner"): {"sooner": ""},
+        ("POST", "/freed-times/{freed_id}/give"): {"appointment_id": str(uuid.uuid4()), "starts_at": "2030-01-05T09:00:00Z"},
+        ("POST", "/freed-times/{freed_id}/no"): {"appointment_id": str(uuid.uuid4()), "starts_at": "2030-01-05T09:00:00Z"},
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/patients/{patient_id}/approvals"): {"drug": "Eylea", "eye": "OD", "auth_number": "PA-1", "valid_from": str(dt.date.today()), "valid_until": str(dt.date.today() + dt.timedelta(days=100))},
         ("POST", "/patients/{patient_id}/approvals/ask"): {"drug": "Eylea", "eye": "OD"},

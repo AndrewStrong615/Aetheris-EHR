@@ -177,7 +177,7 @@ CHART = {"patients": ("patient_id", _OWN), "patient_corrections": ("correction_i
          "ambient_sessions": ("session_id", _OWN), "ambient_finalizations": ("session_id", _VISITS), "ambient_identity_holds": ("session_id", _VISITS)}
 
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
-LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments", "/appointments/to-move",
+LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments", "/appointments/to-move", "/appointments/week", "/waiting",
          "/recalls", "/surgeries/open", "/calls", "/approvals", "/stock/open", "/stock/given", "/imaging/unread", "/arrivals", "/arrivals/news", "/arrivals/likely", "/arrivals/aside", "/machine/worklist", "/claims", "/second-claims", "/balances", "/statements", "/chart-doubles", "/ask-all", "/get-ready", "/missing-tests", "/desk/done", "/desk/insurance", "/billing/done", "/encounters/{encounter_id}/move-words")
 REPEATED = (*LISTS, "/encounters/{encounter_id}", "/encounters/{encounter_id}/spoken-words", "/encounters/{encounter_id}/missing-tests", "/patients/{patient_id}/history", "/patients/{patient_id}/consents")   # the worklist's "up next" card fetches its visit with every refresh
 

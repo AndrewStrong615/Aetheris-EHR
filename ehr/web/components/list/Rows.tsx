@@ -55,10 +55,10 @@ const whoIs = (x: Item) => (x.p?.last_name ? nameOf(x.p) : x.name ?? "");
 const Below = ({ x }: { x: Item }) => x.gone ? null : <>{x.form && <div className="more">{x.form}</div>}{x.body && <div className="more" hidden={!x.open}>{x.body}</div>}</>;
 const Pill = ({ x }: { x: Item }) => <span className="s">{x.gone ? <span className="pill">done meanwhile</span> : x.pill && <span className={"pill " + (x.pill[1] ?? "")}>{x.pill[0]}</span>}</span>;
 
-export function PatientRow({ row, n, solid, at }: { row: Row<Item>; /** N opens this one */ n: boolean; /** the one row of the list with a real button */ solid?: boolean; /** the entry somebody came here for */ at?: string }) {
+export function PatientRow({ row, n, solid, at, again }: { row: Row<Item>; /** N opens this one */ n: boolean; /** the one row of the list with a real button */ solid?: boolean; /** the entry somebody came here for */ at?: string; /** asked for once more */ again?: number }) {
   const [main, ...rest] = row.items, [of, setOf] = useState(""), box = useRef<HTMLDivElement>(null);      // of: what stood in the row when it was opened
   const [here, setHere] = useState(""), [shut, setShut] = useState(false), it = !!at && row.items.some((x) => x.key === at), stays = !!here && row.items.some((x) => x.key === here);      // it may come later than the row: every list answers in its own time
-  useEffect(() => { if (!it) return; setHere(at!); const e = box.current!; e.scrollIntoView({ block: "center" }); e.classList.add("hereitis"); setTimeout(() => e.classList.remove("hereitis"), 2600); }, [it]);
+  useEffect(() => { if (!it) return; setHere(at!); setShut(false); const e = box.current!; e.scrollIntoView({ block: "center" }); e.classList.add("hereitis"); setTimeout(() => e.classList.remove("hereitis"), 2600); }, [it, again]);
   // here, first or booked: the row says that, the rest is "Also". Somebody who is not here has just "2 things"
   const together = rest.length > 0 && !["first", "here", "day"].includes(row.group), others = together ? row.items : rest, menu = !together && !main.gone && main.menu || [];
   // another booking of the same patient now stands in the row: what was open closes, it never changes hands

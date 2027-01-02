@@ -103,7 +103,7 @@ BEGIN
     ['ELSE CASE WHEN t.by_visit THEN', 'WHEN ''operative_notes'' THEN ''' || op || '''
                      WHEN ''treatments'' THEN ''x.encounter_id = ANY($4) OR ' || op || '''
                      ELSE CASE WHEN t.by_visit THEN']] LOOP
-    IF strpos(def, part[1]) = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 075 again'; END IF;
+    IF strpos(def, part[1]) = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at migration 076 again'; END IF;
     def := replace(def, part[1], part[2]);
   END LOOP;
   EXECUTE def;
