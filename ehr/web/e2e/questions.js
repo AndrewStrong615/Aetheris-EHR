@@ -15,6 +15,7 @@ async function unfoldQuestion(at, { timeout } = {}) {
   await at.page().waitForTimeout(450);      // for 0.4 s a question that has just opened takes no press, so that a finger on its way does not hit it
 }
 function teach(locator, page) {
+  if (press) return;      // two browsers started at once
   press = locator.click; wait = locator.waitFor;
   // waiting for words that stand inside a question: they can be read once it is open
   locator.waitFor = async function (o = {}) { if (!o.state || o.state === 'visible') { await wait.call(also(this), { ...o, state: 'attached' }).catch(() => {}); if (!await this.isVisible().catch(() => true)) await unfoldQuestion(this, { timeout: 1000 }); } return wait.call(this, o); };
