@@ -461,6 +461,7 @@ def _of_chart(chart: dict, today: dt.date) -> list[Entry]:
         out.append(Entry("Target pressure" if t["eye"] not in newest else "Target pressure, not any more", f"{t['mmhg']} mmHg" if t["mmhg"] else "none any more", _day(t["set_at"]), eye=t["eye"]))
         newest.add(t["eye"])
     out += [Entry("Cataract lens plan" if p["newest"] else "Cataract lens plan, not any more", p["words"], _day(p["set_at"]), eye=p["eye"]) for p in chart.get("lens_plans") or []]
+    out += [Entry(s["what"], s["words"], s["on"] if s["done"] else s["written"], eye=s["eye"]) for s in chart.get("surgeries") or []]
     for r in chart.get("prescriptions") or []:
         if r["kind"] == "contacts":
             out.append(Entry(contact_lenses.title(r), f"{EYES['OD']} {contact_lenses.line(r['od'])}; {EYES['OS']} {contact_lenses.line(r['os'])}" + ended(r), _day(r["created_at"])))
@@ -722,7 +723,8 @@ def of_patient(conn, pid, dob, user, body: Ask, said: str = "") -> dict:
     """The same answer in a visit and beside it (ask_chart.py): it comes from the patient's record, never from the visit that is open. Only the check of a drug also reads what was `said` there today."""
     sections = main._chart(conn, pid)
     targets = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (pid,)).fetchall(), "target_id")
-    more = {"lens_plans": lens_plan.told(conn, pid)}
+    from . import surgery_routes
+    more = {"lens_plans": lens_plan.told(conn, pid), "surgeries": surgery_routes.told(conn, pid)}
     from . import imaging, insurer_check, join_charts, who
     if who.understand(body.question):      # these are read, and logged, only when somebody asks for them
         p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (pid,)).fetchone()

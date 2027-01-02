@@ -48,6 +48,8 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (['technician', 'admin'].includes(role)) { const o = await g('/stock/open'); add(o.unused, 'a dose taken out and not in the signed note', (x) => [x.drug, 'What became of it?']); add(o.boxes, 'an injection whose box nobody named', (x) => [x.drug, 'which box was used?']); }
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
     if (['frontdesk', 'biller', 'admin'].includes(role)) add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]);
+    if (['frontdesk', 'admin', 'provider'].includes(role)) { const o = await g('/surgeries/open'), me = role === 'provider';
+      add(o.rows.filter((x) => me ? x.surgeon === doc && x.planned_on && x.planned_on <= o.today : !x.planned_on), me ? 'an operation of today, or one whose note is missing' : 'an operation without a day', (x) => [me ? x.planned_on < o.today ? 'Operative note missing:' : 'Operation today:' : 'Operation to book:', x.called]); }
     if (['frontdesk', 'admin'].includes(role)) add(await g('/desk/insurance'), 'a plan that is not active before the visit', () => ['Insurance not active for the visit on']);
     if (role === 'frontdesk') {
       add(await g(`/appointments?day=${day(0)}`), 'a booking of today', () => []); add(await g('/appointments?unresolved=true'), 'a booking nobody resolved', () => []);
@@ -90,6 +92,8 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     sql(`INSERT INTO problems (clinic_id, patient_id, code, description, source, recorded_at) SELECT clinic_id, patient_id, 'H40.1132', 'Primary open-angle glaucoma', 'technician', now() - interval '900 days' FROM patients WHERE patient_id = ${lit(rita)}`);
     const past = await book(per, `${day(1)}T15:00:00Z`, 'glasses'); sql(`UPDATE appointments SET starts_at = now() - interval '2 days' WHERE appointment_id = ${lit(past)}`);
     await book(clo, `${day(9)}T15:00:00Z`, 'check'); shut = (await api('/clinic/closures', { token: T.admin, body: [{ from_day: day(9), to_day: day(9), label: 'Painting' }] })).closures.find((c) => c.from_day === day(9)).closure_id;
+    for (const [pid, eye] of [[una, 'OD'], [mia, 'OS']]) await api(`/patients/${pid}/surgeries`, { token: T.provider, body: { kind: 'cataract', eye } });
+    sql(`UPDATE surgeries SET planned_on = current_date - 1 WHERE patient_id = ${lit(una)}`);
     await someone('Mia', { dob: '1957-08-17', phone: '214-555-0177' });
     await api('/tasks', { token: T.provider, body: { title: `Order more plugs ${tag}`, role: 'frontdesk' } }).catch((e) => { if (!/404|405|422/.test(e.message)) throw e; sql(`INSERT INTO tasks (clinic_id, kind, title, role) SELECT clinic_id, 'admin', ${lit(`Order more plugs ${tag}`)}, 'frontdesk' FROM users WHERE email = ${lit(mail.admin)}`); });
     for (const r of ROLES) pages[r] = await open(r);

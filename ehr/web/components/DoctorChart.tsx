@@ -5,7 +5,7 @@ import { SpecialExam } from "@/components/encounter/SpecialExam";
 import { any, read } from "@/lib/encounter/special";
 import { useRef, useState } from "react";
 import { DEMO, link } from "@/lib/api";
-import { LensLine } from "@/components/LensPlan";
+import { SurgeryLine } from "@/components/Surgery";
 import { born } from "@/lib/people";
 import { ageOf, clock, dateWords } from "@/lib/time";
 import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/treatments";
@@ -64,7 +64,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       corrected: p.notes.filter((x: any) => x.kind === "amendment" && x.encounter_id === e.encounter_id && !x.content.glasses).map((x: any) => x.content.text) }] : []; })
     .sort((a: any, b: any) => b.date_of_service.localeCompare(a.date_of_service) || String(b.at).localeCompare(String(a.at)));
   const last = signed[0], spoken = (v: any) => [v.test_results, v.special_tests].filter(Boolean).join("\n"), special = signed.find((v) => v.special_tests?.trim() || any(read(spoken(v)))), measured = signed.filter((v) => NUMBERS.some(([k]) => v[k + "_od"] != null || v[k + "_os"] != null)), now = measured[0];
-  const tasks = p.tasks.filter((t: any) => t.status === "open" && !deskWork(t)), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
+  const tasks = p.tasks.filter((t: any) => t.status === "open" && !deskWork(t) && !t.operation /* it stands under "Surgery" */), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
 
   const ids = new Set(p.encounters.map((e: any) => e.encounter_id)), alone = (x: any) => !ids.has(x.encounter_id);
   const scanDay = (i: any) => (i.study_at ? dayOf(i.study_at) : String(i.study_local ?? dayOf(i.created_at)).slice(0, 10));
@@ -81,7 +81,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
         <Scans list={p.imaging.filter((i: any) => i.encounter_id === e.encounter_id)} taken={(i) => scanDay(i) !== String(e.date_of_service).slice(0, 10) && scanDay(i)} />
         {p.prescriptions.filter((r: any) => r.encounter_id === e.encounter_id).map((r: any) => <div key={r.rx_id}>{r.kind === "contacts" ? <>{r.final === false ? "Contact lenses to try" : "Contact lens prescription"}{r.withdrawn ? ` ${lensWorth(r)}` : <>: <EyeB eye="OD" /> {r.words.od} <EyeB eye="OS" /> {r.words.os}{r.final !== false && <span className={["held", "again"].includes(r.standing?.state ?? "") ? "warn" : "muted"}> · {lensWorth(r)}</span>}</>}</> : <>Glasses Rx{r.withdrawn ? " withdrawn" : <> <EyeB eye="OD" /> {rxLine(r.od)} <EyeB eye="OS" /> {rxLine(r.os)}, expires {dateWords(r.expires_on)}{notPrinted(r.standing) && <span className="warn">. {notPrinted(r.standing)}</span>}</>}</>}</div>)}</> }; }),
     ...[...scans].map(([at, list]) => ({ at, key: "scans" + at, body: <><span className="muted">Without a visit</span><Scans list={list} /></> })),
-    ...given.filter(alone).map((t) => ({ at: t.done_on, key: t.treatment_id, body: <>Done elsewhere: {what(t)} {EYE(t.eye)} {t.note && <span className="muted">{t.note}</span>}</> })),
+    ...given.filter(alone).map((t) => ({ at: t.done_on, key: t.treatment_id, body: <>{t.surgery_id ? "" : "Done elsewhere: "}{what(t)} {EYE(t.eye)} {t.note && <span className="muted">{t.note}</span>}</> })),
     ...p.appointments.filter((a: any) => ["scheduled", "no-show"].includes(a.status)).map((a: any) => ({ at: dayOf(a.starts_at), key: a.appointment_id, body: <>Appointment{a.status === "scheduled" && ` ${clock(a.starts_at)}`}{a.reason && ` · ${a.reason}`} <span className={"pill" + (a.status === "no-show" ? " warn" : "")}>{a.status}</span></> })),
   ].sort((a, b) => b.at.localeCompare(a.at));
 
@@ -109,10 +109,10 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       <Glance pid={id} chart={p} fresh={p} />
       <section className="ctx wide" aria-label="Where things stand">
         {last && <LastVisit last={last} ago={daysBetween(last.date_of_service, today)} exam={EXAM.some(([k]) => last[`${k}_od`] || last[`${k}_os`]) && { on: last.date_of_service, provider: "", findings: last, since: last.since, amended: last.corrected }} />}
-        <section data-testid="ctx-treatments"><Editable name="treatments">{(edit) => edit ? <TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider />
+        <section data-testid="ctx-treatments"><Editable name="treatments">{(edit) => edit ? <><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider /><a className="btn mini" href={link(`/surgery?id=${id}&plan=1`)}>Plan an operation</a></>
           : <><h3>Treatments</h3><TreatmentHistory rows={given} visit={{ encounter_id: "", date_of_service: today }} /></>}</Editable></section>
         <Editable name="family and social history">{(edit) => <History pid={id} read={!edit} onChange={load} />}</Editable>
-        {!DEMO && <LensLine pid={id} offer />}
+        <SurgeryLine pid={id} lens />
         <ContactLenses pid={id} />
         <Consents pid={id} where="chart" calm />
         {due.length > 0 && <FollowUps recalls={due} alerts={due.filter((r: any) => r.status === "due" && r.due_on < today).map((r: any) => ({ id: "cds:recall:" + r.recall_id }))} />}

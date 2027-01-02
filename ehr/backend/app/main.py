@@ -571,7 +571,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s "
                 "AND n.kind IN ('signed', 'amendment') ORDER BY n.created_at DESC"), "note_id"),
             "tasks": lambda: audit.read(conn, "tasks", conn.execute(   # non-clinical roles: their own queue's tasks only
-                "SELECT * FROM tasks WHERE patient_id = %s AND (%s::text IS NULL OR role = %s) "
+                f"SELECT t.*, {surgery_routes.PLANNED} AS operation FROM tasks t WHERE patient_id = %s AND (%s::text IS NULL OR role = %s) "
                 "ORDER BY status, due_on NULLS LAST, created_at DESC", (patient_id, queue_role, queue_role)).fetchall(),
                 "task_id"),
             "claims": lambda: audit.read(conn, "billing_claims", q(
@@ -1056,7 +1056,7 @@ def context(conn, e) -> dict:
                            "SELECT r.*, EXISTS (SELECT 1 FROM b WHERE b.recall_id = r.recall_id AND (b.encounter_id = %(e)s "
                            "  OR (SELECT count(*) FROM b) = 1)) AS booked_for_this_visit FROM recalls r WHERE r.patient_id = %(p)s AND r.status IN ('due', 'scheduled') ORDER BY r.due_on",
                            {"e": e["encounter_id"], "p": pid, "doc": e["provider_id"], "day": e["date_of_service"]}).fetchall()
-    tasks = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND status = 'open' ORDER BY created_at",
+    tasks = conn.execute(f"SELECT t.*, {surgery_routes.PLANNED} AS operation FROM tasks t WHERE patient_id = %s AND status = 'open' ORDER BY created_at",
                          (pid,)).fetchall()
     elig = conn.execute("SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
                         (pid,)).fetchone()
@@ -1673,6 +1673,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     left_open = conn.execute("UPDATE recalls SET status = 'due' WHERE status = 'scheduled' AND recall_id IN (SELECT recall_id FROM "
                              "appointments WHERE encounter_id = %s AND status = 'checked-in') RETURNING recall_id", (encounter_id,)).fetchall()
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
+    surgery_routes.not_needed(conn, user, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
     new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list, "next_time": next_time.spoken(conn, pid, encounter_id), "tablet": []}, told_mod.said(masked, pressed))      # the next visit's drug check reads only the chart
     for title, said, ask in said_risks.reminders(new_allergies, new_problems):
@@ -1704,6 +1705,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         _task(conn, pid, encounter_id, "clinical", "Medication list: which medication does the plan stop?", None, "technician",
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
                      "if one is stopped, press Stop on the chart. Close with the answer.")
+    planned = False      # an operation is planned: its visits afterwards are on their way
     for o in sorted(body.orders, key=lambda o: scan_orders.lock_key(o.title, o.eye)):   # sorted: two signings (or an upload) at once lock the same tasks in the same order
         if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
@@ -1711,13 +1713,17 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
             continue
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "order" if o.kind != "referral" else "clinical" if plan_lines.errand(o.title) else "referral"      # "Call her primary doctor": no report comes back
+        # "Cataract surgery, left eye": planned as an operation, and the staff see that row in place of the order (surgery_routes.py)
+        if kind == "order" and surgery_routes.from_order(conn, pid, encounter_id, lambda: _task(conn, pid, encounter_id, "order", o.title, o.eye, "technician", due=soon, urgent=soon is not None), o.title, o.eye, user["sub"], soon):
+            planned = True
+            continue
         # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote, and a hold on it ends. A title
         # that names a time ("in 6 months") can be a second, later order, and one with a report filed is about to end: a new task.
         if not _NAMES_A_TIME.search(o.title) and conn.execute(
                 "UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Ordered again on ' || current_date || '.'), urgent = urgent OR %s, "
                 "due_on = CASE WHEN %s THEN least(due_on, %s) WHEN due_on IS NOT NULL THEN least(due_on, current_date) END WHERE patient_id = %s AND kind = %s "
                 "AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
-                "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING 1",
+                "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s AND NOT " + surgery_routes.PLANNED.replace("t.task_id", "tasks.task_id") + " RETURNING 1",      # one that stands as a planned operation is on no list
                 (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
             continue
         _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
@@ -1727,12 +1733,15 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         papers.write(conn, pid, encounter_id, a)
     reason = (body.findings.assessment_text or "follow-up")[:200]
     days = [dos + dt.timedelta(days=n) for n in return_days(body.follow_up, body.findings.plan_text)]   # from the visit, not a late signature
+    after = surgery_routes.open_visits(conn, pid) if days else []
     for day in days:   # "back tomorrow, then in 4 weeks", "1 week for pressure, 6 months for a dilated exam": each is a visit of its own
+        if surgery_routes.is_visit_after(conn, after, dos, day, reason):      # "return in 1 week", on the first day after an operation: that week's visit is on the list already
+            continue
         # the recall itself is the front desk's work item (GET /recalls) until it is booked, completed or closed
         conn.execute("INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) "
                      "VALUES (current_clinic(), %s, %s, %s, %s)", (pid, encounter_id, day, reason))
     due = days[0] if days else None
-    if not due:
+    if not due and not (planned and surgery_routes.visits_to_come(conn, pid)):
         _task(conn, pid, encounter_id, "follow-up", "No return interval in the signed plan", None, "frontdesk",
               detail="The signed note names no follow-up interval. Check the plan text; if a return visit is expected, "
                      "book it, otherwise close with 'none needed per plan'.")
@@ -1885,7 +1894,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
     rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter, (SELECT letter_id FROM letters l WHERE l.task_id = t.task_id) AS letter_id, (SELECT paper_id FROM papers x WHERE x.task_id = t.task_id) AS paper_id FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
-                        f"WHERE t.role = %s AND t.status = %s AND NOT (t.status = 'open' AND ({ask_insurer.QUIET})) ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
+                        f"WHERE t.role = %s AND t.status = %s AND NOT (t.status = 'open' AND (({ask_insurer.QUIET}) OR {surgery_routes.PLANNED})) ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
     calls.wait(conn, rows)
@@ -1919,9 +1928,11 @@ def overlooked_after(t: dict) -> int:
 
 
 # The last day an ordered return visit (recall r, ordered in visit e) can wait: a quarter of its interval past the due date, at most 30 days.
-LATE_AFTER = "r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4)"
+# A visit after an operation counts from the operation: the one of the first day cannot wait at all.
+ORDERED = "coalesce((SELECT s.planned_on FROM surgeries s WHERE s.surgery_id = r.surgery_id), e.date_of_service)"
+LATE_AFTER = f"r.due_on + least(30, greatest(0, r.due_on - {ORDERED}) / 4)"
 # Both days for the return visit that appointment a was booked for; NULL for any other appointment.
-RETURN_OF = ", ".join(f"(SELECT {x} FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.recall_id = a.recall_id AND r.status = 'scheduled') AS {name}"
+RETURN_OF = ", ".join(f"(SELECT {x} FROM recalls r LEFT JOIN encounters e USING (encounter_id, clinic_id) WHERE r.recall_id = a.recall_id AND r.status = 'scheduled' AND (r.encounter_id IS NOT NULL OR r.surgery_id IS NOT NULL)) AS {name}"
                       for x, name in (("r.due_on", "due_on"), (LATE_AFTER, "late_after")))
 # The visit that ordered recall r gave an injection into the eye. For the doctors' question "who missed their injection"; the front desk's chart has no treatments, so neither have its lists.
 INJECTED = "EXISTS (SELECT 1 FROM treatments t WHERE t.encounter_id = r.encounter_id AND t.code = '67028' AND t.removed_at IS NULL)"
@@ -1995,17 +2006,17 @@ def overlooked(conn=conn_for):
     rows = [t for t in conn.execute(
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         f"coalesce(t.due_on, t.created_at::date) AS since, CASE WHEN t.kind = 'order' AND NOT t.urgent AND t.due_on IS NULL THEN {VISIT_AHEAD} END AS visit_ahead FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
-        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter', 'call') AND coalesce(t.due_on, t.created_at::date) < current_date "
+        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter', 'call') AND NOT " + surgery_routes.PLANNED + " AND coalesce(t.due_on, t.created_at::date) < current_date "
         "AND (t.urgent OR coalesce(t.detail, '') !~ %s) ORDER BY t.urgent DESC, since, t.created_at", (STAFF_ASKED,)).fetchall() if (today - t["since"]).days > overlooked_after(t)
         and not (t.pop("visit_ahead") and scan_orders.at_next_visit(t["title"]))]
     # An appointment the patient has for something else does not count, but the physician sees its date.
     recalls = conn.execute(
         "SELECT r.recall_id, r.patient_id, 'recall' AS kind, 'Return visit not booked: ' || coalesce(r.reason, 'follow-up') AS title, NULL AS eye, "
-        "'frontdesk' AS role, r.due_on - e.date_of_service <= 3 AS urgent, r.due_on, r.created_at, concat_ws(' · ', p.phone, "
+        "'frontdesk' AS role, r.due_on - " + ORDERED + " <= 3 AS urgent, r.due_on, r.created_at, concat_ws(' · ', p.phone, "
         "(SELECT 'has an appointment on ' || min(a.starts_at)::date || ', not booked for this' FROM appointments a WHERE a.patient_id = r.patient_id "
         "AND a.status = 'scheduled' AND a.starts_at::date >= current_date HAVING count(*) > 0)) AS detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
-        "r.due_on AS since FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = r.patient_id "
-        f"WHERE {LATE_AFTER} < current_date "
+        "r.due_on AS since FROM recalls r LEFT JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = r.patient_id "
+        f"WHERE (r.encounter_id IS NOT NULL OR r.surgery_id IS NOT NULL) AND {LATE_AFTER} < current_date "
         f"AND (r.status = 'due' OR r.status = 'scheduled' AND NOT {BOOKED})").fetchall()
     audit.read(conn, "patients", rows + recalls, "patient_id")
     audit.read(conn, "recalls", recalls, "recall_id")
@@ -2439,6 +2450,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
     if joined and enc["status"] in ("signed", "billed"):   # as at signing: a follow-up the physician left open is booked again
         conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s AND status = 'scheduled'", (a["recall_id"],))
         _late_booking_over(conn, user, a["recall_id"])
+        surgery_routes.not_needed(conn, user, a["recall_id"])
     elif joined:
         # both reasons: what the desk was told may be the worse one, and from now on it stands nowhere else (calls._AT_VISIT)
         enc = conn.execute("UPDATE encounters SET chief_complaint = CASE WHEN lower(chief_complaint) = lower(%(r)s) THEN chief_complaint ELSE nullif(concat_ws('; booked for: ', chief_complaint, %(r)s), '') END "
@@ -2503,6 +2515,7 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
     if r and r["status"] in ("due", "scheduled"):
         conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s", (a["recall_id"],))
         _late_booking_over(conn, user, a["recall_id"])
+        surgery_routes.not_needed(conn, user, a["recall_id"])
     else:   # booked without a follow-up, or that one has already ended by another visit
         a = conn.execute(
             "WITH r AS (INSERT INTO recalls (clinic_id, patient_id, due_on, reason) VALUES (current_clinic(), %s, %s, %s) "
@@ -2633,7 +2646,7 @@ def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", 
     With what is needed to act: phone, the last booking and what became of it, and an upcoming appointment of the same
     patient that was booked without naming this follow-up."""
     rows = conn.execute(
-        f"SELECT r.*, {INJECTED} AS injected, CASE WHEN e.encounter_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
+        f"SELECT r.*, {INJECTED} AS injected, CASE WHEN e.encounter_id IS NOT NULL OR r.surgery_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
         "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id IN "
         "  (last.provider_id, e.provider_id) ORDER BY u.user_id = last.provider_id DESC LIMIT 1) AS provider_id, nxt.appointment_id AS other_appointment_id, "
         "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason "
@@ -2696,22 +2709,22 @@ LATE = "Return visit booked late (wanted "   # + the due date: tells two returns
 def _late_booking_over(conn, user, *recall_ids):
     """That booking is no more (cancelled, missed, booked again, the visit signed): its task has nothing left to decide."""
     conn.execute("UPDATE tasks t SET status = 'done', done_at = now(), done_by = %s, resolution = 'out of date: that booking has ended' FROM recalls r "
-                 "WHERE r.recall_id = ANY(%s) AND t.encounter_id = r.encounter_id AND t.status = 'open' AND t.role = 'provider' AND t.kind = 'clinical' "
+                 "WHERE r.recall_id = ANY(%s) AND t.patient_id = r.patient_id AND t.encounter_id IS NOT DISTINCT FROM r.encounter_id AND t.status = 'open' AND t.role = 'provider' AND t.kind = 'clinical' "
                  "AND starts_with(t.title, %s || r.due_on || ')')", (user["sub"], list(recall_ids), LATE))
 
 
 def _booked_late(conn, user, a):
     """True when the physicians were told."""
-    r = conn.execute(f"SELECT r.*, e.date_of_service, e.provider_id, a.starts_at::date AS day, a.starts_at::date > {LATE_AFTER} AS late FROM appointments a "
-                     "JOIN recalls r USING (recall_id, clinic_id) JOIN encounters e ON e.encounter_id = r.encounter_id WHERE a.appointment_id = %s "
-                     "AND r.status = 'scheduled' FOR UPDATE OF r", (a["appointment_id"],)).fetchone()
+    r = conn.execute(f"SELECT r.*, {ORDERED} AS ordered, coalesce((SELECT s.surgeon FROM surgeries s WHERE s.surgery_id = r.surgery_id), e.provider_id) AS provider_id, a.starts_at::date AS day, a.starts_at::date > {LATE_AFTER} AS late FROM appointments a "
+                     "JOIN recalls r USING (recall_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = r.encounter_id WHERE a.appointment_id = %s "
+                     "AND (r.encounter_id IS NOT NULL OR r.surgery_id IS NOT NULL) AND r.status = 'scheduled' FOR UPDATE OF r", (a["appointment_id"],)).fetchone()
     if not r or not r["late"] or user["role"] == "provider":
         return False   # not ordered by a physician, already done at another visit, in time, or a physician chose the day
     known = hours.load(conn)
     back = hours.away_until(known, db.today(conn), r["provider_id"])
     name = back and next(c["provider"] for c in known["closures"] if c["provider_id"] == str(r["provider_id"]))
     _task(conn, r["patient_id"], r["encounter_id"], "clinical", f"{LATE}{r['due_on']}): {r['reason'] or 'follow-up'}", None, "provider",
-          urgent=(r["due_on"] - r["date_of_service"]).days <= 3,
+          urgent=bool(r["ordered"]) and (r["due_on"] - r["ordered"]).days <= 3,
           detail=f"Booked for {r['day']}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day." + (
               f" {name}, who ordered it, is away until {back}: a doctor who is here must decide." if back else ""))
     return True
@@ -2730,9 +2743,9 @@ def close_recall(recall_id: UUID, body: CloseRecall, user=Depends(auth.require_r
                      "WHERE recall_id = %s AND status = 'due' RETURNING *", (body.reason, user["sub"], recall_id)).fetchone()
     if not r:
         raise HTTPException(409, "follow-up not found, already closed, or booked (cancel the appointment first)")
-    if r["encounter_id"] and user["role"] != "provider":
-        by = conn.execute("SELECT u.full_name, e.date_of_service FROM encounters e JOIN users u ON u.user_id = e.provider_id "
-                          "WHERE e.encounter_id = %s", (r["encounter_id"],)).fetchone()
+    if (r["encounter_id"] or r["surgery_id"]) and user["role"] != "provider":
+        by = conn.execute("SELECT u.full_name, e.date_of_service FROM encounters e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s UNION ALL "
+                          "SELECT u.full_name, (s.created_at)::date FROM surgeries s JOIN users u ON u.user_id = s.surgeon WHERE s.surgery_id = %s LIMIT 1", (r["encounter_id"], r["surgery_id"])).fetchone()
         _task(conn, r["patient_id"], r["encounter_id"], "follow-up", f"Follow-up closed without a visit: {body.reason}",
               None, "provider", detail=f"Due {r['due_on']} for {r['reason']}, ordered by {by['full_name']} on "
                                        f"{by['date_of_service']}. Decide whether the patient needs contacting.")
@@ -2874,6 +2887,7 @@ from . import contact_lens_routes  # noqa: E402   # Contact lenses tried and pre
 from . import calls  # noqa: E402   # Patients' phone calls and the doctors' answers (migration 051): /patients/{id}/calls, /calls
 from . import machine_routes  # noqa: E402   # Eye pressure out of the machine's own file (migration 065): POST .../machine-file
 from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
+from . import surgery_routes  # noqa: E402   # Operations planned and written up (migration 077): /patients/{id}/surgeries, /surgeries/*
 from . import lens_plan_routes  # noqa: E402,F401   # The lens chosen for a cataract operation, and the lens box compared with it (migration 066): /patients/{id}/lens-plan, .../lens-check
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import hours  # noqa: E402   # Opening hours, closed days, doctors' days away (migration 052): /clinic/hours, /clinic/closures, /appointments/to-move
