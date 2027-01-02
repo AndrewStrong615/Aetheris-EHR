@@ -115,7 +115,7 @@ function DrugForm(a: All) {
   return <form data-testid="drug-form" onSubmit={(x) => { x.preventDefault(); void e.send({ name: f.name.trim(), dose: f.dose.trim(), route: f.route }, `${f.name.trim()} ${f.dose.trim()}: written down.`); }}>
     <div className="fields"><label>Medicine<input value={f.name} maxLength={120} autoFocus autoComplete="off" onChange={(x) => set({ name: x.target.value })} disabled={e.busy} /></label><label>Dose<input value={f.dose} maxLength={80} placeholder="1 mg, 2 drops" autoComplete="off" onChange={(x) => set({ dose: x.target.value })} disabled={e.busy} /></label></div>
     <Tray label="How it is given" of={WAYS} is={f.route as any} set={(route) => set({ route })} off={e.busy} />{e.more}{e.fixing}{e.read}{e.button("Compare and save", [f.name.trim().length < 2 && "the medicine", !f.dose.trim() && "the dose", !f.route && "how it is given"])}
-    <p className="muted small">It is compared with the allergies first. Write it before it is given.</p></form>;
+    <p className="muted small">It is compared with the allergies and a few diseases first. Write it before it is given.</p></form>;
 }
 
 function VitalsForm(a: All) {
@@ -130,11 +130,11 @@ export function ReleaseForm(a: All) {
 }
 
 export function HomeForm(a: All) {
-  const c = a.was?.content, e = useEntry(a, "home", "Going home"), came = a.d.entries.find((x) => x.part === "arrival")?.content.escort, start = { escort: str(c ? c.escort : came), pain: str(c?.pain), told: !!c?.told }, [f, setF] = useState(start), set = (x: Partial<typeof start>) => { setF({ ...f, ...x }); e.touched(); };
+  const c = a.was?.content, e = useEntry(a, "home", "Going home"), came = a.d.entries.find((x) => x.part === "arrival")?.content.escort, start = { escort: str(c?.escort), pain: str(c?.pain), told: !!c?.told }, [f, setF] = useState(start), set = (x: Partial<typeof start>) => { setF({ ...f, ...x }); e.touched(); };
   e.typed(JSON.stringify(f) !== JSON.stringify(start));
   const pain = whole(f.pain);
   return <form data-testid="home-form" onSubmit={(x) => { x.preventDefault(); void e.send({ escort: t(f.escort), pain, told: f.told }, "Gone home: written down."); }}>
-    <div className="fields"><label>Goes home with<input value={f.escort} maxLength={120} onChange={(x) => set({ escort: x.target.value })} disabled={e.busy} /></label><label>Pain, 0 to 10<input inputMode="numeric" maxLength={2} value={f.pain} onChange={(x) => set({ pain: x.target.value })} disabled={e.busy} /></label></div>
+    <div className="fields"><label>Goes home with<input value={f.escort} maxLength={120} placeholder={came ? `At the arrival: ${came}` : ""} onChange={(x) => set({ escort: x.target.value })} disabled={e.busy} />{came && !f.escort && <Word act={{ label: `${came} is here`, off: e.busy, run: () => set({ escort: came }) }} />}</label><label>Pain, 0 to 10<input inputMode="numeric" maxLength={2} value={f.pain} onChange={(x) => set({ pain: x.target.value })} disabled={e.busy} /></label></div>
     <label className="tick"><input type="checkbox" checked={f.told} onChange={(x) => set({ told: x.target.checked })} disabled={e.busy} /> Instructions explained and given in writing</label>
     {e.more}{e.fixing}{e.read}{e.button("Gone home", [(pain === undefined || (pain ?? 0) > 10) && "pain from 0 to 10"])}</form>;
 }

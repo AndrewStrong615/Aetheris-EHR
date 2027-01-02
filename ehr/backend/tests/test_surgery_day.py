@@ -239,9 +239,11 @@ def test_times_numbers_and_what_is_missing(env, h, center):  # noqa: F811
     assert any("no anesthesia check" in w["text"].lower() for w in page["watch"])
 
 
-@pytest.mark.parametrize("ate, arrived, until, hours", [("22:00", "07:00", "09:00", 11), ("06:00", "07:00", "09:00", 3), ("07:30", "07:00", "09:00", 25.5)])
-def test_hours_without_food(ate, arrived, until, hours):
-    assert day_of._hours(ate, arrived, until) == hours
+@pytest.mark.parametrize("ate, arrived, until, hours, here", [("22:00", "07:00", "09:00", 11, []), ("06:00", "07:00", "09:00", 3, []), ("07:30", "07:00", "09:00", 25.5, []), ("07:30", "07:00", "09:00", 1.5, ["ate"])])
+def test_hours_without_food(ate, arrived, until, hours, here):
+    """The last one: a meal in the waiting room is no meal of the day before."""
+    c = {"ate": ate, "at": arrived, "here": here}
+    assert day_of._hours(c, "ate", until) == hours and day_of.before_arrival(c, "ate").endswith("after arriving" if here else "the day before" if ate > arrived else "AM")
 
 
 def test_topical_needs_no_anesthesia_step(env, h, center):  # noqa: F811
@@ -306,6 +308,229 @@ def test_nothing_written_ever_changes(env, h, center):  # noqa: F811
             o.execute(sql)
 
 
+# ---------- what the separate reviewer broke ----------
+
+def note_for(env, h, op, press=False, **x):      # noqa: F811
+    body = {"rev": get(env, h, op, "provider")["operation"]["rev"], "day": day(0), "diagnosis": "Pterygium", "anesthesia": "topical", "description": "Removed, conjunctiva closed with glue.", "no_complications": True, **x}
+    at = lambda b: env["client"].post(f"/surgeries/{op['surgery_id']}/note", headers=h["provider"], json=b)      # noqa: E731
+    r = at(body)
+    return at({**body, "seen": r.json()["detail"]["lines"]}) if press and r.status_code == 409 else r
+
+
+def listed(env, h, pid, who="technician"):      # noqa: F811
+    return [x for x in env["client"].get("/surgeries/open", headers=h[who]).json()["days"] if x["patient_id"] == pid]
+
+
+def back(env, h, op, part):      # noqa: F811
+    page = get(env, h, op)
+    r = env["client"].post(f"/surgeries/{op['surgery_id']}/day/take-back", headers=h["provider"], json={"rev": page["operation"]["rev"], "entry_id": next(e["entry_id"] for e in page["entries"] if e["part"] == part), "reason": "by mistake"})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def ago(env, op, days, *parts):      # noqa: F811
+    """As if it had been written so many days ago."""
+    with psycopg.connect(env["owner"], autocommit=True) as o:
+        o.execute("ALTER TABLE surgery_entries DISABLE TRIGGER USER; ALTER TABLE surgeries DISABLE TRIGGER USER")
+        o.execute("UPDATE surgeries SET planned_on = planned_on - %s WHERE surgery_id = %s", (days, op["surgery_id"]))
+        o.execute("UPDATE surgery_entries SET day = day - %s, recorded_at = recorded_at - make_interval(days => %s) WHERE surgery_id = %s", (days, days, op["surgery_id"]))
+        o.execute("ALTER TABLE surgery_entries ENABLE TRIGGER USER; ALTER TABLE surgeries ENABLE TRIGGER USER")
+
+
+def test_a_note_of_another_day_hides_nothing(env, h, center):  # noqa: F811
+    pid, op = planned(env, h, kind="pterygium", anesthesia="topical")
+    assert write(env, h, op, "arrival", press=True, **arrival(env, pid, says="OS", marked="OS")).status_code == 201
+    r = note_for(env, h, op, press=True, day=day(-1))
+    assert r.status_code == 422 and "came to the surgery center for this on" in r.text
+    assert "LEFT EYE is marked" in str(note_for(env, h, op).json()["detail"]["lines"])
+    # past midnight: the patient came yesterday, and the note is of today
+    ago(env, op, 1)
+    r = note_for(env, h, op)
+    assert "LEFT EYE is marked" in str(r.json()["detail"]["lines"])
+    assert note_for(env, h, op, press=True).status_code in (200, 201)
+    assert listed(env, h, pid)[0]["arrived"] and get(env, h, op)["entries"]             # still here, and the record still counts
+    assert write(env, h, op, "home", press=True, told=True).status_code == 201 and get(env, h, op)["steps"][-1]["state"] == "done"
+
+
+def test_what_is_new_since_the_time_out(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    put(env, h, pid, eye="OD")
+    check(env, h, pid, eye="OD", birthday=born(env, pid))
+    write(env, h, op, "arrival", press=True, **arrival(env, pid))
+    write(env, h, op, "anesthesia", press=True, **SURE)
+    assert write(env, h, op, "timeout", press=True, birthday=born(env, pid), eye="OD", present="all").status_code == 201
+    center.post(f"/patients/{pid}/allergies", headers=h["technician"], json={"substance": "povidone iodine", "reaction": "anaphylaxis"})
+    put(env, h, pid, eye="OD", power=12.0)
+    said = texts(write(env, h, op, "moment", what="surgery_start"))
+    assert "povidone iodine" in said and "Nobody has compared the lens box" in said
+
+
+def test_a_bad_number_stays_until_that_number_is_measured_again(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    write(env, h, op, "arrival", press=True, **arrival(env, pid, spo2=82, sugar=38))
+    write(env, h, op, "vitals", pulse=70)
+    at = lambda: str([w["text"] for w in get(env, h, op)["watch"] if w["what"] == "Measured"])      # noqa: E731
+    assert "oxygen 82%" in at() and "blood sugar 38" in at()
+    write(env, h, op, "vitals", spo2=98)
+    assert "oxygen" not in at() and "blood sugar 38" in at()
+
+
+def test_drops_and_a_sedative_are_more_than_drops(env, h, center):  # noqa: F811
+    pid, op = planned(env, h, anesthesia="topical")
+    write(env, h, op, "arrival", press=True, **{k: v for k, v in arrival(env, pid).items() if k not in ("ate", "drank", "escort")})
+    assert "last ate" in texts(write(env, h, op, "drug", name="Versed", dose="2 mg", route="iv"))
+    page = write(env, h, op, "drug", press=True, name="Versed", dose="2 mg", route="iv").json()
+    assert page["steps"][1]["state"] == "next" and page["kind"] == "sedation"
+    said = texts(write(env, h, op, "home", told=True))
+    assert "No physician has written" in said and "Nobody is written down who takes" in said
+
+
+def test_nobody_asked_the_patient(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    r = write(env, h, op, "timeout", birthday=born(env, pid), eye="OD", present="all")
+    assert "nobody has asked the patient which eye" in texts(r) and r.json()["detail"]["stops"]
+
+
+def test_a_day_that_is_over(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    ago(env, op, 1)
+    assert "was planned for" in texts(write(env, h, op, "arrival", **arrival(env, pid))) and get(env, h, op)["entries"] == []
+
+
+def test_gone_home_taken_back_is_still_here(env, h, center):  # noqa: F811
+    pid, op = planned(env, h, kind="pterygium", anesthesia="topical")
+    write(env, h, op, "arrival", press=True, **arrival(env, pid))
+    write(env, h, op, "moment", press=True, what="surgery_start")
+    write(env, h, op, "home", press=True, told=True)
+    old = next(e["entry_id"] for e in get(env, h, op)["entries"] if e["part"] == "home")
+    assert write(env, h, op, "home", press=True, told=True, pain=2, corrects=old, reason="pain asked").status_code == 201
+    back(env, h, op, "home")
+    ago(env, op, 1)
+    assert listed(env, h, pid)[0]["home"] is None
+
+
+def test_switched_off_while_somebody_is_in_it(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    other, later = planned(env, h)
+    write(env, h, op, "arrival", press=True, **arrival(env, pid))
+    center.put("/clinic/surgery-center", headers=h["admin"], json={"on": False})
+    assert listed(env, h, pid) and not listed(env, h, other) and get(env, h, op)["on"]
+    assert write(env, h, later, "arrival", **arrival(env, other)).status_code == 409
+    assert write(env, h, op, "home", press=True, told=True).status_code == 201
+    assert write(env, h, op, "vitals", pulse=70).status_code == 409
+
+
+def test_a_release_before_the_end_does_not_count(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    ago(env, op, 1)
+    at = lambda part, t, **x: write(env, h, op, part, press=True, at=t, **x)      # noqa: E731
+    at("arrival", "08:00", **{**arrival(env, pid), "ate": "20:00", "drank": "20:00"})
+    assert at("release", "08:10").status_code == 201
+    at("moment", "09:00", what="surgery_start"); at("moment", "09:30", what="surgery_end")      # noqa: E702
+    assert listed(env, h, pid)[0]["waits"] == "release"
+    said = texts(write(env, h, op, "home", at="09:20", told=True, escort="her son"))
+    assert "before the operation ended" in said and "after this time" in said
+    assert at("release", "10:00").status_code == 201 and listed(env, h, pid)[0]["waits"] == "nurse"
+    at("drug", "10:05", name="midazolam", dose="1 mg", route="iv")
+    assert listed(env, h, pid)[0]["waits"] == "release"
+
+
+def test_here_again_on_the_same_day_begins_anew(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    write(env, h, op, "arrival", press=True, **arrival(env, pid))
+    write(env, h, op, "timeout", press=True, birthday=born(env, pid), eye="OD", present="all")
+    write(env, h, op, "home", press=True, told=True)
+    assert listed(env, h, pid)[0]["home"] and not listed(env, h, pid)[0]["operated"]      # nobody was operated on: it does not vanish
+    page = write(env, h, op, "arrival", press=True, **arrival(env, pid)).json()
+    assert [e["part"] for e in page["entries"]] == ["arrival"] and len(page["past"]) == 3
+    assert "no time-out is written down" in texts(write(env, h, op, "moment", what="surgery_start"))
+    assert words(paper(env, h, pid)).count("birthday compared with the chart") == 2              # the copy of the record has both
+
+
+def test_what_was_read_stays_on_file(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    center.post(f"/patients/{pid}/allergies", headers=h["technician"], json={"substance": "midazolam"})
+    write(env, h, op, "moment", press=True, what="surgery_start")
+    assert "no time-out is written down" in str(get(env, h, op)["entries"][0]["lines"])
+    e = next(x for x in write(env, h, op, "drug", press=True, name="Versed", dose="1 mg", route="iv").json()["entries"] if x["part"] == "drug")
+    shown = center.get(f"/patients/{pid}", headers=h["technician"]).json()["allergies"][0]["allergy_id"]
+    assert center.post(f"/allergies/{shown}/remove", headers=h["provider"], json={"reason": "entered by mistake"}).status_code in (200, 201)
+    page = write(env, h, op, "drug", press=True, name="Versed", dose="2 mg", route="iv").json()
+    page = write(env, h, op, "drug", press=True, name="Versed", dose="2 mg", route="iv", corrects=e["entry_id"], reason="dose").json()
+    assert "allergy to midazolam" in str([x["lines"] for x in page["entries"] if x["part"] == "drug"])
+
+
+def test_past_midnight(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    ago(env, op, 1)
+    at = lambda part, t, **x: write(env, h, op, part, press=True, at=t, **x)      # noqa: E731
+    at("arrival", "21:00", **{**arrival(env, pid), "ate": "10:00", "drank": "10:00"})
+    at("timeout", "23:40", birthday=born(env, pid), eye="OD", present="all")
+    at("vitals", "23:50", spo2=99)
+    with_night = [at("moment", "00:00", what="surgery_start"), at("vitals", "00:00", spo2=80)]
+    assert all(r.status_code == 201 for r in with_night), with_night[0].text
+    page = get(env, h, op)
+    assert "12:00 AM after midnight" in str(page["entries"][-1]["lines"]) and any("oxygen 80%" in w["text"] for w in page["watch"]) and not any("The time-out was at" in w["text"] for w in page["watch"])
+
+
+@pytest.mark.parametrize("dose, eye, said", [("1 drop in the LEFT eye", "left eye", True), ("1 drop OU", "both eyes", True), ("1 drop", "right eye", False), ("1 gtt OD", "right eye", False)])
+def test_the_eye_of_a_drop(env, h, center, dose, eye, said):  # noqa: F811
+    pid, op = planned(env, h)
+    r = write(env, h, op, "drug", name="tropicamide", dose=dose, route="drops")
+    assert (r.status_code == 409 and "These words name the" in r.text) == said
+    e = write(env, h, op, "drug", press=True, name="tropicamide", dose=dose, route="drops").json()["entries"][0]
+    assert e["lines"][0][1].endswith(f"drops, {eye}")
+
+
+def test_eaten_in_the_waiting_room(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    page = write(env, h, op, "arrival", press=True, **arrival(env, pid, ate="00:01", drank="00:01")).json()
+    if NOW > "00:01":
+        assert "12:01 AM after arriving" in str(page["entries"][0]["lines"])
+
+
+def test_the_other_eye_on_the_same_day(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    x = next(o for o in center.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "pterygium", "eye": "OS"}).json()["operations"] if o["eye"] == "OS")
+    center.post(f"/surgeries/{x['surgery_id']}/change", headers=h["provider"], json={"rev": x["rev"], "planned_on": day(0)})
+    write(env, h, op, "drug", press=True, name="midazolam", dose="2 mg", route="iv")
+    assert "midazolam 2 mg, into a vein" in str([w for w in get(env, h, x)["watch"] if w["what"] == "Other operation"])
+
+
+def test_the_stop_does_not_name_the_planned_eye(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    r = write(env, h, op, "timeout", birthday=born(env, pid), eye="OS", present="all")
+    assert r.json()["detail"]["code"] == "stop" and "right" not in r.text.lower()
+
+
+def test_the_copy_of_the_record_says_who_wrote_and_that_it_was_called_off(env, h, center):  # noqa: F811
+    pid, op = planned(env, h)
+    write(env, h, op, "arrival", press=True, **arrival(env, pid))
+    center.post(f"/surgeries/{op['surgery_id']}/off", headers=h["provider"], json={"rev": get(env, h, op)["operation"]["rev"], "reason": "high blood pressure"})
+    text = words(paper(env, h, pid))
+    assert "Called off: high blood pressure" in text and "Written by" in text
+
+
+@pytest.mark.parametrize("name, allergy, level", [
+    ("Dex-Moxi-Ketor", "ketorolac", "stop"), ("Dex-Moxi-Ketor", "NSAIDs", "stop"), ("Pred-Moxi-Brom", "bromfenac", "stop"), ("pred-moxi-nepaf", "nepafenac", "stop"), ("Tylenol #3", "codeine", "stop"), ("oxycodone", "codeine", "look"), ("tramadol", "codeine", "look"), ("fentanyl", "Lortab", "look"),
+    ("fentanyl", "pain meds", "look"), ("Tylenol PM", "Benadryl", "stop"), ("midazolam", "Xanax", "look"), ("midazolam", "alprazolam", "look"), ("lorazepam", "clonazepam", "look"), ("lidocaine with epi", "epinephrine", "stop"), ("lidocaine-epi", "epinephrine", "stop"),
+    ("Xylocaine 1% w/ epi", "epinephrine", "stop"), ("balanced salt solution with epi", "epinephrine", "stop"), ("Xylocaine 2% with epi", "sulfites", "stop"), ("lidocaine", "dental numbing", "look"), ("MKO melt", "ketamine", "stop"), ("MKO", "Versed", "stop"), ("sux", "succinylcholine", "stop"),
+    ("Healon", "hyaluronic acid", "stop"), ("propofol", "anesthesia - nausea", "stop")])
+def test_short_forms_and_relatives(name, allergy, level):
+    found = drug(name, allergy)
+    assert found and (level == "look" or [x for x in found if x["level"] == "stop"]), (name, allergy, found)
+
+
+@pytest.mark.parametrize("name, problem, level", [("succinylcholine", "Malignant hyperthermia", "stop"), ("midazolam", "Obstructive sleep apnea", "look"), ("Zofran", "Long QT syndrome", "stop")])
+def test_the_few_diseases(name, problem, level):
+    assert [x for x in drug(name, problems=[problem]) if x["level"] == level]
+
+
+@pytest.mark.parametrize("name, allergies", [("tropicamide", ["anesthesia - nausea"]), ("Betadine", ["general anesthesia"]), ("propofol", ["peanuts"]), ("BSS", ["penicillin"]), ("Viscoat", ["latex"]), ("oxygen 2 l nasal cannula", ["sulfa"]), ("lactated Ringer's", []), ("fentanyl 50 mcg iv", []), ("dex-moxi", ["latex"]), ("lidocaine 1% PF", ["codeine"])])
+def test_staff_who_are_asked_for_nothing_stop_reading(name, allergies):
+    assert drug(name, *allergies) == [], drug(name, *allergies)
+
+
 # ---------- any order of steps ----------
 
 def test_any_order_of_steps(env, h, center):  # noqa: F811
@@ -328,13 +553,16 @@ def test_any_order_of_steps(env, h, center):  # noqa: F811
                 x = {"arrival": {"birthday": b, "says": e, "marked": rng.choice(("OD", "OS", None))}, "anesthesia": SURE, "timeout": {"birthday": b, "eye": e, "present": "all"}, "vitals": {"pulse": rng.choice((30, 70))},
                      "drug": {"name": rng.choice(("fentanyl", "Flubbox")), "dose": "1", "route": "iv"}, "moment": {"what": rng.choice(("surgery_start", "surgery_end"))}, "release": {}, "home": {"told": True}}[part]
                 same = next((i for i, (p, c) in mine.items() if p == part and (part in day_of.ONCE or part == "moment" and c["what"] == x["what"])), None)
+                again = part == "arrival" and same and any(p == "home" for p, _ in mine.values())      # gone home and here once more: a new record
                 fix = {"corrects": same, "reason": "typed wrong"} if same and rng.random() < 0.6 else {}
                 r = write(env, h, op, part, press=True, **x, **fix)
-                wrong = part in ("arrival", "timeout") and b != birthday or part == "timeout" and e != eye or same and not fix
+                wrong = part in ("arrival", "timeout") and b != birthday or part == "timeout" and e != eye or same and not fix and not again
                 assert (r.status_code == 409) == bool(wrong), (part, x, fix, r.text)
                 if not wrong:
                     assert r.status_code == 201, r.text
                     mine.pop(same, None)
+                    if again and not fix:
+                        mine.clear()
                     new = [n for n in r.json()["entries"] if n["entry_id"] not in mine]
                     assert len(new) == 1 and new[0]["part"] == part
                     mine[new[0]["entry_id"]] = (part, x)

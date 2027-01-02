@@ -403,7 +403,7 @@ def sign_note(surgery_id: UUID, body: NoteIn, background: BackgroundTasks, user=
     c = {**body.model_dump(exclude={"rev", "reason", "corrects", "seen"}), "name": s["name"], "eye": s["eye"], "surgeon": who}
     d = _holds(conn, pid)
     born = conn.execute("SELECT dob FROM patients WHERE patient_id = %s", (pid,)).fetchone()["dob"]
-    if wrong := surgery.problems(s, c, db.today(conn)) + (["The day of the operation is before the patient was born."] if born and c["day"] < born else []):
+    if wrong := surgery.problems(s, c, db.today(conn)) + (["The day of the operation is before the patient was born."] if born and c["day"] < born else []) + (surgery_day_routes.wrong_day(conn, s, c["day"]) if first else []):
         raise HTTPException(422, {"problems": wrong})
     old = conn.execute("SELECT * FROM operative_notes WHERE surgery_id = %s ORDER BY version DESC LIMIT 1", (surgery_id,)).fetchone()
     if not first and body.corrects != old["version"]:
@@ -415,7 +415,7 @@ def sign_note(surgery_id: UUID, body: NoteIn, background: BackgroundTasks, user=
     over = surgery.steps(s, c["day"], [v for v in _visits(conn, [surgery_id])], today)["over"] if first else []
     if over and conn.execute("SELECT 1 FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') AND date_of_service > %s LIMIT 1", (pid, c["day"])).fetchone():
         over = []
-    lines = surgery.look_again(s, c, d, others, today, over) + surgery_day_routes.for_the_note(conn, s, c["day"])
+    lines = surgery.look_again(s, c, d, others, today, over) + surgery_day_routes.for_the_note(conn, s)
     if set(lines) - set(body.seen):
         raise HTTPException(409, {"code": "look", "message": "Please read this again before you sign.", "lines": lines})
     note = conn.execute("INSERT INTO operative_notes (patient_id, encounter_id, surgery_id, version, content, reason) VALUES (%s, %s, %s, %s, %s, %s) RETURNING op_note_id, version",

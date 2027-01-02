@@ -373,15 +373,16 @@ class Db:
         face = ("first_name", "last_name", "dob", "phone", "language", "needs_interpreter")
         entries = lambda those: [{**x, "by": name(x["recorded_by"])} for x in sorted(those, key=lambda x: (x["recorded_at"], str(x["entry_id"])))]      # noqa: E731
 
-        def has(x, part):      # the day of an operation (surgery_day_routes.on_the_list): arrived, or gone home and not taken back
+        def here(x):      # the day of an operation (surgery_day_routes.on_the_list): came, and was not written down as gone home after that
             rows = [e for e in s["surgery_entries"] if same(e["surgery_id"], x["surgery_id"])]
-            return [e for e in rows if e["day"] == x["planned_on"] and e["part"] == part and (part == "arrival" or not e["withdrawn"] and not any(w["replaces"] == e["entry_id"] and w["withdrawn"] for w in rows))]
+            return [e for e in rows if x["planned_on"] and x["planned_on"] - dt.timedelta(days=1) <= e["day"] <= x["planned_on"] and e["part"] == "arrival" and not e["replaces"]
+                    and not any(h["part"] == "home" and h["day"] == e["day"] and h["recorded_at"] > e["recorded_at"] and not h["withdrawn"] and not any(w["replaces"] == h["entry_id"] for w in rows) for h in rows)]
         for pattern, rows in (
                 (r"SELECT surgery_center FROM clinics", lambda: [{"surgery_center": s["center"]}]),
                 (r"SELECT x\.\*, u\.full_name AS by FROM surgery_entries x .* WHERE x\.surgery_id = ANY", lambda: entries(x for x in s["surgery_entries"] if str(x["surgery_id"]) in {str(i) for i in args[0]})),
                 (r"SELECT x\.\*, u\.full_name AS by FROM surgery_entries x .* WHERE x\.patient_id", lambda: entries(by(args[0], "surgery_entries"))),
                 (r"SELECT s\.\*, \(SELECT full_name FROM users a", lambda: [{**told(x), "anesthetist_name": name(x.get("anesthetist"))} for x in one("surgeries", args[0])]),
-                (r"SELECT s\.\*, p\.first_name, .* WHERE s\.planned_on = current_date", lambda: sorted(({**told(x), **{k: person(x).get(k) for k in face}} for x in s["surgeries"] if x["planned_on"] == self.v["today"] and x["status"] != "off" or has(x, "arrival") and not has(x, "home")),
+                (r"SELECT s\.\*, p\.first_name, .* WHERE %s AND s\.planned_on = current_date", lambda: sorted(({**told(x), **{k: person(x).get(k) for k in face}} for x in s["surgeries"] if args[0] and x["planned_on"] == self.v["today"] and x["status"] != "off" or here(x)),
                                                                                                          key=lambda x: (x["planned_on"] or dt.date.max, x["created_at"], x["eye"], str(x["surgery_id"])))),
                 (r"SELECT 1 FROM surgeries o JOIN patients p", lambda: [{} for x in s["surgeries"] for me in [s["people"][str(args[0])]] if x["planned_on"] == args[1] and x["status"] != "off" and not same(x["patient_id"], args[0])
                                                                         and (person(x)["last_name"].lower() == me["last_name"].lower() or person(x)["dob"] == me["dob"])][:1]),
