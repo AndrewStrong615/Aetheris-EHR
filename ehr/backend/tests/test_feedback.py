@@ -1,4 +1,4 @@
-"""The question after a visit, the answers that must reach a person, and notices to a group (app/feedback.py, migration 088). Nothing leaves: the test sender keeps every text in the database."""
+"""The question after a visit, the answers that must reach a person, and notices to a group (app/feedback.py, migration 089). Nothing leaves: the test sender keeps every text in the database."""
 import datetime as dt
 import json
 import os

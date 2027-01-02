@@ -119,7 +119,7 @@ CREATE INDEX patient_calls_survey ON patient_calls (survey_id) WHERE survey_id I
 DO $do$
 DECLARE def text := pg_get_functiondef('chart_separate(uuid, text)'::regprocedure); old text := $old$WHEN 'patient_calls' THEN 'x.appointment_id IN (SELECT appointment_id FROM appointments WHERE patient_id = $1)'$old$;
 BEGIN
-  IF position(old IN def) = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at 088'; END IF;
+  IF position(old IN def) = 0 THEN RAISE EXCEPTION 'chart_separate has changed: look at 089'; END IF;
   EXECUTE replace(def, old, $new$WHEN 'patient_calls' THEN 'x.appointment_id IN (SELECT appointment_id FROM appointments WHERE patient_id = $1) OR x.survey_id IN (SELECT survey_id FROM patient_surveys WHERE encounter_id = ANY($4))'$new$);
 END $do$;
 

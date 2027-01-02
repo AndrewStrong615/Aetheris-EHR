@@ -1,4 +1,4 @@
-// "How was your visit?" and notices on the REAL stack (backend/app/feedback.py, migration 088; app/feedback, components/list/useSurveys.tsx, app/notices). The pass is the worker's own function, the sender a
+// "How was your visit?" and notices on the REAL stack (backend/app/feedback.py, migration 089; app/feedback, components/list/useSurveys.tsx, app/notices). The pass is the worker's own function, the sender a
 // test sender: nothing leaves the computer. Switched on by an administrator; three patients answer on their telephone: praise, a poor visit, worse eyes; who hears of it; the report; a notice that is stopped.
 // Made-up patients only. Run: E2E_REBUILD=1 E2E_SCRIPTS=feedback_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
