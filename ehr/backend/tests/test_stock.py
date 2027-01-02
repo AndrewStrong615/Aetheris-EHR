@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from app import stock
-from tests.test_clean_claims import AMD as INJECTED, approve, clean, clinic, drug_lines, one, visit  # noqa: F401
+from tests.test_clean_claims import AMD as INJECTED, approve, clean, clinic, drug_lines, one, say, visit  # noqa: F401
 from tests.test_integrity import h, new_visit, owner_rows  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 from tests.test_treatments import AMD, ask, rows, signed
@@ -18,6 +18,11 @@ EYLEA, VABYSMO = "aflibercept (Eylea)", "faricimab (Vabysmo)"
 TODAY = dt.date.today()
 OLD = set()
 LATER = str(TODAY + dt.timedelta(days=300))
+
+
+def number():
+    """Digits only: a lot number that reads like a word is asked about."""
+    return str(uuid.uuid4().int)[:7]
 
 
 @pytest.fixture(autouse=True)
@@ -32,7 +37,7 @@ def empty_shelf(env):
 
 
 def receive(c, h, product=EYLEA, lot=None, count=5, source="bought", until=LATER, who="technician", code=201, **more):
-    r = c.post("/stock/receive", headers=h[who], json={"product": product, "lot": lot or "L" + uuid.uuid4().hex[:6], "expires_on": str(until), "count": count, "source": source, **more})
+    r = c.post("/stock/receive", headers=h[who], json={"product": product, "lot": lot or "L" + number(), "expires_on": str(until), "count": count, "source": source, **more})
     assert r.status_code == code, r.text
     return r.json()
 
@@ -249,7 +254,7 @@ def test_counting(env, h):
 
 def test_one_product_has_one_name(env, h):
     c = env["client"]
-    for name, called in (("Eylea", EYLEA), ("aflibercept 2 mg (Eylea)", EYLEA), ("Eylea HD", "aflibercept 8 mg (Eylea HD)"), ("aflibercept 8 mg (Eylea HD)", "aflibercept 8 mg (Eylea HD)"), ("VABYSMO", VABYSMO), ("aflibercept", "aflibercept"), ("Zelotan", "Zelotan")):
+    for name, called in (("Eylea", EYLEA), ("aflibercept 2 mg (Eylea)", EYLEA), ("Eylea HD", "aflibercept 8 mg (Eylea HD)"), ("aflibercept 8 mg (Eylea HD)", "aflibercept 8 mg (Eylea HD)"), ("VABYSMO", VABYSMO), ("aflibercept", "aflibercept"), ("Zelotan", "Zelotan"), ("Kenalog-10", "Kenalog-10"), ("Kenalog-40", "Kenalog-40"), ("Kenalog", "triamcinolone (Kenalog)"), ("Lucentis 0.5 mg", "Lucentis 0.5 mg"), ("Lucentis", "ranibizumab (Lucentis)"), ("Eylea sample", "Eylea sample"), ("Eylea PFS", "Eylea PFS")):
         assert receive(c, h, name)["product"] == called
     assert receive(c, h, "zelotan")["product"] == "Zelotan"
 
@@ -321,12 +326,15 @@ def test_a_box_that_is_named_later_changes_the_claim(env, h, clinic):
     c = env["client"]
     lot = receive(c, h, source="sample")
     eid, pid, done = visit(c, h, EYLEA, INJECTED.format("Eylea"))
-    assert [x[0] for x in drug_lines(done["claim"])] == ["J0178"]
-    with psycopg.connect(env["owner"]) as conn:
-        conn.execute("UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s", (done["claim"]["claim_id"],))
-    t = rows(env, pid)[0]
-    assert c.post(f"/treatments/{t['treatment_id']}/box", headers=h["technician"], json={"lot_id": lot["lot_id"]}).status_code == 200
-    assert drug_lines(one(env, h, done["claim"])) == []
+    assert drug_lines(done["claim"]) == [] and "nobody has said yet which box" in str(one(env, h, done["claim"])["drugs"])      # only a sample is there: it may have been that one
+    box(c, h, rows(env, pid)[0], lot)
+    assert drug_lines(one(env, h, done["claim"])) == [] and "free sample" in str(one(env, h, done["claim"])["drugs"])
+    # a bought one, or none of ours: nothing is left to ask
+    for mine in (receive(c, h), None):
+        eid, pid, done = visit(c, h, EYLEA, INJECTED.format("Eylea"))
+        assert drug_lines(done["claim"]) == []
+        box(c, h, rows(env, pid)[0], mine)
+        assert [x[0] for x in drug_lines(one(env, h, done["claim"]))] == ["J0178"]
 
 
 def test_bought_and_on_no_claim_is_counted(env, h, clinic):
@@ -339,6 +347,188 @@ def test_bought_and_on_no_claim_is_counted(env, h, clinic):
         conn.execute("ALTER TABLE billing_claims ENABLE TRIGGER USER")
     assert c.get("/stock", headers=h["biller"]).json()["unbilled"] == 1 and c.get("/stock", headers=h["technician"]).json()["unbilled"] == 0
     assert [g["claim"] for g in c.get("/stock/given", headers=h["biller"]).json()] == ["on no claim"]
+
+
+# ---------- what the separate reviewer found ----------
+
+def box(c, h, t, lot, code=200):
+    r = c.post(f"/treatments/{t['treatment_id']}/box", headers=h["technician"], json={"lot_id": lot and lot["lot_id"]})
+    assert r.status_code == code, r.text
+    return r.json()
+
+
+def injected(c, h, takes=(), eye="OD", drug=EYLEA, before=lambda eid: None, **detail):
+    eid, pid, body = start(c, h, INJECTED.format("Eylea"))
+    draws = [out(c, h, eid, lot, e) for lot, e in takes]
+    before(draws)
+    body["billing"]["visit_code"]["modifiers"] = ["25"]
+    return eid, pid, finish(c, h, eid, body, drug, eye, **detail)["claim"], draws
+
+
+@pytest.mark.parametrize("how", ["both are out", "one number", "typed", "the other eye", "a name of its own", "nobody took one out", "thrown away"])
+def test_a_sample_that_may_have_been_given_is_asked_about(env, h, clinic, how):
+    """No box is tied to the injection, and a dose nobody paid for was at hand: the drug is not billed by itself."""
+    c, n = env["client"], number()
+    bought = receive(c, h, lot=f"B{n}")
+    free = receive(c, h, "Eylea sample" if how == "a name of its own" else EYLEA, lot=f"{'B' if how in ('one number', 'typed') else 'S'}{n}", source="sample")
+    takes = {"both are out": [(bought, "OD"), (free, "OD")], "one number": [(bought, "OD"), (free, "OD")], "the other eye": [(free, "OS")], "a name of its own": [(free, "OD")], "thrown away": [(free, "OD")]}.get(how, [])
+    throw = lambda draws: how == "thrown away" and c.post(f"/draws/{draws[0]['draw_id']}/end", headers=h["technician"], json={"how": "wasted"})      # noqa: E731
+    eid, pid, claim, _ = injected(c, h, takes, before=throw, **({"lot": f"B{n}"} if how in ("one number", "typed") else {}))
+    assert drug_lines(claim) == [] and "which the clinic did not pay for" in str(one(env, h, claim)["drugs"])
+    (t,) = rows(env, pid)
+    assert str(t["treatment_id"]) in opened(c, h)[0]                                       # the technician is asked which box it was
+    box(c, h, t, bought)
+    assert [x[0] for x in drug_lines(one(env, h, claim))] == ["J0178"]                      # and that settles it
+
+
+def test_a_sample_stays_one_when_its_treatment_is_entered_again(env, h, clinic):
+    c = env["client"]
+    lot = receive(c, h, source="sample")
+    eid, pid, claim, _ = injected(c, h, [(lot, "OD")])
+    (t,) = rows(env, pid)
+    assert c.post(f"/treatments/{t['treatment_id']}/remove", headers=h["provider"], json={"reason": "typing mistake"}).status_code == 200
+    assert drug_lines(one(env, h, claim)) == []
+    r = c.post(f"/patients/{pid}/treatments", headers=h["provider"], json={"name": "Intravitreal injection", "eye": "OD", "drug": EYLEA, "lot": lot["lot"], "done_on": str(t["done_on"])})
+    assert r.status_code == 201, r.text
+    assert drug_lines(one(env, h, claim)) == [] and "free sample" in str(one(env, h, claim)["drugs"]) and opened(c, h) == ([], []) and left(c, h, lot) == 4
+
+
+def test_the_box_of_another_product_is_the_physicians_and_the_billers(env, h, clinic):
+    """A biosimilar or the high dose under the name of Eylea: counted, but never written into the note as if it were Eylea."""
+    c = env["client"]
+    for name, waits in (("Pavblu", True), ("Eylea HD", False)):
+        lot = receive(c, h, name)
+        eid, pid, claim, _ = injected(c, h)
+        if waits:
+            with psycopg.connect(env["owner"]) as conn:
+                conn.execute("UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s", (claim["claim_id"],))
+        (t,) = rows(env, pid)
+        assert box(c, h, t, lot)["lot"] is None and left(c, h, lot) == 4
+        (task,) = owner_rows(env, "SELECT * FROM tasks WHERE patient_id = %s AND title LIKE 'Another drug than in the note%%'", pid)
+        assert task["urgent"] and task["role"] == "provider" and name in task["detail"]
+        told = owner_rows(env, "SELECT * FROM tasks WHERE title LIKE 'Claim bills a drug whose lot%%' AND patient_id = %s", pid)
+        assert drug_lines(one(env, h, claim)) == [] and name in str(one(env, h, claim)["drugs"]) if waits else name in told[0]["detail"]
+        assert name in str(c.get(f"/stock/given?lot_id={lot['lot_id']}", headers=h["technician"]).json())
+
+
+@pytest.mark.parametrize("a, b, one_product", [("Kenalog-10", "Kenalog-40", False), ("Lucentis 0.3", "Lucentis 0.5", False), ("Lucentis 300 mcg", "Lucentis 500 mcg", False), ("Not Avastin", "Avastin", False), ("Eylea sample", "Eylea PFS", False),
+                                               ("Lucentis 0.5 mg", "Lucentis", False), ("Kenalog 40 mg", "triamcinolone (Kenalog) 40", True), ("Avastin", "bevacizumab (Avastin)", True), ("LUCENTIS 0.5 mg", "ranibizumab 0.5 mg (Lucentis)", True)])
+def test_strengths_are_products_of_their_own(a, b, one_product):
+    assert stock.same(a, b) is stock.same(b, a) is one_product
+    assert not (stock.same(a, b) and stock.another(a, b))
+
+
+def test_another_is_only_said_when_it_is_sure():
+    for a, b, sure in ((EYLEA, "aflibercept (Pavblu)", True), (EYLEA, "aflibercept 8 mg (Eylea HD)", True), ("aflibercept", "aflibercept (Pavblu)", False), (EYLEA, "Eylea sample", False), ("Lucentis 0.3 mg", "Lucentis 0.5 mg", True), ("Lucentis", "Lucentis 0.5 mg", False)):
+        assert stock.another(a, b) is stock.another(b, a) is sure, (a, b)
+
+
+def test_a_lot_that_went_back_is_not_signed_as_given(env, h, clinic):
+    """The physician had pressed its button, then the technician threw it away and took out another one."""
+    c = env["client"]
+    a, b = receive(c, h), receive(c, h, source="sample")
+
+    def swap(draws):
+        assert c.post(f"/draws/{draws[0]['draw_id']}/end", headers=h["technician"], json={"how": "wasted"}).status_code == 200
+    eid, pid, claim, _ = injected(c, h, [(a, "OD"), (b, "OD")], before=swap, lot=a["lot"])
+    assert rows(env, pid)[0]["lot"] == b["lot"] and (left(c, h, a), left(c, h, b)) == (4, 4) and drug_lines(claim) == []
+    eid, pid, claim, _ = injected(c, h, [(a, "OD")], before=swap, lot=a["lot"])              # nothing else was taken out
+    assert rows(env, pid)[0]["lot"] is None and left(c, h, a) == 3 and len(opened(c, h)[0]) == 1
+
+
+def test_a_last_day_that_is_over_is_said_before_the_needle(env, h):
+    c = env["client"]
+    lot = receive(c, h)
+    eid, pid, body = start(c, h)
+    d = out(c, h, eid, lot)
+    past = str(TODAY - dt.timedelta(days=7))
+    assert c.post(f"/stock/{lot['lot_id']}/correct", headers=h["technician"], json={"expires_on": past, "source": "bought"}).status_code == 200
+    (x,) = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["drawn"]
+    assert "its last day was" in x["warn"][0]
+    finish(c, h, eid, body, None)
+    assert c.post(f"/draws/{d['draw_id']}/end", headers=h["technician"], json={"how": "given"}).status_code == 200
+    assert {t["title"].split(":")[0] for t in owner_rows(env, "SELECT * FROM tasks WHERE patient_id = %s AND urgent", pid)} == {"Check the note", "Expired drug given"}
+
+
+def test_a_bought_dose_outside_the_note_is_not_forgotten(env, h, clinic):
+    c = env["client"]
+    lot = receive(c, h)
+    eid, pid, claim, (d,) = injected(c, h, [(lot, "OS")], drug=VABYSMO)
+    assert c.post(f"/draws/{d['draw_id']}/end", headers=h["technician"], json={"how": "given"}).status_code == 200
+    assert c.get("/stock", headers=h["biller"]).json()["unbilled"] == 1
+
+
+def test_a_sample_given_outside_the_note_is_the_billers(env, h, clinic):
+    """The claim bills the lot of the note; then the technician says that the free sample was given."""
+    c = env["client"]
+    a, b = receive(c, h), receive(c, h, source="sample")
+    for went in (False, True):
+        eid, pid, claim, draws = injected(c, h, [(a, "OD"), (b, "OD")], lot=a["lot"])
+        assert [x[0] for x in drug_lines(claim)] == ["J0178"]
+        if not went:
+            with psycopg.connect(env["owner"]) as conn:
+                conn.execute("UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s", (claim["claim_id"],))
+        else:
+            with psycopg.connect(env["owner"]) as conn:
+                conn.execute("UPDATE billing_claims SET clearinghouse_status = 'submitted' WHERE claim_id = %s", (claim["claim_id"],))
+        assert c.post(f"/draws/{draws[1]['draw_id']}/end", headers=h["technician"], json={"how": "given"}).status_code == 200
+        assert len(owner_rows(env, "SELECT * FROM tasks WHERE title LIKE 'Claim bills a drug whose lot%%' AND patient_id = %s", pid)) == went
+        assert went or drug_lines(one(env, h, claim)) == []
+
+
+def test_paid_for_after_all(env, h, clinic):
+    c = env["client"]
+    lot = receive(c, h, source="sample")
+    eid, pid, claim, _ = injected(c, h, [(lot, "OD")])
+    assert say(env, h, claim, not_billed="free sample").status_code == 200
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("UPDATE billing_claims SET clearinghouse_status = 'accepted' WHERE claim_id = %s", (claim["claim_id"],))
+    assert c.post(f"/stock/{lot['lot_id']}/correct", headers=h["technician"], json={"expires_on": LATER, "source": "bought"}).status_code == 200
+    assert len(owner_rows(env, "SELECT * FROM tasks WHERE title LIKE 'The clinic paid for a drug%%' AND role = 'biller' AND patient_id = %s", pid)) == 1
+
+
+def test_taken_out_for_the_wrong_eye_is_one_dose(env, h):
+    """The technician names the box: the dose that lay there for the other eye was that one."""
+    c = env["client"]
+    lot = receive(c, h)
+    for typed in (None, lot["lot"]):
+        have = left(c, h, lot)
+        eid, pid, body = start(c, h)
+        out(c, h, eid, lot, "OS")
+        finish(c, h, eid, body, EYLEA, lot=typed)
+        assert left(c, h, lot) == have - 1 and [len(x) for x in opened(c, h)] == [1, 1]
+        box(c, h, rows(env, pid)[0], lot)
+        assert left(c, h, lot) == have - 1 and opened(c, h) == ([], [])
+
+
+def test_a_wrong_name_under_a_barcode_can_be_corrected(env, h):
+    c, gtin = env["client"], "00361755005017"
+    lot = receive(c, h, "Eylea HD", lot="W1", gtin=gtin)
+    assert "belongs to aflibercept 8 mg (Eylea HD)" in receive(c, h, "Eylea", lot="W2", gtin=gtin, code=409)["detail"]
+    fix = lambda which, code=200, **kw: (r := c.post(f"/stock/{which['lot_id']}/correct", headers=h["technician"], json={"expires_on": LATER, "source": "bought", **kw})).status_code == code and r.json()      # noqa: E731
+    assert (x := fix(lot, product="Eylea", lot="W-1a")) and (x["product"], x["lot"], x["lot_key"]) == (EYLEA, "W-1a", "W1A")
+    receive(c, h, "Eylea", lot="W2", gtin=gtin)
+    # one that was used: its drug can be corrected, and the physician and the count hear of it; its number stands on a chart
+    eid, pid, body = start(c, h)
+    out(c, h, eid, lot)
+    finish(c, h, eid, body, EYLEA)
+    assert fix(lot, 409, lot="OTHER9")
+    assert fix(lot, product="Pavblu")["product"] == "aflibercept (Pavblu)"
+    assert len(owner_rows(env, "SELECT * FROM tasks WHERE patient_id = %s AND title LIKE 'Another drug than in the note%%'", pid)) == 1
+    # typed first, scanned later: the next scan knows it
+    lot = receive(c, h, VABYSMO, lot="T1")
+    assert receive(c, h, VABYSMO, lot="T1", gtin="00350242096016")["gtin"] == "00350242096016"
+
+
+def test_a_recall_also_finds_numbers_that_were_only_typed(env, h):
+    c = env["client"]
+    a, b = receive(c, h, lot="RC1"), receive(c, h, lot="RC1", source="sample")
+    eid, pid, body = start(c, h)
+    finish(c, h, eid, body, EYLEA, lot="rc-1")
+    for lot in (a, b):
+        (g,) = c.get(f"/stock/given?lot_id={lot['lot_id']}", headers=h["technician"]).json()
+        assert g["patient_id"] == str(pid) and "nobody has named the box" in g["claim"]
+    receive(c, h, lot="\u00c412", code=422)
 
 
 # ---------- any order of steps ----------
@@ -367,7 +557,7 @@ def test_any_order_of_steps_keeps_the_count_right(env, h):
                 v["signed"] = drug = rnd.choice([EYLEA, VABYSMO])
                 finish(c, h, v["eid"], v["body"], drug)
                 fits = [k for k in v["out"] if k[0] == "OD" and lots[k[1]]["drug"] == drug]
-                v["box"] = fits[0][1] if len(fits) == 1 else None
+                v["box"] = fits[0][1] if len(fits) == 1 else None                 # two lots of one drug lie there: a person says which one it was
                 if v["box"]:
                     v["draw"] = v["out"].pop(fits[0])
             elif step == "box" and v["signed"] and not v["box"]:
@@ -393,7 +583,8 @@ def test_any_order_of_steps_keeps_the_count_right(env, h):
             boxes, unused = opened(c, h)
             mine = {str(t["treatment_id"]) for w in visits if w["signed"] and not w["box"] and not w.get("off") for t in rows(env, w["pid"])}
             assert set(boxes) & {str(t["treatment_id"]) for w in visits for t in rows(env, w["pid"])} == mine, step
-            assert {d for w in visits if w["signed"] for d in w["out"].values()} == set(unused), step
+            before = {d["draw_id"] for d in owner_rows(env, "SELECT draw_id::text, encounter_id::text FROM drug_draws") if d["encounter_id"] not in {w["eid"] for w in visits}}
+            assert {d for w in visits if w["signed"] for d in w["out"].values()} == set(unused) - before, step
             # what the chart says is the box that was used, if anybody knows
             for w in visits:
                 if w["signed"] and not w.get("off"):

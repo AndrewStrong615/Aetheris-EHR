@@ -26,7 +26,7 @@ def get_stock(user=Depends(auth.require_role(*KEEPERS, "biller")), conn=conn_for
 @app.get("/stock/given")
 def get_given(lot_id: UUID | None = None, user=Depends(auth.require_role(*KEEPERS, "biller")), conn=conn_for):
     """Who got a dose of this lot, for a recall by the maker; without a lot, the bought ones on no claim."""
-    return audit.read(conn, "drug_draws", [r for r in stock.uses(conn, lot_id) if lot_id or r["amiss"]], "draw_id")
+    return audit.read(conn, "drug_draws", [r for r in stock.uses(conn, lot_id) if lot_id or r["amiss"]], "draw_id") + (audit.read(conn, "treatments", stock.typed(conn, lot_id), "treatment_id") if lot_id else [])
 
 
 @app.get("/stock/open")
@@ -48,17 +48,23 @@ class Receive(BaseModel):
 def receive(body: Receive, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
     """Boxes that came. More of a lot that is here already are added to it, but its last day has to be the same: one of the two is misread otherwise."""
     if not stock.key(body.lot):
-        raise HTTPException(422, "the lot number needs letters or digits")
+        raise HTTPException(422, "the lot number needs plain letters or digits, as on the box")
     if body.expires_on < db.today(conn):
         raise HTTPException(422, f"these could be used until {stock.day(body.expires_on)}: they are over, do not put them on the shelf")
     if body.expires_on.year > db.today(conn).year + 10:
         raise HTTPException(422, f"the last day is in the year {body.expires_on.year}: check it on the box")
     body.product = stock.called(conn, body.product)
+    if body.gtin:
+        known = [r["product"] for r in conn.execute("SELECT DISTINCT product FROM drug_lots WHERE gtin = %s ORDER BY product", (body.gtin,))]
+        if known and body.product not in known:
+            raise HTTPException(409, f"this barcode belongs to {known[0]} on the list so far, not {body.product}. Look at the box again. If the list is wrong, correct the drug of that lot first")
     new = conn.execute("INSERT INTO drug_lots (product, lot, lot_key, expires_on, source, gtin) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (clinic_id, lower(product), lot_key, source) DO NOTHING RETURNING *",
                        (body.product, body.lot, stock.key(body.lot), body.expires_on, body.source, body.gtin)).fetchone()
     row = new or conn.execute("SELECT * FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s FOR UPDATE", (body.product, stock.key(body.lot), body.source)).fetchone()
     if row["expires_on"] != body.expires_on:
         raise HTTPException(409, f"lot {row['lot']} is here already and ends on {stock.day(row['expires_on'])}, not {stock.day(body.expires_on)}. Look at the box again, or correct the last day of the lot first")
+    if body.gtin and not row["gtin"]:                            # typed the first time, scanned now: the next scan knows it
+        conn.execute("UPDATE drug_lots SET gtin = %s WHERE lot_id = %s", (body.gtin, row["lot_id"]))
     conn.execute("INSERT INTO drug_counts (lot_id, change) VALUES (%s, %s)", (row["lot_id"], body.count))
     return _one(conn, row["lot_id"])
 
@@ -94,23 +100,37 @@ class Correct(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expires_on: dt.date
     source: Literal["bought", "sample", "pharmacy"]
+    product: required_text(2, 120) | None = None
+    lot: required_text(1, 40) | None = None
 
 
 @app.post("/stock/{lot_id}/correct")
 def correct(lot_id: UUID, body: Correct, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
-    """A last day that was misread, or the clinic did not pay for it after all. What was given from this lot is looked at again: its claim, and whether it was over by then."""
+    """Something was misread, or the clinic did not pay for it after all. What was given from this lot is looked at again: its claim, whether it was over by then, and whether it is the drug of the note."""
     old = _locked(conn, lot_id)
-    if (old["expires_on"], old["source"]) == (body.expires_on, body.source):
+    product, lot = stock.called(conn, body.product) if body.product and body.product != old["product"] else old["product"], body.lot or old["lot"]
+    if not stock.key(lot):
+        raise HTTPException(422, "the lot number needs plain letters or digits, as on the box")
+    if stock.key(lot) != old["lot_key"] and old["used"]:
+        raise HTTPException(409, "doses of this lot are on charts already, so its number stays. Set the count to 0 and receive the boxes under the right number")
+    if (old["expires_on"], old["source"], old["product"], old["lot"]) == (body.expires_on, body.source, product, lot):
         return old
-    if old["source"] != body.source and conn.execute("SELECT 1 FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s", (old["product"], old["lot_key"], body.source)).fetchone():
+    if conn.execute("SELECT 1 FROM drug_lots WHERE lower(product) = lower(%s) AND lot_key = %s AND source = %s AND lot_id <> %s", (product, stock.key(lot), body.source, lot_id)).fetchone():
         raise HTTPException(409, "the same lot stands on the list that way already: set the count of this one to 0 and count them there")
-    conn.execute("UPDATE drug_lots SET expires_on = %s, source = %s WHERE lot_id = %s", (body.expires_on, body.source, lot_id))
+    conn.execute("UPDATE drug_lots SET expires_on = %s, source = %s, product = %s, lot = %s, lot_key = %s WHERE lot_id = %s", (body.expires_on, body.source, product, lot, stock.key(lot), lot_id))
     new = _one(conn, lot_id)
-    for t in conn.execute("SELECT t.* FROM treatments t JOIN drug_draws d USING (treatment_id) WHERE d.lot_id = %s AND t.removed_at IS NULL ORDER BY t.recorded_at", (lot_id,)).fetchall():
-        if old["source"] != body.source:
+    for d in conn.execute("SELECT d.draw_id, d.treatment_id, d.encounter_id, d.eye, e.patient_id, e.date_of_service AS done_on, coalesce(t.drug, l.product) AS drug FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) "
+                          "JOIN encounters e USING (encounter_id, clinic_id) LEFT JOIN treatments t USING (treatment_id) WHERE d.lot_id = %s AND d.status = 'given' AND t.removed_at IS NULL ORDER BY d.taken_at", (lot_id,)).fetchall():
+        other = d["treatment_id"] is not None and stock.another(d["drug"], product)
+        conn.execute("UPDATE drug_draws SET another = %s WHERE draw_id = %s AND another <> %s", (other, d["draw_id"], other))
+        if old["expires_on"] >= d["done_on"] > body.expires_on or other and old["product"] != product:      # news, not what somebody was told already
+            stock.in_date(conn, d, new)
+        if d["treatment_id"] and (old["source"], old["product"]) != (body.source, product):
+            t = conn.execute("SELECT * FROM treatments WHERE treatment_id = %s", (d["treatment_id"],)).fetchone()
             lot_known(conn, t)
-        if old["expires_on"] >= t["done_on"]:
-            stock.in_date(conn, t, new)
+            if body.source == "bought" != old["source"] and any(u["draw_id"] == d["draw_id"] and u["claim"].startswith("not billed") for u in stock.uses(conn, lot_id)):
+                _task(conn, t["patient_id"], t["encounter_id"], "claim-review", f"The clinic paid for a drug that was not billed: {t['drug']}", t["eye"] if t["eye"] != "NA" else None, "biller",
+                      detail=f"Lot {lot} stood in the stock as not paid for by the clinic; that was wrong. If the drug of {stock.day(t['done_on'])} should be billed, correct the claim.")
     return new
 
 
@@ -144,7 +164,7 @@ class End(BaseModel):
 @app.post("/draws/{draw_id}/end")
 def end(draw_id: UUID, body: End, user=Depends(auth.require_role(*KEEPERS)), conn=conn_for):
     """Back on the shelf, thrown away, or it was given although the closed visit does not say so: then the physician has to look at the note at once."""
-    d = conn.execute("SELECT d.draw_id, d.encounter_id, d.eye, l.product, l.lot, e.patient_id, e.status FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) JOIN encounters e USING (encounter_id, clinic_id) "
+    d = conn.execute("SELECT d.draw_id, d.encounter_id, d.eye, l.product, l.lot, l.expires_on, l.source, e.patient_id, e.status, e.date_of_service AS done_on FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) JOIN encounters e USING (encounter_id, clinic_id) "
                      "WHERE d.draw_id = %s AND d.status = 'out' FOR UPDATE OF d", (draw_id,)).fetchone()
     if not d:
         raise HTTPException(409, "this one is settled already")
@@ -153,7 +173,10 @@ def end(draw_id: UUID, body: End, user=Depends(auth.require_role(*KEEPERS)), con
             raise HTTPException(409, "the visit is not signed yet: the physician says there what was given")
         _task(conn, d["patient_id"], d["encounter_id"], "clinical", f"Check the note: {d['product']} was given", d["eye"], "provider", urgent=True,
               detail=f"The technician says that {d['product']}, lot {d['lot']}, was given in the {EYE.get(d['eye'], 'eye')} at this visit. The closed visit does not say so. Add it to the note, or correct the eye or the drug.")
+        stock.in_date(conn, {**d, "drug": d["product"]}, d)
     conn.execute("UPDATE drug_draws SET status = %s, ended_by = %s, ended_at = now() WHERE draw_id = %s", (body.how, user["sub"], draw_id))
+    for t in conn.execute("SELECT * FROM treatments WHERE encounter_id = %s AND removed_at IS NULL AND drug IS NOT NULL ORDER BY recorded_at LIMIT 1", (d["encounter_id"],)).fetchall():
+        lot_known(conn, t, f"{d['product']}, lot {d['lot']}, not paid for by the clinic" if body.how == "given" and d["source"] != "bought" else None)      # a free sample that was given, or went back: what the biller is asked changes with it
     return {"draw_id": draw_id, "status": body.how}
 
 
@@ -173,17 +196,11 @@ def box(treatment_id: UUID, body: Box, user=Depends(auth.require_role(*KEEPERS))
     lot = _locked(conn, body.lot_id) if body.lot_id else None
     if lot and not stock.may(t["drug"], lot["product"]):
         raise HTTPException(422, f"the chart says {t['drug']}: {lot['product']} is another drug. If the chart is wrong, tell the physician")
-    if lot and not t["lot"]:
+    if lot and not t["lot"] and not stock.another(t["drug"], lot["product"]):
         t = conn.execute("UPDATE treatments SET lot = %s, filled_by = %s, filled_at = now() WHERE treatment_id = %s RETURNING *", (lot["lot"], user["sub"], treatment_id)).fetchone()
-    elif lot and stock.key(t["lot"]) != lot["lot_key"]:
+    elif lot and t["lot"] and stock.key(t["lot"]) != lot["lot_key"]:
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"Two lot numbers for one injection: {t['drug']}", t["eye"] if t["eye"] != "NA" else None, "provider",
               detail=f"The chart says lot {t['lot']}, the box that was used is lot {lot['lot']}. If the chart is wrong, take the treatment off with a reason and enter it again.")
-    was_out = lot and conn.execute("UPDATE drug_draws SET status = 'given', treatment_id = %s, ended_by = %s, ended_at = now() WHERE encounter_id = %s AND eye = %s AND lot_id = %s AND status = 'out' RETURNING draw_id",
-                                   (treatment_id, user["sub"], t["encounter_id"], t["eye"], lot["lot_id"])).fetchone()
-    if was_out:
-        stock.in_date(conn, t, lot)
-    else:
-        stock.given(conn, user, t, lot)
-    if lot:
-        lot_known(conn, t)
+    stock.boxed(conn, user, t, lot) if lot else stock.given(conn, user, t, None)
+    lot_known(conn, t)                               # also when it was none of these: then the biller is not asked about our samples any more
     return t

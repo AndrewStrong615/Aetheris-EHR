@@ -43,7 +43,10 @@ def add_treatment(patient_id: UUID, body: TreatmentIn, background: BackgroundTas
                          "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                          (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()
             for eye in eyes]
-    charges.chart_changed(conn, rows[0])                      # one entered again after a mistake: the claim of that day, if it waits, takes its drug
+    for t in rows:
+        stock.by_hand(conn, user, t)
+    for t in rows:
+        lot_known(conn, t)                                    # one entered again after a mistake: the claim of that day, if it waits, takes its drug
     background.add_task(summary.look, user["clinic"], user["sub"], patient_id, [r["encounter_id"] for r in conn.execute("SELECT encounter_id FROM encounters WHERE patient_id = %s AND date_of_service = %s AND status IN ('signed', 'billed')",
                                                                                (patient_id, body.done_on)).fetchall()])
     return rows
@@ -83,9 +86,9 @@ def fill_treatment(treatment_id: UUID, body: FillIn, background: BackgroundTasks
     return t
 
 
-def lot_known(conn, t) -> None:
+def lot_known(conn, t, words=None) -> None:
     """A lot was added after signing: the claim that waits follows by itself, for one that has been approved the biller hears of a drug the clinic did not pay for."""
-    if charges.chart_changed(conn, t) and (words := stock.paid_by_others(conn, t["treatment_id"])):
+    if charges.chart_changed(conn, t) and (words := words or stock.paid_by_others(conn, t["treatment_id"])):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug whose lot number needs a look", t["eye"] if t["eye"] != "NA" else None, "biller",
               detail=f"{t['name']}, {t['drug']}, {t['done_on']}: the lot number added later reads \u201c{words}\u201d. If the clinic did not pay for the drug, correct the claim or take it back.")
 

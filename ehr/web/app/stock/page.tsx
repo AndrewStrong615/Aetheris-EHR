@@ -45,7 +45,7 @@ function Given({ path }: { path: string }) {
   useEffect(() => void load(), [path]);
   return <div className="given">{!rows && !lost && <Loading />}<TryAgain what="Could not look up who got them." err={lost} again={load} />
     {rows?.length === 0 && <p className="muted">Nobody yet.</p>}
-    {rows?.map((g) => <div key={g.draw_id} className="item"><a className="nmlink" href={link(`/patient?id=${g.patient_id}`)}>{g.last_name}, {g.first_name}</a> · {dateWords(g.on)} {EYE(g.eye)}{path.endsWith("given") && ` · ${g.product}, lot ${g.lot}`} <span className={g.amiss ? "warn" : "muted"}>{g.claim}</span></div>)}</div>;
+    {rows?.map((g) => <div key={g.draw_id ?? g.treatment_id} className="item"><a className="nmlink" href={link(`/patient?id=${g.patient_id}`)}>{g.last_name}, {g.first_name}</a> · {dateWords(g.on)} {EYE(g.eye)}{path.endsWith("given") && ` · ${g.product}, lot ${g.lot}`} <span className={g.amiss ? "warn" : "muted"}>{g.claim}</span></div>)}</div>;
 }
 
 function ProductRow({ p, open, flip, done }: { p: Product; open: boolean; flip: () => void; done: (m: M) => Promise<void> }) {
@@ -59,10 +59,10 @@ function ProductRow({ p, open, flip, done }: { p: Product; open: boolean; flip: 
 }
 
 function LotLine({ l, done }: { l: Lot; done: (m: M) => Promise<void> }) {
-  const [form, setForm] = useState<"" | "count" | "correct" | "who">(""), [left, setLeft] = useState(""), [reason, setReason] = useState(""), [until, setUntil] = useState(l.expires_on), [source, setSource] = useState<Source>(l.source), [busy, setBusy] = useState(false), [err, setErr] = useState("");
-  const typed = form === "count" ? !!left || !!reason : form === "correct" && (until !== l.expires_on || source !== l.source);
+  const [drug, setDrug] = useState(l.product), [lot, setLot] = useState(l.lot), [form, setForm] = useState<"" | "count" | "correct" | "who">(""), [left, setLeft] = useState(""), [reason, setReason] = useState(""), [until, setUntil] = useState(l.expires_on), [source, setSource] = useState<Source>(l.source), [busy, setBusy] = useState(false), [err, setErr] = useState("");
+  const typed = form === "count" ? !!left || !!reason : form === "correct" && (until !== l.expires_on || source !== l.source || drug !== l.product || lot !== l.lot);
   useEffect(() => askBeforeLeaving(() => (typed ? `What you typed about lot ${l.lot} is not saved. Leave and lose it?` : "")), [typed]);
-  const go = (k: typeof form) => () => { setErr(""); setLeft(""); setReason(""); setUntil(l.expires_on); setSource(l.source); setForm(form === k ? "" : k); };
+  const go = (k: typeof form) => () => { setErr(""); setLeft(""); setReason(""); setUntil(l.expires_on); setSource(l.source); setDrug(l.product); setLot(l.lot); setForm(form === k ? "" : k); };
   const save = async (path: string, body: object, text: string) => { setBusy(true); setErr(""); try { await api(`/stock/${l.lot_id}/${path}`, { body }); setForm(""); await done({ text, cls: "ok" }); } catch (x: any) { setErr(errText(x)); if (x?.status === 409) await done(null); } setBusy(false); };
   return <div className="thing" data-testid="lot"><div className="w"><b>Lot {l.lot}</b> · {l.left} left · <span className={l.expired ? "warn" : ""}>until {dateWords(l.expires_on)}</span>{l.source !== "bought" && ` · ${PAID[l.source].toLowerCase()}`}</div><span className="s" />
     <Choices of={`lot ${l.lot}`} acts={[{ label: "Who got it", open: form === "who", run: go("who") }, ...(keeper() ? [{ label: "Count", open: form === "count", run: go("count") }, { label: "Correct", open: form === "correct", run: go("correct") }] : [])]} />
@@ -71,7 +71,8 @@ function LotLine({ l, done }: { l: Lot; done: (m: M) => Promise<void> }) {
       {form === "count" && <form className="row" onSubmit={(e) => { e.preventDefault(); void save("count", { left: Number(left), shown: l.left, reason: reason.trim() }, `Lot ${l.lot}: ${left} left.`); }}>
         <label>How many are there?<input type="number" min={0} max={1000} required autoFocus value={left} onChange={(e) => setLeft(e.target.value)} style={{ width: 110 }} /></label>
         <label style={{ flex: 1 }}>Why is it another number than {l.left}?<input required minLength={3} maxLength={200} value={reason} placeholder="e.g. one broke, counted again" onChange={(e) => setReason(e.target.value)} /></label><button disabled={busy}>Save</button></form>}
-      {form === "correct" && <form className="row" onSubmit={(e) => { e.preventDefault(); void save("correct", { expires_on: until, source }, `Lot ${l.lot} corrected. Claims that wait have followed; the biller hears of those already sent.`); }}>
+      {form === "correct" && <form className="row" onSubmit={(e) => { e.preventDefault(); void save("correct", { expires_on: until, source, product: drug.trim(), lot: lot.trim() }, `Lot ${lot.trim()} corrected. Claims that wait have followed; the biller hears of those already sent.`); }}>
+        <label style={{ flex: 1 }}>Drug<input required minLength={2} maxLength={120} value={drug} onChange={(e) => setDrug(e.target.value)} /></label>{!l.used && <label>Lot<input required maxLength={40} value={lot} onChange={(e) => setLot(e.target.value)} style={{ width: 150 }} /></label>}
         <label>Last day on the box<input type="date" required value={until} onChange={(e) => setUntil(e.target.value)} /></label><Paid v={source} set={setSource} off={busy} /><button disabled={busy || !typed}>Save</button></form>}</div>}</div>;
 }
 
@@ -84,11 +85,12 @@ function Receive({ lots, close, done }: { lots: Lot[]; close: () => void; done: 
     const c = readCode(t);
     if (!c) return setMsg({ text: "This is not the barcode of a drug box. Scan the square code, or type what stands on the box.", cls: "warn" });
     if (begun && f.gtin === c.gtin && c.lot && lotKey(c.lot) === lotKey(f.lot)) { set({ count: String(Number(f.count || 0) + 1) }); return setMsg(null); }      // the next box of the same lot
+    if (begun && f.gtin === c.gtin && !c.lot && (!c.expires || c.expires === f.until)) return setMsg({ text: "The lot of this box could not be read. If it is the same lot, raise the number yourself. If not, save the first one, then scan this box again.", cls: "warn" });
     if (begun && f.gtin) return setMsg({ text: "This is another lot. Save the first one, then scan this box again.", cls: "warn" });
-    const name = lots.find((l) => l.gtin === c.gtin)?.product ?? "";
-    setF({ product: name || f.product, lot: c.lot ?? "", until: c.expires ?? "", count: "1", source: f.source, gtin: c.gtin });
-    const no = [!name && "which drug it is", !c.lot && "the lot", !c.expires && "the last day"].filter(Boolean);
-    setMsg(no.length ? { text: `Please type ${no.join(" and ")}${!name ? ". The next scan of this drug knows it" : ""}.`, cls: "warn" } : null);
+    const names = [...new Set(lots.filter((l) => l.gtin === c.gtin).map((l) => l.product))], name = names.length === 1 ? names[0] : "";
+    setF({ product: name || f.product, lot: c.lot ?? f.lot, until: c.expires ?? f.until, count: f.gtin ? "1" : f.count, source: f.source, gtin: c.gtin });
+    const no = [!name && !f.product && "which drug it is", !c.lot && !f.lot && "the lot", !c.expires && !f.until && "the last day"].filter(Boolean);
+    setMsg(no.length ? { text: `Please type ${no.join(" and ")}${!name && !f.product ? ". The next scan of this drug knows it" : ""}.`, cls: "warn" } : null);
   };
   const save = async () => {
     if (!f.source) return setMsg({ text: "Choose who paid for them: only what the clinic bought is ever billed.", cls: "warn" });

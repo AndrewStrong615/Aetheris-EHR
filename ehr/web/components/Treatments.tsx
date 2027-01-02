@@ -24,7 +24,7 @@ export function DrugQuestion({ row, heard, quotes, past, drawn, onDrug, onDone }
     <div className="ask" role="group" aria-label={`Which drug: ${row.name}, ${EYE_WORDS[row.eye]}`} data-testid={`ask-drug-${row.eye}`}>
       <span className="q"><b>{row.name}</b> {EYE(row.eye)} Which drug?</span>
       <span className="answers">
-        {offers.map(({ drug, last, lot }) => { const on = !typing && row.drug === drug && (lot ?? null) === (row.lot ?? null); return <button key={drug + lot} aria-pressed={on} onClick={(e) => { if (e.detail > 1) return; setTyping(false); onDrug(on ? null : drug, on ? null : lot ?? null); onDone(); }}>{drug}{last && <span className="small"> · as on {day(last)}</span>}{lot && <span className="small"> · lot {lot}, taken out for this eye</span>}</button>; })}
+        {offers.map(({ drug, last, lot, warn }) => { const on = !typing && row.drug === drug && (lot ?? null) === (row.lot ?? null); return <button key={drug + lot} aria-pressed={on} onClick={(e) => { if (e.detail > 1) return; setTyping(false); onDrug(on ? null : drug, on ? null : lot ?? null); onDone(); }}>{drug}{last && <span className="small"> · as on {day(last)}</span>}{lot && <span className="small"> · lot {lot}, taken out for this eye{warn && <b className="bad"> · {warn}</b>}</span>}</button>; })}
         {typing ? <><datalist id={list}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist>
           <input list={list} value={text} placeholder="Name of the drug" aria-label={`Drug, ${row.name} ${row.eye}`} maxLength={120} onChange={(e) => setText(e.target.value)} onBlur={typed}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) typed(); }} autoFocus={offers.length > 0} /></>

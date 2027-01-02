@@ -25,7 +25,7 @@ const same = (eye: string, drug: string, l: Row) => inNote({ eye, drug: l.produc
 
 export function shelf(s: DemoStock, today: string, soon: string) {
   const by: Record<string, Lot[]> = {};
-  for (const { counted: _, received_at: __, ...l } of [...s.lots].sort((a, b) => a.expires_on.localeCompare(b.expires_on))) (by[l.product] ??= []).push({ ...l, left: leftOf(s, lotOf(s, l.lot_id)), expired: l.expires_on < today } as Lot);
+  for (const { counted: _, received_at: __, ...l } of [...s.lots].sort((a, b) => a.expires_on.localeCompare(b.expires_on))) (by[l.product] ??= []).push({ ...l, left: leftOf(s, lotOf(s, l.lot_id)), used: s.draws.some((d) => d.lot_id === l.lot_id), expired: l.expires_on < today } as Lot);
   return Object.entries(by).map(([product, lots]) => {
     const left = lots.reduce((n, l) => n + (l.expired ? 0 : l.left), 0), news = lots.flatMap((l) => l.left < 0 ? [`lot ${l.lot}: more were used than were counted in. Count again`]
       : !l.left ? [] : l.expired ? [`${l.left} of lot ${l.lot} ended on ${words(l.expires_on)}: take ${l.left === 1 ? "it" : "them"} off the shelf`] : l.expires_on <= soon ? [`${l.left} of lot ${l.lot} end${l.left === 1 ? "s" : ""} on ${words(l.expires_on)}`] : []);
@@ -41,7 +41,7 @@ export function linkDose(db: Db, t: Row, h: Help) {
   const fits = (l: Row) => same(t.eye, t.drug, l) && (!t.lot || lotKey(t.lot) === l.lot_key), out = s.draws.filter((d) => d.encounter_id === t.encounter_id && d.eye === t.eye && d.status === "out" && fits(lotOf(s, d.lot_id)));
   if (out.length === 1 || out.length && t.lot) { t.lot ??= lotOf(s, out[0].lot_id).lot; Object.assign(out[0], { status: "given", treatment_id: t.treatment_id }); return; }
   const typed = t.lot ? s.lots.filter(fits) : [];
-  if (typed.length === 1) s.draws.push({ draw_id: h.uid(), encounter_id: t.encounter_id, eye: t.eye, lot_id: typed[0].lot_id, status: "given", treatment_id: t.treatment_id, taken_at: h.now(), by: "", warn: [] });
+  if (typed.length === 1 && !s.draws.some((d) => d.encounter_id === t.encounter_id && d.lot_id === typed[0].lot_id && d.status !== "given")) s.draws.push({ draw_id: h.uid(), encounter_id: t.encounter_id, eye: t.eye, lot_id: typed[0].lot_id, status: "given", treatment_id: t.treatment_id, taken_at: h.now(), by: "", warn: [] });
 }
 export const doseBack = (db: Db, treatment: string) => db.stock!.draws.filter((d) => d.treatment_id === treatment && d.status === "given").forEach((d) => Object.assign(d, { status: "out", treatment_id: null }));
 
@@ -61,10 +61,10 @@ export const givenOf = (db: Db, lot: string | null) => db.stock!.draws.filter((d
 /** POST routes. `against`: the server's own drug check of this chart; `urgent`: a task for the physician. */
 export async function changeStock(db: () => Db, p: string[], body: Row, by: string, h: Help, fail: (m: string, status?: number) => never, against: (e: Row, drug: string, eye: string) => Promise<string[]>, urgent: (pid: string, eid: string, title: string, eye: string, detail: string) => void) {
   let s = db().stock!;
-  const lot = (id: string) => s.lots.find((l) => l.lot_id === id) ?? fail("this lot is not in the stock", 404), shown = (l: Row) => ({ ...l, left: leftOf(s, l) });
+  const lot = (id: string) => s.lots.find((l) => l.lot_id === id) ?? fail("this lot is not in the stock", 404), shown = (l: Row) => ({ ...l, left: leftOf(s, l), used: s.draws.some((d) => d.lot_id === l.lot_id) });
   if (p[1] === "receive") {
     body.product = s.lots.find((l) => same("OD", body.product, l))?.product ?? body.product;
-    if (!lotKey(body.lot)) fail("the lot number needs letters or digits", 422);
+    if (!lotKey(body.lot)) fail("the lot number needs plain letters or digits, as on the box", 422);
     if (body.expires_on < h.today()) fail(`these could be used until ${words(body.expires_on)}: they are over, do not put them on the shelf`, 422);
     let l = s.lots.find((x) => x.product.toLowerCase() === body.product.toLowerCase() && x.lot_key === lotKey(body.lot) && x.source === body.source);
     if (l && l.expires_on !== body.expires_on) fail(`lot ${l.lot} is here already and ends on ${words(l.expires_on)}, not ${words(body.expires_on)}. Look at the box again, or correct the last day of the lot first`, 409);
@@ -76,7 +76,13 @@ export async function changeStock(db: () => Db, p: string[], body: Row, by: stri
     if (n !== body.shown) fail(`the list says ${n} by now, not ${body.shown}: somebody has changed it meanwhile. Count once more`, 409);
     l.counted += body.left - n; return shown(l);
   }
-  if (p[2] === "correct") return shown(Object.assign(lot(p[1]), { expires_on: body.expires_on, source: body.source }));
+  if (p[2] === "correct") {
+    const l = lot(p[1]), number = body.lot ?? l.lot;
+    if (!lotKey(number)) fail("the lot number needs plain letters or digits, as on the box", 422);
+    if (lotKey(number) !== l.lot_key && shown(l).used) fail("doses of this lot are on charts already, so its number stays. Set the count to 0 and receive the boxes under the right number", 409);
+    if (s.lots.some((x) => x !== l && x.product === (body.product ?? l.product) && x.lot_key === lotKey(number) && x.source === body.source)) fail("the same lot stands on the list that way already: set the count of this one to 0 and count them there", 409);
+    return shown(Object.assign(l, { expires_on: body.expires_on, source: body.source, product: body.product ?? l.product, lot: number, lot_key: lotKey(number) }));
+  }
   if (p[2] === "draws") {
     const e = db().encounters.find((x) => x.encounter_id === p[1]) ?? fail("encounter not found", 404), look = () => {
       const l = lot(body.lot_id);

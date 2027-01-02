@@ -105,6 +105,8 @@ def _doubts(conn, encounter_id, rows) -> str | None:
         out.append(f"next to the treatment it says {_quoted(said)}: did the clinic pay for the drug, and was the whole dose given?")
     if lots := [t["lot"] for t in rows if not _plain_lot(t["lot"])]:
         out.append(f"the lot number reads {_quoted(lots)}: did the clinic pay for this drug?")
+    if which := stock.unnamed(conn, encounter_id, rows):
+        out.append(which)
     off = _taken_off(conn, encounter_id)
     if said := [t["removed_reason"] for t in off if drug_words.doubt([t["removed_reason"] or ""])]:
         out.append(f"a treatment of this visit was taken off the chart: {_quoted(said)}. Did the clinic pay for this drug?")
@@ -686,4 +688,4 @@ def drug_box(conn, c) -> list[dict]:
     return out
 
 
-from . import approvals, claims  # noqa: E402   # both need what is above
+from . import approvals, claims, stock  # noqa: E402   # they need what is above

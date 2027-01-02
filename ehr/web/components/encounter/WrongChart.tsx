@@ -12,9 +12,9 @@ import { link } from "@/lib/api";
 import { TryAgain } from "../TryAgain";
 
 type E = ReturnType<typeof useEncounter>;
-const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", "lens-plan": "", read: "", asked: "", off: "", reminder: "Reminder: ", lenses: "", use: "On the medication list: " };
+const WHAT: Record<Entered["kind"], string> = { allergies: "Allergy: ", problems: "Problem: ", medications: "Medicine: ", "next-time": "For the next visit: ", treatments: "Treatment: ", target: "", "lens-plan": "", dose: "", read: "", asked: "", off: "", reminder: "Reminder: ", lenses: "", use: "On the medication list: " };
 /** What cannot be undone here: where it is. */
-const THERE: Partial<Record<Entered["kind"], string>> = { target: "change it below the pressure", "lens-plan": "take it away on the page of the cataract lens plan", read: "read the scan again there", asked: "go through the list again with this patient", off: "enter it again if it was right", lenses: "there is no button for it: tell your administrator" };
+const THERE: Partial<Record<Entered["kind"], string>> = { target: "change it below the pressure", "lens-plan": "take it away on the page of the cataract lens plan", read: "read the scan again there", asked: "go through the list again with this patient", off: "enter it again if it was right", dose: "the technician puts it back on the intake page", lenses: "there is no button for it: tell your administrator" };
 const quoted = (all: Mark[]) => all.map((m) => `“${m.quote.replace(/[.,;:!?]+$/, "")}”`).join(all.length === 2 ? " and " : ", ");
 /** Where the words about somebody else begin, when words that may still be this patient's stand before them. "Wrong chart." at the very end speaks of all of them. */
 const from = (all: Mark[], text: string) => { const m = all.filter((x) => x.kind !== "said" || Array.from(text).slice(x.at).join("").trim().length > x.quote.length + 3).sort((a, b) => a.at - b.at)[0]; return m && Array.from(text).slice(0, m.at).join("").trim().split(/\s+/).length > 3 ? m : null; };

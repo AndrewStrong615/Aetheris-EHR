@@ -13,6 +13,11 @@ eq(readCode(`01${g1}1727123110AB12321SER9`), r(null, '2027-12-31', g1), 'separat
 eq(readCode(`01${g1}21SER${'10AB123'}17271231`), r(null, null, g1), 'the serial number first, separator swallowed: nothing is sure');
 eq(readCode(`01${g1}17271331` + `10A1`), r('A1', null, g1), 'month 13'); eq(readCode(`01${g1}17270231` + `10A1`), r('A1', null, g1), 'February 31');
 eq(readCode(`01${g1.slice(0, 13)}${(Number(g1[13]) + 1) % 10}10A1`), null, 'a digit misread');
+// what a separate reviewer got past the first version
+for (const [tail, why] of [['10AB123301', 'a count behind it'], ['10AB12324055', 'an extra number behind it'], [`10AB12321SER9${GS}`, 'a separator at the very end proves nothing'], ['10AB12391XY', 'the maker’s own number behind it']]) eq(readCode(`01${g1}17271231${tail}`), r(null, '2027-12-31', g1), why);
+for (const sep of ['<GS>', '^]', '|']) eq(readCode(`01${g1}1727123110AB123${sep}21SER9`), r('AB123', '2027-12-31', g1), `separator typed as ${sep}`);
+eq(readCode(`01${g1}1799123110A1`), r('A1', null, g1), 'the year 99 is 1999: read it on the box');
+eq(readCode(`01${g1}1727123110A#1`), r(null, '2027-12-31', g1), 'a sign that stands in no lot number'); eq(lotKey('Ä12'), '', 'not lot 12');
 for (const x of ['AB123', '', 'lot 10', '0112', '(99)x', 'https://x.example', `01${g1}99hello`]) eq(readCode(x), null, `no barcode of a box: ${x}`);
 eq([lotKey('Lot # ab-123'), lotKey('LOTUS1'), lotKey('lot no 5')], ['AB123', 'LOTUS1', '5'], 'one lot, several spellings');
 

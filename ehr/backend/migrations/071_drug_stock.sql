@@ -39,6 +39,7 @@ CREATE TABLE drug_draws (
   treatment_id uuid REFERENCES treatments,                                          -- the treatment of the signed note it was given as
   taken_by     uuid NOT NULL DEFAULT current_app_user() REFERENCES users,
   taken_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
+  another      boolean NOT NULL DEFAULT false,                                      -- the box is surely another product than the signed note says: the physician and the biller are asked
   ended_by     uuid REFERENCES users,
   ended_at     timestamptz,
   CONSTRAINT draw_ended_whole CHECK ((status = 'out') = (ended_at IS NULL) AND (ended_at IS NULL) = (ended_by IS NULL)),
@@ -62,5 +63,5 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT ON %I TO ehr_app', t);
   END LOOP;
 END $$;
-GRANT UPDATE (expires_on, source, gtin) ON drug_lots TO ehr_app;
-GRANT UPDATE (status, treatment_id, ended_by, ended_at) ON drug_draws TO ehr_app;
+GRANT UPDATE (expires_on, source, gtin, product, lot, lot_key) ON drug_lots TO ehr_app;
+GRANT UPDATE (status, eye, treatment_id, another, ended_by, ended_at) ON drug_draws TO ehr_app;

@@ -106,8 +106,9 @@ def _said(v):
 Said = AfterValidator(_said)       # trimmed; blank or "unknown" = nobody said
 
 
-# what app/charges.py reads in place of the lot number, for the treatment called t: a dose the clinic did not pay for says so, whatever was typed
-LOT_SQL = ("coalesce((SELECT CASE l.source WHEN 'sample' THEN 'free sample, lot ' || l.lot WHEN 'pharmacy' THEN 'sent by a pharmacy for this patient, lot ' || l.lot ELSE t.lot END "
+# what app/charges.py reads in place of the lot number, for the treatment called t: a dose the clinic did not pay for, or a box of another product, says so, whatever was typed
+LOT_SQL = ("coalesce((SELECT CASE WHEN l.source = 'sample' THEN 'free sample, lot ' || l.lot WHEN l.source = 'pharmacy' THEN 'sent by a pharmacy for this patient, lot ' || l.lot "
+           "WHEN d.another THEN 'the box was ' || l.product || ', lot ' || l.lot ELSE t.lot END "
            "FROM drug_draws d JOIN drug_lots l USING (lot_id, clinic_id) WHERE d.treatment_id = t.treatment_id), t.lot)")
 
 
@@ -132,7 +133,7 @@ def record(conn, user, pid, encounter_id, dos, procedures, details, task) -> lis
         d = next((d for d in left if (d.code, d.eye) == (r["code"], r["eye"])), None)
         if d:
             left.remove(d)                                     # the second of two alike gets the second answer
-        lot = d and (d.lot or d.drug and stock.drawn_lot(conn, encounter_id, r["eye"], d.drug))      # the box a technician took out for this eye, if it is this drug
+        lot = d and (d.lot if d.lot and not stock.gone(conn, encounter_id, r["eye"], d.lot) else d.drug and stock.drawn_lot(conn, encounter_id, r["eye"], d.drug))      # the box a technician took out for this eye, if it is this drug
         row = conn.execute("INSERT INTO treatments (clinic_id, patient_id, encounter_id, code, name, eye, drug, lot, done_on, source, recorded_by) "
                            "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, 'signed visit', %s) RETURNING *",
                            (pid, encounter_id, r["code"], r["name"], r["eye"], d and d.drug, lot, dos, user["sub"])).fetchone()
