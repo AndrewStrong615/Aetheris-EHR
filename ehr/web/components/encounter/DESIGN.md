@@ -184,3 +184,10 @@ The picture itself is the way in: pressing it opens it large, so no page got a b
 - The older one on the left, both at the same height and size, both move together; "Move each alone" lays the same place beside the same place.
 - Whatever is written below the pictures keeps its height while a line is drawn: the picture must not move under a finger.
 - No number without its reason: "about" and why, or "no size is on file".
+
+## Special exams (2027-01-02, `SpecialExam.tsx`, `SpecialBoxes.tsx`, `special.css`, `lib/encounter/special.ts`)
+
+Nothing to press and nothing to see on an ordinary visit. The words under "Tests" draw themselves: a square of nine directions as the examiner faces the patient, both
+lids at their measured height, the cornea as a bar with its sum in words. Correct the words and the picture follows; what was not understood is named below ("In words only").
+The technician's boxes are one line on the slip with "Write" behind it, there only when the visit is about it. Last time's numbers are one closed line on the visit.
+Right eye blue, left eye violet, amber only for a passed limit; no color says good or bad.

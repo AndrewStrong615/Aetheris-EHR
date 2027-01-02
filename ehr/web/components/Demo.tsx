@@ -35,8 +35,15 @@ const TODAY: Record<string, string> = {
   p5: "Cornea clear both eyes. Lens OD 3+ nuclear sclerosis, OS 2+ nuclear sclerosis. Macula flat both eyes. Optic nerve 0.3 cup both eyes. Assessment: nuclear cataract OU, visually significant OD. Plan: cataract surgery right eye. Order biometry both eyes.",
   p6: "Feels well, no pain. Cornea OD trace edema. Anterior chamber OD deep, 1+ cell. Lens OD intraocular lens centered. Assessment: one day after cataract surgery OD, doing well. Pressure mildly elevated OD. Plan: start timolol 0.5% OD twice daily. Return in 1 week.",
 };
+// The three patients with a special exam (lib/demo.ts p13 to p15): what their doctor would say.
+const SPECIAL: Record<string, [string, string]> = {
+  p13: ["Crossed eyes of a child", "With glasses, ET 8 at distance, 10 at near. Right gaze ET 8, left gaze ET 8, upgaze ET 4, downgaze ET 14. Inferior oblique overaction 1 plus both eyes. Stereo 400 seconds. Cornea clear both eyes. Lens clear both eyes. Assessment: accommodative esotropia with amblyopia, left eye. Plan: continue glasses full time. Patch the right eye 2 hours a day. Return in 3 months."],
+  p14: ["Drooping eyelid", "Lids OD ptosis. Cornea clear both eyes. Lens 1+ nuclear sclerosis both eyes. Assessment: involutional ptosis, right upper eyelid. Plan: visual field with lids taped and untaped. Return in 4 weeks."],
+  p15: ["Before laser vision correction", "Right eye dominant. Flap 110 microns, ablation depth 75 right and 85 left. Cornea clear both eyes. Lens clear both eyes. Assessment: myopia both eyes, suspicious topography left eye. Plan: no laser surgery. Repeat topography in 6 months. Return in 6 months."],
+};
 export function ReadyDictations({ onPick, patient }: { onPick: (text: string) => void; patient?: string }) {
-  return <div className="ready"><Menu label="Dictations to try" text="Try an example" left testId="ready-dictations">{[...(patient && TODAY[patient] ? [["This visit, as a doctor would say it", TODAY[patient]]] : []), ...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <MenuItem key={name} onClick={() => onPick(text)}>{name}</MenuItem>)}</Menu></div>;
+  const own: [string, string][] = patient && TODAY[patient] ? [["This visit, as a doctor would say it", TODAY[patient]]] : patient && SPECIAL[patient] ? [SPECIAL[patient]] : [];
+  return <div className="ready"><Menu label="Dictations to try" text="Try an example" left testId="ready-dictations">{[...own, ...(patient === ASSISTANT_PATIENT ? [FOR_ASSISTANT] : []), ...READY].map(([name, text]) => <MenuItem key={name} onClick={() => onPick(text)}>{name}</MenuItem>)}</Menu></div>;
 }
 
 // The visit assistant without a microphone: the same questions as spoken ones. Which patient it knows most about stands in lib/demo.ts (ASSISTANT_PATIENT).

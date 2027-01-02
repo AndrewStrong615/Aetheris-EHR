@@ -49,6 +49,7 @@ def test_eyes_and_stages_in_words(text, codes):
     assert made(text)[0] == codes
 
 
-def test_a_scan_for_the_next_visit_is_ordered_and_not_billed():
-    _, _, tests, ai = made("Assessment: glaucoma OU. OCT nerve done today, stable. Plan: continue drops. OCT nerve both eyes next visit.")
-    assert tests == ["92133"] and any("next visit" in o.title for o in ai.orders)
+def test_a_scan_for_the_next_visit_is_asked_about_and_not_billed():
+    text = "Assessment: glaucoma OU. OCT nerve done today, stable. Plan: continue drops. OCT nerve both eyes next visit."
+    _, _, tests, ai = made(text)
+    assert tests == ["92133"] and any("next visit" in i.message for i in scribe.review(ai, text, {}))

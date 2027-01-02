@@ -24,6 +24,7 @@ import { AddService, DxPick, useBillingCodes, VisitCode } from "./Codes";
 import { Menu, MenuItem } from "./Menu";
 import { ExamDiffers } from "./ExamBeside";
 import { drawings, Numbers, SteadyDrawing } from "./EyeDrawing";
+import { SpecialExam } from "./SpecialExam";
 import { EyeB } from "./Header";
 import { AskedLine, type Answers } from "./AskedLine";
 import "./signing.css";
@@ -129,6 +130,7 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
           <Line id="f-eom" value={note.findings.eom ?? ""} placeholder="not examined" disabled={!editable} className={edited("eom") ? "edited" : ""} onText={(v) => setField("eom", v)} onBlur={w.flush} title={srcText("eom")} /></div>}
         {(all || note.findings[TESTS]) && <div className="fu"><label htmlFor={"f-" + TESTS} className="flabel">Tests</label>
           <Line id={"f-" + TESTS} value={note.findings[TESTS] ?? ""} placeholder="no test results" disabled={!editable} className={edited(TESTS) ? "edited" : ""} onText={(v) => setField(TESTS, v)} onBlur={w.flush} title={edited(TESTS) ? srcText(TESTS) : "As dictated"} />{came(TESTS) && <New />}</div>}
+        <SpecialExam text={note.findings[TESTS]} beside={w.enc?.findings?.special_tests} before={(w.enc?.context.mixed_up ?? []).length ? undefined : w.enc?.context.previous} />
         {beside && w.enc && <ExamDiffers enc={w.enc} note={note.findings} review={w.review} />}
       </section>
 

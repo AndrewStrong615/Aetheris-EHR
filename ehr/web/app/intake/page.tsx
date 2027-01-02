@@ -18,6 +18,7 @@ import { FromMachine, MachineNumbers, numbers, type Machine } from "@/components
 import { DrugOut } from "@/components/Stock";
 import { MissingTests } from "@/components/MissingTests";
 import { NotApproved } from "@/components/Approvals";
+import { SpecialBoxes } from "@/components/encounter/SpecialBoxes";
 import { NextTime } from "@/components/encounter/NextTime";
 import { measured, say, whenFree } from "@/lib/urgent";
 import { Told } from "@/components/UrgentLine";
@@ -39,10 +40,10 @@ const about = (field: string, k: string) => field.slice(0, 2) === k.slice(0, 2) 
 const NORMAL: Record<string, string> = { pupils_od: "round and reactive, no APD", pupils_os: "round and reactive, no APD", visual_fields_od: "full", visual_fields_os: "full", eom: "full OU" }, THREE = Object.keys(NORMAL);
 const both = (od = "", os = "") => (od.trim() === os.trim() ? od.trim() && `${od.trim()}, both eyes` : [od.trim() && `right ${od.trim()}`, os.trim() && `left ${os.trim()}`].filter(Boolean).join("; "));
 const UNKNOWN = "\0";   // never equal to what a box holds
-const EXTRA = ["eom", "chief_complaint", "dilation_time"];
+const EXTRA = ["eom", "chief_complaint", "dilation_time", "special_tests"];
 const clock = (s: string) => new Date(s.replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const shown = (k: string, x: string) => (x && k === "dilation_time" ? clock(x) : x);
-const labelOf = (k: string) => { if (k === "chief_complaint") return "Reason for visit"; if (k === "dilation_time") return "Dilating drops"; const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
+const labelOf = (k: string) => { if (k === "chief_complaint") return "Reason for visit"; if (k === "dilation_time") return "Dilating drops"; if (k === "special_tests") return "Special measurements"; const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
 
 export default function Intake() {
   const [id, setId] = useState("");
@@ -281,6 +282,8 @@ export default function Intake() {
         {wide.includes("three") && <div className="boxes2">{pair("pupils")}{pair("visual_fields")}<label className="fld whole">Motility (EOM), both eyes{input("eom", "EOM", "e.g. full OU")}</label></div>}</div>
       <div className="part" data-testid="glasses"><div className="line"><div className="what"><h3>Glasses</h3>{!wide.includes("glasses") && <span className={glasses ? "" : "muted"}>{glasses || "Not measured today"}</span>}</div>
         <div className="steps">{fold("glasses", "glasses", !!glasses)}</div></div>{wide.includes("glasses") && <div className="boxes2">{pair("refraction")}</div>}</div>
+      {/* children, eyelids, cornea, laser vision: nothing here unless the visit is about one of them */}
+      <SpecialBoxes text={v.special_tests ?? ""} onText={(t) => type("special_tests", t)} reason={v.chief_complaint} problems={ctx.problems ?? []} age={age} before={(ctx.mixed_up ?? []).length ? undefined : ctx.previous} locked={locked} open={wide} flip={flip} />
       <div className="part"><div className="line"><div className="what"><h3>Dilating drops</h3>
           {v.dilation_time ? <span role="status">Given <b>{clock(v.dilation_time)}</b></span> : <span className="muted">Not given{!locked && noIop && ". Pressure first: not measured yet"}</span>}</div>
         <div className="steps">{v.dilation_time ? word("Take back", "Dilating drops not given", once("drops", () => type("dilation_time", ""))) : word("Given now", "Dilating drops given now", once("drops", () => type("dilation_time", new Date().toISOString())))}</div></div>

@@ -26,7 +26,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, call_words, cds, clearinghouse, coding, config, contact_lenses, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
+from . import review_protocol, audit, auth, call_words, cds, clearinghouse, coding, config, contact_lenses, coverage, db, deid, drug_check, erx, glasses as glasses_mod, insured, logsafe, med_list, own_words, paper_words, plan_lines, pressure, problem_list, refraction, said_risks, same_again, saves, scan_orders, scribe, scribe_review, signing, special_exams, storage, test_results, told as told_mod, told_facts, told_meds, unchanged, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text, trim
@@ -818,13 +818,16 @@ class EncounterIn(BaseModel):
     chief_complaint: str | None = None
 
 
+_CHILD = re.compile(r"^\s*(?:fix(?:es|ates)?|f) ?(?:and|&|\+) ?f(?:ollows?)?\s*$", re.I)      # how a small child looks, before it can read letters
+
+
 def _va(v: str) -> str:
     """Vision as a technician writes it, in one form: "20/25-2" -> "20/25 -2" (letters missed or read beyond the line; the
     line stays its own word, which is what the review compares with the dictation), "cf @ 3 ft" -> "CF 3 FT"."""
-    m = re.fullmatch(r"(20/[1-9]\d{1,2})\s*([+-]\s*\d)?|(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?|(LP|NLP)",
-                     v.strip().upper().translate({0x2212: "-", 0x2013: "-", 0x2019: "'"}), re.ASCII)   # an iPad's minus and quote
+    m = re.fullmatch(r"(20/[1-9]\d{1,2})\s*([+-]\s*\d)?|(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?|(LP|NLP|F&F|CSM|CSNM|CUSUM)",
+                     _CHILD.sub("F&F", v).strip().upper().translate({0x2212: "-", 0x2013: "-", 0x2019: "'"}), re.ASCII)   # an iPad's minus and quote
     if not m:
-        raise ValueError("write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP")
+        raise ValueError("write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP; a small child: F&F, CSM")
     line, letters, low, dist, unit, light = m.groups()
     return light or " ".join([line or low] + ([letters.replace(" ", "")] if letters else [])
                              + ([dist, "FT" if unit in ("'", "FEET") else unit] if dist else []))
@@ -833,7 +836,15 @@ def _va(v: str) -> str:
 VA = Annotated[str, AfterValidator(_va)]
 GLASSES = Annotated[str, AfterValidator(refraction.tidy)]
 VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time",
-          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", "refraction_od", "refraction_os"}
+          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os", "refraction_od", "refraction_os", "special_tests"}
+
+
+def _special(v: str) -> str:
+    """Typed numbers of a special exam: trimmed, and refused by name when no eye has such a number."""
+    v = "\n".join(x for x in (" ".join(line.split()) for line in v.splitlines()) if x)
+    if wrong := special_exams.odd(v):
+        raise ValueError("; ".join(wrong))
+    return v
 
 
 class FindingsIn(BaseModel):
@@ -876,6 +887,7 @@ class FindingsIn(BaseModel):
     periphery_od: str | None = None
     periphery_os: str | None = None
     test_results: str | None = Field(None, max_length=test_results.MOST)
+    special_tests: Annotated[str, Field(max_length=2000), AfterValidator(_special)] | None = None      # typed before the note: how the eyes stand, eyelids, shape of the cornea, laser vision (migration 077)
     assessment_text: str | None = None
     plan_text: str | None = None
 
@@ -1012,7 +1024,7 @@ def context(conn, e) -> dict:
     lists = chart_lists(conn, pid, active_only=True)
     prev = conn.execute(
         "SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, f.plan_text, "
-        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
+        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os, f.test_results, f.special_tests FROM encounters e JOIN users u ON u.user_id = e.provider_id "
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
         "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') "
         # only visits BEFORE this one: a visit left unsigned for days, or opened again later, is never compared with a newer one
@@ -2916,5 +2928,6 @@ from . import ask_insurer  # noqa: E402   # Asking the insurer for an approval e
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import second_claims as second  # noqa: E402   # The second insurer's part of a visit (migration 053): /second-claims
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
+from . import owner  # noqa: E402,F401   # The clinic's numbers for whoever runs it, and the patients behind each: /reports/owner, /reports/owner/rows
 from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

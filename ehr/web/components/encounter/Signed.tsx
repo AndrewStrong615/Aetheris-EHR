@@ -12,6 +12,7 @@ import { SignedGlasses } from "./Glasses";
 import { dateWords } from "@/lib/time";
 import { EyeB } from "./Header";
 import { drawings, EyeDrawing, Said } from "./EyeDrawing";
+import { SpecialExam } from "./SpecialExam";
 import "./signing.css";
 
 export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
@@ -30,6 +31,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       <EyeDrawing d={drawn} corrected={corrected} />
       {f.eom && <p><b>Motility:</b> {f.eom}</p>}
       {f.test_results && <p data-testid="signed-tests"><b>Tests:</b> {f.test_results}</p>}
+      {!corrected && <SpecialExam text={f.test_results} beside={f.special_tests} />}
       {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
       {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
       <SignedTreatments list={note?.content?.treatments} rows={enc.context?.treatments} encounterId={enc.encounter_id} />
