@@ -195,7 +195,7 @@ export function useDay(on: boolean, desk: boolean, again: () => unknown): Source
     if (mayTell && quiet) menu.push({ label: "Tablet code", aria: `Tablet code for ${who}`, run: () => setCodeFor((x) => [...x, a.encounter_id]) });
     if (mayTell && t && !a.note_started && t.state !== "waiting") menu.push({ label: t.state === "none" ? "Ask on the tablet" : "New tablet code", aria: `Tablet code for ${who}`, run: () => tabletCode(a) });
     // beside "Check in" nobody needs to read "not here yet"
-    const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? (a.confirmed_at ? ["confirmed", "ok"] : ["booked"]) : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
+    const pill: [string, string?] | undefined = a.status === "scheduled" ? (a.days_away === 0 ? undefined : a.days_away > 0 ? (a.confirmed_at ? ["confirmed", "ok"] : [({ booked: "booked online", moved: "moved online" } as Record<string, string>)[a.by_patient] ?? "booked"]) : ["never checked in", "warn"]) : a.status !== "checked-in" ? [a.status, a.status === "cancelled" ? "" : "bad"]
       : seen ? [out ? "seen" : "ready to leave", "ok"] : a.note_started ? ["with the doctor", "info"] : a.intake_done ? ["ready for doctor", "info"] : ["with technician", "info"];
     return {
       key: `booking ${a.appointment_id}`, pid: a.patient_id, p: a, testid: "booking", here: a.status === "checked-in" && !out && a.days_away === 0, group: over && desk ? "done" : "day", rank: 0, at: a.starts_at, time: clock(a.starts_at), next: desk && a === first, strong: seen && !out, act, menu,

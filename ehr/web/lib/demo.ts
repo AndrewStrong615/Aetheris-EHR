@@ -29,6 +29,7 @@ import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } f
 import type { Hours } from "@/lib/hours";
 import { ownerNumbers } from "@/lib/demo_reports";
 import { qualityScores } from "@/lib/demo_quality";
+import { BY_STAFF, seedOnline } from "@/lib/demo_online";
 import { brought, notCome, portalRoutes, seedPortal } from "@/lib/demo_portal";
 import { usualRows } from "@/lib/demo_usual";
 import { costRoutes, seedPlan } from "@/lib/demo_estimates";
@@ -335,8 +336,8 @@ function load(): Db {
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
   seedTreatments(d); const lenses = seedLenses(d); const walter = treatWalter(d), plan = seedPlan(d, uid, today(), (n) => addDays(-n).toISOString(), (n) => ymd(addDays(n))); seedStock(d, FOR_STOCK); const operated = seedSurgery(d, { uid, today: today(), day: (n) => ymd(addDays(n)), at: (n) => addDays(-n).toISOString(), doctor: USERS[0], technician: USERS[1] }); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
-  const came = seedPapers(d, paperHelp(d)), booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d)), home = seedPortal(d, uid, now());
-  if (home || booked || came || told || walter || plan || operated || lenses || more) save(d);
+  const came = seedPapers(d, paperHelp(d)), booked = seedBookings(d, uid, hoursOf(), PROVIDER), told = remind(d, TEXTS(d)), home = seedPortal(d, uid, now()), online = seedOnline(d, uid, hoursOf(), PROVIDER);
+  if (home || online || booked || came || told || walter || plan || operated || lenses || more) save(d);
   return d;
 }
 /** A short mark of some rows: another mark, other rows (FNV, twice 32 bits). */
@@ -648,7 +649,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (tasks.length) { save(db); met(await ask("met", {}, undefined, { tasks, allergies: [], problems: [], medications: lists(pid, true).medications }).catch(() => [])); }
     return done(x);
   };
-  if (p[0] === "portal" || p[2] === "portal" || path === "/clinic/portal" || path === "/messages" || p[2] === "messages") return portalRoutes({ name: USERS.find((u) => u.user_id === me.sub)?.full_name ?? "", account: (pid) => account(db, pid), localIso, db: () => db, save: () => save(db), p, path, query: q, method, body, role, need, fail, uid, picture: (s) => ({ id: s.instance_id, eye: s.eye, src: fileOf(db, s.instance_id)! }),      // the patient's own page (backend/app/portal.py)
+  if (p[0] === "portal" || p[2] === "portal" || path === "/clinic/portal" || path === "/messages" || p[2] === "messages" || path === "/clinic/online-booking" || path === "/appointments/online") return portalRoutes({
+    hours: hoursOf(), doctor: { id: PROVIDER, name: "Dr. Demo Provider" }, limit: (r) => waits(db, r)[1], injected: (r) => injected(db, r), desk: async (path, body) => { save(db); const r = await demoApi(path, "POST", body, tokenFor(USERS.find((u) => u.role === "frontdesk")!)); db = load(); return r; },      // a visit booked at home goes the front desk's way
+    name: USERS.find((u) => u.user_id === me.sub)?.full_name ?? "", account: (pid) => account(db, pid), localIso, db: () => db, save: () => save(db), p, path, query: q, method, body, role, need, fail, uid, picture: (s) => ({ id: s.instance_id, eye: s.eye, src: fileOf(db, s.instance_id)! }),      // the patient's own page (backend/app/portal.py)
     engine: (name, data, pid, form) => { const x = pat(pid); return ask(name, data, undefined, { whole: wholeOf(x), patient: { first_name: x.first_name, last_name: x.last_name, dob: x.dob, sex: x.sex }, tablet: timed(form ?? {}) },
       { encounter_id: "none", patient_id: pid, first_name: x.first_name, last_name: x.last_name, dob: x.dob, provider_id: PROVIDER, date_of_service: today(), status: "queued", chief_complaint: null, signed_at: null, intake_done_at: null, created_at: now() }); } });
   if (tablet) {
@@ -1016,7 +1019,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const r = ymd(new Date(body.starts_at)) !== ymd(new Date(a.starts_at)) && db.recalls.find((x) => x.recall_id === a.recall_id);
     if (Date.parse(body.starts_at) !== Date.parse(a.starts_at)) gaveBack(db, a, uid);
     if (Date.parse(body.starts_at) !== Date.parse(a.starts_at)) a.confirmed_at = null;
-    Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id, ...bookingKept(body, a) });
+    Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id, ...bookingKept(body, a), ...BY_STAFF });
     if (r) lateOver(r);
     return done({ ...a, late: r ? bookedLate(r, a) : false, also_then: alsoThen(a) });
   }
