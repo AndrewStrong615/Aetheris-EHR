@@ -24,6 +24,7 @@ import { useFollowUps } from "@/components/list/useFollowUps";
 import { useTasks } from "@/components/list/useTasks";
 import { useApprovals } from "@/components/list/useApprovals";
 import { usePictures } from "@/components/list/usePictures";
+import { useStock } from "@/components/list/useStock";
 import { useToMove } from "@/components/list/useToMove";
 import { useVisits } from "@/components/list/useVisits";
 import { minsSince, span } from "@/lib/time";
@@ -43,7 +44,7 @@ function List() {
 
   const ups = useFollowUps(desk), tasks = useTasks(me), visits = useVisits(clinical, me);
   const book = useDay(day, desk, () => { void ups.load(); });
-  const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), doubles = useDoubles(mayJoin()), approvals = useApprovals(desk || me === "biller"), pictures = usePictures(me), agent = useDesk(desk, () => { void ups.load(); void book.load(); });
+  const toMove = useToMove(desk, { again: book.got, busy: book.adding, onMove: (a) => book.move(a, true) }), doubles = useDoubles(mayJoin()), approvals = useApprovals(desk || me === "biller"), pictures = usePictures(me), stock = useStock(tech || me === "admin"), agent = useDesk(desk, () => { void ups.load(); void book.load(); });
   const waiting = useWaitingCalls(!DEMO && (desk || tech)), calls = useDoctorCalls({ on: !DEMO && doctor, answered: tasks.load });
   const [came] = useState(() => qs("at"));   // "/patients?at=call <id>": one entry, from "What is left before I go home?" (lib/assistant/leftToday.ts). Its row is brought into sight, unfolded, a call with its answer open
   const [answering, setAnswering] = useState<Record<string, boolean>>(came.startsWith("call ") ? { [came.slice(5)]: true } : {});   // the call cards that stand open
@@ -59,7 +60,7 @@ function List() {
   const shownToo = new Set(book.items.map((x) => `visit ${(x.p as any).encounter_id}`));
   // an administrator sees the bookings and the visits: a visit that has its booking on the list stands there already, unless it must not wait
   const seen = visits.items.filter((x) => me !== "admin" || x.group === "first" || !shownToo.has(x.key) && (book.isToday || x.group !== "done"));
-  const sources = [visits, tasks, book, ups, toMove, doubles, approvals, agent, pictures], all = [...seen, ...phone, ...book.items, ...toMove.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...agent.items, ...pictures.items];
+  const sources = [visits, tasks, book, ups, toMove, doubles, approvals, agent, pictures, stock], all = [...seen, ...phone, ...book.items, ...toMove.items, ...tasks.items, ...ups.items, ...doubles.items, ...approvals.items, ...agent.items, ...pictures.items, ...stock.items];
   const settled = sources.every((x) => x.ready) && waiting.ready && calls.ready, lost = [...sources, waiting, calls].some((x) => x.lost), [late, setLate] = useState(false);
   useEffect(() => { const t = setTimeout(() => setLate(true), WAIT_FOR_ALL); return () => clearTimeout(t); }, []);
   const come = useRef(false); come.current ||= settled || late;   // the first picture is whole; later answers never blank the list
@@ -125,7 +126,7 @@ function List() {
     <div className="listhead">
       {err && <p className="bad" role="alert">{err}</p>}
       {over1 && <p className="warn" role="status" data-testid="at-gone">What you came for does not stand on this list now: it is finished, or it stands elsewhere, on the patient’s visit for example.</p>}
-      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{doubles.head}{approvals.head}{pictures.head}{agent.head}
+      {visits.head}{tasks.head}{calls.failed}{waiting.head}{ups.head}{toMove.head}{doubles.head}{approvals.head}{pictures.head}{stock.head}{agent.head}
     </div>
     {book.head}
     {calls.anything && <section ref={calls.all} tabIndex={-1} aria-label="Answered calls" data-testid="calls-above">{calls.above}</section>}
@@ -143,6 +144,7 @@ function List() {
     {come.current && !settled && <p className="muted sm" role="status">Still loading a part of the list…</p>}
     {come.current && agent.line}
     {come.current && pictures.foot}
+    {come.current && stock.foot}
     <p className="wlfoot">{next && <span className="kh"><kbd>N</kbd> opens the next patient</span>}
       {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><button className="link" onClick={() => alert(LEFT_OUT)}>What the demo leaves out…</button><DemoReset className="link" /></>}</p>
     <div className="newsbars">{calls.bar}{tasks.news}
