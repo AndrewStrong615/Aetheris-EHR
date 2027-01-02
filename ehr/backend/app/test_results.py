@@ -16,7 +16,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from functools import lru_cache
 
-from . import coverage, logsafe, redness, refraction, said_findings
+from . import coverage, logsafe, redness, refraction, said_findings, special_exams
 from . import normal_exam as ne
 from . import scribe_review as sr
 
@@ -415,9 +415,17 @@ def pieces(text: str) -> tuple[Piece, ...]:
     taken, side = [bool(TAKEN_BACK.search(x)) for x in spoken], [sr.sides(x) for x in spoken]
     bare_word = [bool(re.search(r"[a-z]", x, I)) and not (_subject(x[:LONG]) or TALK.search(x) or SECTION.search(x)) for x in spoken]      # "Different patient.", said later: of whom, or of what?
     restarts = [j for j, x in enumerate(spoken) if RESTARTS.search(x)]
+    gone: set[str] = set()
     speaks, same_test = {}, {}      # which sentences of the visit may belong beside a result: worked out once per kind of result, or a long dictation takes seconds
     for k, whole in enumerate(spoken):
         s = HEADING.sub("", whole)
+        if len(s) <= LONG and (special := special_exams.found(s)) and not IF.search(s) and not (TALK.search(s) and not re.search(r"\d", TIMES.sub(" ", s))):
+            if s in gone:                       # the sentence before has taken it along
+                continue
+            for kind, words in special:         # how the eyes stand, a small child's vision, lids, laser measurements
+                found.append(_special(kind, words, s, spoken, k, opened, gone if len(special) == 1 and words == s else None))
+                s = s.replace(words.rstrip("."), " , ", 1)
+            s = re.sub(r"^[\s,;]+", "", s)
         if not ANY.search(s[:LONG]) or TEACHES.search(s) and not sr.sides(s):
             continue
         for words, clear in ((s, False),) if len(s) > LONG else _cut(s):
@@ -493,7 +501,28 @@ def pieces(text: str) -> tuple[Piece, ...]:
             few = len(re.findall(r"\d+(?:\.\d+)?", left)) < 2
             foreign = not_ours(whole) or bool(OTHER_DAY.search(COMPARED.sub(" ", words)) and "today" not in _words(words))
             found.append(Piece(words, tests, eyes, alone or not eyes and not no_eye and few, set(tests) <= OURS and not foreign, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN], bool(plain), mixed))
+    if any(p.tests[0] not in TESTS for p in found):      # in the order they were said
+        found.sort(key=lambda p: (p.at, spoken[p.at].find(p.words[:40])))
     return tuple(found)
+
+
+PATCH = re.compile(r"\bpatch\w*\b.*\b(?:hours?|full[- ]time|daily|(?:a|per) day)\b", I)      # "Patch the right eye 2 hours a day." orders something, it corrects no number
+
+
+def _special(kind, words, s, spoken, k, opened, gone) -> Piece:
+    """A measurement of a special exam (special_exams.py) as a piece. `gone`: sentences behind it that go on with it ("ET 25 at distance. 30 at near.") are taken along."""
+    last = k
+    for j in range(k + 1, min(k + 8, len(spoken))) if gone is not None else ():
+        n, more = spoken[j], special_exams.found(spoken[j])
+        if [x for x, _ in more] == [kind] and more[0][1] == n and not TAKEN_BACK.search(n) and (kind == "alignment" or not special_exams.eyes(kind, words) & special_exams.eyes(kind, n)):
+            words, last = f"{words.rstrip('.')}. {n}", j
+            gone.add(n)
+        else:
+            break
+    may = [x for j, x in enumerate(spoken) if not PATCH.search(x) and not k <= j <= last and (_may_speak(special_exams.GAZE.sub(" ", x[:LONG]), (), False) and not special_exams.found(x) or TAKEN_BACK.search(x))]
+    near = [spoken[j] for j in (k - 1, last + 1) if 0 <= j < len(spoken) and _elsewhen(spoken[j])]
+    also = ([s] if s != words and (TAKEN_BACK.search(s) or _elsewhen(s.replace(words, " "))) else []) + ([spoken[opened[k]]] if k in opened else []) + near + may
+    return Piece(words, (kind,), special_exams.eyes(kind, words), special_exams.pick(kind, words), False, k, tuple(x[:LONG] for x in dict.fromkeys(_first(also)))[:3 * MOST_SHOWN])
 
 
 def _first(also) -> list[str]:
@@ -527,6 +556,8 @@ def _held(p: Piece, findings: dict, typed: str) -> bool:
     boxes = [(f[-2:].upper(), str(v)) for f, v in findings.items() if v and f != NOTE]
     if any(_within(_flat(p.words), _flat(v)) for _, v in boxes):
         return True
+    if p.tests[0] not in TESTS:
+        return any(special_exams.typed(p.tests[0], p.words, v) for v in (typed, *(v for _, v in boxes)))
     there = {e for e, v in boxes if e in ("OD", "OS") and says and any(RX[t].search(v) for t in p.tests) and set(says) <= set(_words(v))}
     if there and p.eyes <= there:      # the box of THAT eye: "Chamber right eye shallow with narrow angle. Gonioscopy left eye narrow."
         return True
@@ -562,9 +593,11 @@ def covers(text: str, findings, quote: str) -> bool:
     mine, f = _flat(" ".join(parts)), _dump(findings)
     if not mine:
         return False
-    if not ANY.search(quote) and (said_findings.STRUCTURE.search(quote) or sr.sides(quote) and (ELSEWHERE_IN_EYE.search(quote) or OF_THE_EXAM.search(quote))):
+    if not ANY.search(quote) and not special_exams.found(quote) and (said_findings.STRUCTURE.search(quote) or sr.sides(quote) and (ELSEWHERE_IN_EYE.search(quote) or OF_THE_EXAM.search(quote))):
         return False
     try:
+        if all(special_exams.found(x) for x in parts) and any(_within(_flat(x), _flat(p.words)) for x in parts for p in pieces(text) if p.tests[0] not in TESTS):
+            return True
         return any(not p.mixed and not NOT_DONE.search(p.words) and _within(mine, _flat(p.words)) and (not p.ours or _within(_flat(p.words), _flat(f.get(NOTE)))) for p in pieces(text))
     except Exception as exc:
         log.error("test results were not compared: %s", logsafe.error(exc))
@@ -622,7 +655,7 @@ def _odd(box: str) -> str:
                     out.append(f'"{s.strip()[:LONG]}" cannot be right ({v})')
                 elif seen.setdefault((_which(t, words), e), v) != v:
                     out.append(f"two values for the same eye ({'right' if e == 'OD' else 'left'} eye: {seen[_which(t, words), e]} and {v}). Please check which one is right")
-    return "; ".join(dict.fromkeys(out))
+    return "; ".join(dict.fromkeys(out + special_exams.odd(box)))
 
 
 def _plain_numbers(t: str) -> str:

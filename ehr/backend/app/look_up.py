@@ -29,7 +29,7 @@ I = re.I
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 KINDS = {"fundus_photo": "Fundus photo", "oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "visual_field": "Visual field test", "outside_report": "Outside report", **dicom.MORE}
 PAIRS = [("va_sc", "Vision without correction"), ("va_cc", "Vision with correction"), ("iop", "Eye pressure"), ("refraction", "Glasses measurement"), *letters.EXAM]
-WHOLE = [("eom", "Eye movements"), ("test_results", "Tests"), ("assessment_text", "Assessment"), ("plan_text", "Plan")]
+WHOLE = [("eom", "Eye movements"), ("test_results", "Tests"), ("special_tests", "Measurements"), ("assessment_text", "Assessment"), ("plan_text", "Plan")]
 MOST = {"chart": 12, "visits": 8}          # shown at once; how many more there are is said
 
 

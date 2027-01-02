@@ -1030,17 +1030,18 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const glasses = Object.fromEntries(["refraction_od", "refraction_os"].filter((k) => body[k] != null).map((k) => [k, body[k]]));
     if (Object.keys(glasses).length) Object.assign(body, await ask("glasses", glasses));   // before the visit is looked at: the note maker may have to start first
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
-    if (role === "technician" && Object.keys(body).some((k) => !/^(refraction_o[ds]|va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
+    if (role === "technician" && Object.keys(body).some((k) => !/^(refraction_o[ds]|va_[sc]c_o[ds]|iop_o[ds]|dilation_time|pupils_o[ds]|eom|visual_fields_o[ds]|special_tests|chief_complaint|replaces)$/.test(k))) fail("technicians enter vitals only", 403);
     if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
     for (const k of ["iop_od", "iop_os"]) if (body[k] != null) {
       if (!/^\d{1,2}(\.0*)?$/.test(body[k])) fail(`${k}: a whole number from 0 to 99`, 422);
       body[k] = Number(body[k]);
     }
     for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os"]) if (body[k] != null) {
-      const m = String(body[k]).trim().toUpperCase().replace(/[−–]/g, "-").replace(/’/g, "'").match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?$|^(LP|NLP)$/);
-      if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP`, 422);
+      const m = String(body[k]).trim().replace(/^(?:fix(?:es|ates)?|f) ?(?:and|&|\+) ?f(?:ollows?)?$/i, "F&F").toUpperCase().replace(/[−–]/g, "-").replace(/’/g, "'").match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?$|^(LP|NLP|F&F|CSM|CSNM|CUSUM)$/);
+      if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP; a small child: F&F, CSM`, 422);
       body[k] = m![6] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} ${["'", "FEET"].includes(m![5]) ? "FT" : m![5]}` : ""));
     }
+    if (body.special_tests != null) body.special_tests = String(body.special_tests).split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n") || null;
     if (body.chief_complaint != null) body.chief_complaint = String(body.chief_complaint).trim() || null;
     const old: Row = { ...db.findings[p[1]], chief_complaint: e!.chief_complaint }, conflicts: Row = {}, replaces: Row = body.replaces ?? {}; delete body.replaces;
     for (const [k, v] of Object.entries(body)) if (old[k] != null && String(old[k]) !== String(v) && replaces[k] !== String(old[k])) conflicts[k] = { on_file: String(old[k]), new: v == null ? "" : String(v) };
