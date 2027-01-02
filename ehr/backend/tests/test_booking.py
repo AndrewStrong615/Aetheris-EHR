@@ -233,24 +233,25 @@ def test_give_looks_at_everything_once_more(env, h, clinic):
     c, doc, day = clinic, doctor(env), monday()
     status(c, h, book(c, h, patient(c, h, "Before"), doc, day, "10:00"))
     f = owner_rows(env, "SELECT freed_id FROM freed_times")[0]
-    give = lambda a: c.post(f"/freed-times/{f['freed_id']}/give", headers=h["frontdesk"], json={"appointment_id": a["appointment_id"], "starts_at": a["starts_at"]}).status_code
+    give = lambda a: c.post(f"/freed-times/{f['freed_id']}/give", headers=h["frontdesk"], json={"appointment_id": a["appointment_id"], "starts_at": a["starts_at"]})
     pid = patient(c, h, "Here")
     a = book(c, h, pid, doc, day + dt.timedelta(days=9), sooner="")
     same = book(c, h, pid, doc, day, "15:00")
-    assert give(a) == 409                                   # is here on that day anyway
+    assert give(a).status_code == 409                                   # is here on that day anyway
     status(c, h, same)
     assert c.post(f"/freed-times/{f['freed_id']}/no", headers=h["frontdesk"], json={"appointment_id": a["appointment_id"], "starts_at": a["starts_at"]}).status_code == 200
-    assert give(a) == 409                                   # said no
+    assert give(a).status_code == 409                                   # said no
     b = book(c, h, patient(c, h, "Earlier"), doc, day, "09:00", sooner="")
-    assert give(b) == 409                                   # would be later than their booking
+    assert give(b).status_code == 409                                   # would be later than their booking
     # a visit takes as long as the settings say now, not as long as when it was booked
     w = book(c, h, patient(c, h, "Long"), doc, day + dt.timedelta(days=9), "11:00", visit_type="laser", sooner="")
     book(c, h, patient(c, h, "Next"), doc, day, "10:30")
     assert next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == w["appointment_id"])["minutes"] == 30
     put(c, h, types={"laser": 45})
-    assert next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == w["appointment_id"])["minutes"] == 45 and give(w) == 409
-    put(c, h, types={"laser": 30})
-    assert give(w) == 200
+    assert next(x for x in waiting(c, h)["waiting"] if x["appointment_id"] == w["appointment_id"])["minutes"] == 45 and give(w).status_code == 409
+    assert put(c, h, c.get("/clinic/hours", headers=h["admin"]).json()["hours"], types={"laser": 30}).status_code == 200
+    r = give(w)
+    assert r.status_code == 200, r.text
 
 
 def test_a_return_visit_booked_without_its_follow_up(env, h, clinic):

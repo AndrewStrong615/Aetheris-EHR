@@ -3,7 +3,7 @@ import type { Show } from "./answer.ts";
 type Pic = { status: string; laterality: string; instance_id: string };
 export type Study = { study_id: string; kind: string; eye: string; study_at: string | null; study_local: string | null; created_at: string; instances: Pic[] };
 export type Scan = { s: Study; eye: string; imgs: Pic[]; newest: boolean };
-const KINDS: Partial<Record<NonNullable<Show>, string[]>> = { oct: ["oct_macula", "oct_nerve"], photo: ["fundus_photo"], field: ["visual_field"], report: ["outside_report"] };
+const KINDS: Partial<Record<NonNullable<Show>, string[]>> = { oct: ["oct_macula", "oct_nerve"], photo: ["fundus_photo", "autofluorescence", "angiography", "front_photo"], field: ["visual_field"], report: ["outside_report"] };
 const taken = (s: Study) => +new Date(s.study_at ?? (s.study_local ? s.study_local + "Z" : s.created_at));
 const dated = (s: Study) => !!(s.study_at || s.study_local);       // an old scan without a date, filed today, is not the newest
 export function scansFor(studies: Study[], show: NonNullable<Show>, eye: "OD" | "OS" | null): Scan[] {

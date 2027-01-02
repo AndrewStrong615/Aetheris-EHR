@@ -4,15 +4,17 @@
 // server (GET /patients/{id}/imaging); images load through short-lived signed links (POST .../links), so each view is
 // authorized and audited by the server. Nothing here interprets an image: "not read" stays until a provider reads it.
 import { useEffect, useState } from "react";
-import { api, DEMO, errText, link, role } from "@/lib/api";
+import { api, BASE, DEMO, errText, link, role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
 import { TryAgain } from "@/components/TryAgain";
 import { HeldPictures } from "@/components/Arrivals";
 import { Arrow, onRow } from "@/components/list/Rows";
+import { Pictures, usePictures } from "@/components/PictureView";
 
-export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field", outside_report: "Outside report" };
+export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field", outside_report: "Outside report",
+  autofluorescence: "Autofluorescence", angiography: "Angiography", front_photo: "Front of the eye", topography: "Corneal topography", ultrasound: "Ultrasound" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
 const SOURCE: Record<string, string> = { file: "from the file", uploader: "stated at upload", none: "not in the file" };
 const STATUS: Record<string, [string, string]> = { available: ["available", "ok"], processing: ["processing", "warn"], failed: ["upload failed", "bad"], removed: ["images removed", ""], no_images: ["no images yet", ""] };
@@ -40,21 +42,38 @@ export function useLinks() {
 // A PDF is only seen by opening it, maybe minutes after the page loaded: a fresh link each time (they last ~2 minutes).
 async function openPdf(iid: string) {
   const w = window.open("", "_blank");   // before the wait, or the browser blocks it as a pop-up
-  try { const l = await api(`/imaging/instances/${iid}/links`, { method: "POST" }); if (w) w.location.href = "/api" + l.original_url; else alert("The browser blocked the new tab. Allow pop-ups for this site, then open the PDF again."); }
+  try { const l = await api(`/imaging/instances/${iid}/links`, { method: "POST" }); if (w) w.location.href = fileAt(l.original_url); else alert("The browser blocked the new tab. Allow pop-ups for this site, then open the PDF again."); }
   catch (x) { w?.close(); alert(errText(x)); }
 }
 
 const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date", patient_number: "patient number" };
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
+/** Where a signed link leads. The public demo has no server: its pictures are files beside the page. */
+export const fileAt = (url: string) => (DEMO ? BASE : "/api") + url;
+
+/** One picture through its signed link (useLinks): src = it can be shown. A link lasts ~2 minutes, so a failed picture asks for a new one, twice; then it says so instead of trying for ever. */
+export function usePicture(i: any, urls: Record<string, any>, get: (iid: string) => unknown, wanted = true) {
+  const l = urls[i.instance_id], [tries, setTries] = useState(0), failed = !!l?.error || tries > 2;
+  useEffect(() => { if (!l && wanted) void get(i.instance_id); }, [i.instance_id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return { l, failed, why: l?.error ?? "This picture could not be loaded.", src: !failed && l?.view_url ? fileAt(l.view_url) : "", none: !!l && !l.error && !l.view_url, tries,      // key={tries}: a new link may read the same as the old one, and is still tried
+    again: async () => { if (tries < 2) await get(i.instance_id); setTries(tries < 2 ? tries + 1 : 3); }, retry: () => { setTries(0); void get(i.instance_id); } };
+}
+
+/** What a picture must never be shown without: whether it is surely this patient's, and whether another one took its place. */
+export const Warnings = ({ i }: { i: any }) => <>
+  {i.status === "replaced" && <span className="chip warn">replaced</span>}
+  {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
+  {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
+  {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
+  {i.identity_check === "by_number" && <span className="chip" title="The file has the number of this chart (the patient was picked from the machine's list), but not both name and birth date">matched by patient number</span>}
+</>;
+
 // lean: the picture and its warnings, without the file facts (they are in the viewer). onShown: the picture itself is on the screen.
+// Inside <Pictures> (PictureView.tsx) the picture itself is the way to see it large, zoom and measure.
 export function ImageTile({ i, urls, get, big, lean, facing, onShown }: { i: any; urls: Record<string, any>; get: (iid: string) => unknown; big?: boolean; lean?: boolean; /** the patient looks at it: no numbers beside it */ facing?: boolean; onShown?: (ok: boolean) => void }) {
-  const l = urls[i.instance_id];
-  const [tries, setTries] = useState(0);   // a link lasts ~2 minutes, so a failed picture asks for a new one, twice; then it says so instead of trying for ever
-  const failed = l?.error || tries > 2;
-  const again = async () => { if (tries < 2) await get(i.instance_id); setTries(tries < 2 ? tries + 1 : 3); };      // key={tries}: a new link may read the same as the old one, and is still tried
-  useEffect(() => { if (failed) onShown?.(false); }, [!!failed]);
-  useEffect(() => { if (!l && (i.status === "stored" || i.status === "replaced")) get(i.instance_id); }, [i.instance_id]);
+  const { l, failed, why, src, tries, again, retry } = usePicture(i, urls, get, i.status === "stored" || i.status === "replaced"), large = usePictures();
+  useEffect(() => { if (failed) onShown?.(false); }, [failed]);
   const fileGone = i.file_deletion === "done" ? "file deleted from storage" : i.file_deletion === "pending" ? "file deletion from storage pending (retried automatically)" : null;
   if (i.status === "deleted") return <div className="tile gone">Removed {when(i.removed_at)}: {i.removed_reason}{fileGone && <div className={i.file_deletion === "pending" ? "src warn" : "src"}>{fileGone}</div>}</div>;
   if (i.status === "withdrawn") return <div className="tile gone">Withdrawn {when(i.removed_at)}: {i.removed_reason}<div className="src">Filed in error on a signed visit. Nobody can open it; the file is kept with the visit.</div></div>;
@@ -62,44 +81,37 @@ export function ImageTile({ i, urls, get, big, lean, facing, onShown }: { i: any
   if (i.status === "uploading") return <div className="tile gone warn">Uploading...</div>;
   return (
     <figure className={"tile" + (big ? " big" : "")}>
-      {failed ? <p className="bad">{l?.error ?? "This picture could not be loaded."} <button className="link" onClick={() => { setTries(0); get(i.instance_id); }}>Try again</button></p>
-        : l?.view_url ? <img src={"/api" + l.view_url} alt={`${i.laterality} image`} key={tries} onLoad={() => onShown?.(true)} onError={again} />
+      {failed ? <p className="bad">{why} <button className="link" onClick={retry}>Try again</button></p>
+        : src ? (() => { const img = <img src={src} alt={`${i.laterality} image`} key={tries} onLoad={() => onShown?.(true)} onError={again} />;
+          return large && !facing ? <button type="button" className="pic" title="Look closer, measure, compare" aria-label={`Look closer: ${i.laterality}`} onClick={() => large.show(i.instance_id)}>{img}</button> : img; })()
           : l ? <p className="muted">No preview{i.preview_note ? `: ${i.preview_note}` : ""}.</p> : <p className="muted">Loading...</p>}
       <figcaption>
         {!lean && <><EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span></>}
-        {i.status === "replaced" && <span className="chip warn">replaced</span>}
-        {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
-        {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
-        {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
-        {i.identity_check === "by_number" && <span className="chip" title="The file has the number of this chart (the patient was picked from the machine's list), but not both name and birth date">matched by patient number</span>}
+        <Warnings i={i} />
         {!facing && i.metadata?.VisualField && <div className="sm" data-testid="field-numbers">{i.metadata.VisualField}</div>}
         {lean && i.preview_note && l?.view_url && <span className="chip warn">{i.preview_note}</span>}
         {!lean && <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>}
-        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a className="btn" href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
+        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a className="btn" href={fileAt(l.original_url)} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
       </figcaption>
     </figure>);
 }
 
 export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, changed, onForm, visitDay, heldElsewhere }: { /** the page itself shows the line about pictures that wait */ heldElsewhere?: boolean; pid: string; encounterId?: string; visitDay?: string; changed?: () => void; onForm?: (open: boolean) => void; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
+  if (DEMO) canUpload = canRemove = false;      // its pictures are files beside the page
   const [d, setD] = useState<any>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [pick, setPick] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [lost, setLost] = useState("");   // why it could not be loaded
   const [form, setForm] = useState<any>(null);
   const { urls, get } = useLinks();
   const load = () => api(`/patients/${pid}/imaging`).then((x) => { setD(x); setLost(""); return true; }).catch((x) => { setLost(errText(x)); return false; });
-  useEffect(() => { if (pid && !DEMO) load(); }, [pid]);
-  useReturn(() => { if (pid && !DEMO && d) load(); });   // scans may have been read or added in another tab
+  useEffect(() => { if (pid) load(); }, [pid]);
+  useReturn(() => { if (pid && d) load(); });   // scans may have been read or added in another tab
   useEffect(() => onForm?.(!!form), [!!form]);   // an upload not finished
 
-  if (DEMO) return <><h3>Imaging</h3><p className="muted">Imaging needs the real server (image storage); it is not part of this browser demo.</p></>;
   const again = <TryAgain what={d ? "The images below may be out of date." : "The images could not be loaded."} err={lost} again={load} />;
   if (!d) return <><h3>Imaging</h3>{!lost && <p className="muted">Loading...</p>}{again}</>;
 
-  const all = d.studies.flatMap((s: any) => s.instances.map((i: any) => ({ ...i, study: s })));
-  const picked = pick.map((id) => all.find((x: any) => x.instance_id === id)).filter(Boolean);
-  const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   // On the visit screen: this visit's studies first, then the rest newest first (the server's order).
   const studies = encounterId ? [...d.studies.filter((s: any) => s.encounter_id === encounterId), ...d.studies.filter((s: any) => s.encounter_id !== encounterId)] : d.studies;
 
@@ -116,13 +128,13 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
   }
 
   const unread = encounterId && role() === "provider" ? d.studies.filter((s: any) => s.encounter_id === encounterId && s.read_status === "none" && s.status === "available").length : 0;
-  return (
+  return (<Pictures patient={d.patient} studies={d.studies} encounterId={encounterId}>
     <div className="imaging calm">
       <div className="row between">
         <h3 style={{ margin: 0 }}>Imaging {encounterId ? "· this visit and prior" : ""}</h3>
         {canUpload && <button className="word" onClick={() => setForm(form ? null : { study: "", kind: "", eye: "", encounter: encounterId ? "yes" : "" })}>{form ? "Cancel upload" : "Add images"}</button>}
       </div>
-      {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
+      {!d.storage.production_ready && !DEMO && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />{again}
       <HeldPictures to={d.patient} studies={d.studies} fresh={load} quiet={heldElsewhere} />
       {unread > 0 && <p className="callout"><a className="btn" href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
@@ -138,7 +150,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
             {/* the row itself opens its pictures, its name opens the viewer (components/list/DESIGN.md) */}
             <div className={"row between shead" + (some ? " goes" : "")} onClick={some ? onRow(flip) : undefined}>
               <div>
-                <EyeTag eye={s.eye} big /> <b><a href={link(`/imaging?id=${s.study_id}`)} title="Open viewer">{KINDS[s.kind] ?? s.kind}</a></b> {s.modality && <span className="src">{s.modality}</span>}
+                <EyeTag eye={s.eye} big /> <b><a href={link(`/imaging?id=${s.study_id}`)} title="Its file, its earlier reads">{KINDS[s.kind] ?? s.kind}</a></b> {s.modality && <span className="src">{s.modality}</span>}
                 <div className="studydate">{studyDate(s)}</div>
               </div>
               <div className="row" style={{ gap: 4 }}>
@@ -154,8 +166,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
               {s.instances.filter((i: any) => i.status !== "replaced" || !compact).map((i: any) => (
                 <div key={i.instance_id}>
                   <ImageTile i={i} urls={urls} get={get} />
-                  {(i.status === "stored" || i.status === "replaced") && <div className="row" style={{ gap: 4 }}>
-                    {i.status === "stored" && <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={pick.includes(i.instance_id)} onChange={() => toggle(i.instance_id)} /> Compare</label>}
+                  {(i.status === "stored" || i.status === "replaced") && canRemove && <div className="row" style={{ gap: 4 }}>
                     {canRemove && !CLOSED.includes(s.encounter_status) && <button className="link" onClick={() => remove(i.instance_id, false)}>Remove</button>}
                     {canRemove && canWithdraw && <button className="link" onClick={() => remove(i.instance_id, true)}>Withdraw: filed in error</button>}
                   </div>}
@@ -163,27 +174,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
             </div>}
           </div>);
       })}
-      {/* One image ticked: a small bar, so the page (and the next Compare box) stays usable. */}
-      {picked.length === 1 && (
-        <div className="cmpbar" role="status">
-          <span>1 image picked. Tick one more to see them side by side.</span>
-          <button className="link" onClick={() => setPick([])}>Clear</button>
-        </div>)}
-      {picked.length > 1 && (
-        <div className="compare" role="dialog" aria-label="Side-by-side review">
-          <div className="row between"><b>Side by side: {d.patient.last_name}, {d.patient.first_name} · DOB {d.patient.dob}</b>
-            <button onClick={() => setPick([])}>Close</button></div>
-          <p className="muted">Shown side by side only. There is no automated comparison or interpretation.</p>
-          <div className="cmp">
-            {[...picked].sort((a: any, b: any) => new Date(studyKey(a.study)).getTime() - new Date(studyKey(b.study)).getTime()).map((i: any) => (
-              <div key={i.instance_id}>
-                <div className="cmphead"><EyeTag eye={i.laterality} big /> <b>{studyDate(i.study)}</b> · {KINDS[i.study.kind]}
-                  {i.study.encounter_id === encounterId && encounterId ? <span className="pill ok">this visit</span> : <span className="pill">prior</span>}</div>
-                <ImageTile i={i} urls={urls} get={get} big />
-              </div>))}
-          </div>
-        </div>)}
-    </div>);
+    </div></Pictures>);
 }
 
 // A read is shown as current only while it covers the images stored now. If they changed after it, the read is

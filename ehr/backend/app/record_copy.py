@@ -29,12 +29,12 @@ from PIL import Image, ImageOps
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from . import audit, auth, checkin_answers, coding, config, consent_forms, db, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, tablet, told_meds, told_meds_routes
+from . import audit, auth, checkin_answers, coding, config, consent_forms, db, dicom, glasses, imaging, join_charts, lens_plan, letters, logsafe, med_list, pressure, said_risks, storage, tablet, told_meds, told_meds_routes
 from .main import FRONT, _chart, app, conn_for
 from .textcheck import required_text
 
 EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
-KINDS = {"fundus_photo": "Photo of the retina", "oct_macula": "OCT scan of the macula", "oct_nerve": "OCT scan of the optic nerve", "visual_field": "Visual field test", "outside_report": "Report from elsewhere"}
+KINDS = {"fundus_photo": "Photo of the retina", "oct_macula": "OCT scan of the macula", "oct_nerve": "OCT scan of the optic nerve", "visual_field": "Visual field test", "outside_report": "Report from elsewhere", **dicom.MORE}
 FILES = {"dicom": "dcm", "jpeg": "jpg", "png": "png", "pdf": "pdf"}
 PAIRS = [("va_sc", "Vision without correction"), ("va_cc", "Vision with correction"), ("iop", "Eye pressure (mmHg)"), ("refraction", "Glasses measurement")]      # and the exam, as in letters
 WHOLE = {"machine_od": "Pressure of the right eye, from the machine", "machine_os": "Pressure of the left eye, from the machine", "eom": "Eye movements", "test_results": "Tests", "dilation_time": "Dilating drops given", "assessment_text": "Assessment", "plan_text": "Plan"}

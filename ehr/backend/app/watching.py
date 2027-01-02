@@ -11,7 +11,7 @@ Not covered: ethambutol (its tests are a matter of months), a high dose of hydro
 import datetime as dt
 import re
 
-from . import audit
+from . import audit, dicom
 
 I = re.I
 LATE = 548                     # days: a year and a half without the test
@@ -183,7 +183,7 @@ def of(conn, e, today: dt.date, say=_line) -> list[dict]:
         if s["had"] and not s["stored"] and not (s["coming"] and s["filed"] == today):
             continue
         sure = s["stored"] and s["kind"] != "outside_report"
-        entries.append(entry(s["on"] or s["filed"], f"{s['description'] or ''}\n{s['interpretation'] or ''}" + ("" if sure else f"\n{s['kind'].replace('_', ' ')}"), [s["kind"]] if sure else [], s["kind"] == "outside_report", bool(s["on"])))
+        entries.append(entry(s["on"] or s["filed"], f"{s['description'] or ''}\n{s['interpretation'] or ''}" + ("" if sure else f"\n{s['kind'].replace('_', ' ')}"), [s["kind"], *(["fundus_photo"] if s["kind"] in dicom.OF_THE_RETINA else [])] if sure else [], s["kind"] == "outside_report", bool(s["on"])))
     notes = audit.read(conn, "notes", conn.execute("SELECT n.note_id, n.encounter_id, n.kind, n.content, n.transcript, n.created_at::date AS written, v.date_of_service AS on FROM notes n JOIN encounters v ON v.encounter_id = n.encounter_id WHERE v.patient_id = %(p)s "
                                                    "AND v.encounter_id <> %(e)s AND v.status IN ('signed', 'billed') AND n.kind IN ('signed', 'amendment') ORDER BY n.version", p).fetchall(), "note_id")
     billed = {}      # an amendment that names codes names all of them

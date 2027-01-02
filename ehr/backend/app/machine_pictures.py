@@ -550,7 +550,7 @@ def worklist(request: Request):
 # ---------- the people's side ----------
 
 PEOPLE = ("technician", "provider")
-Kind = Literal["oct_macula", "oct_nerve", "fundus_photo", "visual_field"]
+Kind = Literal["oct_macula", "oct_nerve", "fundus_photo", "visual_field", "autofluorescence", "angiography", "front_photo", "topography", "ultrasound"]
 
 
 def _said(a) -> dict:
@@ -732,7 +732,7 @@ def file_them(body: FileThem, user=Depends(auth.require_role(*PEOPLE)), conn=con
         if a["eye"] == "unknown" and not x.eye:
             raise HTTPException(422, "say which eye each picture shows")
         if a["modality"] not in dicom.KIND_MODALITIES[x.kind]:
-            raise HTTPException(409, f"a {a['modality']} file is no {scan_orders.KINDS[x.kind].lower()}. Nothing was filed.")
+            raise HTTPException(409, f"a {a['modality']} file is no {(scan_orders.KINDS | dicom.MORE)[x.kind].lower()}. Nothing was filed.")
         if on := conn.execute("SELECT p.patient_id, p.first_name, p.last_name FROM imaging_instances i JOIN imaging_studies s USING (study_id) JOIN patients p USING (patient_id) WHERE i.sop_instance_uid = %s AND i.status = 'stored'", (a["sop_uid"],)).fetchone():
             audit.read(conn, "patients", [on], "patient_id")
             raise HTTPException(409, f"The machine sent this picture before, and it is on {'this' if on['patient_id'] == body.patient_id else on['first_name'] + ' ' + on['last_name'] + '’s'} chart. Remove it there first if this one is right. Nothing was filed.")

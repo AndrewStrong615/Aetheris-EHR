@@ -150,11 +150,11 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(st === 2, 'imaging: both studies of THIS patient listed');
   check((await page.innerText('[data-testid=imaging]')).includes('OD · right eye') && await page.locator('[data-testid=compare]').count() === 1, 'imaging: eye stated, one "compare with prior"');
   await shot(page, '1_standard_encounter_desktop_1440');
-  await page.click('[data-testid=compare]'); await page.waitForSelector('[data-testid=compare-dialog] img');
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=compare-dialog] img')].length === 2 && [...document.querySelectorAll('[data-testid=compare-dialog] img')].every((i) => i.complete && i.naturalWidth > 0));
-  const cmpTxt = await page.innerText('[data-testid=compare-dialog]');
-  check(/Jun 1, 2026|1 Jun 2026|06\/01\/2026/.test(cmpTxt) && /prior/.test(cmpTxt) && /this visit/.test(cmpTxt) && /no automated comparison/i.test(cmpTxt), 'side-by-side: both images loaded through signed links, each dated and labelled prior / this visit, no automated interpretation');
-  await shot(page, '4_imaging_comparison'); await page.click('[data-testid=compare-dialog] button:has-text("Close")');
+  await page.click('[data-testid=compare]'); await page.waitForSelector('[data-testid=pictures] img');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=pictures] img')].length === 2 && [...document.querySelectorAll('[data-testid=pictures] img')].every((i) => i.complete && i.naturalWidth > 0));
+  const cmpTxt = await page.innerText('[data-testid=pictures]');
+  check(/Jun 1, 2026|1 Jun 2026|06\/01\/2026/.test(cmpTxt) && /prior/.test(cmpTxt) && /this visit/.test(cmpTxt) && /nothing is compared or read for you/i.test(cmpTxt), 'side-by-side: both images loaded through signed links, each dated and labelled prior / this visit, no automated interpretation');
+  await shot(page, '4_imaging_comparison'); await page.click('[data-testid=pictures] button:has-text("Close")');
   check(sql(`SELECT count(*) AS n FROM audit_logs WHERE action = 'READ' AND table_name = 'imaging_instances'`)[0].n >= 2, 'both image views were audited by the server (the existing imaging audit)');
 
   // 3. dictation states, structuring failure + retry, draft, review warnings, correction

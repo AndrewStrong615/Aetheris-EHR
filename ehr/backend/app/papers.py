@@ -20,13 +20,13 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, coding, coverage, db, diagnoses, imaging, insured, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, spelling, told, told_meds
+from . import audit, auth, cds, coding, coverage, db, diagnoses, dicom, imaging, insured, join_charts, letters, logsafe, may_have, own_plans, own_words, paper_words, plan_lines, said_findings, scribe_review as sr, spelling, told, told_meds
 from .main import FRONT, _task, app, conn_for
 
 log = logging.getLogger("ehr.papers")
 ASK = letters._ASK                                                   # "Ask the physician first: "
 EYES = paper_words.EYES
-KINDS = {"oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "fundus_photo": "Photo of the retina", "visual_field": "Visual field test"}
+KINDS = {"oct_macula": "OCT of the macula", "oct_nerve": "OCT of the optic nerve", "fundus_photo": "Photo of the retina", "visual_field": "Visual field test", **dicom.MORE}
 NAME_DAYS = 90                                                       # a note for work with the old name on it: after that nobody needs another one
 ANSWER_DAYS = 14                                                     # then the front desk asks the insurer
 BLOCKED = "This chart may hold two people: its lists have not been gone through since two charts were separated. No sheet can be made from it until that task is closed."

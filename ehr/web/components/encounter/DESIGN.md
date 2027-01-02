@@ -177,3 +177,10 @@ Glaucoma and retina over the years: a part of the doctor's chart, and one line i
 - Blue and violet are the eyes, nothing else. No red or green on a curve: it does not say what is good or bad.
 - What cannot be drawn is named under it. An empty place says "not on file" or "in words only", never nothing.
 - On a phone both eyes stay beside each other, the names move above their row.
+
+## A picture over the whole screen (2027-01-02, `components/PictureView.tsx`, `components/picture.css`)
+The picture itself is the way in: pressing it opens it large, so no page got a button for it. Dark around it, because a scan is read in the dark.
+- On top whose picture it is, one tray of two (Move | Measure), one list (what stands beside it), Close. Nothing else is a button until it is needed.
+- The older one on the left, both at the same height and size, both move together; "Move each alone" lays the same place beside the same place.
+- Whatever is written below the pictures keeps its height while a line is drawn: the picture must not move under a finger.
+- No number without its reason: "about" and why, or "no size is on file".

@@ -333,7 +333,9 @@ export function useDictation(onCommit: (text: string) => void, assist?: Assist) 
   useEffect(() => { if (!assist) unask(); }, [!assist]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (assist) assist.free.current = () => !!audio.current && !press.current && spoken(loud.current, faintLevel(room.current)) < 0.06;
   useEffect(() => () => { run.current++; stopAudio(); if (watch.current) clearTimeout(watch.current); worker.current?.terminate(); }, []);
-  const pending = status === "listening" || status === "loading" || waiting > 0;
+  const open = status === "listening" || status === "loading";
+  useEffect(() => { const d = document.documentElement.dataset; if (open) d.mic = "on"; return () => { delete d.mic; }; }, [open]);      // a picture over the whole screen still says that the microphone is on (picture.css)
+  const pending = open || waiting > 0;
   /** The names on this patient's chart: expected by the model, and the only ones written without asking. */
   const tell = useCallback((names: string[]) => { chart.current = names; words.current = wordList(names); }, []);
   /** What still needs a decision in `text` from the place `from` on, before a note is made of it. */

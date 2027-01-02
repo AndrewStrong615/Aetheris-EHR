@@ -125,6 +125,7 @@ jobs:
             e2e/stock_unit.mjs            # the barcode of a drug box
             e2e/readiness_unit.mjs        # when the sign button may be pressed
             e2e/scans_unit.mjs            # what stands in the read box of a scan
+            e2e/measure_unit.mjs          # zooming and measuring on a picture: no millimetres without a size in the file
             e2e/late_unit.mjs             # overdue work: one row per patient
             e2e/patient_list_unit.mjs     # the one patient list: nobody is lost, nothing moves under the finger
             e2e/trend_unit.mjs            # the small lines in the eye cards
@@ -181,6 +182,7 @@ jobs:
           workspace=(
             demo_assistant.js    # the visit assistant (pressed and spoken questions)
             demo_workspace.js
+            demo_pictures.js     # the eye pictures: zoom, measure, an earlier one beside it
             demo_sign_keys.js
             demo_shortcuts.js
             demo_nextcard.js

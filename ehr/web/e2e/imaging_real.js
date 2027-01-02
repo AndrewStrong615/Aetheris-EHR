@@ -165,17 +165,24 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.waitForFunction(() => [...document.querySelectorAll('.imaging .study img')].length === 2
       && [...document.querySelectorAll('.imaging .study img')].every((x) => x.complete && x.naturalWidth > 0));
     check(true, 'both images load through signed links');
-    for (const box of await page.locator('.imaging .study input[type=checkbox]').all()) await box.check();
-    await page.waitForSelector('.compare');
-    await page.waitForFunction(() => [...document.querySelectorAll('.compare img')].length === 2
-      && [...document.querySelectorAll('.compare img')].every((x) => x.complete && x.naturalWidth > 0));
-    const cmp = await page.locator('.compare').innerText();
-    check(cmp.includes(last) && cmp.includes('There is no automated comparison or interpretation'), 'side-by-side view names the patient and claims no comparison');
-    const heads = await page.locator('.compare .cmphead').allInnerTexts();
-    check(heads.length === 2 && heads[0].includes('OD · right eye') && heads[0].includes('prior') && heads[1].includes('OS · left eye')
-      && heads[1].includes('this visit'), 'oldest first, each image with its own eye and visit label');
-    check((await imgsLoaded(page, '.compare')).every(Boolean), 'compare images rendered');
-    await page.screenshot({ path: `${SHOTS}/imaging_compare.png`, fullPage: true });
+    // the picture itself opens large; another one is laid beside it from the list
+    const large = page.getByTestId('pictures'), two = () => page.waitForFunction(() => { const x = [...document.querySelectorAll('[data-testid=pictures] [data-pane] img')]; return x.length === 2 && x.every((i) => i.complete && i.naturalWidth > 0); });
+    await studies.nth(0).locator('button.pic').click(); await large.waitFor(); await large.getByLabel('Beside it').selectOption({ index: 1 }); await two();
+    const cmp = await large.innerText();
+    check(cmp.includes(last) && cmp.includes('DOB 1961-07-04') && cmp.includes('nothing is compared or read for you') && cmp.includes('Two different eyes.'), 'side by side: names the patient, says that these are two eyes, claims no comparison');
+    const heads = await large.locator('figcaption').allInnerTexts();
+    // today's photo is a PNG: nobody recorded its day. Then it stands on the left and the page says that the order is not known
+    // (pictures WITH a day, oldest first: demo_pictures.js)
+    check(heads.length === 2 && heads[0].includes('OS · left eye') && heads[0].includes('this visit') && !heads[0].includes('prior')
+      && heads[1].includes('OD · right eye') && heads[1].includes('prior') && !heads[1].includes('this visit')
+      && cmp.includes('The day of the left picture is not recorded, so which one is older is not known.'),
+      'each image with its own eye and visit label; one without a day is never shown as the newer one, and the page says so');
+    // neither file says how large it is: a line is never given in millimetres
+    await large.getByText('Measure', { exact: true }).click();
+    for (const n of [0, 1]) { const b = await large.locator('[data-pane]').nth(n).locator('img').boundingBox(); await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.4); await page.mouse.down(); await page.mouse.move(b.x + b.width * 0.6, b.y + b.height * 0.4, { steps: 3 }); await page.mouse.up(); }
+    check(await large.getByTestId('length').count() === 2 && !/\d ?(?:mm|µm)/.test(await large.innerText()) && /nothing is in millimetres/.test(await large.innerText()), 'a picture without a size gives no length in millimetres');
+    await page.screenshot({ path: `${SHOTS}/imaging_compare.png` });
+    await page.keyboard.press('Escape'); await large.waitFor({ state: 'detached' });
     }
 
     // 4. the viewer: patient banner, study facts, what the file did not state
@@ -316,7 +323,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       await row.waitFor();
       check(/read out of date: re-review needed/.test(await row.innerText()) && /cannot be signed until the physician closes this study/.test(await row.innerText()) && !/Thin \(e2e\)/.test(await row.innerText()),
         'the visit shows the scan that stands in the way although its picture is gone, says what to do, and does not show the old read as current');
-      const [v] = await Promise.all([page.waitForEvent('popup'), row.locator('a:has-text("Open viewer")').click()]);
+      const [v] = await Promise.all([page.waitForEvent('popup'), row.locator('a:has-text("Details")').click()]);
       await v.getByLabel('Reason for closing without a read').fill('Filed to the wrong patient (e2e)');
       await v.click('button:has-text("Close study without a read")'); await v.waitForSelector('text=Study closed without a read.'); await v.close();
       await page.goto(`${WEB}/visit?id=${enc.encounter_id}`); await page.getByTestId('scan').waitFor();

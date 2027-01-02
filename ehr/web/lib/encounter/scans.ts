@@ -41,8 +41,8 @@ export function lastTime<S extends Study>(studies: S[], today: S, eye: string, v
   return use.length ? { s: use[0], all: use, newer: dated(use[0]) && all.some((s) => !dated(s) && day(s) > day(use[0])), imgs: use.flatMap((s) => s.instances.filter(fits)) } : null;
 }
 
-const KIND_ORDER = ["oct_macula", "oct_nerve", "visual_field", "fundus_photo"], EYES = ["OD", "OS", "OU"];
-const at = (list: string[], x: string) => (list.indexOf(x) + 1 || 9);
+const KIND_ORDER = ["oct_macula", "oct_nerve", "visual_field", "fundus_photo", "autofluorescence", "angiography", "front_photo", "topography", "ultrasound"], EYES = ["OD", "OS", "OU"];
+const at = (list: string[], x: string) => (list.indexOf(x) + 1 || 99);
 /** Treated eye first, then right before left; the OCT of the macula first. */
 export const inOrder = <T extends { kind: string; eye: string }>(rows: T[], treated: string[] = []): T[] =>
   [...rows].sort((a, b) => +!treated.includes(a.eye) - +!treated.includes(b.eye) || at(EYES, a.eye) - at(EYES, b.eye) || at(KIND_ORDER, a.kind) - at(KIND_ORDER, b.kind));

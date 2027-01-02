@@ -1,0 +1,168 @@
+{
+ "omar-oct-od-1": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "omar-oct-od-2": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "omar-oct-od-3": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "omar-oct-os-1": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "omar-oct-os-2": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "omar-photo-os-1": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "omar-faf-os-1": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "ben-oct-os-1": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "ben-oct-os-2": {
+  "width": 1024,
+  "height": 496,
+  "mm": [
+   0.0039,
+   0.0058651
+  ]
+ },
+ "ada-disc-od-1": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "ada-disc-od-2": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "ada-disc-os-1": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "ada-disc-os-2": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "ada-field-od-1": {
+  "width": 1500,
+  "height": 860,
+  "words": "24-2, SITA Standard: MD -0.8 dB, PSD 1.6 dB, VFI 99%, GHT Within normal limits. Fixation losses 1/14."
+ },
+ "ada-field-os-1": {
+  "width": 1500,
+  "height": 860,
+  "words": "24-2, SITA Standard: MD -2.9 dB (p < 5%), PSD 3.4 dB (p < 1%), VFI 94%, GHT Outside normal limits. Fixation losses 1/14."
+ },
+ "cleo-photo-od-1": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "cleo-photo-od-2": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "cleo-photo-os-1": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "cleo-photo-os-2": {
+  "width": 1000,
+  "height": 1000,
+  "mm": [
+   0.0116,
+   0.0116
+  ],
+  "nominal": true
+ },
+ "ivy-field-od-1": {
+  "width": 1500,
+  "height": 860,
+  "words": "24-2, SITA Standard: MD -0.4 dB, PSD 1.4 dB, VFI 99%, GHT Within normal limits. Fixation losses 1/14."
+ },
+ "ivy-field-os-1": {
+  "width": 1500,
+  "height": 860,
+  "words": "24-2, SITA Standard: MD -0.9 dB, PSD 1.7 dB, VFI 98%, GHT Within normal limits. Fixation losses 1/14."
+ }
+}

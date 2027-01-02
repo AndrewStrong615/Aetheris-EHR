@@ -13,7 +13,7 @@ BEFORE REAL USE an eye doctor must confirm COMES_BACK and TREATED. They are ours
 import datetime as dt
 import re
 
-from . import audit, returns
+from . import audit, dicom, returns
 
 I = re.I
 UNREAD = 2              # so many are named, the others counted
@@ -80,7 +80,7 @@ def comes_back(codes: list[str], problems: list[str], done: list[str], plan: str
 
 # ---------- what nobody has read ----------
 
-KINDS = {"oct_macula": "OCT macula", "oct_nerve": "OCT optic nerve", "fundus_photo": "Fundus photos", "visual_field": "Visual field", "outside_report": "Outside report"}
+KINDS = {"oct_macula": "OCT macula", "oct_nerve": "OCT optic nerve", "fundus_photo": "Fundus photos", "visual_field": "Visual field", "outside_report": "Outside report", **dicom.MORE}
 
 
 def _scan(r: dict) -> str:
