@@ -7,7 +7,7 @@ import { api, errText, link } from "@/lib/api";
 import { askBeforeLeaving } from "@/lib/keys";
 import { clock } from "@/lib/time";
 import { usd } from "@/components/Account";
-import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
+import { alsoThen, BookingTime, canBook, dayWords, slotBody, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { Receipt, usePaper } from "@/components/Paper";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -51,7 +51,7 @@ export function CheckOut({ id, name, print, here, again }: { id: string; name: s
       for (const r of returns) {
         const c = choice(r), s = slots[r.recall_id]; if (c === "later") continue;
         what = "the next visit"; stored = (n) => !n.returns.some((y: any) => y.recall_id === r.recall_id);
-        const b = await api(`/recalls/${r.recall_id}/schedule`, { body: c === "use" ? { appointment_id: r.other_appointment_id } : { starts_at: new Date(s.at).toISOString(), provider_id: s.provider } });
+        const b = await api(`/recalls/${r.recall_id}/schedule`, { body: c === "use" ? { appointment_id: r.other_appointment_id } : slotBody(s, r.reason) });
         now.push({ text: c === "use" ? `${dayWords(r.other_starts_at)}, ${clock(r.other_starts_at)} counts as the visit the doctor asked for.` : `Booked ${dayWords(s.at)}, ${clock(new Date(s.at).toISOString())}.` });
         const odd = (b?.late ? " It is later than the doctor asked, so the physicians were told." : "") + alsoThen(b);
         if (odd) now.push({ text: odd.trim(), warn: true });
@@ -93,7 +93,7 @@ export function CheckOut({ id, name, print, here, again }: { id: string; name: s
           {r.other_appointment_id ? <span className="tray" role="group" aria-label="Is that the visit the doctor asked for?"><Pick on={c === "use"} set={() => set("use")}>That one is it</Pick><Pick on={c === "book"} set={() => set("book")}>Book another one</Pick><Pick on={c === "later"} set={() => set("later")}>Not now</Pick></span>
             : c === "later" ? <button type="button" className="word" disabled={busy} onClick={() => set("book")}>Book it</button>
             : open && ok ? <button type="button" className="word" onClick={() => setWide("")}>Done</button> : !open && <button type="button" className="word" disabled={busy || looking} aria-expanded={false} onClick={() => setWide(r.recall_id)}>Change<i className="tri" aria-hidden="true" /></button>}</div>
-        {c === "book" && s && <div className={"row slot" + (open ? "" : " shut")}><BookingTime due={r.due_on} limit={r.late_after} slot={s} set={(n) => { setErr(""); if (open) setWide(r.recall_id); /* it never closes under somebody's hands */ setSlots((all) => ({ ...all, [r.recall_id]: { ...all[r.recall_id], ...n } })); }} providers={doctors} />
+        {c === "book" && s && <div className={"row slot" + (open ? "" : " shut")}><BookingTime due={r.due_on} limit={r.late_after} reason={r.reason} slot={s} set={(n) => { setErr(""); if (open) setWide(r.recall_id); /* it never closes under somebody's hands */ setSlots((all) => ({ ...all, [r.recall_id]: { ...all[r.recall_id], ...n } })); }} providers={doctors} />
           {open && !r.other_appointment_id && <button type="button" className="word" disabled={busy} onClick={() => set("later")}>Do not book now</button>}</div>}
       </div>; })}
     {due && <div className="part" data-testid="to-pay"><div className="line"><div className="what"><b>{money(due)} copay</b>{!pay && <span>How was it paid? <a href={link(`/patient?id=${x.patient_id}#account`)}>Another amount</a></span>}{pay === "later" && <span>Nothing is recorded, it stays open.</span>}</div>

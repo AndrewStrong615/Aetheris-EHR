@@ -1,6 +1,7 @@
 // Finding a patient: what the search box and the registration form share.
 export type Patient = { patient_id: string; first_name: string; last_name: string; dob: string; sex?: string | null; phone?: string | null; language?: string | null;
   needs_interpreter?: boolean | null; former_names?: string[]; provider_id?: string | null; due_on?: string | null; late_after?: string | null; why?: string;
+  fresh?: boolean;      // registered a moment ago: nobody has seen them here
   loose?: boolean };   // loose: something typed is not on this chart, so it is only opened by pressing it
 
 /** A birthday the way it is said at the desk: 01/22/1960. */

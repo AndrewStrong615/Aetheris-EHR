@@ -11,10 +11,13 @@ from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import audit, auth, db
-from .main import FRONT, RETURN_OF, app, conn_for
+from .main import FRONT, RETURN_OF, VisitKind, app, conn_for
 
 USUAL = {"days": [None, *[["09:00", "17:00"]] * 5, None], "lunch": None, "minutes": {}}     # nobody has entered the hours yet
 MINUTES = 20
+# The kinds of visit a booking can have (migration 075) and how long each takes, until the administrator enters the clinic's own length. None: as long as any
+# visit with that doctor. The booking form guesses the kind from the reason (web/lib/visitTypes.ts); a person can change it.
+TYPES = {"new": 40, "follow-up": None, "injection": 15, "laser": 30, "post-op": 15, "testing": 30, "glasses": 30}
 DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
 
 Time = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
@@ -26,6 +29,7 @@ class Hours(BaseModel):
     days: Annotated[list[Span | None], Field(min_length=7, max_length=7)]      # Sunday first
     lunch: Span | None = None
     minutes: dict[UUID, Annotated[int, Field(ge=5, le=120)]] = {}              # the length of a visit, where it is not 20 minutes
+    types: dict[VisitKind, Annotated[int, Field(ge=5, le=240)]] = {}                # the length of a kind of visit, where it is not ours (TYPES)
 
     @model_validator(mode="after")
     def _sane(self):
@@ -36,7 +40,7 @@ class Hours(BaseModel):
             raise ValueError("the clinic must be open on at least one day")
         if self.lunch and self.lunch[0] >= self.lunch[1]:
             raise ValueError("lunch must end after it begins")
-        for n in self.minutes.values():
+        for n in (*self.minutes.values(), *self.types.values()):
             if n > max(self._longest(day) for day in self.days if day):
                 raise ValueError(f"a visit of {n} minutes fits into no day of these opening hours")
         return self
@@ -80,11 +84,16 @@ def load(conn) -> dict:
              "closures": [{**c, "closure_id": str(c["closure_id"]), "provider_id": c["provider_id"] and str(c["provider_id"])} for c in conn.execute(
                  "SELECT closure_id, provider_id, u.full_name AS provider, from_day, to_day, label FROM closures c LEFT JOIN users u ON u.user_id = c.provider_id "
                  "WHERE removed_at IS NULL AND to_day >= current_date ORDER BY from_day, to_day, closure_id").fetchall()]}
-    return {**known, "holidays": offered(known, db.today(conn))}
+    return {**known, "holidays": offered(known, db.today(conn)), "types": {**TYPES, **((known["hours"] or {}).get("types") or {})}}
 
 
 def minutes(known: dict, provider_id) -> int:
     return ((known["hours"] or USUAL).get("minutes") or {}).get(str(provider_id), MINUTES)
+
+
+def length(known: dict, provider_id, kind: str | None) -> int | None:
+    """The minutes a booking of this kind gets; None without a kind: as long as any visit with this doctor."""
+    return kind and (known["types"].get(kind) or minutes(known, provider_id))
 
 
 def clock(t: str) -> str:
@@ -92,13 +101,13 @@ def clock(t: str) -> str:
     return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
 
 
-def odd(known: dict, at: dt.datetime, provider_id) -> tuple[list[str], str]:
+def odd(known: dict, at: dt.datetime, provider_id, takes: int | None = None) -> tuple[list[str], str]:
     """What is unusual about this time (the clinic's own clock) with this doctor: a key for every reason why nobody is there, and the words for it. Words
     without a key (lunch, a holiday, hours that nobody has entered) are only said. ([], ""): nothing is unusual."""
     day, t, h, entered = at.date(), at.strftime("%H:%M"), known["hours"] or USUAL, bool(known["hours"])
     shut = [c for c in known["closures"] if c["from_day"] <= day <= c["to_day"]]
     clinic, away = [c for c in shut if not c["provider_id"]], [c for c in shut if c["provider_id"] == str(provider_id)]
-    span, over = h["days"][day.isoweekday() % 7], at + dt.timedelta(minutes=minutes(known, provider_id))
+    span, over = h["days"][day.isoweekday() % 7], at + dt.timedelta(minutes=takes or minutes(known, provider_id))
     end, key, why = over.strftime("%H:%M") if over.date() == day else "24:00", None, ""
     if not span or t < span[0] or t >= span[1]:
         key = f"hours {span[0]}-{span[1]}" if span else "weekday"
@@ -132,19 +141,27 @@ def local(conn, at: dt.datetime) -> dt.datetime:
     return conn.execute("SELECT %s::timestamptz::timestamp AS t", (at,)).fetchone()["t"]
 
 
-def told(conn, at: dt.datetime, provider_id) -> dict:
-    """For a booking that is being made: `closed_ok` goes on its row, `unusual` into the answer, so whoever books has always been told."""
-    keys, words = odd(load(conn), local(conn, at), provider_id)
-    return {"closed_ok": keys, "unusual": words or None}
+def one_by_one(conn, provider_id) -> None:
+    """Whoever books with this doctor waits here for the one before, so each of them is told about the other (`also_then`), and a freed time goes to one patient."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('book ' || %s::text))", (provider_id,))
+
+
+def told(conn, at: dt.datetime, provider_id, kind: str | None = None) -> dict:
+    """For a booking that is being made: `closed_ok` and `minutes` go on its row, `unusual` into the answer, so whoever books has always been told."""
+    one_by_one(conn, provider_id)
+    known = load(conn)
+    takes = length(known, provider_id, kind)
+    keys, words = odd(known, local(conn, at), provider_id, takes)
+    return {"closed_ok": keys, "minutes": takes, "unusual": words or None}
 
 
 def unknown(conn) -> tuple[dict, set]:
     """The bookings to come at a time when nobody is there, for a reason that whoever booked them was not told: {appointment_id: (all reasons, the words)},
     and the pairs (appointment_id, new reason)."""
     known, hit, new = load(conn), {}, set()
-    for a in conn.execute("SELECT appointment_id, provider_id, closed_ok, starts_at::timestamp AS at FROM appointments "
+    for a in conn.execute("SELECT appointment_id, provider_id, closed_ok, minutes, starts_at::timestamp AS at FROM appointments "
                           "WHERE status = 'scheduled' AND starts_at > now()").fetchall():
-        keys, words = odd(known, a["at"], a["provider_id"])
+        keys, words = odd(known, a["at"], a["provider_id"], a["minutes"])
         if fresh := set(keys) - set(a["closed_ok"]):
             hit[a["appointment_id"]] = keys, words
             new |= {(a["appointment_id"], k) for k in fresh}

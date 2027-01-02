@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { clock, dateWords } from "@/lib/time";
 import { days } from "@/lib/hours";
-import { alsoThen, BookingTime, canBook, ymd, type Doctor, type Slot } from "@/components/BookingTime";
+import { alsoThen, BookingTime, canBook, slotBody, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TryAgain } from "@/components/TryAgain";
 import { useLists } from "@/lib/useLists";
 import { nameOf as name, type Item, type Source, Say } from "./Rows";
@@ -66,10 +66,10 @@ export function useFollowUps(on: boolean): Source & { load: () => unknown } {
     pill: r.due_on < today ? ["late", "warn"] : undefined,
     act: { label: "Book", aria: `Book ${name(r)}`, off: busy, open: open?.id === r.recall_id && open!.how === "book", run: () => { if (open?.id !== r.recall_id || open?.how !== "book") start(r, "book"); /* open already: what was typed stays, "Back" closes it */ } }, menu: [{ label: "Close…", off: busy, run: () => start(r, "close") }],
     form: open?.id === r.recall_id && <form className="row" onSubmit={(e) => { e.preventDefault(); open!.how === "book"
-      ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
+      ? act(`/recalls/${r.recall_id}/schedule`, slotBody(open!, r.reason), `Booked ${name(r)}, ${when(open!.at)}.`)
       : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>
       {open!.how === "book" ? <>
-        <BookingTime key={open!.n} autoFocus due={r.due_on} limit={r.late_after} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
+        <BookingTime key={open!.n} autoFocus due={r.due_on} limit={r.late_after} reason={r.reason} slot={open!} set={(x) => setOpen((o) => o && { ...o, ...x })} providers={providers} />
         <button className="primary mini" disabled={busy || !canBook(open!)}>Book it</button></> : <>
         <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>
         <button className="primary mini" disabled={busy}>Close follow-up</button></>}

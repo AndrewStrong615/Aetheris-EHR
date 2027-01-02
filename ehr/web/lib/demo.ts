@@ -13,6 +13,7 @@ const now = () => new Date().toISOString();
 const uid = () => uuid();
 
 type Row = Record<string, any>;
+import { suits } from "@/lib/waiting";
 import { doneToday, NEEDS_DRUG } from "./encounter/treatments";
 import { detailText } from "./api";
 import { engine, notKept, warm } from "./demo_engine";
@@ -21,8 +22,10 @@ import { find, near } from "./demo_patients";
 import { askGeneral, consentData, liveCode, openForms, seedConsents, visitHere, type DemoConsents } from "./demo_consents";
 import { fileOf, fieldFiles, seedScans, studyOf } from "./demo_scans";
 import { changeStock, doseBack, drawnFor, givenOf, linkDose, openStock, seedStock, shelf, type DemoStock } from "./demo_stock";
+import { gaveBack, kept as bookingKept, LENGTHS, seedBookings, waiting, week } from "@/lib/demo_booking";
+import type { Hours } from "@/lib/hours";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; scans?: Row[]; stock?: DemoStock; consents?: DemoConsents; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; freed?: Row[]; booked?: boolean; payments?: Row[]; treatments?: Row[]; scans?: Row[]; stock?: DemoStock; consents?: DemoConsents; asked?: Row[]; allergies_off?: Row[]; drafts?: Row[]; kept?: Record<string, Row[]>; next?: Row[]; own_plans?: Row[]; tablets?: Row[]; histories?: Row[]; tablet_off?: boolean; moved?: Record<string, { version: number; revision: number }>; words?: Record<string, { words: string; draft_version: number; revision: number; saved_at: string | null }>; away?: Record<string, { at: string; gone: { words: string; to: string }[] }>; off_by?: Record<string, string>; checked?: Record<string, { key: string; found: Row }>; bodies?: Record<string, { key: string; version: number; body: Row }> };   // drafts: the newest working copy of each visit; moved: the highest numbers of notes and working copies that went to another patient's visit; bodies: the server's last answer about it
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -269,6 +272,9 @@ function empty(): Db {
   return { patients: [], encounters: [], appointments: [], eligibility: [], allergies: [], medications: [], problems: [], notes: [], tasks: [], recalls: [], claims: [], findings: {}, meta: { days: [] } };
 }
 // Loaded on every call: adds today's clinic the first time the demo is used on a new local date (idempotent).
+// the usual hours, closed on two holidays; entering others is not in the demo
+const hoursOf = (): Hours => { const y = new Date().getFullYear();
+  return { hours: null, types: LENGTHS, closures: [y, y + 1].flatMap((k) => [[`${k}-01-01`, "New Year's Day"], [`${k}-12-25`, "Christmas Day"]]).map(([d, label]) => ({ closure_id: d, provider_id: null, from_day: d, to_day: d, label })) } as Hours; };
 function load(): Db {
   let d: Db | null = null;
   try { const x = JSON.parse(page ?? localStorage.getItem(KEY) ?? ""); if (x.appointments) d = x; } catch { /* first visit */ }
@@ -278,7 +284,7 @@ function load(): Db {
   // the visits before today were once stored without these lists, and then their page could not be opened
   for (const n of d.notes) if (n.content?.billing && !n.content.billing.procedures) n.content = { orders: [], medications: [], follow_up: null, ...n.content, billing: { visit_code: null, procedures: [], diagnostics: [], ncci_flags: [], ...n.content.billing } };
   seedTreatments(d); const walter = treatWalter(d); seedStock(d, FOR_STOCK); seedConsents(d, { uid, at: (n) => addDays(-n).toISOString(), doctor: "Dr. Demo Provider", desk: USERS.find((u) => u.role === "frontdesk")!.user_id });
-  if (walter || more) save(d);
+  if (seedBookings(d, uid, hoursOf(), PROVIDER) || walter || more) save(d);
   return d;
 }
 let page: string | null = null;   // a browser that cannot store it (full, or switched off): the state lasts as long as this page, and the banner says so
@@ -680,10 +686,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const noted = (eid: string, transcript: string) => { if (kept(eid).words && isIn(kept(eid).words, transcript)) { keep(eid, ""); save(db); } };
 
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
-  if (path === "/clinic/hours") {   // the usual hours, closed on two holidays; entering others is not in the demo
-    const y = new Date().getFullYear();
-    return { hours: null, closures: [y, y + 1].flatMap((k) => [[`${k}-01-01`, "New Year's Day"], [`${k}-12-25`, "Christmas Day"]]).map(([d, label]) => ({ closure_id: d, provider_id: null, from_day: d, to_day: d, label })) };
-  }
+  if (path === "/clinic/hours") return hoursOf();
   if (path === "/appointments/to-move") return [];
 
   // patients + chart
@@ -872,7 +875,19 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // scheduling
-  const alsoThen = (a: Row) => db.appointments.filter((x) => x !== a && x.appointment_id !== a.appointment_id && !["cancelled", "no-show", "left"].includes(x.status) && Math.abs(Date.parse(x.starts_at) - Date.parse(a.starts_at)) < 20 * 6e4).map((x) => withName(db, x));
+  const end = (a: Row) => Date.parse(a.starts_at) + (a.minutes ?? 20) * 6e4, alsoThen = (a: Row) => db.appointments.filter((x) => x !== a && x.appointment_id !== a.appointment_id && !["cancelled", "no-show", "left"].includes(x.status) && Date.parse(x.starts_at) < end(a) && Date.parse(a.starts_at) < end(x)).map((x) => withName(db, x));
+  if (path.startsWith("/appointments/week")) return week(db, q.get("day")!, "Dr. Demo Provider", (r) => waits(db, r)[1]);
+  if (path === "/waiting") return waiting(db, hoursOf(), "Dr. Demo Provider", (r) => waits(db, r)[1]);
+  if (p[0] === "appointments" && p[2] === "sooner" || p[0] === "freed-times") {
+    const a = db.appointments.find((x) => x.appointment_id === (p[0] === "appointments" ? p[1] : body.appointment_id) && x.status === "scheduled") ?? fail("not an open appointment", 404);
+    if (p[0] === "appointments") return done(Object.assign(a, bookingKept({ sooner: body.sooner }, a)));
+    if (p[2] === "no") return done(Object.assign(a, { sooner_no: [...new Set([...(a.sooner_no ?? []), p[1]])] }));
+    const l = waiting(db, hoursOf(), "Dr. Demo Provider", (r) => waits(db, r)[1]), f = l.free.find((x) => x.freed_id === p[1]), w = l.waiting.find((x) => x.appointment_id === a.appointment_id);
+    if (!w || w.starts_at !== body.starts_at) fail("this booking was changed meanwhile: nothing was moved. Look at the list again", 409);
+    if (!f || f.room < w!.minutes) fail("this time is taken by now: nothing was moved", 409);
+    if (!suits(f as any, w as any)) fail("this time does not suit this patient any more, another booking was made or changed meanwhile: nothing was moved. Look at the list again", 409);
+    return demoApi(`/appointments/${a.appointment_id}/move`, "POST", { starts_at: f!.starts_at, provider_id: f!.provider_id, sooner: null }, auth);
+  }
   if (path.startsWith("/appointments") && p.length === 1 && method === "GET") {
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
     return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
@@ -884,7 +899,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     pat(body.patient_id);
     const same = db.appointments.filter((x) => x.patient_id === body.patient_id && ["scheduled", "checked-in"].includes(x.status) && ymd(new Date(x.starts_at)) === ymd(new Date(body.starts_at)));
     if (same.length && q.get("confirm_second") !== "true") fail("This patient already has an appointment that day.", 409, { already_booked: same.map((x) => ({ ...x, provider: "Dr. Demo Provider" })) });
-    const a = { appointment_id: uid(), patient_id: body.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: body.reason ?? null, status: "scheduled", encounter_id: null };
+    const a = { appointment_id: uid(), patient_id: body.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: body.reason ?? null, status: "scheduled", encounter_id: null, ...bookingKept(body) };
     db.appointments.push(a); return done({ ...a, also_then: alsoThen(a) });
   }
   if (p[0] === "appointments" && p[2] === "move") {
@@ -893,7 +908,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (ymd(new Date(a.starts_at)) < today()) fail("that day is over: first say what became of the appointment (no-show or cancelled), then book the follow-up", 409);
     if (ymd(new Date(body.starts_at)) < today()) fail("choose today or a later day", 422);
     const r = ymd(new Date(body.starts_at)) !== ymd(new Date(a.starts_at)) && db.recalls.find((x) => x.recall_id === a.recall_id);
-    Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id });
+    if (Date.parse(body.starts_at) !== Date.parse(a.starts_at)) gaveBack(db, a, uid);
+    Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id, ...bookingKept(body, a) });
     if (r) lateOver(r);
     return done({ ...a, late: r ? bookedLate(r, a) : false, also_then: alsoThen(a) });
   }
@@ -915,6 +931,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
     if (r) { r.status = "due"; lateOver(r); }
     else { a.recall_id = uid(); db.recalls.push({ recall_id: a.recall_id, patient_id: a.patient_id, encounter_id: null, due_on: ymd(new Date(a.starts_at)), reason: a.reason ?? "missed appointment", status: "due", created_at: now() }); }
+    if (body.status === "cancelled") gaveBack(db, a, uid);
     return done(Object.assign(a, { status: body.status }));
   }
 
@@ -1469,7 +1486,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       return done(r);
     }
     const a = body.appointment_id ? db.appointments.find((x) => x.appointment_id === body.appointment_id && x.patient_id === r.patient_id && free(db, x) && x.status === "scheduled") ?? fail("not an upcoming appointment of this patient", 409)
-      : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null };
+      : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null, ...bookingKept(body) };
     if (!body.appointment_id) db.appointments.push(a);
     r.status = "scheduled"; a.recall_id = r.recall_id;
     return done({ ...a, late: bookedLate(r, a), also_then: alsoThen(a) });

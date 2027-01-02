@@ -44,7 +44,7 @@ one() {   # one <lane> <script>: a fresh database, an API on it, then the script
   [[ " ${E2E_READER:-} " != *" $s "* ]] || flags+=("ASSISTANT_MODEL_URL=http://localhost:$((8099 + lane))" ASSISTANT_MODEL_KEY=e2e-key)
   [[ " ${E2E_AMBIENT:-} " != *" $s "* ]] || flags+=(AMBIENT_ENABLED=1)
   (cd ../backend && exec env APP_MODE=test DATABASE_URL="postgresql://ehr_app:ehr_app_dev@$HOST/$db" JWT_SECRET="$E2E_JWT_SECRET" \
-    "${flags[@]}" setsid python -m uvicorn "${E2E_APP:-app.main:app}" --no-proxy-headers --port "$api" >"$logs/api.log" 2>&1) & echo $! >"$WORK/api$lane.pid"
+    "${flags[@]}" setsid python -m uvicorn "${E2E_APP:-app.main:app}" --no-proxy-headers --timeout-keep-alive 75 --port "$api" >"$logs/api.log" 2>&1) & echo $! >"$WORK/api$lane.pid"
   up "http://localhost:$api/docs" "$logs/api.log" || return 1
   E2E_WEB="http://localhost:$((WEB_PORT + lane))" E2E_OWNER_URL="$(owner "$db")" E2E_LOGS="$logs" E2E_MODEL_PORT=$((8099 + lane)) \
     node "$WEB/e2e/$s" || { r=1; echo "--- the API's last lines:"; tail -n 25 "$logs/api.log"; }
