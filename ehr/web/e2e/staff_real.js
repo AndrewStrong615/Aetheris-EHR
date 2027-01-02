@@ -245,7 +245,7 @@ const secrets = {};
     // ---- nobody else ----
     const front = await open(390); page = front;
     await signIn(front, 'frontdesk@demo.example');
-    check(await front.locator('nav a:has-text("Staff")').count() === 0, 'the front desk has no Staff page in the menu');
+    check(await front.locator('nav a:has-text("Staff"), nav a:has-text("Settings")').count() === 0, 'the front desk has no Staff or Settings page in the menu');
     await front.goto(WEB + '/staff');
     await alertText(front, /./).catch(() => {});
     check(!(await front.locator('[data-testid=person]').count()), 'and opening its address shows nobody');

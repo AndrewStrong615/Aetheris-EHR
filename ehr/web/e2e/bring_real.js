@@ -39,8 +39,8 @@ function own(role) {
   try {
     sql(`INSERT INTO patients (clinic_id, first_name, last_name, dob, sex) SELECT clinic_id, 'Katherine', v.n, v.d::date, 'F' FROM users, (VALUES ('${tag}ton', '1961-05-20'), ('${tag}son', '1962-06-21')) v(n, d) WHERE email = 'admin@demo.example'`);
     await signIn(p, own('admin'));
-    await p.click('nav a:has-text("Staff")');
-    await p.click('a:has-text("Bring patients from an old system")');
+    await p.click('nav a:has-text("Settings")');
+    await p.click('#bring a');
     await p.waitForSelector('[data-testid=drop]'); await shot('1-empty');
 
     // reading the files is no save: its answer lost, one press reads them again, and nobody says that something "arrived after all"

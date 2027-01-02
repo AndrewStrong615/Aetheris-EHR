@@ -14,7 +14,7 @@ export function Setting({ id, name, says, warn, unsaved, href, lost, again, chil
   }, [id]);
   const what = <span className="what"><h2>{name}</h2><span>{says || (!lost && "Loading...")}</span>{warn && <span className="warn">{warn}</span>}{unsaved && <b data-testid="unsaved">Not saved yet.</b>}</span>;
   return <div className="part" data-testid={`set-${id}`}>
-    {href ? <div className="line">{what}<a className="word" href={link(href)} aria-label={`Open ${name}`}>Open</a></div>
+    {href ? <div id={id} className="line">{what}<a className="word" href={link(href)} aria-label={`Open ${name}`}>Open</a></div>
       : <details id={id} ref={box} className="extras"><summary className="line">{what}<span className="word">Change<i className="tri" aria-hidden="true" /></span></summary><div className="more">{children}</div></details>}
     {lost && again && <TryAgain what={`${name}: this could not be loaded.`} err={lost} again={again} />}</div>;
 }
