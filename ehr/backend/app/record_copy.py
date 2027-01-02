@@ -175,7 +175,7 @@ def _print(d) -> str:
     and a payment or a booking of this minute is no reason to begin a long copy again: the page says of which day its numbers are."""
     calls = [{k: c[k] for k in ("call_id", "said", "taken_at", "answers", "ordered")} for c in d["calls"]]
     notes = [n for v in d["visits"] for n in d["notes"][v["encounter_id"]]]
-    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("people", "bills", "payments", "statements", "balance", "booked"))}, default=str, sort_keys=True)
+    return json.dumps({**d, "calls": calls, "notes": notes, **dict.fromkeys(("people", "bills", "payments", "statements", "estimates", "plans", "balance", "booked"))}, default=str, sort_keys=True)
 
 
 def _money(conn, pid, ids, new) -> dict:
@@ -192,6 +192,8 @@ def _money(conn, pid, ids, new) -> dict:
                         "ORDER BY y.taken_at DESC", (pid,)).fetchall()
     return {"bills": audit.read(conn, "billing_claims", bills, "claim_id"), "payments": [y for y in audit.read(conn, "patient_payments", paid, "payment_id") if new(of_day(y["taken_at"]))],
             "statements": [s for s in audit.read(conn, "patient_statements", conn.execute("SELECT statement_id, printed_at, amount FROM patient_statements WHERE patient_id = %s ORDER BY printed_at DESC", (pid,)).fetchall(), "statement_id") if new(of_day(s["printed_at"]))],
+            "estimates": [s for s in audit.read(conn, "cost_estimates", conn.execute("SELECT estimate_id, given_at, total, part FROM cost_estimates WHERE patient_id = %s ORDER BY given_at DESC", (pid,)).fetchall(), "estimate_id") if new(of_day(s["given_at"]))],
+            "plans": [s for s in audit.read(conn, "payment_plans", conn.execute("SELECT plan_id, agreed_at, total, monthly, first_on, ended_at FROM payment_plans WHERE patient_id = %s ORDER BY agreed_at DESC", (pid,)).fetchall(), "plan_id") if new(of_day(s["agreed_at"])) or s["ended_at"] and new(of_day(s["ended_at"]))],
             "balance": conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (pid,)).fetchone()["balance"]}
 
 
@@ -460,6 +462,8 @@ def write(d: dict, paper: bool, keep):
                          money((b["paid_amount"] or 0) + (b["second_paid"] or 0)) if b["clearinghouse_status"] == "paid" else "", money(b["share"]) + (f", of which {money(b['written_off'])} is not charged" if b["written_off"] else ""), state(b)) for b in d["bills"]]) if d["bills"] else "",
                  _table(("Day", "", "Amount", "How"), [(day(of_day(y["taken_at"])), PAID.get(y["kind"], y["kind"]), money(abs(y["amount"])), kinds.get(y["method"], "another way")) for y in d["payments"]]) if d["payments"] else "",
                  _table(("Statement printed on", "Asked for"), [(day(of_day(s["printed_at"])), money(s["amount"])) for s in d["statements"]]) if d["statements"] else "",
+                 _table(("Cost estimate given on", "All services", "Your part, as far as it was known"), [(day(of_day(s["given_at"])), money(s["total"]), money(s["part"]) if s["part"] is not None else "") for s in d["estimates"]]) if d["estimates"] else "",
+                 _table(("Payment plan agreed on", "For", "A month", "First payment", "Ended on"), [(day(of_day(s["agreed_at"])), money(s["total"]), money(s["monthly"]), day(s["first_on"]), day(of_day(s["ended_at"])) if s["ended_at"] else "") for s in d["plans"]]) if d["plans"] else "",
                  (f"<p><b>{'Still to pay' if d['balance'] > 0 else 'Paid ahead'} on {e(day(d['today']))}: {money(abs(d['balance']))}</b>{' (all visits and payments together, also the earlier ones that are not in this copy)' if d['since'] else ''}</p>" if d["balance"] else "")),
         f"<footer><p>End of the copy of the record of {e(p['first_name'])} {e(p['last_name'])}. {e(c['name'])}, {e(day(d['today']))}.</p></footer>"))
     return f"<div class='rec'><style>{STYLE}</style>{page}</div>", {"visits": len(d["visits"]), "letters": len(d["letters"]), "slips": d["slips"], **n}

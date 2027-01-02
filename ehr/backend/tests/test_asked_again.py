@@ -22,7 +22,7 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path, monkeyp
     monkeypatch.setenv("ASSISTANT_MODEL_URL", "http://localhost:9"); monkeypatch.setattr(reader, "_post", lambda *a: {"choices": [{"message": {"content": "none"}}]})
     c, pid = env["client"], patient(env, "Ada")
     doc, tech, desk = heads(env, "provider", "technician", "frontdesk")
-    eid = visit(env, pid)
+    eid, other = visit(env, pid), owner(env, "SELECT patient_id::text FROM patients WHERE patient_id <> %s LIMIT 1", (pid,))[0][0]      # other: the next test counts who opened this one
     assert c.post(f"/patients/{pid}/allergies", headers=tech, json={"substance": "sulfa"}).status_code in (200, 201)
     assert c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": "Cornea OD clear. Assessment: dry eye. Plan: return 4 weeks."}).status_code == 200
     plan = c.post("/own-plans", headers=doc, json={"encounter_id": eid, "name": "lids", "rows": [{"list": "plan", "text": "Lid scrubs."}]}).json()["plan_id"]
@@ -33,7 +33,7 @@ def test_what_the_page_asks_again_only_looks_something_up(env, tmp_path, monkeyp
         iid = owner(env, "SELECT instance_id FROM imaging_instances")[0][0]
         meds = [{"name": "acetazolamide", "eye": "NA", "sig": "250 mg twice a day"}]
         asked = [(desk, "/patients/search", {"q": "Ada"}), (desk, "/assistant/read", {"words": "could you get Ada up for me"}), (doc, "/diagnosis-codes", {"assessment": "dry eye both eyes"}), (doc, f"/imaging/instances/{iid}/links", None),
-                 (desk, f"/patients/{pid}/calls/check", {"said": "severe pain right eye"}), (doc, f"/encounters/{eid}/check-meds", {"medications": meds}),
+                 (desk, f"/patients/{pid}/calls/check", {"said": "severe pain right eye"}), (desk, f"/patients/{other}/estimate/look", {"kind": "new"}), (doc, f"/encounters/{eid}/check-meds", {"medications": meds}),
                  (doc, f"/encounters/{eid}/medication-list", {"medications": meds}), (tech, f"/encounters/{eid}/urgent-check", {"iop_od": 60}),
                  (doc, f"/encounters/{eid}/listen", {"transcript": "No known allergies. Start acetazolamide 250 mg twice a day."}),
                  (doc, f"/encounters/{eid}/told", {"words": "Order an OCT macula right eye."}),

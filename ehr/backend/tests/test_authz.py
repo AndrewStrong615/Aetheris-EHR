@@ -234,6 +234,13 @@ POLICY = {
     ("POST", "/second-claims/{second_id}/remit"): {"biller", "admin"},
     ("POST", "/second-claims/{second_id}/close"): {"biller", "admin"},
     ("GET", "/balances"): {"frontdesk", "biller", "admin"},          # tested in test_patient_payments
+    ("POST", "/patients/{patient_id}/estimate/look"): {"frontdesk", "biller", "admin"},      # these seven: test_estimates_plans
+    ("POST", "/patients/{patient_id}/estimates"): {"frontdesk", "biller", "admin"},
+    ("POST", "/patients/{patient_id}/payment-plans"): {"frontdesk", "biller", "admin"},
+    ("GET", "/payment-plans/late"): {"frontdesk", "biller", "admin"},
+    ("GET", "/payment-plans/{payplan_id}/paper"): {"frontdesk", "biller", "admin"},
+    ("POST", "/payment-plans/{payplan_id}/spoke"): {"frontdesk", "biller", "admin"},
+    ("POST", "/payment-plans/{payplan_id}/end"): {"frontdesk", "biller", "admin"},
     ("GET", "/patients/{patient_id}/access"): {"admin"},
     ("GET", "/patients/{patient_id}/account"): {"frontdesk", "biller", "admin"},
     ("POST", "/patients/{patient_id}/payments"): {"frontdesk", "biller", "admin"},
@@ -284,7 +291,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "surgery_id", "kind", "action_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id", "letter_id", "paper_id", "other", "join_id", "call_id", "closure_id", "second_id", "copy_id", "bring_id", "plan_id", "payplan_id", "number", "next_id", "auth_id", "checkin_id", "lot_id", "draw_id", "consent_id", "form", "freed_id", "text_id")})
 
 
 @pytest.fixture(scope="module")
@@ -361,6 +368,8 @@ def other(env, heads):
                                   (s.json()["claim"]["claim_id"],)).fetchone()[0])
         approval = str(conn.execute("INSERT INTO prior_auths (clinic_id, patient_id, drug, eye, status, auth_number, valid_from, valid_until) SELECT clinic_id, patient_id, 'Eylea', 'OD', 'approved', 'PA-THEIRS', current_date - 90, current_date + 5 "
                                     "FROM patients WHERE patient_id = %s RETURNING auth_id", (pid,)).fetchone()[0])
+        payplan = str(conn.execute("INSERT INTO payment_plans (clinic_id, patient_id, total, monthly, first_on, visits, agreed_by) SELECT e.clinic_id, e.patient_id, 40, 10, current_date - 40, array[e.encounter_id], e.provider_id FROM encounters e "
+                                   "WHERE e.encounter_id = %s RETURNING plan_id", (open_eid,)).fetchone()[0])
         action = str(conn.execute("INSERT INTO desk_actions (clinic_id, patient_id, appointment_id, kind, result) SELECT clinic_id, patient_id, appointment_id, 'missed', 'no-show' FROM appointments "
                                   "WHERE appointment_id = %s RETURNING action_id", (appt["appointment_id"],)).fetchone()[0])
         checkin = str(conn.execute("INSERT INTO tablet_checkins (clinic_id, patient_id, encounter_id, code_hash, answers, done_at) SELECT clinic_id, patient_id, encounter_id, 'x', '{\"contact\": {\"phone\": \"555-0199\"}}', now() FROM encounters "
@@ -375,7 +384,7 @@ def other(env, heads):
     brought = c.post("/bring-over", headers=h["admin"], json={**old, "state": c.post("/bring-over/look", headers=h["admin"], json=old).json()["state"]}).json()
     c.post(f"/patients/{pid}/surgeries", headers=h["provider"], json={"kind": "cataract", "eye": "OS"})
     surgery = c.get(f"/patients/{pid}/surgeries", headers=h["provider"]).json()["operations"][0]["surgery_id"]
-    return {"text_id": text, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"text_id": text, "payplan_id": payplan, "surgery_id": surgery, "kind": "cataract", "form": "no such form", "freed_id": freed, "consent_id": consent, "lot_id": lot["lot_id"], "draw_id": draw["draw_id"], "checkin_id": checkin, "action_id": action, "bring_id": brought["bring_id"], "second_id": second, "auth_id": approval, "patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -518,6 +527,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/join"): {"other": "00000000-0000-4000-8000-000000000006", "reason": "twice", "shown": "x"},
         ("POST", "/chart-joins/{join_id}/separate"): {"reason": "two people"},
         ("POST", "/allergies/{allergy_id}/remove"): {"reason": "entered in error"},
+        ("POST", "/patients/{patient_id}/estimates"): {"estimate_id": str(uuid.uuid4()), "version": "x"}, ("POST", "/payment-plans/{payplan_id}/end"): {"reason": "not mine"},
+        ("POST", "/patients/{patient_id}/payment-plans"): {"plan_id": str(uuid.uuid4()), "balance": 10, "monthly": 5, "first_on": str(dt.date.today())},
         ("POST", "/problems/{problem_id}/end"): {"outcome": "mistake", "reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
         ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
@@ -558,7 +569,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     assert tried > 60
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"), ("frontdesk", "/surgeries/open"),
-                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/approvals"),
+                       ("biller", "/claims"), ("biller", "/second-claims"), ("biller", "/patients/search"), ("biller", "/balances"), ("biller", "/payment-plans/late"), ("biller", "/approvals"),
                        ("biller", "/stock"), ("biller", "/stock/given"), ("technician", "/stock/open"), ("admin", "/reports/owner"), ("admin", "/reports/owner/rows?kind=owed"), ("admin", "/reports/owner/rows?kind=unbilled")):
         r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
         assert r.status_code == 200, path

@@ -17,7 +17,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict
 
-from . import audit, auth, db
+from . import audit, auth, db, payment_plans
 from .main import app, conn_for
 from .payments import DESK
 
@@ -26,22 +26,31 @@ JAM = dt.timedelta(days=3)      # so long the pages of one press can be printed 
 CLINIC = "name, address_line, city, state, zip, phone"
 NEWER = "A page for this patient was printed a moment ago. Look at it before you print another one."
 WITH_INSURER = ("submitting", "submitted", "accepted")
+# One bill of an account as the payment plans look at it (payment_plans.stand, estimate_routes.py), and where it comes from. `changed`: when anything about it was last decided, by anybody
+CHANGED = ("(SELECT greatest(max(greatest(c.created_at, c.posted_at, c.closed_at)), (SELECT max(greatest(z.created_at, z.posted_at, z.closed_at, z.superseded_at)) FROM second_claims z WHERE z.encounter_id = {0}), "
+           "(SELECT max(w.taken_at) FROM patient_payments w JOIN billing_claims o ON o.claim_id = w.for_claim WHERE o.encounter_id = {0} AND w.kind = 'void')) "
+           "FROM billing_claims c WHERE c.encounter_id = {0})")
+BILL = ("jsonb_build_object('encounter_id', s.encounter_id, 'day', s.date_of_service, 'share', s.share::text, 'written_off', s.written_off::text, 'waiting', s.waiting > 0, 'counts', true, 'status', live.clearinghouse_status, "
+        f"'closed', live.closed_at IS NOT NULL, 'changed', {CHANGED.format('s.encounter_id')})")
+BILLS = "FROM visit_shares s LEFT JOIN billing_claims live ON live.encounter_id = s.encounter_id AND live.superseded_at IS NULL"
 # One SQL statement, so that all numbers are of one moment. Money leaves it as text: JSON numbers would come back as floats.
 # `joins`: the moments at which a page or a payment came over from another chart of the same person (join_charts.py)
-FACTS = """
+FACTS = f"""
 WITH came AS MATERIALIZED (SELECT x.id::uuid, jsonb_agg(j.joined_at) AS joins FROM chart_joins j, jsonb_array_elements_text(coalesce(j.moved -> 'patient_statements', '[]') || coalesce(j.moved -> 'patient_payments', '[]')) x(id)
                            WHERE j.undone_at IS NULL GROUP BY 1)
 SELECT p.patient_id, p.first_name, p.last_name, p.dob, p.address_line, p.city, p.state, p.zip, p.phone, p.language, p.needs_interpreter, b.balance,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('encounter_id', e.encounter_id, 'day', e.date_of_service, 'status', l.clearinghouse_status, 'closed', l.closed_at IS NOT NULL, 'counts', s.claim_id IS NOT NULL,
                                                 'self_pay', s.self_pay, 'charged', c.total_charges::text, 'insurance', CASE WHEN NOT s.self_pay THEN c.paid_amount END::text,
-                                                'second', CASE WHEN s.second_status = 'paid' THEN s.second_paid END::text, 'by_hand', s.second_status = 'closed', 'share', s.share::text, 'written_off', s.written_off::text, 'waiting', s.waiting > 0)
+                                                'second', CASE WHEN s.second_status = 'paid' THEN s.second_paid END::text, 'by_hand', s.second_status = 'closed', 'share', s.share::text, 'written_off', s.written_off::text, 'waiting', s.waiting > 0, 'changed', {CHANGED.format('e.encounter_id')})
                              ORDER BY s.posted_at, e.encounter_id), '[]')
      FROM encounters e LEFT JOIN billing_claims l ON l.encounter_id = e.encounter_id AND l.superseded_at IS NULL LEFT JOIN visit_shares s ON s.encounter_id = e.encounter_id AND s.patient_id = e.patient_id
      LEFT JOIN billing_claims c ON c.claim_id = s.claim_id WHERE e.patient_id = p.patient_id AND (l.claim_id IS NOT NULL OR s.claim_id IS NOT NULL)) AS visits,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('payment_id', y.payment_id, 'kind', y.kind, 'amount', y.amount::text, 'method', y.method, 'at', y.taken_at, 'voids', y.voids, 'joins', coalesce(c.joins, '[]')) ORDER BY y.taken_at), '[]')
      FROM patient_payments y LEFT JOIN came c ON c.id = y.payment_id WHERE y.patient_id = p.patient_id AND y.method <> 'writeoff') AS payments,
-  (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.statement_id, 'at', t.printed_at, 'amount', t.amount::text, 'days', (SELECT coalesce(jsonb_agg(v -> 'day'), '[]') FROM jsonb_array_elements(t.content -> 'visits') v WHERE v ->> 'left' <> '0.00'), 'replaces', coalesce(t.content -> 'replaces', '[]'), 'joins', coalesce(c.joins, '[]')) ORDER BY t.printed_at DESC), '[]')
-     FROM patient_statements t LEFT JOIN came c ON c.id = t.statement_id WHERE t.patient_id = p.patient_id AND NOT t.statement_id = ANY (%(without)s)) AS printed
+  (SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.statement_id, 'at', t.printed_at, 'amount', t.amount::text, 'asked', coalesce(t.content -> 'plan' ->> 'now', t.amount::text), 'plan', t.content ? 'plan', 'days', (SELECT coalesce(jsonb_agg(v -> 'day'), '[]') FROM jsonb_array_elements(t.content -> 'visits') v WHERE v ->> 'left' <> '0.00'), 'replaces', coalesce(t.content -> 'replaces', '[]'), 'joins', coalesce(c.joins, '[]')) ORDER BY t.printed_at DESC), '[]')
+     FROM patient_statements t LEFT JOIN came c ON c.id = t.statement_id WHERE t.patient_id = p.patient_id AND NOT t.statement_id = ANY (%(without)s)) AS printed,
+  (SELECT coalesce(jsonb_agg(jsonb_build_object('plan_id', l.plan_id, 'total', l.total::text, 'monthly', l.monthly::text, 'first_on', l.first_on, 'visits', l.visits, 'agreed_at', l.agreed_at, 'look_again_on', l.look_again_on, 'ended_at', l.ended_at)), '[]')
+     FROM payment_plans l WHERE l.patient_id = p.patient_id AND l.ended_at IS NULL) AS plans
 FROM patients p JOIN patient_balances b USING (patient_id) WHERE """
 # who can be due at all: somebody who owes, or whose newest page asks for more than was paid since, or something was decided since (then the money may have been for that); of joined charts all, because each had pages of its own
 SOMEBODY = """(b.balance > 0 OR p.patient_id IN (SELECT kept FROM chart_joins WHERE undone_at IS NULL)
@@ -141,7 +150,11 @@ def state(f, clinic, today, letter=False) -> dict:
     unknown = [{"day": v["day"], "why": v["why"]} for v in visits if v["why"]]
     old, too_much = sum((t["amount"] for t in held), Decimal(0)), sum((t["open"] for t in held), Decimal(0)) > ask      # the pages they hold ask for more than they owe
     last = held[0]["at"].date() if held else None
-    due = too_much or bool(ask) and (not old or (today - last).days >= EVERY)
+    # A balance that is paid in parts (payment_plans.py): the page asks for the part that is due, and says that the rest is not. `ask` stays what is owed, so that everything above counts as before.
+    plan = payment_plans.due_now(payment_plans.stand(f["plans"], [{**v, "sure": not v["why"]} for v in visits if v["counts"]], [{**y, "taken_at": y["at"]} for y in f["payments"]], today), ask) if f["plans"] else None
+    now = Decimal(plan["now"]) if plan else ask
+    ended = not f["plans"] and any(t["plan"] for t in held)      # the page they hold says that the rest is not due yet, and that is over
+    due = too_much or bool(ask) and (not old or ended or (today - last).days >= EVERY)
     page = None
     if ask or too_much or letter:
         taken_back = {y["voids"]: y["at"] for y in payments if y["kind"] == "void"}
@@ -152,14 +165,16 @@ def state(f, clinic, today, letter=False) -> dict:
                 paid.append({"day": y["at"].date().isoformat(), "kind": y["kind"], "amount": _money(abs(y["amount"])), "method": y["method"], "taken_back": back and back.date().isoformat()})
         name = " ".join(x for x in (f["first_name"], f["last_name"]) if x)
         town = " ".join(x for x in (", ".join(x for x in (f["city"], f["state"]) if x), f["zip"]) if x)
-        replaces = [{"day": t["at"].date().isoformat(), "amount": _money(t["amount"])} for t in held if t["open"]] if too_much else []
+        replaces = [{"day": t["at"].date().isoformat(), "amount": _money(Decimal(t["asked"]))} for t in held if t["open"] and (not ask or not t["plan"] or Decimal(t["asked"]) - (t["amount"] - t["open"]) > now)] if too_much else []
         if printed and today - printed[0]["at"].date() <= JAM:      # nobody knows yet whether the last page went out, so what it told the patient not to pay is told again
-            replaces = _named(ask, printed[0]["replaces"], replaces)
+            replaces = _named(now, printed[0]["replaces"], replaces)
         child = today.year - f["dob"].year - ((today.month, today.day) < (f["dob"].month, f["dob"].day)) < 18
         page = {"clinic": clinic, "to": [("Parent or guardian of " if child else "") + name, *(x for x in (f["address_line"], town) if x)], "patient": name, "ask": _money(ask), "visits": rows, "unknown": unknown, "payments": paid,
                 "replaces": replaces}
+        if plan:
+            page["plan"] = plan
         # what the page says about money and to whom: when this is unchanged, printing again gives the very same page
-        page["version"] = hashlib.sha256(json.dumps([page[k] for k in ("clinic", "to", "ask", "visits", "unknown")], sort_keys=True).encode()).hexdigest()[:16]
+        page["version"] = hashlib.sha256(json.dumps([page[k] for k in ("clinic", "to", "ask", "visits", "unknown", "plan") if k in page], sort_keys=True).encode()).hexdigest()[:16]
         page["day"] = today.isoformat()
     return {"patient_id": f["patient_id"], "first_name": f["first_name"], "last_name": f["last_name"], "language": f["language"], "needs_interpreter": f["needs_interpreter"], "ask": _money(ask), "on_hold": _money(max(f["balance"] - ask, Decimal(0))), "unknown": unknown, "due": due, "takes_back": too_much and not ask,
             "no_address": not all(f[k] for k in ("address_line", "city", "state", "zip")), "today": today.isoformat(), "holds": [t["id"] for t in held], "last": {"day": last.isoformat(), "amount": _money(old), "too_much": too_much} if held else None, "page": page}
@@ -195,7 +210,7 @@ def _again(conn, t, before, now, clinic, today, batch=None) -> dict | None:
     page = page or s["page"]
     if not page:
         return None
-    return _store(conn, {**s, "page": {**page, "replaces": _named(page["ask"], t["content"]["replaces"], page["replaces"], (s["page"] or page)["replaces"])}}, batch)
+    return _store(conn, {**s, "page": {**page, "replaces": _named((page.get("plan") or {}).get("now", page["ask"]), t["content"]["replaces"], page["replaces"], (s["page"] or page)["replaces"])}}, batch)
 
 
 @app.get("/statements", dependencies=[Depends(auth.require_role(*DESK))])

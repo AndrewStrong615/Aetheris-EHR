@@ -37,7 +37,7 @@ class Charts:
 
     def put(self, conn, table, row, **more):
         row = {**row, **more, "clinic_id": self.clinic}
-        for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by", "use_by", "surgeon", "changed_by", "signed_by", "set_by", "checked_by"):
+        for k in ("provider_id", "created_by", "recorded_by", "cancelled_by", "ended_by", "removed_by", "stopped_by", "done_by", "use_by", "surgeon", "changed_by", "signed_by", "set_by", "checked_by", "closed_by"):
             if row.get(k) or k in self.columns[table] and k in ("provider_id", "created_by", "recorded_by"):
                 row[k] = self.doctor
         row = {k: v if k == "sooner_no" else Jsonb(v) if isinstance(v, dict | list) and k != "after_days" else v for k, v in row.items() if k in self.columns[table]}

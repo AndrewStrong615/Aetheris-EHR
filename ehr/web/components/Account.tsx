@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
 import { day } from "@/components/Shell";
 import { Receipt, usePaper } from "@/components/Paper";
+import { PlanForm, Plans } from "@/components/PayInParts";
 import { TryAgain } from "@/components/TryAgain";
 
 export const usd = (x: any) => `$${Math.abs(Number(x)).toFixed(2)}`;
@@ -19,6 +20,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(""), [lost, setLost] = useState("");   // lost: why the account could not be loaded
   const [fresh, setFresh] = useState("");      // the payment that was just saved: its receipt is one press away
+  const [parts, setParts] = useState(false);      // the form "Pay in parts" is open
   const { print, paper } = usePaper();
   const saveId = useRef("");   // one number per filled-in form: pressing Save again after a lost answer cannot record it twice
   const load = () => api(`/patients/${pid}/account`).then((x) => (setA(x), setLost(""), x)).catch((x) => (setLost(errText(x)), null));
@@ -58,6 +60,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
     <div data-testid="account">{again}{paper}
       <h3>Account <span className={"pill r " + (Number(a.balance) > 0 ? "warn" : "")} data-testid="balance">{owes(a.balance)}</span></h3>
       {Number(a.waiting) > 0 && <p className="muted sm" style={{ margin: "0 0 8px" }} data-testid="waiting">{usd(a.waiting)} is waiting for a second insurer: do not ask the patient for it{Number(a.balance) < 0 && ", and do not refund yet"}.</p>}
+      <Plans plans={a.plans} print={print} again={load} off={busy || parts} />
       {a.visits.map((v: any) => <div key={v.claim_id} className="kv2"><span>Visit {v.date_of_service}</span><span>{v.self_pay ? "billed to the patient" : Number(v.waiting) > 0 ? `waiting for ${v.second_payer},` : <>patient&apos;s share</>} {usd(Number(v.waiting) || v.share)}
         {v.second_status === "paid" && <span className="muted sm" style={{ display: "block" }}>{v.second_payer} paid {usd(v.second_paid)}</span>}
         {biller && v.could_go_to && <button className="mini" style={{ display: "block" }} disabled={busy || !!f || !!voiding} onClick={() => toSecond(v)}>Send it to {v.could_go_to}</button>}
@@ -73,9 +76,11 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
               <div className="row" style={{ marginTop: 6 }}><button className="primary mini" disabled={busy}>Void it</button><button type="button" className="mini" disabled={busy} onClick={cancel}>Keep it</button></div></form>}
           </span></div>))}
       {fresh && !DEMO && <div className="callout" data-testid="saved" role="status">Saved. <button className="mini" disabled={busy} onClick={() => void receipt(fresh)}>Print receipt</button></div>}
-      {!f ? <div className="row" style={{ marginTop: 10 }}><button className="primary mini" disabled={busy || !!voiding} onClick={() => start("payment")}>Record payment</button>
-        {Number(a.received) > 0 && <button className="mini" disabled={busy || !!voiding} onClick={() => start("refund")}>Record refund</button>}
-        {!DEMO && <a className="btn" href={link(`/statement?id=${pid}`)}>Statement</a>}</div> : (
+      {parts && <PlanForm pid={pid} balance={a.balance} instead={a.plans.map((x: any) => x.plan_id)} print={print} close={() => setParts(false)} done={load} />}
+      {parts ? null : !f ? <div className="words" style={{ marginTop: 10 }}><button className="primary mini" disabled={busy || !!voiding} onClick={() => start("payment")}>Record payment</button>
+        {Number(a.balance) > 0 && <button type="button" className="word" disabled={busy || !!voiding} onClick={() => { setErr(""); setFresh(""); setParts(true); }}>{a.plans.length ? "Change the plan" : "Pay in parts"}</button>}
+        {Number(a.received) > 0 && <button type="button" className="word" disabled={busy || !!voiding} onClick={() => start("refund")}>Record refund</button>}
+        {!DEMO && <a className="word" href={link(`/statement?id=${pid}`)}>Statement</a>}<a className="word" href={link(`/estimate?id=${pid}`)}>Cost estimate</a></div> : (
         <form data-testid="payment-form" style={{ display: "grid", gap: 8, marginTop: 10 }}
           onSubmit={(e) => { e.preventDefault(); f.kind === "writeoff" ? send(`/patients/${pid}/write-offs`, { claim_id: f.claim, amount: f.amount, reason: f.note }) : send(`/patients/${pid}/payments`, { kind: f.kind, amount: f.amount, method: f.method, note: f.note.trim() || null }); }}>
           <label>{f.kind === "payment" ? "Amount received ($)" : f.kind === "refund" ? "Amount given back ($)" : "Amount the patient no longer owes ($)"}<input autoFocus required type="number" min="0.01" max="100000" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>

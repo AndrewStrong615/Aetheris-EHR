@@ -47,7 +47,7 @@ const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
     if (role === 'technician') add(await g('/missing-tests'), 'tests to ask about', (x) => ['Tests to ask the doctor about', ...x.tests.map((t) => t.text)]);
     if (['technician', 'admin'].includes(role)) { const o = await g('/stock/open'); add(o.unused, 'a dose taken out and not in the signed note', (x) => [x.drug, 'What became of it?']); add(o.boxes, 'an injection whose box nobody named', (x) => [x.drug, 'which box was used?']); }
     if (staff) add(await g('/calls?brief=true'), 'a call that waits for a doctor', () => ['called']);
-    if (['frontdesk', 'biller', 'admin'].includes(role)) add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]);
+    if (['frontdesk', 'biller', 'admin'].includes(role)) { add(await g('/approvals'), 'an insurer approval that runs out', (x) => ['Insurer approval for', x.for, x.text]); add(await g('/payment-plans/late'), 'a payment of a plan that did not come', () => ['A payment did not come']); }
     if (['frontdesk', 'admin', 'provider'].includes(role)) { const o = await g('/surgeries/open'), me = role === 'provider';
       add(o.rows.filter((x) => me ? x.surgeon === doc && x.planned_on && x.planned_on <= o.today : !x.planned_on), me ? 'an operation of today, or one whose note is missing' : 'an operation without a day', (x) => [me ? x.planned_on < o.today ? 'Operative note missing:' : 'Operation today:' : 'Operation to book:', x.called]); }
     if (['frontdesk', 'admin'].includes(role)) add((await g('/texts')).open, 'an answer to a reminder that a person has to read', (x) => ['Wrote:', x.said]);
