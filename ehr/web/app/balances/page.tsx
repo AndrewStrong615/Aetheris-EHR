@@ -6,6 +6,7 @@ import { Msg, Shell } from "@/components/Shell";
 import { LanguageChip } from "@/components/Language";
 import { owes, rulesInWords, usd } from "@/components/Account";
 import { Missing, notPrinted, Statement, usePaper } from "@/components/Paper";
+import { PlanWords } from "@/components/PayInParts";
 import { clock, dateWords } from "@/lib/time";
 import { TryAgain } from "@/components/TryAgain";
 
@@ -27,7 +28,7 @@ export default function Balances() {
       <table>
         <thead><tr><th>Patient</th><th>Phone</th><th>Balance</th><th>{ahead ? "" : "Owed since"}</th>{!DEMO && !ahead && <th className="wideonly">Statement</th>}</tr></thead>
         <tbody>{shown.map((r) => <tr key={r.patient_id}><td><a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a></td>
-          <td className="muted">{r.phone} <LanguageChip p={r} /></td><td className="mono">{owes(r.balance)}{Number(r.waiting) > 0 && <div className="muted sm">{usd(r.waiting)} waits for a second insurer</div>}</td><td className="muted">{!ahead && r.owed_since}</td>{!DEMO && !ahead && <td className="wideonly"><Had s={st?.patients.find((s: any) => s.patient_id === r.patient_id)} pid={r.patient_id} /></td>}</tr>)}</tbody>
+          <td className="muted">{r.phone} <LanguageChip p={r} /></td><td className="mono">{owes(r.balance)}{Number(r.waiting) > 0 && <div className="muted sm">{usd(r.waiting)} waits for a second insurer</div>}{r.plans.map((x: any) => <div key={x.plan_id} className="muted sm"><PlanWords x={x} /></div>)}</td><td className="muted">{!ahead && r.owed_since}</td>{!DEMO && !ahead && <td className="wideonly"><Had s={st?.patients.find((s: any) => s.patient_id === r.patient_id)} pid={r.patient_id} /></td>}</tr>)}</tbody>
       </table>
       {rows && !shown.length && <p className="muted" style={{ padding: "12px 10px" }}>{ahead ? "Nobody has paid ahead." : "No patient owes anything."}</p>}
       {ahead && shown.length > 0 && <p className="muted sm">Usually a copay taken before the insurance answered. If the claim is finished and nothing waits for a second insurer, the money is due back: open the patient and record the refund.</p>}

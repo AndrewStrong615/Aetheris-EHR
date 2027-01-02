@@ -40,7 +40,7 @@ const plain = (touch) => {
   // steps in words (components/list/DESIGN.md): only in the places made for them, always the same strong words. On the doctor's pages (.ws) and around images (.calm) every small step is one,
   // and the answers to the one open question stand below each other in one tray (.acts, .answers, .eyes: components/encounter/DESIGN.md)
   const CALM = '.word, .arrow, .fold1, .tray > button, select.bare, .ws :is(.link, .mini, a.btn, .dotsb, .round, .actions .mic), .calm :is(.link, .mini, a.btn), .offer, .rv .acts button, .answers button, .eyes button';
-  const PLACES = '.one, .slip, .endbar, .heads, .checkout, .ph, .didit, .claims, .listhead, [data-testid=took], .ws, .calm, .clens';
+  const PLACES = '.one, .slip, .endbar, .heads, .checkout, .ph, .didit, .claims, .listhead, [data-testid=took], .ws, .calm, .clens, .est, .words';
   const FLAT = CALM + ', .rvline, .menu .pop > *, .list > button';   // a line in an open menu, the line that unfolds a group, a whole row: they need words one can read, not an edge
   const rgba = (c) => { const m = c.match(/[\d.]+/g).map(Number); return m.length < 4 ? [...m, 1] : m; }, over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
   const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
@@ -87,7 +87,7 @@ const plain = (touch) => {
   const drafts = { laptop: await visit(NOTE), tablet: await visit(NOTE), phone: await visit(NOTE) }, empty = await visit();
   const signed = psql(`SELECT encounter_id FROM encounters JOIN users u ON u.user_id = provider_id WHERE u.email = 'provider@demo.example' AND status IN ('signed', 'billed') ORDER BY encounters.created_at DESC LIMIT 1`);
   const PAGES = { provider: ['/patients', `/patient?id=${P}`, `/lens?id=${P}`, `/lens?id=${P}&check=1`, '/surgery', `/surgery?id=${P}`, `/surgery?id=${P}&plan=1`, `/visit?id=${empty}`, `/visit?id=${empty}&view=classic`, `/visit?id=${drafts.laptop}&view=classic`, ...(signed ? [`/visit?id=${signed}`, `/summary?id=${signed}`] : []), '/sessions'],
-    technician: ['/patients', '/stock', `/intake?id=${empty}`, `/patient?id=${P}`], frontdesk: ['/patients', '/patients?show=find', `/patient?id=${P}`, `/surgery?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`], biller: ['/claims', '/claims/prices', '/patients', '/balances', `/patient?id=${P}`], admin: ['/patients', '/settings', '/settings#hours', '/settings#closed', '/staff', '/bring', '/reports', '/balances', `/patient?id=${P}`] };
+    technician: ['/patients', '/stock', `/intake?id=${empty}`, `/patient?id=${P}`], frontdesk: ['/patients', '/patients?show=find', `/patient?id=${P}`, `/surgery?id=${P}`, `/join?a=${P}&b=${Q}`, `/record?id=${P}`, '/balances', `/statement?id=${P}`, `/estimate?id=${P}`], biller: ['/claims', '/claims/prices', '/patients', '/balances', `/patient?id=${P}`], admin: ['/patients', '/settings', '/settings#hours', '/settings#closed', '/staff', '/bring', '/reports', '/balances', `/patient?id=${P}`] };
   const browser = await chromium.launch(), found = [];   // every page is looked at before the script says what is wrong
   try {
     for (const [size, width, height, touch] of [['laptop', 1366, 900, false], ['tablet', 834, 1194, true], ['phone', 390, 844, true]]) await Promise.all(Object.entries(PAGES).map(async ([role, pages]) => {
