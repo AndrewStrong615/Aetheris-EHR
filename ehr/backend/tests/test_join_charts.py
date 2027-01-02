@@ -174,6 +174,11 @@ def test_the_whole_chart_moves_also_what_is_locked_and_comes_back(env, h, full):
     assert all(before.values()), [t for t, r in before.items() if not r]          # a table added later needs a row in `full`
     join_id = joined(env, h, kept, other)
     after = everything(env, kept)
+    # the one thing that does not come along: a patient's own access at home ends, for good, because it may be another person's now (portal_changed)
+    [(key, access)] = before["portal_accounts"].items()
+    ended = after["portal_accounts"][key]
+    assert access["ended_at"] is None and ended["ended_at"] and ended["ended_by"]
+    access.update(ended_at=ended["ended_at"], ended_by=ended["ended_by"])           # everything else of the row stays as it was, also after separating
     same = lambda r: {k: v for k, v in r.items() if k != "patient_id"}      # noqa: E731
     for t, rows in before.items():
         for key, row in rows.items():
