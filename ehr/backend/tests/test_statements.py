@@ -100,7 +100,7 @@ def test_it_says_what_was_charged_paid_and_left_and_nothing_medical(env, h, owin
         {"charged": "200.00", "insurance": "120.00", "taken_off": "40.00", "part": "40.00", "not_charged": "0.00", "paid": "15.50", "left": "24.50"}
     assert p["ask"] == s["ask"] == "24.50" and s["due"] and not s["last"] and p["unknown"] == [] and p["replaces"] == []
     assert p["payments"] == []                                           # a first page: the table says what was paid
-    words = json.dumps(p).lower()
+    words = json.dumps({k: x for k, x in p.items() if k != "version"}).lower()      # its fingerprint is random: "6cf9f196063a7ab8" holds "1960" by chance
     note = owner_rows(env, "SELECT icd10_codes, cpt_codes FROM billing_claims WHERE claim_id = %s", claim["claim_id"])[0]
     for word in [x["code"].lower() for k in note.values() for x in k] + ["slept", "glaucoma", "cataract", "1960", "m123", "diagnos"]:
         assert word not in words, word

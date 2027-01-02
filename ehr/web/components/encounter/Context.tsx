@@ -33,7 +33,7 @@ export function Context({ enc, wide, recalls, top }: { enc: any; wide?: boolean;
   const ctx = enc.context, last = ctx.previous[0];
   const treated = byEye(ctx.treatments, enc).length > 0, stopped: any[] = ctx.stopped_medications ?? [];
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
-  const tasks = ctx.open_tasks.filter((t: any) => t.role !== "biller");   // claims are the biller's work, nothing to decide in the room
+  const tasks = ctx.open_tasks.filter((t: any) => t.role !== "biller" && !t.operation /* it stands under "Surgery" */);   // claims are the biller's work, nothing to decide in the room
   return (
     <section className={"ctx" + (wide ? " wide" : "")} aria-label="Before this visit" data-testid="context">
       {top}

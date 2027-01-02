@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, join_charts, lens_plan, look_up, main
+from . import audit, auth, db, join_charts, lens_plan, look_up, main, surgery_routes
 from .main import CHART_SECTIONS, _patient_exists, app, conn_for
 
 ROOM = 24_000                 # characters of visits in one answer: about 6,000 tokens
@@ -115,6 +115,7 @@ def record(patient_id: UUID, b: Look, user=Depends(auth.require_role("provider",
     if allowed is None:
         chart["targets"] = audit.read(conn, "iop_targets", conn.execute("SELECT * FROM iop_targets WHERE patient_id = %s ORDER BY set_at DESC, eye", (patient_id,)).fetchall(), "target_id")
         chart["lens_plans"] = lens_plan.told(conn, patient_id)
+        chart["surgeries"] = surgery_routes.told(conn, patient_id)
     out, notes = sources(chart, db.today(conn), b.words, may("notes"))
     if not may("notes") and chart["encounters"]:
         out.append({"source": "list/Visits", "title": "Visits", "on": None, "lines": [f"{look_up._on(v['date_of_service'])}: {v['status']}" for v in _some(sorted(chart["encounters"], key=lambda v: v["date_of_service"], reverse=True), 60, "Visits", notes)]})

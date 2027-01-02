@@ -57,7 +57,7 @@ export function DoneToday({ note, upd, editable, past, drawn }: { note: Note; up
 
 const Row = ({ t, before }: { t: Given; before?: Given }) => (
   <div className="item"><b>{dateWords(t.done_on)}</b> {what(t)}
-    <div className="src">{[before && `${span(daysBetween(before.done_on, t.done_on))} after the one before`, t.va && `vision ${t.va}`, t.iop != null && `pressure ${t.iop}`, !t.encounter_id && "entered by hand", t.note].filter(Boolean).join(" · ")}</div></div>);
+    <div className="src">{[before && `${span(daysBetween(before.done_on, t.done_on))} after the one before`, t.va && `vision ${t.va}`, t.iop != null && `pressure ${t.iop}`, !t.encounter_id && (t.surgery_id ? "operative note" : "entered by hand"), t.note].filter(Boolean).join(" · ")}</div></div>);
 
 // At the door: per eye, how long ago the last injection was and with what, then the ones before.
 export function TreatmentHistory({ rows, visit }: { rows: Given[] | undefined; visit: { encounter_id: string; date_of_service: string } }) {
