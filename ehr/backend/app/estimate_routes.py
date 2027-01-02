@@ -105,7 +105,7 @@ def _dumps(x):
 
 PLANS = ("SELECT l.*, u.full_name AS agreed_by_name, "
          f"(SELECT coalesce(jsonb_agg({statements.BILL}), '[]') {statements.BILLS} WHERE s.patient_id = l.patient_id) AS account, "
-         "(SELECT coalesce(jsonb_agg(jsonb_build_object('payment_id', y.payment_id, 'kind', y.kind, 'method', y.method, 'amount', y.amount::text, 'taken_at', y.taken_at, 'voids', y.voids)), '[]') FROM patient_payments y WHERE y.patient_id = l.patient_id) AS money "
+         "(SELECT coalesce(jsonb_agg(jsonb_build_object('payment_id', y.payment_id, 'kind', y.kind, 'method', y.method, 'amount', y.amount::text, 'taken_at', y.taken_at, 'voids', y.voids)), '[]') FROM patient_payments y WHERE y.patient_id = l.patient_id AND y.for_order IS NULL) AS money "
          "FROM payment_plans l JOIN users u ON u.user_id = l.agreed_by WHERE l.ended_at IS NULL AND (%(p)s::uuid IS NULL OR l.patient_id = %(p)s)")
 
 

@@ -51,7 +51,7 @@ export async function costRoutes(t: Tools): Promise<any> {
   // ---------- paid in parts
   const open = (pid?: string) => (t.db().plans ?? []).filter((x) => !x.ended_at && (!pid || x.patient_id === pid));
   const stands = async (pid?: string, agree?: Row) => {
-    const of: Row = {}; for (const x of open(pid)) { const a = account(t.db(), x.patient_id); of[x.patient_id] = { plans: open(x.patient_id).map((y) => ({ ...y, agreed_at: t.localIso(y.agreed_at) })), visits: a.visits.map((v: Row) => ({ ...v, changed: t.localIso([v.posted_at, ...a.payments.filter((y: Row) => y.for_claim === v.claim_id && y.kind === "void").map((y: Row) => y.taken_at)].sort().at(-1)) })), payments: (t.db().payments ?? []).filter((y) => y.patient_id === x.patient_id) }; }
+    const of: Row = {}; for (const x of open(pid)) { const a = account(t.db(), x.patient_id); of[x.patient_id] = { plans: open(x.patient_id).map((y) => ({ ...y, agreed_at: t.localIso(y.agreed_at) })), visits: a.visits.map((v: Row) => ({ ...v, changed: t.localIso([v.posted_at, ...a.payments.filter((y: Row) => y.for_claim === v.claim_id && y.kind === "void").map((y: Row) => y.taken_at)].sort().at(-1)) })), payments: (t.db().payments ?? []).filter((y) => y.patient_id === x.patient_id && !y.for_order) }; }
     return Object.keys(of).length || agree ? ask("payment-plans", { of, agree }) : { of: {}, late: [] };      // nobody has one: nothing to ask, and the page need not wait for the note maker
   };
   if (p[0] === "patients" && p[2] === "account") { pat(p[1]); const plans = (await stands(p[1])).of[p[1]] ?? []; return { ...account(t.db(), p[1]), plans }; }

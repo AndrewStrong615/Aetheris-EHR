@@ -18,6 +18,8 @@ import pytest
 
 from app import med_list
 from tests.review_util import confirm_items
+from tests.test_glasses import signed as signed_glasses
+from tests.test_glasses_shop import get as get_glasses
 from tests.test_integrity import h  # noqa: F401
 from tests.test_needless_questions import VISITS
 from tests.test_phase1 import env, pytestmark  # noqa: F401
@@ -1424,17 +1426,19 @@ def test_the_glasses_shop_of_the_demo(both):
     assert ok(other("admin", "GET", "/clinic/glasses-shop"))["on"] is True and desk("PUT", "/clinic/glasses-shop", {"on": False})[0] == 403 and other("provider", "GET", "/glasses-shop")[0] == 403
     ben = ok(desk("GET", "/patients/p1/glasses"))
     rx, frames = ben["rx"], ok(desk("GET", "/frames"))
-    body = {"rx_id": rx["rx_id"], "use": "progressive", "material": "plastic", "extras": [], "pd_od": "32", "pd_os": "31.5", "height_od": "18", "height_os": "18", "frame_id": frames[0]["frame_id"], "own_frame": None, "note": None, "due": str(dt.date.today() + dt.timedelta(days=9)), "looked": []}
+    body = {"rx_id": rx["rx_id"], "use": "progressive", "material": "plastic", "extras": [], "pd_od": "32", "pd_os": "31.5", "height_od": "18", "height_os": "18", "frame_id": frames[0]["frame_id"], "own_frame": None, "note": None, "due": str(dt.date.today() + dt.timedelta(days=9)), "looked": [], "price": {"pays": "380.00"}}      # the frame, the lenses, 1% tax
+    body["price"]["pays"] = f"{round((float(frames[0]['price']) + 249) * 101 + 1e-6) / 100:.2f}"
     assert desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", {**body, "height_od": None})[0] == 422
     status, no = desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", {**body, "pd_os": "36"})
     assert status == 409 and "differ by 4 mm" in str(no)
+    assert desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", {**body, "price": {"pays": "1.00"}})[0] == 409
     o = ok(desk("POST", f"/encounters/{rx['encounter_id']}/glasses-orders", body))
     assert (o["state"], o["right"], o["left"]) == ("lab", "+1.25 -0.50 x 095 add +2.50", "+1.00 -0.75 x 085 add +2.50") and ok(desk("GET", "/frames"))[0]["left"] == frames[0]["left"] - 1
-    go = lambda n, **w: desk("POST", f"/glasses-orders/{o['order_id']}/steps", {"step": n, **w})      # noqa: E731
+    go = lambda n, **w: desk("POST", f"/glasses-orders/{o['order_id']}/steps", {"step": n + 1, **w})      # noqa: E731 (the price is a step, too)
     status, no = go(1, kind="came", right=o["left"], left=o["right"])
     assert status == 409 and "exchanged" in str(no)
     assert go(1, kind="picked")[0] == 409 and ok(go(1, kind="came", right=o["right"], left=o["left"]))["todo"]["what"] == "tell" and go(1, kind="told")[0] == 409
-    assert ok(go(2, kind="told"))["state"] == "told" and ok(go(3, kind="picked"))["state"] == "picked" and ok(go(4, kind="back"))["state"] == "told"
+    assert ok(go(2, kind="told"))["state"] == "told" and go(3, kind="picked")[1]["detail"]["code"] == "unpaid" and ok(go(3, kind="picked", unpaid=f"${body['price']['pays']} is left to pay."))["state"] == "picked" and ok(go(4, kind="back"))["state"] == "told"
     assert ok(go(5, kind="cancelled", reason="changed their mind", frame_back=True))["state"] == "cancelled" and ok(desk("GET", "/frames"))[0]["left"] == frames[0]["left"]
     for r in ok(desk("GET", "/glasses-shop"))["open"]:       # the words of the seeded pairs are the server's own
         from app import glasses, glasses_shop
@@ -1442,6 +1446,64 @@ def test_the_glasses_shop_of_the_demo(both):
         raw = {k: {"sph": x.sphere, "cyl": x.cyl, "axis": x.axis, "add": x.add, "prism": []} for k, x in raw.items()}
         assert [glasses.line(raw["od"]), glasses.line(raw["os"]), str(glasses_shop.made(raw["od"], r["use"])), str(glasses_shop.made(raw["os"], r["use"]))] == [r["od"], r["os"], r["right"], r["left"]]
         assert r["cells"] == [["Right eye (OD)", *glasses._cells(raw["od"])], ["Left eye (OS)", *glasses._cells(raw["os"])]]
+
+
+def test_the_money_of_the_glasses_shop_is_the_same_in_the_demo(both, env, h):  # noqa: F811
+    """Random prices, payments, money given back, mistakes, orders anew, returns and steps taken back: the same press on both sides, the same answer and the same sums. GLASSES_N=, SEED=."""
+    import random
+    real, demo = both
+    r, c = random.Random(int(os.environ.get("SEED", 3))), env["client"]
+    prices = ok(demo("frontdesk", "GET", "/clinic/glasses-prices"))
+    ok(real("admin", "PUT", "/clinic/glasses-shop", {"on": True}))
+    assert ok(real("admin", "PUT", "/clinic/glasses-prices", {"prices": {k: v for k, v in prices.items() if k != "tax"}, "tax": prices["tax"]})) == prices
+    rx = {**ok(demo("frontdesk", "GET", "/patients/p1/glasses"))["rx"]}
+    total = {"none": ("161.60", {}), "case": ("171.70", {"items": [{"what": "Case", "amount": 10}]}), "less": ("90.90", {"discount": 70, "why": "Second pair"}), "plan": ("61.60", {"plan": "Madeup Vision", "plan_pays": 100}), "free": ("0.00", {"discount": 160, "why": "Our mistake"}), "wrong": ("1.00", {}), "much": ("0.00", {"discount": 900, "why": "Too dear"})}
+    for _ in range(int(os.environ.get("GLASSES_N", 3))):
+        eid, pid = signed_glasses(c, h)
+        who = [(real, pid, eid, get_glasses(c, h, pid)["rx"]), (demo, "p1", rx["encounter_id"], rx)]
+        pairs: list[list[str]] = []
+        paid: list[list[str]] = []      # the number of each payment, on both sides
+        for _ in range(28):
+            seen = [{o["order_id"]: o for o in ok(a("frontdesk", "GET", f"/patients/{p}/glasses"))["orders"]} for a, p, *_ in who]
+            at = lambda side, o: {k: at(side, v) for k, v in o.items() if k not in ("payment_id", "by", "day")} if isinstance(o, dict) else [at(side, x) for x in o] if isinstance(o, list) else o      # noqa: E731, B023
+            looks = [[{"money": {**at(i, seen[i][x[i]]["money"]), "payments": sorted([at(i, y) for y in seen[i][x[i]]["money"]["payments"]], key=str)}, **{k: seen[i][x[i]][k] for k in ("state", "over", "can_go_back")}, "todo": (seen[i][x[i]]["todo"] or {}).get("what")} for x in pairs] for i in (0, 1)]
+            assert looks[0] == looks[1], [(a, b) for a, b in zip(*looks) if a != b]
+            owed = [[round(float(x["left_to_pay"]), 2) for x in ok(a("frontdesk", "GET", f"/patients/{p}/account"))["glasses"]] for a, p, *_ in who]
+            assert owed[1][len(owed[1]) - len(owed[0]):] == owed[0]
+            what = r.choice(["order", "price", "pay", "pay", "pay", "give", "void", "anew", "come", "picked", "end", "back"]) if pairs else "order"
+            pair, ids, some = r.choice(pairs) if pairs else None, [str(uuid.uuid4()), str(uuid.uuid4())], r.choice(list(total))
+            pays, ask = total[some]
+            o = [seen[i][pair[i]] if pair else None for i in (0, 1)]
+            part, how, keep, later = r.choice([1, 1, 0.5, 1.5]), r.choice(["card", "cash"]), r.random(), r.random() < .3
+            wrong = r.choice(paid) if paid else None
+            answers = []
+            for i, (a, p, e, his) in enumerate(who):
+                press = lambda path, x: a("frontdesk", "POST", path, x)      # noqa: E731, B023
+                step = o[i] and {"step": o[i]["steps"][-1]["n"]}
+                m = o[i] and o[i]["money"]
+                if what in ("order", "anew"):
+                    body = {"rx_id": his["rx_id"], "use": "distance", "material": "polycarbonate", "extras": [], "pd_od": "32", "pd_os": "31.5", "height_od": None, "height_os": None, "frame_id": None, "own_frame": "own frame", "note": None, "due": str(dt.date.today() + dt.timedelta(days=9)), "looked": [],
+                            "price": None if some == "free" else {**ask, "pays": pays}, **({"instead_of": pair[i], "instead_step": step["step"]} if what == "anew" else {})}
+                    x = press(f"/encounters/{e}/glasses-orders", body)
+                    if x[0] == 409 and isinstance(x[1]["detail"], dict):
+                        x = press(f"/encounters/{e}/glasses-orders", {**body, "looked": x[1]["detail"]["lines"]})
+                elif what == "price":
+                    x = press(f"/glasses-orders/{pair[i]}/price", {**step, **ask, "pays": pays})
+                elif what in ("pay", "give"):
+                    x = press(f"/glasses-orders/{pair[i]}/payments", {"payment_id": ids[i], "kind": "payment" if what == "pay" else "refund", "amount": f"{max(.01, abs(m['left'] or 1) * part):.2f}", "method": how, "left": m["left"] or 0})
+                elif what == "void":
+                    x = press(f"/payments/{wrong[i]}/void", {"payment_id": ids[i], "reason": "typed twice"}) if wrong else (0, None)
+                else:
+                    had = m["paid"] or 0
+                    more = {"come": {"kind": "came", "right": o[i]["right"], "left": o[i]["left"]} if o[i]["state"] == "lab" else {"kind": "told"}, "picked": {"kind": "picked", **({"unpaid": f"${m['left'] or 0:.2f} is left to pay."} if later else {})}, "back": {"kind": "back"},
+                            "end": {"kind": "returned" if o[i]["state"] == "picked" else "cancelled", "reason": "changed their mind", **({"paid": had, "give_back": f"{had * min(1, keep * 1.5):.2f}", **({} if later else {"method": how, "payment_id": ids[i]})} if had else {})}}[what]
+                    x = press(f"/glasses-orders/{pair[i]}/steps", {**step, **more})
+                answers.append(x)
+            assert answers[0][0] == answers[1][0], (what, answers, o)
+            if what in ("order", "anew") and answers[0][0] == 200:
+                pairs.append([x[1]["order_id"] for x in answers])
+            if answers[0][0] == 200 and what in ("pay", "give", "void", "end") and all(ids[i] in str(ok(who[i][0]("frontdesk", "GET", f"/patients/{who[i][1]}/account"))["payments"]) for i in (0, 1)):
+                paid.append(ids)
 
 
 def test_cost_estimates_and_a_balance_in_parts(both):

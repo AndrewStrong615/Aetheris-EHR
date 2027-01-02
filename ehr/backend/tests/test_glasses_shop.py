@@ -422,7 +422,7 @@ def test_any_order_of_steps_keeps_the_count_and_never_hands_out_wrong_glasses(on
     for _ in range(int(os.environ.get("SHOP_N", 4))):
         eid, pid = signed(c, h)
         truth, doubt, taken = ["-2.25 -0.50 x 090 add +2.00", "-1.75 sphere add +2.00"], False, {}      # taken: order -> does it hold one of our frames
-        state, numbers, place = {}, {}, {}                                   # place: order -> the one it was ordered instead of
+        state, numbers, place, one_sale = {}, {}, {}, set()                  # place: order -> the one it was ordered instead of; one_sale: that one was not picked up yet, so both are one sale (test_glasses_checkout)
         live = lambda k: [n for n, old in place.items() if old == k and state[n][-1] != "cancelled"]  # noqa: E731, B023
         for _ in range(14):
             orders = {o["order_id"]: o for o in get(c, h, pid)["orders"]}
@@ -450,6 +450,7 @@ def test_any_order_of_steps_keeps_the_count_and_never_hands_out_wrong_glasses(on
                     state[k], taken[k], numbers[k] = ["lab"], ours, list(truth)
                     if what == "instead":
                         place[k] = o["order_id"]
+                        one_sale |= {k} if state[o["order_id"]][-1] != "picked" else set()
                     if what == "instead" and state[o["order_id"]][-1] != "picked":
                         state[o["order_id"]].append("cancelled")
                         taken[o["order_id"]] = taken[o["order_id"]] and not ours
@@ -464,7 +465,7 @@ def test_any_order_of_steps_keeps_the_count_and_never_hands_out_wrong_glasses(on
                 right = not doubt and same[k]
                 now, can = state[k][-1], {"came": ("lab",), "told": ("came", "told"), "picked": ("came", "told"), "again": ("lab", "came", "told", "picked"), "cancelled": ("lab", "came", "told")}
                 old = place.get(k) if now == "cancelled" else None
-                fine = len(state[k]) > 1 and not live(k) and not (old and (live(old) or state[old][-1] not in ("cancelled", "picked"))) if what == "back" else now in can[what] and not live(k) and (right or what in ("came", "cancelled"))
+                fine = len(state[k]) > 1 and not live(k) and not (old and (live(old) or state[old][-1] not in (("cancelled",) if k in one_sale else ("cancelled", "picked")))) if what == "back" else now in can[what] and not live(k) and (right or what in ("came", "cancelled"))
                 assert (x.status_code == 200) == fine, (what, now, right, x.text)
                 if fine and what == "back":
                     gone = state[k].pop()

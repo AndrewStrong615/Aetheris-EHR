@@ -27,12 +27,12 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   useEffect(() => void load(), [pid]);
   const start = (kind: string, visit?: any) => {
     saveId.current = crypto.randomUUID(); setErr(""); setVoiding(null); setFresh("");
-    const today = a.payments.some((p: any) => day(p.taken_at) === day(new Date().toISOString()));   // today's copay may be in it
+    const today = a.payments.some((p: any) => !p.order_number && day(p.taken_at) === day(new Date().toISOString()));   // today's copay may be in it
     const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && !Number(a.waiting) && !today && copay ? copay : "";
     if (kind === "writeoff") api("/clinic/billing-rules").then((r) => setLimit(r.writeoff_limit)).catch(() => {});   // only the hint: the server decides
     setF({ kind, amount: kind === "payment" && due ? Number(due).toFixed(2) : "", method: "card", note: "", ...(visit && { claim: visit.claim_id, amount: Math.min(Number(a.balance), left(visit)).toFixed(2) }) });
   };
-  const what = (p: any) => (p.method === "writeoff" ? `${p.kind === "void" ? "write-off taken back" : "written off"} ${usd(p.amount)}` : `${p.kind} ${usd(p.amount)} · ${p.method}`);
+  const what = (p: any) => (p.method === "writeoff" ? `${p.kind === "void" ? "write-off taken back" : "written off"} ${usd(p.amount)}` : `${p.kind} ${usd(p.amount)} · ${p.method}${p.order_number ? ` · glasses, order ${p.order_number}` : ""}`);
   const left = (v: any) => Number(v.share) - Number(v.written_off);
   const startVoid = (id: string) => { saveId.current = crypto.randomUUID(); setErr(""); setF(null); setFresh(""); setVoiding({ id, reason: "" }); };
   const send = async (path: string, body: any) => {
@@ -60,6 +60,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
     <div data-testid="account">{again}{paper}
       <h3>Account <span className={"pill r " + (Number(a.balance) > 0 ? "warn" : "")} data-testid="balance">{owes(a.balance)}</span></h3>
       {Number(a.waiting) > 0 && <p className="muted sm" style={{ margin: "0 0 8px" }} data-testid="waiting">{usd(a.waiting)} is waiting for a second insurer: do not ask the patient for it{Number(a.balance) < 0 && ", and do not refund yet"}.</p>}
+      {(a.glasses ?? []).map((g: any) => <p key={g.number} className="muted sm" style={{ margin: "0 0 8px" }} data-testid="glasses-open">Glasses, order {g.number}: {usd(g.left_to_pay)} {Number(g.left_to_pay) > 0 ? "left to pay" : "to give back"}. It is not in the sum above: it is taken in the glasses shop.</p>)}
       <Plans plans={a.plans} print={print} again={load} off={busy || parts} />
       {a.visits.map((v: any) => <div key={v.claim_id} className="kv2"><span>Visit {v.date_of_service}</span><span>{v.self_pay ? "billed to the patient" : Number(v.waiting) > 0 ? `waiting for ${v.second_payer},` : <>patient&apos;s share</>} {usd(Number(v.waiting) || v.share)}
         {v.second_status === "paid" && <span className="muted sm" style={{ display: "block" }}>{v.second_payer} paid {usd(v.second_paid)}</span>}

@@ -76,7 +76,7 @@ export function Receipt({ r }: { r: any }) {
       {r.taken_back && <p className="void">This receipt does not count. The {r.kind} did not go through or was entered by mistake ({longDay(r.taken_back)}).</p>}
       <p className="ask"><span>{back ? "Given back" : "Paid"}</span> <b>{usd(r.amount)}</b></p>
       <table className="plain"><tbody>
-        <tr><th>Patient</th><td>{r.patient}</td></tr><tr><th>Date</th><td>{longDay(r.day)}</td></tr>{r.method !== "other" && <tr><th>{back ? "Given back by" : "Paid by"}</th><td>{r.method[0].toUpperCase() + r.method.slice(1)}</td></tr>}
+        <tr><th>Patient</th><td>{r.patient}</td></tr>{r.order_number && <tr><th>For</th><td>Glasses, order {r.order_number}</td></tr>}<tr><th>Date</th><td>{longDay(r.day)}</td></tr>{r.method !== "other" && <tr><th>{back ? "Given back by" : "Paid by"}</th><td>{r.method[0].toUpperCase() + r.method.slice(1)}</td></tr>}
         <tr><th>{back ? "Entered by" : "Received by"}</th><td>{r.taken_by}</td></tr><tr><th>Receipt number</th><td>{r.number}</td></tr></tbody></table>
       {!r.taken_back && <footer>{!back && "Thank you. "}Please keep this page.</footer>}
     </Sheet>

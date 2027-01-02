@@ -3,6 +3,7 @@
 // Calm rows, see components/list/DESIGN.md. "/settings#hours" opens that line.
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
+import { NAMES, type PriceList } from "@/lib/glassesMoney";
 import { Msg, Shell } from "@/components/Shell";
 import { rulesInWords } from "@/components/Account";
 import { ClinicHours } from "@/components/ClinicHours";
@@ -91,16 +92,26 @@ function OwnPage() {
   </Setting>;
 }
 
-// the clinic's own glasses shop (app/glasses_shop): on or off. Off: nobody sees anything of it
+const GLASSES_PRICES: [string, string][] = [...["distance", "reading", "bifocal", "progressive"].map((k): [string, string] => [k, `${NAMES[k]}, $`]), ...["polycarbonate", "trivex", "high index", "anti-reflective", "light-adaptive", "tinted", "polarized"].map((k): [string, string] => [k, `${NAMES[k]}, more, $`]), ["tax", "Sales tax, %"]];
+// the clinic's own glasses shop (app/glasses_shop): on or off, and what things cost (app/glasses_money). Off: nobody sees anything of it
 function GlassesShop() {
   const [of, setOf] = useState<{ on: boolean; open: number } | null>(null), [lost, setLost] = useState(""), [busy, setBusy] = useState(false), [m, setM] = useState<{ text: string; cls: string } | null>(null);
   const load = () => api("/clinic/glasses-shop").then((x) => { setOf(x); setLost(""); }).catch((x) => setLost(errText(x)));
   useEffect(() => void load(), []);
   const set = async (to: boolean) => { if (busy || to === of?.on) return; setBusy(true); setM(null); try { setOf(await api("/clinic/glasses-shop", { method: "PUT", body: { on: to } })); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
-  return <Setting id="glasses" name="Glasses shop" says={of && (of.on ? `On: ${many(of.open, "pair", "pairs")} on the way or ready to pick up.` : "Off")} lost={lost} again={load}>
+  const [list, setList] = useState<PriceList | null>(null), [v, setV] = useState<Record<string, string>>({}), was = Object.fromEntries(Object.entries(list ?? {}).map(([k, x]) => [k, String(x)])), filled = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x.trim()]).filter(([, x]) => x)), typed = list !== null && GLASSES_PRICES.some(([k]) => (filled[k] ?? "") !== (was[k] ?? "")), n = Object.keys(was).filter((k) => k !== "tax").length;
+  const prices = () => api("/clinic/glasses-prices").then((x) => { setList(x); setV(Object.fromEntries(Object.entries(x).map(([k, y]) => [k, String(y)]))); setLost(""); }).catch((x) => setLost(errText(x)));
+  useEffect(() => { if (of?.on) void prices(); }, [of?.on]);
+  useSaved(typed, "The glasses prices are not saved yet. Leave and lose what you typed?");
+  const save = async () => { setBusy(true); setM(null); const { tax, ...rest } = filled; try { const x = await api("/clinic/glasses-prices", { method: "PUT", body: { prices: rest, tax: tax ?? null, was: list } }); setList(x); setV(Object.fromEntries(Object.entries(x).map(([k, y]) => [k, String(y)]))); setM({ text: "Saved, for orders from now on. What was agreed for a pair stays.", cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); } setBusy(false); };
+  return <Setting id="glasses" name="Glasses shop" says={of && (of.on ? `On: ${many(of.open, "pair", "pairs")} on the way or ready to pick up.${list ? (n ? ` ${many(n, "price", "prices")} entered${was.tax === undefined ? ", and no sales tax: none is added" : ""}.` : " No prices entered.") : ""}` : "Off")} unsaved={typed} lost={lost} again={async () => { await load(); if (of?.on) await prices(); }}>
     <span className="tray" role="group" aria-label="Glasses shop">{([["On", true], ["Off", false]] as const).map(([t, x]) => <button key={t} type="button" aria-pressed={of?.on === x} disabled={busy || !of} onClick={() => void set(x)}>{t}</button>)}</span><Msg m={m} />
     <p className="muted sm">For a clinic that sells glasses itself. The front desk and the technicians order a pair from the signed prescription, check the lenses when they come, and see which frames are left. The order is printed for the lab; nothing is sent.</p>
     {of?.on && <p><a className="btn mini" href={link("/glasses")}>Open the glasses shop</a></p>}
+    {of?.on && list && <form data-testid="glasses-prices" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}><h3>Prices</h3>
+      <p className="muted sm">Each for a whole pair. Frames have a price of their own, on the shelf. What you leave empty is asked at the order, it never counts as free; while nothing is entered, nobody is asked about money.</p>
+      <div className="gpd">{GLASSES_PRICES.map(([k, t]) => <label key={k} className="fld">{t}<input type="number" inputMode="decimal" min={0} max={k === "tax" ? 25 : 9999} step={k === "tax" ? 0.001 : 0.01} value={v[k] ?? ""} onChange={(e) => setV({ ...v, [k]: e.target.value })} /></label>)}</div>
+      <p className="muted sm">Whether glasses are taxed, and how much, differs from state to state: ask your accountant.</p><div className="row"><button disabled={busy || !typed}>Save the prices</button></div></form>}
   </Setting>;
 }
 

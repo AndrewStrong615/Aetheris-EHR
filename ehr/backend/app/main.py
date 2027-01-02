@@ -1950,7 +1950,7 @@ SEEN_WITHOUT_DESK = ("e.patient_id = a.patient_id AND e.provider_id = a.provider
 COPAY_OPEN = ("(SELECT k.copay FROM (SELECT active, copay, payer_id, member_id FROM eligibility_checks x WHERE x.patient_id = p.patient_id AND x.checked_at::date = current_date ORDER BY checked_at DESC LIMIT 1) k "
               "JOIN patient_balances b ON b.patient_id = p.patient_id WHERE e.date_of_service = current_date AND e.status <> 'cancelled' AND k.active AND k.copay > 0 AND payer_key(p.second_payer_id) IS NULL "
               "AND k.payer_id IS NOT DISTINCT FROM p.insurance_payer_id AND k.member_id IS NOT DISTINCT FROM p.insurance_member_id "
-              "AND NOT EXISTS (SELECT 1 FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.taken_at::date = current_date AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)) "
+              "AND NOT EXISTS (SELECT 1 FROM patient_payments y WHERE y.patient_id = p.patient_id AND y.kind = 'payment' AND y.for_order IS NULL AND y.taken_at::date = current_date AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id)) "
               "AND NOT EXISTS (SELECT 1 FROM billing_claims c WHERE c.encounter_id = e.encounter_id AND c.superseded_at IS NULL AND (c.total_charges = 0 OR c.clearinghouse_status IN ('paid', 'denied'))))")
 # ... and nothing else is open between patient and clinic: exactly this may be taken with one press. Otherwise (money owed or paid ahead) a person looks at the account. The same rule as the form there (Account.tsx).
 COPAY_DUE = COPAY_OPEN[:-1] + " AND b.balance = 0 AND b.waiting = 0)"

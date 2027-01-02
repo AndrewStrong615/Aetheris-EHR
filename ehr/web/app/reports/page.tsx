@@ -44,7 +44,7 @@ export default function Reports() {
   useEffect(() => void load(), []);
   if (!o) return <Shell title="Reports">{!err && <Loading />}<TryAgain what="The reports could not be loaded." err={err} again={load} /></Shell>;
   const month = at || firstMonth(o), k = o.months.indexOf(month), running = k === o.months.length - 1, before = o.months[k - 1], came = o.months.map((m) => sum(of(o, "money", m)).amount), top = Math.max(1, ...came);
-  const gs = of(o, "money", month), patients = sum(gs.filter((g) => g.payer === "Patients")).amount, insurers = sum(gs.filter((g) => g.payer !== "Patients")).amount, t = o.time[month], flip = (x: string) => setOpen(open === x ? "" : x);
+  const gs = of(o, "money", month), patients = sum(gs.filter((g) => g.payer === "Patients")).amount, glasses = sum(gs.filter((g) => g.payer === "Glasses")).amount, insurers = sum(gs.filter((g) => !["Patients", "Glasses"].includes(g.payer ?? ""))).amount, t = o.time[month], flip = (x: string) => setOpen(open === x ? "" : x);
   const row = (key: string, title: string, big: string, sub: ReactNode, body: ReactNode) => <div key={key} className={"li" + (body ? " goes" : "")} data-testid={`owner-${key}`} onClick={body ? onRow(() => flip(key)) : undefined}>
     <span className="n"><b>{title}</b></span><span className="big">{big}</span><div className="w">{sub}</div><span className="a">{body && <Arrow open={open === key} of={title} flip={() => flip(key)} />}</span>
     {body && open === key && <div className="more">{body}</div>}</div>;
@@ -54,8 +54,8 @@ export default function Reports() {
     <Shell crumb={<b>Reports</b>}>
       <div className="ph"><div><h1>How the clinic is doing</h1><div className="sub">Counted from what is on file, nothing is estimated</div></div></div>
       <section className="box moneyin" data-testid="owner-money">
-        <div className="say"><h2>Money in, {monthWords(month)}{running && ", so far"}</h2><b className="hero">{money(insurers + patients)}</b>
-          <p>Insurers {money(insurers)} · Patients {money(patients)}{before && <span className="muted">{monthWords(before)}{running ? ", the whole month" : ""}: {money(came[k - 1])}</span>}</p></div>
+        <div className="say"><h2>Money in, {monthWords(month)}{running && ", so far"}</h2><b className="hero">{money(insurers + patients + glasses)}</b>
+          <p>Insurers {money(insurers)} · Patients {money(patients)}{glasses !== 0 && ` · Glasses ${money(glasses)}`}{before && <span className="muted">{monthWords(before)}{running ? ", the whole month" : ""}: {money(came[k - 1])}</span>}</p></div>
         <fieldset className="months"><legend className="sr">Which month</legend>{o.months.map((m, j) => <label key={m} data-tip={`${monthWords(m)}${j === o.months.length - 1 ? ", so far" : ""}: ${money(came[j])}`}>
           <input type="radio" className="sr" name="month" checked={m === month} onChange={() => setAt(m)} aria-label={`${monthWords(m)}: ${money(came[j])}`} /><span className="col"><i style={{ height: `${Math.max(0, (100 * came[j]) / top)}%` }} /></span><span className="mo">{monthWords(m, true)}{(j === 0 || m.endsWith("-01")) && <small>{m.slice(0, 4)}</small>}</span></label>)}</fieldset>
         {gs.length > 0 && <div className="from"><Arrow open={open === "money"} of="money in" text="Where it came from" flip={() => flip("money")} />{open === "money" && <Behind key={month} o={o} kind="money" month={month} />}</div>}

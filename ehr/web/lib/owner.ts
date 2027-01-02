@@ -29,19 +29,19 @@ export type Part = Sum & { key: string; label: string; ask: Record<string, strin
 /** One number taken apart: its parts add up to it. The largest first, ages in their order. */
 export function parts(o: Owner, gs: Group[], cut: Cut): Part[] {
   const by = new Map<string, Group[]>();
-  for (const g of gs) { const k = String(g[cut] ?? ""); by.set(k, [...(by.get(k) ?? []), g]); }
-  return [...by].map(([k, xs]) => ({ key: "=" + k /* never empty: "" is everything */, ...sum(xs), label: label(o, cut, k, xs[0].kind), ask: !k && cut === "doctor" ? { payer: "Patients" } : { [cut]: k } }))   // no doctor: what patients paid, which names none
+  for (const g of gs) { const k = String(g[cut] ?? "") || (cut === "doctor" && g.payer === "Glasses" ? "|glasses" : ""); by.set(k, [...(by.get(k) ?? []), g]); }
+  return [...by].map(([k, xs]) => ({ key: "=" + k /* never empty: "" is everything */, ...sum(xs), label: label(o, cut, k, xs[0].kind), ask: cut === "doctor" && (!k || k === "|glasses") ? { payer: k ? "Glasses" : "Patients" } : { [cut]: k } }))   // no doctor: what patients paid, for visits and for glasses, which names none
     .sort((a, b) => (cut === "age" ? a.key.localeCompare(b.key) : b.amount - a.amount || b.n - a.n || a.label.localeCompare(b.label)));
 }
 function label(o: Owner, cut: Cut, k: string, kind: Kind) {
   if (cut === "age") return AGES[Number(k)];
-  if (cut === "doctor") return k ? o.doctors[k] ?? "A doctor who is no longer listed" : "Paid by patients, no doctor named";
+  if (cut === "doctor") return k === "|glasses" ? "Glasses sold" : k ? o.doctors[k] ?? "A doctor who is no longer listed" : "Paid by patients, no doctor named";
   const w = kind === "refused" && cut === "why" ? whyDenied(k) : k;
   return w ? w[0].toUpperCase() + w.slice(1) : "Not named";
 }
 /** What stands beside a patient's name in the list. */
 export const rowWords = (kind: Kind, r: { payer?: string | null; why?: string | null; since?: string | null; doctor_name?: string | null }) =>
-  (kind === "money" ? [r.payer === "Patients" ? "Paid by the patient" : r.payer, r.why, r.since] : kind === "refused" ? [whyDenied(r.why), r.payer, r.since] : kind === "owed" ? [] : kind === "missed" ? [r.since, r.why] : [r.why, r.payer, r.since])
+  (kind === "money" ? [r.payer === "Patients" ? "Paid by the patient" : r.payer === "Glasses" ? "Paid for glasses" : r.payer, r.why, r.since] : kind === "refused" ? [whyDenied(r.why), r.payer, r.since] : kind === "owed" ? [] : kind === "missed" ? [r.since, r.why] : [r.why, r.payer, r.since])
     .concat(kind === "owed" || kind === "refused" ? [] : [r.doctor_name]).filter(Boolean).map((x, k) => (k ? x! : x![0].toUpperCase() + x!.slice(1))).join(" · ");
 /** What the day in front of a name is. */
 export const DAY: Record<Kind, string> = { money: "day of the payment", refused: "day of the answer", visits: "day of the visit", missed: "day of the booking", waiting: "day of the visit", owed: "day since when it is owed", unbilled: "day of the visit" };
