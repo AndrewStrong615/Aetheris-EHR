@@ -44,6 +44,15 @@ def test_what_a_record_says(make):
     assert (lens["eye"], lens["code"], drop["eye"], drop["how"], r["allergies"][0]["how"], r["from"], r["made"]) == ("OS", "H25.12", "OU", "1 drop at bedtime", "hives", "Lakeside Eye", "2026-11-05")
 
 
+@BOTH
+def test_the_clinics_day_says_what_is_over(make):
+    """The server is a day ahead of Chicago in the evening: a drop taken until today is still taken. The day is handed to the program that reads the file."""
+    from app import documents
+    f = make({"medications": [{"what": "Timolol 0.5%", "state": "now", "end": "2026-06-15"}]})
+    says = {day: states(documents._by(documents.RECORD, f, day)[1])["medications"]["Timolol 0.5%"] for day in ("2026-06-14", "2026-06-15", "2026-06-16")}
+    assert says["2026-06-14"] == says["2026-06-15"] == "now" != says["2026-06-16"], says
+
+
 # ---------- hostile files ----------
 
 BOMB = '<!DOCTYPE x [<!ENTITY a "ha"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>'

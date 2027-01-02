@@ -72,7 +72,7 @@ def fhir(rec, change=None) -> bytes:
                     **({"clinicalStatus": cc("allergyintolerance-clinical", "active" if x["state"] == "now" else "inactive")} if x["state"] in ("now", "over") else {}), **({"verificationStatus": cc("allergyintolerance-verification", "refuted")} if x["state"] == "denied" else {})})
     for x in rec.get("medications", []):
         out.append({"resourceType": "MedicationStatement", "subject": me, "status": {"now": "active", "over": "completed", "denied": "not-taken", "vague": "unknown"}[x["state"]], "medicationCodeableConcept": {"text": x["what"]},
-                    **({"effectivePeriod": {"start": "2020-01-05", "end": ended}} if x["state"] == "over" else {}), "dosage": [{**({"text": x["how"]} if x.get("how") else {}), **({"site": body(x)[0]} if x.get("eye") in SITE else {"site": {"text": "Both eyes"}} if x.get("eye") else {})}]})
+                    **({"effectivePeriod": {"start": "2020-01-05", "end": x.get("end") or ended}} if x["state"] == "over" or x.get("end") else {}), "dosage": [{**({"text": x["how"]} if x.get("how") else {}), **({"site": body(x)[0]} if x.get("eye") in SITE else {"site": {"text": "Both eyes"}} if x.get("eye") else {})}]})
     for x in rec.get("problems", []):
         out.append({"resourceType": "Condition", "subject": me, "code": {"text": x["what"], "coding": [{"system": "http://hl7.org/fhir/sid/icd-10-cm", "code": x["code"]}] if x.get("code") else []}, "bodySite": body(x),
                     **({"clinicalStatus": cc("condition-clinical", "active" if x["state"] == "now" else "resolved")} if x["state"] in ("now", "over") else {}), **({"verificationStatus": cc("condition-ver-status", "refuted")} if x["state"] == "denied" else {})})

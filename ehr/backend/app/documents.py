@@ -54,10 +54,10 @@ def pages_of(data: bytes) -> list[dict]:
     return _by(PROGRAM, data)[0]
 
 
-def _by(program: pathlib.Path, data: bytes) -> tuple[list[dict], dict | None]:
+def _by(program: pathlib.Path, data: bytes, *more: str) -> tuple[list[dict], dict | None]:
     """(pages, what was read out of a record). Files come from outside, so a program of its own opens them."""
     try:
-        done = subprocess.run([sys.executable, "-I", str(program)], input=data, capture_output=True, timeout=SECONDS, env={"PATH": os.environ.get("PATH", "")})
+        done = subprocess.run([sys.executable, "-I", str(program), *more], input=data, capture_output=True, timeout=SECONDS, env={"PATH": os.environ.get("PATH", "")})
         out = json.loads(done.stdout) if done.returncode == 0 else {"refused": "this file cannot be read"}
     except (subprocess.TimeoutExpired, json.JSONDecodeError, UnicodeDecodeError):
         out = {"refused": "this file cannot be read"}
@@ -120,11 +120,12 @@ def _take(user: dict, data: bytes, way: str, sender: str | None, refused: str | 
     with imaging._db("paper"), db.scoped(user["clinic"], user["sub"]) as conn:
         if rows := conn.execute(KNOWN, (sha,)).fetchall():
             return _again(conn, rows)
+        today = db.today(conn)
     store, note, record = _store(), None, None
     try:
         if refused:
             raise HTTPException(422, refused)
-        found, record = _by(RECORD if way == "scan" and record_reading.form(data) else PROGRAM, data)      # the record of another practice's computer comes in by hand only, never over the fax line
+        found, record = _by(RECORD, data, str(today)) if way == "scan" and record_reading.form(data) else _by(PROGRAM, data)      # the record of another practice's computer comes in by hand only, never over the fax line
         read = [(p["png"], p["text"]) for p in found]
     except HTTPException as exc:
         if way != "fax":      # the person who scanned it is told

@@ -204,10 +204,10 @@ def _number(m) -> str | None:
     return m["value"] if m["kind"] == "iop" and re.fullmatch(r"\d{1,2}(\.\d)?", m["value"]) else None
 
 
-def _official(x) -> str | None:
+def _official(x, today) -> str | None:
     """The official name of a diagnosis code, so that the code never stands beside another disease's words unseen."""
     try:
-        return coding.icd10(dt.date.today()).get(x["code"])
+        return coding.icd10(today).get(x["code"])
     except LookupError:
         return None
 
@@ -274,9 +274,9 @@ def _cda_medicine(d, m, i) -> str:
                                                     _tag("consumable", None, _tag("manufacturedProduct", {"classCode": "MANU"}, _t("2.16.840.1.113883.10.20.22.4.23", "2014-06-09"), _tag("manufacturedMaterial", None, _tag("code", {"nullFlavor": "UNK"}, _said(m["name"], ref)), _tag("name", None, _esc(m["name"]))))), sig))
 
 
-def _cda_problem(x, i) -> str:
+def _cda_problem(x, i, today) -> str:
     ref, on = f"problems{i}", x["status"] == "active"
-    icd = _code("translation", x["code"], _official(x), ICD10) if x["code"] else ""
+    icd = _code("translation", x["code"], _official(x, today), ICD10) if x["code"] else ""
     return _tag("entry", {"typeCode": "DRIV"}, _tag("act", {"classCode": "ACT", "moodCode": "EVN"}, _t("2.16.840.1.113883.10.20.22.4.3", "2024-05-01"), _tag("id", {"root": _id(x["problem_id"])}), _tag("code", {"code": "CONC", "codeSystem": "2.16.840.1.113883.5.6"}), _tag("statusCode", {"code": "active" if on else "completed"}),
                 _tag("effectiveTime", None, _tag("low", {"value": _when(x["recorded_at"])}), "" if on else _tag("high", {"value": _when(x["ended_at"])})),
                 _tag("entryRelationship", {"typeCode": "SUBJ"}, _tag("observation", OBS, _t("2.16.840.1.113883.10.20.22.4.4", "2024-05-01"), _tag("id", {"root": _id(x["problem_id"], "said")}), _code("code", "64572001", "Disease", SNOMED, _code("translation", "75323-6", "Condition")), _tag("text", None, _tag("reference", {"value": f"#{ref}"})), DONE,
@@ -316,7 +316,7 @@ def _phone(x, use) -> str:
 def ccda(d: dict, page: str) -> bytes:
     p, c = d["patient"], d["clinic"]
     entries = {"Allergies": lambda: "".join(_cda_allergy(a, i + 1) for i, a in enumerate(d["allergies"])) or (_cda_allergy(None, 0) if _nobody_has_any(d) else ""), "Medicines": lambda: "".join(_cda_medicine(d, m, i) for m, i in _medicines(d)),
-               "Problems": lambda: "".join(_cda_problem(x, i) for x, i in _problems(d)), "Measurements": lambda: _cda_results(d), "Treatments": lambda: "".join(_cda_treatment(t, i + 1) for i, t in enumerate(d["treatments"]))}
+               "Problems": lambda: "".join(_cda_problem(x, i, d["today"]) for x, i in _problems(d)), "Measurements": lambda: _cda_results(d), "Treatments": lambda: "".join(_cda_treatment(t, i + 1) for i, t in enumerate(d["treatments"]))}
     sections = []
     for s in _both(d, page):
         coded = entries.get(s["title"], str)()
@@ -394,7 +394,7 @@ def fhir(d: dict, page: str) -> bytes:
     for x, _ in _problems(d):
         on, state = x["status"] == "active", {"active": "active", "resolved": "resolved"}.get(x["status"], "inactive")      # replaced: a newer line says it now
         refs["Problems"].append(put("Condition", _id(x["problem_id"]), {"clinicalStatus": _concept(state, (STATUS + "condition-clinical", state, None)), "category": [_concept("Problem list", (STATUS + "condition-category", "problem-list-item", "Problem List Item"))],
-                                    "code": _concept(x["description"], *([(ICD10[1], x["code"], _official(x))] if x["code"] else [])), "bodySite": _places(x["eye"]), "subject": subject, "recordedDate": iso(x["recorded_at"]), "abatementDateTime": None if on else iso(x["ended_at"])}))
+                                    "code": _concept(x["description"], *([(ICD10[1], x["code"], _official(x, d["today"]))] if x["code"] else [])), "bodySite": _places(x["eye"]), "subject": subject, "recordedDate": iso(x["recorded_at"]), "abatementDateTime": None if on else iso(x["ended_at"])}))
     for m in _measured(d):
         refs["Measurements"].append(put("Observation", m["id"], {"status": "final", "category": [_concept("Exam", (STATUS + "observation-category", "exam", "Exam"))], "code": _concept(m["label"]), "subject": subject, "effectiveDateTime": iso(m["visit"]["date_of_service"]), "performer": [{"reference": org}],
                                          **({"valueQuantity": {"value": float(n) if "." in n else int(n), "unit": "mmHg", "system": "http://unitsofmeasure.org", "code": "mm[Hg]"}} if (n := _number(m)) else {"valueString": _text(m["value"])}),

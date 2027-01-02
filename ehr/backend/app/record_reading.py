@@ -329,8 +329,8 @@ def laid_out(text: Node | None) -> list[tuple[str, str, set[str], list | None]]:
 
 
 class Cda:
-    def __init__(self, top: Node):
-        self.f, self.top, self.today = Found("C-CDA"), top, dt.date.today()
+    def __init__(self, top: Node, today: dt.date | None = None):
+        self.f, self.top, self.today = Found("C-CDA"), top, today or dt.date.today()
         self.person()
         self.f.made = str(d) if (d := date(top.get("value", "effectiveTime"))) else None
         self.f.title = one(words(top.at("title")), 120) or None
@@ -703,8 +703,8 @@ def no_twins(pairs):
 
 
 class Fhir:
-    def __init__(self, b: dict):
-        self.f, self.today = Found("FHIR"), dt.date.today()
+    def __init__(self, b: dict, today: dt.date | None = None):
+        self.f, self.today = Found("FHIR"), today or dt.date.today()
         entries = b.get("entry") or []
         if not isinstance(entries, list) or len(entries) > MOST_ENTRIES:
             raise Refused("this file is larger than any record of one patient")
@@ -1038,8 +1038,8 @@ def form(data: bytes) -> str | None:
     return "zip" if data.startswith(b"PK\x03\x04") else "xml" if head.startswith(b"<") else "json" if head.startswith(b"{") else None
 
 
-def understood(data: bytes) -> Found | None:
-    """None: a file of another kind."""
+def understood(data: bytes, today: dt.date | None = None) -> Found | None:
+    """None: a file of another kind. today: the clinic's day, which says what is over."""
     if len(data) > MOST_BYTES:
         raise Refused("this file is larger than any record of one patient")
     if form(data) == "json":
@@ -1049,12 +1049,12 @@ def understood(data: bytes) -> Found | None:
             raise Refused("this file is damaged or incomplete") from None
         except RecursionError:
             raise Refused("this file is deeper than any record of one patient") from None
-        return Fhir(b).f if isinstance(b, dict) and b.get("resourceType") == "Bundle" else None
+        return Fhir(b, today).f if isinstance(b, dict) and b.get("resourceType") == "Bundle" else None
     top = tree(data)
-    return Cda(top).f if top.tag == "ClinicalDocument" else None
+    return Cda(top, today).f if top.tag == "ClinicalDocument" else None
 
 
-def unpacked(data: bytes) -> Found:
+def unpacked(data: bytes, today: dt.date | None = None) -> Found:
     found, other, total = [], 0, 0
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
@@ -1073,7 +1073,7 @@ def unpacked(data: bytes) -> Found:
             if total > 2 * MOST_BYTES:
                 raise Refused("this zip holds more than any record of one patient")
             try:
-                f = understood(x)
+                f = understood(x, today)
             except Refused as why:      # a file beside the record that is no XML at all would hide it; the record itself being damaged must be said
                 if b"ClinicalDocument" in x[:5000] or b"Bundle" in x[:5000]:
                     raise
@@ -1102,9 +1102,9 @@ def zlib_error():
     return zlib.error
 
 
-def main(data: bytes) -> dict:
+def main(data: bytes, today: dt.date | None = None) -> dict:
     try:
-        f = unpacked(data) if form(data) == "zip" else understood(data)
+        f = unpacked(data, today) if form(data) == "zip" else understood(data, today)
         if f is None:
             raise Refused("this file is no record in one of the two standard forms (C-CDA or FHIR)")
         pages = drawn(f)
@@ -1131,4 +1131,4 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_CPU, (60, 60))
     except (ImportError, ValueError, OSError):
         pass      # not on this system: the time limit of the caller stands
-    sys.stdout.write(json.dumps(main(sys.stdin.buffer.read())))
+    sys.stdout.write(json.dumps(main(sys.stdin.buffer.read(), dt.date.fromisoformat(sys.argv[1]) if sys.argv[1:] else None)))
