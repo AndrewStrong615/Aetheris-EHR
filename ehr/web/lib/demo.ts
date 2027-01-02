@@ -16,7 +16,7 @@ type Row = Record<string, any>;
 import { suits } from "@/lib/waiting";
 import { doneToday, NEEDS_DRUG } from "./encounter/treatments";
 import { detailText } from "./api";
-import { engine, notKept, warm } from "./demo_engine";
+import { engine, engineState, notKept, warm } from "./demo_engine";
 import { uuid } from "./encounter/drafts";
 import { find, near } from "./demo_patients";
 import { askGeneral, consentData, liveCode, openForms, seedConsents, visitHere, type DemoConsents } from "./demo_consents";
@@ -265,6 +265,8 @@ function seedToday(db: Db) {
     const slot = new Date(arrive); slot.setMinutes(Math.floor(slot.getMinutes() / 15) * 15, 0, 0);
     const a = { appointment_id: uid(), patient_id: v.pid, provider_id: PROVIDER, starts_at: slot.toISOString(), reason: v.reason, status: "scheduled", encounter_id: null };
     db.appointments.push(a);
+    const back = db.recalls.filter((r) => r.patient_id === v.pid && r.status === "due" && r.due_on <= d);      // the return visit that was due is this one: booked from it, so nobody is asked about it again
+    if (back.length === 1) Object.assign(a, { recall_id: back[0].recall_id }), back[0].status = "scheduled";
     if (v.later != null) return;
     const { encounter: e } = checkIn(db, a);
     e.created_at = arrive;
@@ -1117,7 +1119,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         .catch((x) => failed.set(key, x.message)).finally(() => { checking.delete(key); dispatchEvent(new Event("demo-checked")); });   // a failure is said too; a reload tries again
     }
     const al: Row[] = known?.alerts ?? [failed.has(key) ? { id: "demo:failed", severity: "warn", message: `This chart was not checked. ${failed.get(key)}`, source: "demo" }
-      : { id: "demo:loading", severity: "info", message: "The demo is loading the checks of this chart (about 10 MB, once).", source: "demo" }];
+      : { id: "demo:loading", severity: "info", message: engineState === "ready" ? "Checking this chart…" : "The demo is loading the checks of this chart (about 10 MB, once).", source: "demo" }];
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...l, next_time: nextShown(db, e), newer_visit: db.encounters.filter((x) => x.patient_id === pid && ["signed", "billed"].includes(x.status) && x.date_of_service > e.date_of_service).map((x) => x.date_of_service).sort().pop() ?? null, drawn: drawnFor(db.stock!, e.encounter_id), treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, last_exam, last_refraction: glasses ? { on: glasses.date_of_service, od: glasses.refraction_od ?? null, os: glasses.refraction_os ?? null, amended: glasses.amendments.length > 0 } : null, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),

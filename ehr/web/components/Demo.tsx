@@ -31,9 +31,13 @@ const nerve = "Cornea clear both eyes. Anterior chamber deep and quiet both eyes
 const TODAY: Record<string, string> = {
   p0: nerve + "Lens 1+ nuclear sclerosis both eyes. Optic nerve OD 0.6 cup, OS 0.7 cup. Macula flat both eyes. Assessment: primary open-angle glaucoma OU, moderate stage, stable. Plan: continue the same drops. Return in 4 months.",
   p9: "Cornea clear both eyes. Lens 1+ nuclear sclerosis both eyes. Macula OD trace intraretinal fluid. Macula OS drusen, no fluid. Vabysmo injection OD today, tolerated well. Assessment: wet AMD OD, improving. Dry AMD OS, intermediate. Plan: return in 10 weeks with OCT.",
-  p10: nerve + "Optic nerve OD 0.6 cup, OS 0.5 cup. Assessment: mild open-angle glaucoma OU, steroid response OD. Plan: stop prednisolone. Start timolol 0.5% OD twice daily. Return in 4 weeks.",
+  p10: nerve + "Optic nerve OD 0.6 cup, OS 0.5 cup. Assessment: mild open-angle glaucoma OU. Steroid response OD. Plan: stop prednisolone. Start timolol 0.5% OD twice daily. Return in 4 weeks.",
   p5: "Cornea clear both eyes. Lens OD 3+ nuclear sclerosis, OS 2+ nuclear sclerosis. Macula flat both eyes. Optic nerve 0.3 cup both eyes. Assessment: nuclear cataract OU, visually significant OD. Plan: cataract surgery right eye. Order biometry both eyes.",
-  p6: "Feels well, no pain. Cornea OD trace edema. Anterior chamber OD deep, 1+ cell. Lens OD intraocular lens centered. Assessment: one day after cataract surgery OD, doing well. Pressure mildly elevated OD. Plan: start timolol 0.5% OD twice daily. Return in 1 week.",
+  p11: "Cornea clear both eyes. Macula OD intermediate drusen, no fluid. Macula OS trace subretinal fluid. Optic nerve OD 0.75 cup, inferior notch. Optic nerve OS 0.6 cup. Vabysmo injection OS today, tolerated well. Assessment: wet AMD OS, improving. Dry AMD OD, intermediate. Glaucoma both eyes, pressures controlled. Plan: continue the same drops. Return in 8 weeks with OCT.",
+  p2: "Type 2 diabetes. Cornea clear both eyes. Lens clear both eyes. Macula flat both eyes, no edema. Periphery OD few dot hemorrhages, OS flat. Fundus photos done today. Assessment: mild nonproliferative diabetic retinopathy OD without macular edema. Plan: letter to primary care. Return in 12 months.",
+  p3: "Cornea clear both eyes. Lens clear both eyes. Vitreous OD posterior vitreous detachment, no pigment. Macula flat both eyes. Periphery flat both eyes, no tear. Assessment: posterior vitreous detachment OD. Plan: call at once for new flashes, floaters or a curtain. Return in 4 weeks for a dilated exam.",
+  p4: "Lids OU meibomian gland plugging. Cornea OD 2+ punctate staining, OS 1+ punctate staining. Anterior chamber deep and quiet both eyes. Lens clear both eyes. Assessment: dry eye OU. Plan: start cyclosporine 0.05% OU twice daily. Warm compresses at night. Return in 3 months.",
+  p6: "Feels well, no pain. Cornea OD trace edema. Anterior chamber OD deep, 1+ cell. Lens OD intraocular lens centered. Assessment: one day after cataract surgery OD, doing well. Pressure mildly elevated OD. Plan: start timolol 0.5% OD twice daily. Keep the other drops as they are.",
 };
 // The three patients with a special exam (lib/demo.ts p13 to p15): what their doctor would say.
 const SPECIAL: Record<string, [string, string]> = {
@@ -50,7 +54,7 @@ export function ReadyDictations({ onPick, patient }: { onPick: (text: string) =>
 const ASK = ["last pressure, right eye?", "allergies?", "last injection?", "last visit?", "why was timolol stopped?", "can she take Diamox?", "which pressure drops are left?", "what does the insurer need for Rhopressa?", "show the patient the pressure"];
 /** Where to try it. */
 export const AssistantHint = () => ASSISTANT_ENABLED && WORKSPACE_ENABLED
-  ? <p className="muted sm" data-testid="assistant-hint">The assistant is on every page. Try “Open Nora Examplewood”, “Book Nora tomorrow at 3 for a pressure check” or “Add an allergy to sulfa for Nora” in the line at the bottom, answer it (“yes, add it”, “no, Friday”, “undo that”), or say where to go (“go to her insurance”). Say it in your own words, too: then it offers to load its own small AI model, which runs on your device.</p> : null;
+  ? <p className="muted sm" data-testid="assistant-hint">Try the line at the bottom: “Open Nora Examplewood” or “Book Nora tomorrow at 3 for a pressure check”.</p> : null;
 export function AskByPress({ a, live }: { a: { press: (words: string, live: boolean) => void }; live: boolean }) {
   return <p className="small ready" data-testid="ask-by-press">{ASK.map((q) => <button key={q} type="button" className="mini" onClick={() => a.press(`Chart, ${q}`, live)}>{q[0].toUpperCase() + q.slice(1)}</button>)}</p>;
 }

@@ -13,7 +13,7 @@ import { fileAgain, sayAgain, PLAN_LINE, planTasks, giveTasks, addWays, asksEye,
 import { LATERAL, askedSide, icdFormatOk, sideOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
-import { dateWords, dueWords } from "@/lib/time";
+import { canComplete, dateWords, dueWords } from "@/lib/time";
 import { DoneToday } from "@/components/Treatments";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { startWriting, WriteRx } from "./WriteRx";
@@ -116,6 +116,7 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
   const lastGlasses = w.enc?.context?.last_refraction;
   const besideGlasses = (e: string) => { const t = tech[`${GLASSES}_${e}`], was = lastGlasses?.[e];
     return <div className="muted small" data-testid={`glasses-${e}`}>{t && t !== note.findings[`${GLASSES}_${e}`] && <div>Technician today: <b>{t}</b></div>}{was && <div>Last time: {was} · {dateWords(lastGlasses.on)}{lastGlasses.corrected ? `, ${lastGlasses.corrected}` : ""}{lastGlasses.amended ? ", note amended later" : ""}</div>}</div>; };
+  const dueHere = canComplete<any>(w.enc?.context?.recalls ?? [], w.fulfil, w.enc?.date_of_service ?? "", !editable);
   return (
     <div className="note" data-testid="note">
       <section className="sec" aria-labelledby="ex-h" data-testid="exam">
@@ -152,9 +153,9 @@ export function NoteColumn({ w, beside }: { w: E; beside?: boolean }) {
         </div>
         <div className="fu" {...backList.on}><label htmlFor="fu" className="flabel">Follow-up</label>{note.added?.fields.includes("follow_up") && <New />}
           <Line id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onText={(v) => upd((n) => ({ ...n, follow_up: v || null }))} onBlur={w.flush} {...backList.aria} />{backList.menu}</div>
-        {(w.enc?.context?.recalls ?? []).length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
+        {dueHere.length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
           <span className="flabel">Follow-ups due</span>
-          {w.enc.context.recalls.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
+          {dueHere.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
             onChange={() => { const g = new Set(w.fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); w.setFulfil(g); }} />
             <span>{r.reason || "follow-up"} <span className={"src" + (dueWords(r, w.enc.context.alerts).late ? " late" : "")}>{dueWords(r, w.enc.context.alerts).say}</span> · Completed by this visit{w.fulfil?.has(r.recall_id) ? "" : "?"}</span></label>)}</div>}
       </section>
@@ -353,7 +354,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase, writing, setWriti
       onClickCapture={(e) => { if (e.isTrusted && (e.target as HTMLElement).closest(".rv .acts, .dxpick")) one.pressed.current = true; }}>
       <div className="sechead"><h2 id="rv-h" data-testid="review-title">{title}</h2>
         <span className="src" title={"What produced this draft: " + (note.simulated ? "a keyword parser, not AI" : note.model)}>{note.simulated ? "Simulated draft · not AI" : "AI draft · from dictation"} · v{note.draft_version}</span></div>
-      {calm && !speaking.length && at !== DX && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
+      {calm && !speaking.length && at !== DX && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "Checked once more: nothing is left open." : ""}</p>}
       {(came.length > 0 || now && note.added!.nothing && w.justAdded) && <p className="came" role="status" data-testid="added">
         {came.length ? <><b>Added to the note:</b> {came.join(" · ")}</> : <>Nothing new in “{note.added!.words}”: the note says it already.</>}</p>}
       {!answers.asked && (answers.done || answers.say) && <AskedLine a={answers} open={left} />}

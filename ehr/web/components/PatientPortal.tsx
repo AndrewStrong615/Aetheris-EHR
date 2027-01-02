@@ -28,6 +28,7 @@ export function PatientPortal({ pid, line, calm }: { pid: string; line?: boolean
   if (!of) return line ? null : <TryAgain what="The patient portal could not be loaded." err={lost} again={() => load()} />;
   if (!of.on) return null;
   const a = of.account && !of.account.ended ? of.account : null, live = a?.alive, doctor = role() === "provider", may = of.results?.filter((s) => !s.released) ?? [], out = of.results?.filter((s) => s.released) ?? [];
+  if (calm && doctor && !of.account && !of.form && !may.length && !out.length) return null;      // inviting is the front desk's: without a page or a scan to release there is nothing here for the doctor
   const press = async (path: string, body: unknown, done: string) => { if (busy) return; setBusy(true); setErr(""); setDid(""); n.current++; try { setOf(await api(`/patients/${pid}/portal${path}`, { body })); setDid(done); setPick(null); setWords(""); } catch (x) { setErr(errText(x)); setPick((p) => p && {}); await load(); } setBusy(false); };
   const step = calm || line ? "word" : "link", word = (text: string, f: () => unknown, label?: string) => <button key={text} type="button" className={step} disabled={busy} aria-label={label} onClick={() => void f()}>{text}</button>;
   const invite = of.refused ? [] : (["phone", "email"] as const).filter((k) => of.to[k] && !(live && a?.contact === of.to[k])).map((k) => word(live ? `Use ${shown(of.to[k]!)} instead` : `Invite ${shown(of.to[k]!)}`, () => press("", { to: k, contact: of.to[k] }, `Invitation ${DEMO ? "made" : "on its way"} to ${shown(of.to[k]!)}.`)));

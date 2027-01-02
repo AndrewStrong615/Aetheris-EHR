@@ -578,6 +578,28 @@ def _staged(dx: list, text: str) -> list:
     return [Diagnosis(code=d.code[:-1] + stage[0], description=f"Primary open-angle glaucoma, {stage[1]} stage", eye=d.eye) if d.code.startswith("H40.11") else d for d in dx]
 
 
+# "Assessment: mild nonproliferative diabetic retinopathy OD without macular edema": stage, eye and macular edema all said, in whole. One word more, another mention of the disease, or no "type 2" in
+# the dictation, and the plain diabetes code stays, which the review asks about.
+_NPDR = re.compile(r"(mild|moderate|severe) (?:nonproliferative diabetic retinopathy|NPDR)(?:,? (OD|OS|OU|right eye|left eye|both eyes))?,? (with|without) macular edema(?:,? (OD|OS|OU|right eye|left eye|both eyes))?(?:, stable)?\.?", re.IGNORECASE)
+
+
+def _retinopathy(dx: list, text: str) -> list:
+    heads = list(re.finditer(r"\b(?:assessment|impression)\s*:\s*", text, re.IGNORECASE))
+    if len(heads) != 1 or [d.code for d in dx if d.code.startswith("E")] != ["E11.9"] or not re.search(r"\btype 2 diabet", text, re.IGNORECASE) or re.search(r"\btype (?:1|one)\b", text, re.IGNORECASE):
+        return dx
+    rest = text[heads[0].end():]
+    m = _NPDR.fullmatch(re.split(r"(?<=\.)\s+|\n", rest, maxsplit=1)[0].strip())
+    if not m or bool(m[2]) == bool(m[4]) or len(re.findall(r"retinopath|NPDR|\bPDR\b", text, re.IGNORECASE)) != 1 or len(re.findall(r"macular (?:o?edema)|\bC?S?ME\b|\bDME\b", rest, re.IGNORECASE)) != 1 or _TAKEN_BACK.search(rest):
+        return dx
+    eye = {"r": "OD", "l": "OS", "b": "OU"}.get((m[2] or m[4]).lower()[0]) or (m[2] or m[4]).upper()
+    code = "E11.3" + {"mild": "2", "moderate": "3", "severe": "4"}[m[1].lower()] + ("1" if m[3].lower() == "with" else "9") + {"OD": "1", "OS": "2", "OU": "3"}[eye]
+    return [Diagnosis(code=code, description=f"Type 2 diabetes with {m[1].lower()} nonproliferative diabetic retinopathy {m[3].lower()} macular edema", eye=eye) if d.code == "E11.9" else d for d in dx]
+
+
+# A visit whose assessment begins as the one after cataract surgery, within its 90 days: 99024, nothing to charge (held for the biller like every visit after surgery).
+_AFTER_CATARACT = re.compile(r"\s*(?:post-?\s?op(?:erative)? (?:day|week) (?:one|two|three|four|[1-9])|(?:one|two|three|four|[1-9]) (?:days?|weeks?) after)(?: uncomplicated)? cataract surgery\b(?! (?:planned|scheduled|elsewhere))", re.IGNORECASE)
+
+
 # "OCT nerve both eyes next visit", in whole: the review asks about it as an order. Every other sentence with an OCT keeps its line and its question
 _NEXT_TIME = re.compile(r"\s*(?:plan\s*:\s*)?(?:repeat |get |do )?oct(?: (?:of )?(?:the )?(?:macula|optic nerve|nerve|rnfl|retina))?,?(?: (?:od|os|ou|both eyes|right eye|left eye))? (?:at )?(?:the )?next (?:visit|time)[\s.]*", re.IGNORECASE)
 
@@ -683,7 +705,9 @@ def _mock(text):
     dx = [d for d in _staged(dx, text) if not (d.code in spoken and re.fullmatch(r"H40\.11\d0", d.code))]      # no stage was said: the physician picks the code, and the one on the problem list (with its stage) is offered first
     elements = sum(1 for k in exam if k[:-3] in EXAM)
     visit = "92014" if elements >= 6 else "92012"
+    dx = _retinopathy(dx, text)
+    after = _AFTER_CATARACT.match(exam.get("assessment_text") or "")
     return ScribeResult(findings=Exam(**exam), billing=Billing(
-        visit_code=Code(code=visit, description="Eye exam, established patient", modifiers=[]),
+        visit_code=Code(code="99024", description="Visit after surgery, inside its fee", modifiers=[]) if after else Code(code=visit, description="Eye exam, established patient", modifiers=[]),
         procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[]),
         evidence=ev, medications=meds, orders=orders, follow_up=follow)
