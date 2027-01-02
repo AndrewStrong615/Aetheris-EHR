@@ -98,7 +98,26 @@ _stand_ins()
 
 from pydantic import TypeAdapter, ValidationError  # noqa: E402
 
-from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, portal_messages, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
+from app import additions, ask_all, assistant_kept, audit, calls, cds, charges, checkin_answers, coding, consent_forms, consents, contact_lens_routes, corrections, db, diagnosis_search, drug_check, estimates, get_ready, glance, hours, imaging, join_charts, lens_plan, lens_plan_routes, letters, listen, look_up, main, med_list, missing_tests, next_time, own_plan_routes as own_plans, payment_plans, papers, online_booking, portal_messages, physician_drafts, problem_list, recap, said_risks, same_again, scan_reads, scribe, signing, spoken_words, surgery_routes, tablet, told_meds, told_meds_routes, unchanged, urgent, usual, wrong_chart  # noqa: E402
+
+# ---------- a patient books for themselves (online_booking.py): the rules over the facts that lib/demo_online.ts gathers ----------
+
+def _online(conn, e, b, u):
+    f, at, on = b["facts"], lambda s: s and dt.datetime.fromisoformat(s), lambda s: s and dt.date.fromisoformat(s)
+    now = at(f["now"])
+    known = {"hours": hours.USUAL, "types": {**hours.TYPES, **f["types"]}, "closures": [{**c, "provider": None, "from_day": on(c["from_day"]), "to_day": on(c["to_day"])} for c in f["closures"]]}
+    f = {**f, "now": now, "known": {**known, "holidays": hours.offered(known, now.date())}, "mixed": False, "treated_on": on(f["treated_on"]), "injected_on": on(f["injected_on"]), "visits": [{**v, "at": at(v["at"]), "was": at(v["was"])} for v in f["visits"]],
+         "recalls": [{**r, "due_on": on(r["due_on"]), "late_after": on(r["late_after"]), "last": at(r["last"]), "was": at(r["was"])} for r in f["recalls"]], "busy": [(who, at(t), n) for who, t, n in f["busy"]],
+         "operations": {(who, on(d)) for who, d in f["operations"]}, "freed": [(who, at(t)) for who, t in f["freed"]]}
+    if b["ask"] == "offer":
+        return online_booking.offer(f)
+    if b["ask"] == "times":
+        return online_booking.times(f, b["what"], on(b["start"]))
+    any_, p = online_booking.plan(f, b["what"]), b["at"] and online_booking.slot(f, b["what"], at(b["at"]), b["provider"])
+    r = p and p["recall"]
+    was = r and not r["ordered"] and (r["was"] or r["last"] or at(b["at"]))
+    return {"any": bool(any_), "stays": bool(any_ and any_["visit"] and online_booking.stays(f, any_["visit"])), "kind": p["kind"] if p else None, "recall": r and str(r["id"]) or None, "was": was.isoformat() if was else None, "moves": r["moves"] if r else 0}
+
 
 # ---------- the patient's own page: messages and the bill (portal_messages.py) ----------
 
@@ -988,7 +1007,7 @@ CALLS = {
     "tablet-known": (dict, _tablet_known),      # the patient's own check-in
     "tablet-answers": (checkin_answers.Answers, lambda conn, e, b, u: _contact(conn, e, b.model_dump(mode="json"))),
     "portal-answers": (checkin_answers.Answers, lambda conn, e, b, u: {**_contact(conn, e, a := b.model_dump(mode="json")), "strong": tablet.portal._strong(a), "told": tablet.portal._told(a)}),      # the same questions, answered at home (portal.py)
-    "portal-message": (dict, _message), "portal-bill": (dict, _bill),
+    "online": (dict, _online), "portal-message": (dict, _message), "portal-bill": (dict, _bill),
     "tablet-done": (dict, lambda conn, e, b, u: _contact(conn, e, b["t"]["answers"])),
     "tablet-end": (dict, _tablet_end),
     "tablet-waiting": (dict, lambda conn, e, b, u: tablet.history(b["patient_id"], None, u, conn)["checkin"]),

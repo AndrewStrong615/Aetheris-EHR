@@ -216,7 +216,7 @@ def portal_me(scope: _Scope = Depends(_who)):
             form = conn.execute(f"SELECT form_id, sent_at::date AS sent_on, saved_at IS NOT NULL AS begun FROM portal_forms WHERE used_at IS NULL AND {_NEW} ORDER BY begun_at DESC LIMIT 1").fetchone()
         for r in results:
             r["pictures"] = [{"id": i["instance_id"], "eye": i["laterality"]} for i in pictures if i["study_id"] == r["study_id"] and not i["no_picture"]]
-        return {"first_name": me[0]["first_name"], "clinic": clinic, "today": db.today(conn), "visits": [{"at": a["starts_at"], "on": a["starts_at"].astimezone(conn.info.timezone).date(), "time": f"{a['starts_at'].astimezone(conn.info.timezone):%-I:%M %p}", "doctor": a["doctor"]} for a in ahead],
+        return {"first_name": me[0]["first_name"], "clinic": clinic, "today": db.today(conn), "visits": [{"id": a["appointment_id"], "at": a["starts_at"], "on": a["starts_at"].astimezone(conn.info.timezone).date(), "time": f"{a['starts_at'].astimezone(conn.info.timezone):%-I:%M %p}", "doctor": a["doctor"]} for a in ahead],
                 "pages": [{k: p[k] for k in ("encounter_id", "on", "doctor")} for p in pages], "results": [{k: r[k] for k in ("study_id", "kind", "eye", "taken_on", "interpretation", "words", "released_on", "by", "pictures")} for r in results],
                 "form": {"begun": bool(form and form["begun"]), "sent_on": form["sent_on"] if form else None} if _asks(conn, ahead) else None}
 

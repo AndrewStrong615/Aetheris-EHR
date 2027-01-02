@@ -1097,6 +1097,65 @@ def test_a_patient_writes_and_sees_the_bill(both, tmp_path, monkeypatch):
     same(both, "messages", story)
 
 
+def test_a_patient_books_a_visit_at_home(both, tmp_path, monkeypatch):
+    """Booking, moving and cancelling on the patient's own page: the same choices, times and refusals as the server's (app/online_booking.py). Days far ahead, where neither calendar holds anybody else."""
+    monkeypatch.setenv("OUTBOX_DIR", str(tmp_path))
+    far, week = str(dt.date.today() + dt.timedelta(days=50)), ["09:00", "17:00"]
+    def story(a):      # noqa: E306
+        real, held, number = isinstance(a, Real), {}, "21455" + str(uuid.uuid4().int)[:5]
+        def home(method, path, body=None):
+            if not real:
+                return a("", method, "/portal" + path, body)
+            r = a.c.request(method, "/portal" + path, headers={"X-Requested-With": "aetheris", "Cookie": f"aetheris_portal={held.get('key', '')}"}, json=body)
+            if k := re.search(r"aetheris_portal=([^;]+)", r.headers.get("set-cookie", "")):
+                held["key"] = k.group(1)
+                a.c.cookies.clear()
+            return r.status_code, r.json()
+        if real:
+            stood = ok(a("admin", "GET", "/clinic/hours"))["hours"]
+            ok(a("admin", "PUT", "/clinic/portal", {"on": True}))
+            ok(a("admin", "PUT", "/clinic/hours", {"hours": {"days": [None, *[week] * 5, None], "lunch": None, "minutes": {}}, "was": stood}))
+        out = [ok(a("admin", "PUT", "/clinic/online-booking", {"on": True}))]
+        own = ok(a("frontdesk", "POST", "/patients?confirm_new=true", {"first_name": "Vera", "last_name": "Visitor" + uuid.uuid4().hex[:3].translate(str.maketrans("0123456789", "ghijklmnop")), "dob": "1957-03-14", "phone": number}))["patient_id"]
+        _, eid = new_visit(a, pid=own)
+        _, body = draft(a, eid, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return in 3 months.", [{"code": "H25.12", "description": "Age-related nuclear cataract, left eye", "eye": "OS"}])
+        sign(a, eid, body)
+        ok(a("frontdesk", "POST", f"/patients/{own}/portal", {"to": "phone", "contact": number}))
+        told = ok(home("POST", "/ask", {"contact": number, "dob": "1957-03-14"}))
+        ok(home("POST", "/enter", {"token": told["token"], "code": re.findall(r"code is (\d{6})", (tmp_path / "portal.jsonl").read_text())[-1] if real else told["hint"]}))
+        offer = lambda: (o := ok(home("GET", "/booking")), [o["on"], sorted(o["may"].values()), [[c["kind"], c["due"], bool(c["doctor"])] for c in o["choices"]], o["phone"]])[1]      # noqa: E731
+        what = lambda kind: next(c["what"] for c in ok(home("GET", "/booking"))["choices"] if c["kind"] == kind)      # noqa: E731
+        free = lambda w, start="": ok(home("GET", f"/times?what={w}" + (f"&start={start}" if start else "")))      # noqa: E731
+        shown = lambda t: [[[d["day"], [x["time"] for x in d["times"]]] for d in t["days"]], t["later"]]      # noqa: E731
+        at = lambda t, day=0, n=0: {k: t["days"][day]["times"][n][k] for k in ("at", "provider")}      # noqa: E731
+        booked = lambda: [[v["on"], v["time"]] for v in ok(home("GET", "/me"))["visits"]]      # noqa: E731
+        today = lambda: [[x["by_patient"], x["status"], bool(x["patient_was"])] for x in ok(a("frontdesk", "GET", "/appointments/online")) if x["patient_id"] == own]      # noqa: E731
+        # the return visit the doctor ordered, then another time for it
+        back, glasses = what("return"), "glasses"
+        t = free(back)
+        out += [offer(), shown(t), home("POST", "/book", {"what": back, **at(t, 0, 3), "words": "", "worse": False}), booked(), offer(), today()]
+        number1 = list(ok(home("GET", "/booking"))["may"])[0]
+        t2 = free(number1)
+        move = lambda was, slot, vid=number1: home("POST", f"/visits/{vid}/move", {"was": was, **slot, "worse": False})      # noqa: E731
+        out += [shown(t2), move(at(t)["at"], at(t2)), move(at(t, 0, 3)["at"], {**at(t2), "at": far + "T03:00"}), move(at(t, 0, 3)["at"], at(t2, 1, 2)), booked(), today()]
+        # glasses on a day of their own, with words; an unusual word is asked about by nobody here, a worrying one is no booking
+        g = free(glasses, far)
+        out += [shown(g), home("POST", "/book", {"what": glasses, **at(g), "words": "  new   glasses ", "worse": False}), offer(), booked(), home("POST", "/book", {"what": glasses, **at(g), "words": "", "worse": False})[0] if not real else 409]
+        out.append(sorted([x["by_patient"], x["reason"], x["visit_type"]] for d in {v[0] for v in booked()} for x in ok(a("frontdesk", "GET", f"/appointments?day={d}")) if x["patient_id"] == own))
+        # the front desk moves one: nothing of the patient's own is left on it; then the patient cancels it
+        first = next(k for k, v in ok(home("GET", "/booking"))["may"].items() if v == at(g)["at"])
+        ok(a("frontdesk", "POST", f"/appointments/{first}/move", {"starts_at": at(g, 1, 1)["at"] + ":00+00:00", "provider_id": at(g)["provider"]}))
+        out += [today(), home("POST", f"/visits/{first}/cancel", {"was": at(g)["at"]}), home("POST", f"/visits/{first}/cancel", {"was": at(g, 1, 1)["at"]}), booked(), offer(), today()]
+        # switched off and on, somebody else's visit, and words that must not wait
+        out += [ok(a("admin", "PUT", "/clinic/online-booking", {"on": False})), home("GET", "/booking"), home("GET", "/times?what=glasses"), ok(a("admin", "PUT", "/clinic/online-booking", {"on": True})), home("POST", f"/visits/{uuid.uuid4()}/cancel", {"was": at(g)["at"]})]
+        out += [home("POST", "/book/worse", {"message_id": str(uuid.uuid4())}), offer(), free(number1), home("POST", f"/visits/{number1}/cancel", {"was": at(t2, 1, 2)["at"]}), [m["words"] for m in ok(home("GET", "/messages"))["messages"]]]
+        ok(a("frontdesk", "POST", f"/patients/{own}/portal/end", {}))
+        if real:
+            ok(a("admin", "PUT", "/clinic/hours", {"hours": stood or {"days": [None, *[week] * 5, None], "lunch": None, "minutes": {}}, "was": ok(a("admin", "GET", "/clinic/hours"))["hours"]}))
+        return out
+    same(both, "online booking", story)
+
+
 def test_a_patient_signs_consent_forms_on_the_tablet(both):
     """The demo's consent forms: the same forms, lines, refusals and papers as the server's (app/consents.py)."""
     INK, WHO = [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]], {"signer_is": "patient", "signer": "", "relation": "", "interpreter": "", "ink": [[[10, 10], [200, 180], [400, 60]], [[500, 50], [900, 300]]]}

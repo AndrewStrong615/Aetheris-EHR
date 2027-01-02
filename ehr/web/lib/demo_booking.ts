@@ -7,7 +7,7 @@ type Row = Record<string, any>;
 type Db = { patients: Row[]; appointments: Row[]; encounters: Row[]; recalls: Row[]; treatments?: Row[]; freed?: Row[]; booked?: boolean };
 /** backend/app/hours.py TYPES; backend/tests/test_booking.py compares them. */
 export const LENGTHS: Record<string, number | null> = { "new": 40, "follow-up": null, "injection": 15, "laser": 30, "post-op": 15, "testing": 30, "glasses": 30 };
-const SHOT = new RegExp(`\\b(?:injections?|injected|intravitreal|implant|anti-?vegf|${DRUGS})\\b`, "i");
+export const SHOT = new RegExp(`\\b(?:injections?|injected|intravitreal|implant|anti-?vegf|${DRUGS})\\b`, "i");
 const pad = (n: number) => String(n).padStart(2, "0"), dayOf = (at: string) => new Date(at).toLocaleDateString("en-CA"), localOf = (at: string) => { const d = new Date(at); return `${dayOf(at)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
@@ -18,7 +18,7 @@ export const kept = (body: Row, was: Row = {}): Row => { const visit_type = body
 export function gaveBack(db: Db, a: Row, id: () => string) {
   if (Date.parse(a.starts_at) < Date.now()) return;
   const f = (db.freed ??= []).find((x) => x.provider_id === a.provider_id && x.starts_at === a.starts_at);
-  if (!f) db.freed.push({ freed_id: id(), provider_id: a.provider_id, starts_at: a.starts_at });
+  if (f) f.freed_at = new Date().toISOString(); else db.freed.push({ freed_id: id(), provider_id: a.provider_id, starts_at: a.starts_at, freed_at: new Date().toISOString() });
 }
 const open = (db: Db) => db.appointments.filter((a) => !GONE.includes(a.status));
 function free(db: Db, hours: Hours, provider: string) {

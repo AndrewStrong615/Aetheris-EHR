@@ -15,3 +15,5 @@
 .tablet.portal .talk { width: 100%; max-width: none; } .portal .talk p { font-size: 18px; line-height: 1.45; } .portal .after { display: grid; gap: 14px; width: 100%; } .portal .after:empty { display: none; } .portal .after p { margin: 0; } .portal .picks2 { width: 100%; }
 .portal .sums { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; margin: 0; } .portal .sums dt, .portal .sums dd { margin: 0; } .portal .sums dd { text-align: right; font-variant-numeric: tabular-nums; } .portal .sums .of { grid-column: 1 / -1; font-weight: 620; padding-top: 6px; }
 .portal a[href^="tel:"] { white-space: nowrap; }
+/* booking a visit (Booking.tsx): one day is open at a time, its times as quiet chips */
+.portal h1:focus { outline: none; } .portal .end > p { flex: 1 1 240px; } .portal .slots { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px !important; } .tablet.portal .slots button { min-height: 52px; padding: 6px 4px; font-size: 18px; border-radius: 14px; }
