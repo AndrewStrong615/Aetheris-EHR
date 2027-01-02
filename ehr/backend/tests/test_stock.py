@@ -1,4 +1,4 @@
-"""Injection drug stock (app/stock.py, migration 071): what is left, which box went into which eye, and what the claim makes of it."""
+"""Injection drug stock (app/stock.py, migration 072): what is left, which box went into which eye, and what the claim makes of it."""
 import datetime as dt
 import os
 import random

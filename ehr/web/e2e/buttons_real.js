@@ -96,6 +96,7 @@ const plain = (touch) => {
       await page.fill('input[autocomplete=username]', own(role)); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
       await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[own(role)])); await at('sign-in'); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
       const go = async (url) => { await page.goto(WEB + url); await page.waitForLoadState('networkidle'); await page.evaluate(() => document.querySelectorAll('details').forEach((d) => { d.open = true; })); await page.waitForTimeout(250);
+        await page.waitForFunction(() => document.body.innerText.length > 180).catch(() => {});   // the list may arrive a moment after the page
         const words = await page.locator('body').innerText(); check(words.length > 180 && !/not found|cannot reach/i.test(words), `${role}, ${size}: ${url.split('?')[0]} opened`); };
       for (const url of pages) { await go(url); await at(url.replace(/[0-9a-f-]{30,}/, '…')); }
       if (role === 'provider') {   // the note, its questions, and the signing window

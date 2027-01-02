@@ -1,4 +1,4 @@
-"""The stock of injection drugs (migration 071): lot, last day, who paid, and where every single one went.
+"""The stock of injection drugs (migration 072): lot, last day, who paid, and where every single one went.
 
 A technician receives boxes (scanned or typed) and takes one out for one eye of one visit. From then on nobody types anything: the physician's press on the drug in the signing window
 carries the lot into the treatment, the count goes down, and the claim follows the treatment. Two things are asked afterwards, of the technician, and only while they are open: a dose
